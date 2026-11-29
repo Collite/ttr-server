@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -102,7 +103,7 @@ class PartRunner(
     /** Runtime supplies the durable successful-part journal, before its rows enter a local combine. */
     private val recordRead: (UUID, IslandExecution) -> Unit = { _, _ -> },
     private val preview: (suspend (PartRunner) -> PreviewPlan)? = null,
-    private val recordPreview: ((UUID, EvaluationResult, PreviewPlan) -> Unit)? = null,
+    private val recordPreview: ((UUID, EvaluationResult, PreviewPlan, Map<String, List<JsonObject>>) -> Unit)? = null,
 ) : AutoCloseable {
     private val islands =
         context.recipe.manifest.islands
@@ -174,12 +175,13 @@ class PartRunner(
                             val decision = summarizeEvaluation(this@PartRunner)
                             val plan = preview?.invoke(this@PartRunner)
                             val result = decision.copy(guards = guards)
+                            val routes = if (plan == null) emptyMap() else captureRoutes(result.verdict)
                             checks.ensureAllowed()
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 if (plan == null) {
                                     recordEvaluation(context.id, result)
                                 } else {
-                                    requireNotNull(recordPreview).invoke(context.id, result, plan)
+                                    requireNotNull(recordPreview).invoke(context.id, result, plan, routes)
                                 }
                                 evaluationRecorded = true
                             }
@@ -199,6 +201,18 @@ class PartRunner(
                     }.also { evaluation = it }
             }
         return work.await().also { checks.ensureAllowed() }
+    }
+
+    private suspend fun captureRoutes(verdict: VerdictSummary): Map<String, List<JsonObject>> {
+        if (verdict.routes.isEmpty()) return emptyMap()
+        val recipe = context.recipe.recipe
+        val outputs = completedIsland(requireNotNull(recipe.roles?.decision)).associateBy { it.output.port }
+        val keys = recipe.key.map { it.substringAfterLast('.') }
+        return verdict.routes.keys.associateWith { name ->
+            val table = readStaged(outputs.getValue(name))
+            val projection = RouteProjection(keys, table)
+            table.rows.map(projection::row)
+        }
     }
 
     /** Observes completed work only: a status poll cannot execute or journal a decision. */

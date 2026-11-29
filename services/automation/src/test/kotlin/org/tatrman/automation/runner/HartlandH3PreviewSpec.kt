@@ -89,7 +89,7 @@ class HartlandH3PreviewSpec :
                     Staging(LocalStagingStore(temp)) {},
                     scope,
                     preview = ApplyPlanner(Clock.fixed(context.startedAt, ZoneOffset.UTC))::preview,
-                    recordPreview = { _, _, value ->
+                    recordPreview = { _, _, value, _ ->
                         journals.incrementAndGet()
                         plan = value
                     },

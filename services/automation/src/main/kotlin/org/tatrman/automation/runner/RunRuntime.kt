@@ -218,6 +218,7 @@ class RunRuntime(
                     }
                 },
                 purgeRefusalLocations = { withContext(Dispatchers.IO) { ledger.purgeExpiredRefusalLocations() } },
+                purgeRouteHistory = { withContext(Dispatchers.IO) { ledger.purgeExpiredRouteHistory() } },
             )
     }
 

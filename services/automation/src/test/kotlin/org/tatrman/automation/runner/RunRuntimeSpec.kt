@@ -106,7 +106,7 @@ class RunRuntimeSpec :
             }
         }
 
-        "mounted close seals execution reads and retries while status and batch stay readable" {
+        "mounted close seals execution reads while route history, status and batch stay readable" {
             val f = RuntimeFixture()
             try {
                 testApplication {
@@ -117,6 +117,8 @@ class RunRuntimeSpec :
                     client.post("$base/evaluate") { bearerAuth(token) }.status shouldBe HttpStatusCode.OK
                     val count = f.requests.size
                     val batch = client.get("$base/batch") { bearerAuth(token) }.bodyAsText()
+                    val route = "$base/routes/release"
+                    val evaluatedPage = client.get(route) { bearerAuth(token) }.bodyAsText().json()
                     val closed = client.post("$base/close") { bearerAuth(token) }
                     closed.status shouldBe HttpStatusCode.OK
                     closed.bodyAsText().json()["status"] shouldBe JsonPrimitive("closed")
@@ -126,7 +128,6 @@ class RunRuntimeSpec :
                         response.bodyAsText().json()["error"]!!.jsonObject["code"] shouldBe JsonPrimitive("run-closed")
                     }
                     for (url in listOf(
-                        "$base/routes/release",
                         "$base/outputs/way.release",
                         "$base/routes/release/details/shortfall?row=0",
                     )) {
@@ -134,6 +135,9 @@ class RunRuntimeSpec :
                         response.status shouldBe HttpStatusCode.Conflict
                         response.bodyAsText().json()["error"]!!.jsonObject["code"] shouldBe JsonPrimitive("run-closed")
                     }
+                    val historical = client.get(route) { bearerAuth(token) }
+                    historical.status shouldBe HttpStatusCode.OK
+                    historical.bodyAsText().json() shouldBe evaluatedPage
                     client.get(base) { bearerAuth(token) }.bodyAsText().json()["status"] shouldBe
                         JsonPrimitive("closed")
                     client.get("$base/batch") { bearerAuth(token) }.bodyAsText() shouldBe batch
@@ -443,6 +447,7 @@ private class RuntimeFixture(
     val failures = ConcurrentHashMap<UUID, Exception>()
     val evaluations = ConcurrentHashMap<UUID, EvaluationResult>()
     val previews = ConcurrentHashMap<UUID, org.tatrman.automation.apply.PreviewPlan>()
+    private val routeEvidence = ConcurrentHashMap<UUID, Map<String, List<JsonObject>>>()
     val outputs = ConcurrentLinkedQueue<RunOutput>()
     val requests = ConcurrentLinkedQueue<RunRequest>()
     val compiles = AtomicInteger()
@@ -534,6 +539,7 @@ private class RuntimeFixture(
             )
         }
         every { ledger.purgeExpiredRefusalLocations() } returns Unit
+        every { ledger.purgeExpiredRouteHistory() } returns Unit
         every { ledger.abandonExpiredRuns(any()) } answers {
             beforeSweep()
             emptyList()
@@ -561,10 +567,22 @@ private class RuntimeFixture(
             evaluations[firstArg()] = secondArg()
             states[firstArg()] = RunStatus.EVALUATED
         }
-        every { ledger.completeEvaluation(any(), any(), any()) } answers {
+        every { ledger.completeEvaluation(any(), any(), any(), any()) } answers {
             previews[firstArg()] = thirdArg()
+            routeEvidence[firstArg()] = arg(3)
             evaluations[firstArg()] = secondArg()
             states[firstArg()] = RunStatus.EVALUATED
+        }
+        every { ledger.readHistoricalRoute(any(), any(), any(), any()) } answers {
+            val id = firstArg<UUID>()
+            if (records[id]?.callerSubject != secondArg<String>()) throw NoSuchRun(id)
+            if (states[id] !in setOf(RunStatus.WAITING, RunStatus.CLOSED)) {
+                null
+            } else {
+                val rows = routeEvidence[id]?.get(thirdArg<String>()) ?: throw ProtocolSealed(id)
+                val (offset, limit) = arg<() -> Pair<Int, Int>>(3).invoke()
+                HistoricalRoutePage(rows.drop(offset).take(limit), rows.size.toLong())
+            }
         }
         every { ledger.readRunBatch(any(), any()) } answers {
             val id = firstArg<UUID>()
