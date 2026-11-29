@@ -82,3 +82,34 @@ def test_empty_batch_is_noop(monkeypatch):
     orch = Orchestrator(_config(), registry)
     result = orch.batch_lemmatize([], "cs")
     assert result.results == []
+
+
+def test_alignment_reuses_existing_vertical_batch_split_fallback(monkeypatch):
+    registry = EngineRegistry(_config())
+    orch = Orchestrator(_config(), registry)
+    break_token = "ttrnlpbatchbreak"
+    texts = ["Mývali", break_token, "Lasice"]
+    grouped = f"Mývali\n\n{break_token}\n\nLasice"
+    calls = []
+
+    def result_text(form):
+        text = form["data"]
+        calls.append(text)
+        return {
+            grouped: "Mývali\tmýval",  # a missing break triggers the existing retry path
+            "Mývali": "Mývali\tmýval",
+            "Lasice": "Lasice\tlasice",
+            break_token: f"{break_token}\t{break_token}",
+        }[text]
+
+    monkeypatch.setattr(registry.get_engine("morphodita")._client, "result_text", result_text)
+    legacy = orch.batch_lemmatize(texts, "cs")
+    aligned = orch.batch_lemmatize(texts, "cs", include_word_alignment=True)
+
+    expected_calls = [grouped, "Mývali", "Lasice", break_token]
+    assert calls == expected_calls * 2
+    assert legacy.results == aligned.results == [["mýval"], [break_token], ["lasice"]]
+    assert legacy.used == aligned.used
+    assert [alignment.slots[0].lemma for alignment in aligned.word_alignments] == [
+        "mýval", break_token, "lasice",
+    ]

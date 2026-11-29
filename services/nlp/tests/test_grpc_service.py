@@ -10,8 +10,12 @@ populated used[]; GetStatus returns the capability matrix"). Engines are stubbed
 
 from __future__ import annotations
 
+from hashlib import sha256
+from unicodedata import normalize
+
 import grpc
 import pytest
+from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
 from org.tatrman.nlp.v1 import nlp_pb2, nlp_pb2_grpc
 
@@ -25,7 +29,7 @@ from nlp_service.api.grpc_server import NlpServicer
 from nlp_service.engines import EngineRegistry
 from nlp_service.engines.base import EngineResult, Token
 
-_BATCH_TEXTS = ["Veverky, 12.", "?!", "žáby žáby a"]
+_BATCH_TEXTS = ["Veverky, 12.", "?!", "žáby žáby a běží", "🪁 c\u030cap 4,2 Ω Ⅷ ٢"]
 _BATCH_VERTICAL = """Veverky\tveverka\tNNFP1
 ,\t,
 12\t12
@@ -38,8 +42,20 @@ ttrnlpbatchbreak\tttrnlpbatchbreak
 ttrnlpbatchbreak\tttrnlpbatchbreak
 žáby\tžába
 a
+běží\tběžet
+
+ttrnlpbatchbreak\tttrnlpbatchbreak
+🪁\t🪁
+c\u030cap\tča\u0301p
+4,2\t4,2
+Ω\tomega
+Ⅷ\tosm
+٢\t٢
 """
-_RAW_BATCH_RESULTS = [["veverka", ",", "12", "."], ["?", "!"], ["žába", "a"]]
+_RAW_BATCH_RESULTS = [
+    ["veverka", ",", "12", "."], ["?", "!"], ["žába", "a", "běžet"],
+    ["🪁", "ča\u0301p", "4,2", "omega", "osm", "٢"],
+]
 
 
 def _config() -> AppConfig:
@@ -76,6 +92,33 @@ async def _boot(registry: EngineRegistry) -> tuple[grpc.aio.Server, int]:
     port = server.add_insecure_port("localhost:0")
     await server.start()
     return server, port
+
+
+def _hash(text: str) -> str:
+    return f"sha256:{sha256(normalize('NFC', text).encode()).hexdigest()}"
+
+
+def _slots(alignment) -> list[tuple[int, int, str | None]]:
+    return [
+        (slot.start, slot.end, slot.lemma if slot.HasField("lemma") else None)
+        for slot in alignment.slots
+    ]
+
+
+def _parse_with_legacy_response_descriptor(wire):
+    # Old binaries know only the results and used fields. Use a separate pool
+    # so they parse the opted-in bytes without a compiled companion field.
+    file = descriptor_pb2.FileDescriptorProto.FromString(nlp_pb2.DESCRIPTOR.serialized_pb)
+    response = next(message for message in file.message_type if message.name == "BatchLemmatizeResponse")
+    del response.field[2:]
+    pool = descriptor_pool.DescriptorPool()
+    for dependency in nlp_pb2.DESCRIPTOR.dependencies:
+        pool.AddSerializedFile(dependency.serialized_pb)
+    pool.Add(file)
+    shape = pool.FindMessageTypeByName(f"{file.package}.BatchLemmatizeResponse")
+    legacy = message_factory.GetMessageClass(shape).FromString(wire)
+    legacy.DiscardUnknownFields()
+    return legacy.SerializeToString()
 
 
 @pytest.mark.asyncio
@@ -163,6 +206,12 @@ async def test_normal_batch_wire_retains_raw_sequence_and_backend_identity(monke
                     texts=_BATCH_TEXTS, language="cs", include_word_alignment=False,
                 ),
             )
+            opted_in = await stub.BatchLemmatize(
+                nlp_pb2.BatchLemmatizeRequest(
+                    texts=_BATCH_TEXTS, language="cs", include_word_alignment=True,
+                ),
+            )
+            empty = await stub.BatchLemmatize(nlp_pb2.BatchLemmatizeRequest(include_word_alignment=True))
     finally:
         await server.stop(None)
 
@@ -175,5 +224,66 @@ async def test_normal_batch_wire_retains_raw_sequence_and_backend_identity(monke
     )
     assert response.SerializeToString() == opted_out.SerializeToString() == expected.SerializeToString()
     assert not response.word_alignments
-    assert len(calls) == 2 and calls[0] == calls[1]
+    assert len(calls) == 3 and calls[0] == calls[1] == calls[2]
     assert calls[0]["data"] == "\n\nttrnlpbatchbreak\n\n".join(_BATCH_TEXTS)
+    assert _parse_with_legacy_response_descriptor(opted_in.SerializeToString()) == expected.SerializeToString()
+    assert [item.version for item in opted_in.word_alignments] == [1] * len(_BATCH_TEXTS)
+    assert [item.content_hash for item in opted_in.word_alignments] == list(map(_hash, _BATCH_TEXTS))
+    assert list(map(_slots, opted_in.word_alignments)) == [
+        [(0, 7, "veverka"), (9, 11, "12")],
+        [],
+        [(0, 4, None), (5, 9, None), (10, 11, None), (12, 16, "běžet")],
+        [(2, 5, "čáp"), (6, 7, None), (8, 9, None), (10, 11, "omega"), (14, 15, "٢")],
+    ]
+    assert not empty.results and not empty.used and not empty.word_alignments
+
+
+@pytest.mark.asyncio
+async def test_batch_alignment_reuses_positioned_backend_tokens_before_legacy_dedup(monkeypatch):
+    config = _config()
+    config.op_routing["LEMMATIZE.cs"] = "stanza"
+    registry = EngineRegistry(config)
+    data = "🪁 Z\u030cáby 7 psi psi hod"
+    texts = [data, "?!"]
+    calls = []
+    tokens = [
+        {"text": "Z\u030cáby", "charStart": 2, "charEnd": 7, "lemma": "ža\u0301ba"},
+        {"text": "7", "charStart": 8, "charEnd": 9, "lemma": "7"},
+        {"text": "7", "charStart": 8, "charEnd": 9, "lemma": "7"},
+        {"text": "psi", "charStart": 10, "charEnd": 13, "lemma": "pes"},
+        {"text": "psi", "charStart": 10, "charEnd": 13, "lemma": "psát"},
+        {"text": "psí", "charStart": 14, "charEnd": 17, "lemma": "pes"},
+        {"text": "hod", "charStart": 18, "charEnd": 21, "lemma": None},
+    ]
+
+    def analyze(*, path, json):
+        assert path == "/analyze" and json["ops"] == ["LEMMATIZE"]
+        calls.append(json["text"])
+        return {"tokens": tokens if json["text"] == data else []}
+
+    monkeypatch.setattr(registry.get_engine("stanza")._client, "post_json", analyze)
+    server, port = await _boot(registry)
+    try:
+        async with grpc.aio.insecure_channel(f"localhost:{port}") as ch:
+            stub = nlp_pb2_grpc.NlpServiceStub(ch)
+            request = nlp_pb2.BatchLemmatizeRequest(texts=texts, language="cs")
+            legacy = await stub.BatchLemmatize(request)
+            request.include_word_alignment = True
+            aligned = await stub.BatchLemmatize(request)
+    finally:
+        await server.stop(None)
+
+    assert calls == texts + texts
+    assert list(map(lambda group: list(group.lemmas), legacy.results)) == [
+        ["ža\u0301ba", "7", "psát", "pes", "hod"], [],
+    ]
+    assert legacy.results == aligned.results
+    assert legacy.used == aligned.used
+    assert [(entry.engine, entry.model, entry.model_version) for entry in aligned.used] == [
+        ("stanza", "stanza-cs-en", "1.10.0"),
+    ]
+    assert [item.content_hash for item in aligned.word_alignments] == list(map(_hash, texts))
+    assert list(map(_slots, aligned.word_alignments)) == [
+        [(2, 6, "žába"), (7, 8, "7"), (9, 12, None), (13, 16, None), (17, 20, None)],
+        [],
+    ]
