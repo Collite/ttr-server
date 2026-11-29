@@ -31,10 +31,7 @@ class ChronoCorpusSpec :
         loadCorpus().forEach { case ->
             "corpus/${case.name}: \"${case.span}\"" {
                 val client =
-                    if (!case.dateRoles) {
-                        // TS-1: a package that declares no date role at all — the interval comes back as values.
-                        FakeMetadataClient(emptyList())
-                    } else if (case.periodTable) {
+                    if (case.periodTable) {
                         FakeMetadataClient.accounting(case.pkg)
                     } else {
                         FakeMetadataClient(
@@ -61,7 +58,6 @@ class ChronoCorpusSpec :
                     case.expect.periodCode?.let { paramValue(result, "p") shouldBe it }
                     case.expect.sqlContains.forEach { result.sqlPreview shouldContain it }
                     case.expect.intervalStart?.let { result.normalized.interval.start shouldStartWith it }
-                    case.expect.intervalEnd?.let { result.normalized.interval.end shouldStartWith it }
                 }
                 if (case.expect.optionIds.isNotEmpty()) {
                     response.optionsList.map { it.id } shouldBe case.expect.optionIds
@@ -103,7 +99,6 @@ private fun paramValue(
         when (result.applicationCase) {
             GroundingResult.ApplicationCase.JOIN -> result.join.parametersList
             GroundingResult.ApplicationCase.FILTER -> result.filter.parametersList
-            GroundingResult.ApplicationCase.VALUES -> result.values.parametersList
             else -> emptyList()
         }
     return params.firstOrNull { it.name == name }?.value?.stringValue
@@ -122,8 +117,6 @@ private data class CorpusCase(
     val timezone: String = "Europe/Prague",
     val pkg: String = "cnc",
     val periodTable: Boolean = true,
-    // TS-1: false = the package declares no date role and no period table (overrides periodTable).
-    val dateRoles: Boolean = true,
     // #214: the conversation the span is asked in, and a clarification answer to resume with.
     val question: String = "",
     val priorQuestions: List<String> = emptyList(),
@@ -141,8 +134,6 @@ private data class Expect(
     val sqlContains: List<String> = emptyList(),
     /** The date (YYYY-MM-DD) the grounded interval starts on. */
     val intervalStart: String? = null,
-    /** The exclusive end date (YYYY-MM-DD), when the corpus pins both bounds. */
-    val intervalEnd: String? = null,
     /** The ids of a clarification's options, in order. */
     val optionIds: List<String> = emptyList(),
 )

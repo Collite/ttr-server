@@ -18,8 +18,8 @@ enum class ChronoKind {
     FISCAL_YEAR,
 
     /**
-     * Whole calendar years ("2025", "v roce 2025", "2024-2025") — January 1st of the first year
-     * through December 31st of the last, with no fiscal qualifier or period code.
+     * A bare calendar year ("2025", "v roce 2025") — January 1st through December 31st, with no
+     * fiscal adjective and no month.
      *
      * Deliberately NOT folded into one of the four above. It is not [ABSOLUTE] (that is a single
      * day), not [RELATIVE] (it names the year outright rather than leaning on the reference), not
@@ -54,9 +54,8 @@ data class ChronoRecognition(
     val kind: ChronoKind,
     val confidence: Double,
     /**
-     * For [ChronoKind.PERIOD]: the canonical `yyyyMM` period code (e.g. "202605"), `yyyyQn` for a quarter
-     * (Q-18) or `yyyyHn` for a half-year (TS-6). The A8.4 recipe builder re-renders a month code per the
-     * period table's metadata `code_format` when that differs; a half-year never routes through a period table.
+     * For [ChronoKind.PERIOD]: the canonical `yyyyMM` period code (e.g. "202605"). The A8.4 recipe
+     * builder re-renders it per the period table's metadata `code_format` when that differs.
      */
     val periodCode: String? = null,
     /** Explicit date-role override parsed from the wording; null → anchor on event_date. */
@@ -67,12 +66,6 @@ data class ChronoRecognition(
      * non-empty the service returns AWAITING_CLARIFICATION with one option per {this} + alternative.
      */
     val alternatives: List<ChronoRecognition> = emptyList(),
-    /**
-     * The clarification option id of this reading when the period code does not tell the readings apart —
-     * „poslední měsíc“ asks between `trailing` (the last thirty days) and `calendar` (the month before), TS-5.
-     * Null → the option id is the period code.
-     */
-    val optionId: String? = null,
 ) {
     init {
         require(!endExclusive.isBefore(startInclusive)) {
@@ -86,14 +79,6 @@ data class ChronoRecognition(
 
     /** ISO-8601 end (exclusive), for Normalized.DateTimeInterval. */
     val endIso: String get() = endExclusive.toString()
-
-    companion object {
-        /** [optionId] of „poslední měsíc“'s last-N-days reading (TS-5, contracts §2.5). */
-        const val TRAILING = "trailing"
-
-        /** [optionId] of „poslední měsíc“'s calendar-period reading. */
-        const val CALENDAR = "calendar"
-    }
 }
 
 /** What [DateRecognizer.read] made of a span. */
@@ -107,22 +92,4 @@ sealed interface ChronoReading {
     data class Unanchored(
         val reason: String,
     ) : ChronoReading
-}
-
-/** What [DateRecognizer.readSpan] made of a span that is a time: a reading, or no one period. */
-internal sealed interface SpanReading {
-    data class Read(
-        val reading: ChronoReading,
-        /** The rule consumed the whole window as a calendar range, including its authored framing words. */
-        val completeYearRange: Boolean = false,
-    ) : SpanReading
-
-    /**
-     * A rule recognised the span's shape, and a word in it changes what any part of it means: "next Q2", "excluding
-     * Q4", "Q2 since 2020", "Q2 vs the same quarter last year". No part of it is a period on its own.
-     */
-    data object NoOnePeriod : SpanReading
-
-    /** The span names several periods side by side („1. a 2. čtvrtletí“, "Q2 2025 vs 2024"); a part may be one. */
-    data object Several : SpanReading
 }

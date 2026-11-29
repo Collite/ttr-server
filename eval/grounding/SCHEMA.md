@@ -38,7 +38,6 @@ default `2026-05-15T12:00:00+02:00` (Europe/Prague noon), matching the Kotlin co
     "source": "RULES",               // RULES | LLM | NONE      (optional)
     "period_code": "202605",         // chrono `p` param value (optional)
     "sql_contains": ["t.\"date\" >= {start}"],  // fragments that must appear in sql_preview
-    "interval_end": "2026-01-01",    // exclusive end date (optional, OK only)
     "interval_start": "2024-01-01",  // the date the normalized interval starts on (optional, OK only)
     "option_ids": ["2025", "2024"]   // the clarification's option ids, in order (optional, AWAITING only)
   }
@@ -87,7 +86,6 @@ grounded **condition** must survive the cascade, but plan composition around it 
 |----|---------|------------------|-------------|
 | `accounting-period` | chrono | `AccountingPeriod` table present → JOIN path available | `periodTable=true` |
 | `calendar` | chrono | `Transaction` only (no period table) → FILTER via `period_start/end` | `periodTable=false` |
-| `no-date-role` | chrono | no `event_date`/due/posting role and no period table → VALUES (`start`, `end`, `p` for a period; empty `sql_preview`) | `dateRoles=false` |
 | `geo-brno-praha` | geo | Brno/Praha centroids + boundary polygons; `Újezd*` ambiguous; `Atlantis` unknown | `GeoCorpusSpec` resolver |
 | `money-domestic` | money | `amount_domestic` shortcut column | `model=domestic` |
 | `money-fx` | money | foreign amount + FX rate table → JOIN | `model=fx` |

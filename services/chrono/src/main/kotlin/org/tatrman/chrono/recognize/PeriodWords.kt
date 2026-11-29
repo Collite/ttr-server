@@ -34,7 +34,7 @@ enum class PeriodUnit {
     fun codeOf(index: Int): String =
         when (this) {
             YEAR -> "%04d".format(index)
-            QUARTER -> PeriodCodes.numbered(Math.floorDiv(index, 4), 'Q', Math.floorMod(index, 4) + 1)
+            QUARTER -> "%04dQ%d".format(Math.floorDiv(index, 4), Math.floorMod(index, 4) + 1)
             MONTH -> "%04d%02d".format(Math.floorDiv(index, 12), Math.floorMod(index, 12) + 1)
         }
 
@@ -82,12 +82,8 @@ data class PeriodWord(
  * noun. The nouns stop short of their adjectives: *měsíční* and *čtvrtletní* name a grain, not a period.
  *
  * „poslední“ is a scope word for a quarter only. *Za poslední měsíc* and *za poslední rok* are as often the
- * trailing thirty days or twelve months as the calendar period before, so for a month or a year it is no scope
- * word here, and neither is "the last month" or "the last year": [DateRecognizer] asks between the two readings
- * ([TrailingPeriods], TS-5).
- *
- * „uplynulý“ and "past" name the period that has just elapsed — the one before the reference date (TS-6).
- * A quarter is *čtvrtletí* or *kvartál*.
+ * trailing thirty days or twelve months as the calendar period before, so for a month or a year it stays no
+ * scope word at all, as it was before #214.
  *
  * A phrase right before a four-digit year is not relative: "last year 2024" is 2024 and "the last quarter of
  * 2025" is a quarter OF 2025 (#213), so neither is read here.
@@ -96,14 +92,6 @@ data class PeriodWord(
  * reference date ([DateRecognizer]'s week arm, unchanged).
  */
 object PeriodWords {
-    val scopedWeekRe =
-        Regex(
-            """\b(?:this|current|last|past|previous|prior)\s+${PeriodWords.EN_ADJ}week\b""" +
-                """|\b(?:tento|tato|toto|tohoto|tomto|tomuto|timto|tenhle|tohle|tomhle|tohohle""" +
-                """|aktualn\w*|soucasn\w*|minul\w*|predchoz\w*|predesl\w*|predminul\w*|uplynul\w*)""" +
-                """\s+${PeriodWords.CS_ADJ}(?:tyden|tydn\w*)""",
-        )
-
     private data class Rule(
         val unit: PeriodUnit,
         val kind: PeriodWordKind,
@@ -126,7 +114,7 @@ object PeriodWords {
 
     private const val ROK = """$CS_ADJ(?:rok|roku|roce|rokem)\b"""
     private const val MESIC = """${CS_ADJ}mesic(?!n)\w*"""
-    private const val CTVRTLETI = """${CS_ADJ}(?:ctvrtlet|kvartal)(?!n)\w*"""
+    private const val CTVRTLETI = """${CS_ADJ}ctvrtlet(?!n)\w*"""
 
     /**
      * The `\b` ends a phrase on a whole word, so a trailing `\w*` cannot give letters back to slip past the
@@ -159,8 +147,7 @@ object PeriodWords {
                 """\bv?lonsk\w*""",
                 // „minuloroční“ is deictic (ruled 2026-10-14), unlike „minulý rok“.
                 """\bminulorocn\w*""",
-                """\buplynul\w*\s+$ROK""",
-                """\b(?:last|past)\s+${EN_ADJ}year\b""",
+                """\blast\s+${EN_ADJ}year\b""",
             ),
             rule(
                 PeriodUnit.YEAR,
@@ -188,13 +175,7 @@ object PeriodWords {
                 """\b(?:this|current)\s+${EN_ADJ}month\b""",
                 """\b$CS_THIS\s+$MESIC""",
             ),
-            rule(
-                PeriodUnit.MONTH,
-                PeriodWordKind.DEICTIC,
-                -1,
-                """\b(?:last|past)\s+${EN_ADJ}month\b""",
-                """\buplynul\w*\s+$MESIC""",
-            ),
+            rule(PeriodUnit.MONTH, PeriodWordKind.DEICTIC, -1, """\blast\s+${EN_ADJ}month\b"""),
             rule(
                 PeriodUnit.MONTH,
                 PeriodWordKind.DEICTIC,
@@ -224,7 +205,7 @@ object PeriodWords {
                 PeriodWordKind.DEICTIC,
                 -1,
                 """\b(?:last|past)\s+${EN_ADJ}quarter\b""",
-                """\b(?:posledn|uplynul)\w*\s+$CTVRTLETI""",
+                """\bposledn\w*\s+$CTVRTLETI""",
             ),
             rule(
                 PeriodUnit.QUARTER,
@@ -244,42 +225,17 @@ object PeriodWords {
             rule(PeriodUnit.QUARTER, PeriodWordKind.AMBIGUOUS, -1, """\bminul\w*\s+$CTVRTLETI"""),
         )
 
-    /**
-     * Every relative word of [unit] in the folded text [n], in the order they stand. A trailing phrase
-     * ([TrailingPeriods]) is none: "the last month" asks, where "last month" is the month before. Nor is a part of
-     * a larger period ([PartOfPeriods]): "the last month of the quarter" is not October. Nor is a quarter or the last
-     * month of a year named by its number ([NumberedPeriods]): "the last quarter of the year" is the fourth, not the
-     * one before, and "the last month of the year" December.
-     */
+    /** Every relative word of [unit] in the folded text [n], in the order they stand. */
     fun findAll(
         n: String,
         unit: PeriodUnit,
-    ): List<PeriodWord> = unitMemos.getValue(unit)(n)
-
-    private fun find(
-        n: String,
-        unit: PeriodUnit,
-    ): List<PeriodWord> {
-        val numbered =
-            when (unit) {
-                PeriodUnit.QUARTER -> NumberedPeriods.quarters(n).map { it.range }
-                PeriodUnit.MONTH -> NumberedPeriods.lastMonths(n).map { it.range }
-                PeriodUnit.YEAR -> emptyList()
-            }
-        val taken = TrailingPeriods.findAll(n).map { it.range } + PartOfPeriods.findAll(n) + numbered
-        return rules
+    ): List<PeriodWord> =
+        rules
             .filter { it.unit == unit }
             .flatMap { rule ->
-                rule.re
-                    .findAll(n)
-                    .filterNot { m -> taken.any { it.overlaps(m.range) } }
-                    .map { PeriodWord(unit, rule.kind, rule.delta, it.range, it.value) }
+                rule.re.findAll(n).map { PeriodWord(unit, rule.kind, rule.delta, it.range, it.value) }
             }.sortedBy { it.range.first }
-    }
 
     /** Every relative word of any unit in the folded text [n]. */
-    fun findAll(n: String): List<PeriodWord> = allMemo(n)
-
-    private val allMemo = SpanMemo { n -> PeriodUnit.entries.flatMap { findAll(n, it) } }
-    private val unitMemos = PeriodUnit.entries.associateWith { unit -> SpanMemo { find(it, unit) } }
+    fun findAll(n: String): List<PeriodWord> = PeriodUnit.entries.flatMap { findAll(n, it) }
 }
