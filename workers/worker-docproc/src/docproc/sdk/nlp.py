@@ -13,7 +13,13 @@ from docproc._generated.org.tatrman.nlp.v1 import nlp_pb2_grpc as rpc
 
 
 class Nlp(Protocol):
-    def lemmatize(self, texts: list[str], language: str) -> pb.BatchLemmatizeResponse: ...
+    def lemmatize(
+        self,
+        texts: list[str],
+        language: str,
+        *,
+        include_word_alignment: bool = False,
+    ) -> pb.BatchLemmatizeResponse: ...
     def sentences(self, text: str, language: str) -> pb.AnalyzeResponse: ...
     def pipeline(self, text: str, language: str, name: str, include_types: list[str]) -> pb.RunPipelineResponse: ...
 
@@ -33,11 +39,23 @@ class NlpClient:
         inject(carrier)
         return tuple(carrier.items())
 
-    def lemmatize(self, texts: list[str], language: str) -> pb.BatchLemmatizeResponse:
+    def lemmatize(
+        self,
+        texts: list[str],
+        language: str,
+        *,
+        include_word_alignment: bool = False,
+    ) -> pb.BatchLemmatizeResponse:
         if self.stub is None:
             raise ValueError("nlp/endpoint-required: NLP_GRPC")
         response: pb.BatchLemmatizeResponse = self.stub.BatchLemmatize(
-            pb.BatchLemmatizeRequest(texts=texts, language=language), timeout=self.timeout, metadata=self._metadata()
+            pb.BatchLemmatizeRequest(
+                texts=texts,
+                language=language,
+                include_word_alignment=include_word_alignment,
+            ),
+            timeout=self.timeout,
+            metadata=self._metadata(),
         )
         return response
 
