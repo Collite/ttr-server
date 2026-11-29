@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.bearerAuth
@@ -16,8 +17,16 @@ import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.runRoutes
 import org.tatrman.automation.bundle.ManifestColumn
@@ -26,6 +35,7 @@ import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.ledger.RunRouteRows
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.util.UUID
@@ -113,12 +123,45 @@ class RouteHistorySpec :
                 f.close()
             }
         }
+
+        "close cannot publish or discard a route while evaluation is still reading it" {
+            val reading = CompletableDeferred<Unit>()
+            val proceed = CompletableDeferred<Unit>()
+            val f =
+                routeFixture(mapOf("hold_sales" to listOf(listOf("219990304", "public reason"))), beforeRead = {
+                    reading.complete(Unit)
+                    proceed.await()
+                })
+            val runtime = f.start()
+            try {
+                coroutineScope {
+                    val opened = runtime.sessions.open("release_order", allOrders(f), f.caller)
+                    val id = UUID.fromString(opened.response.runId)
+                    val evaluation = async { runtime.sessions.evaluate(id, f.caller) }
+                    try {
+                        withTimeout(5_000) { reading.await() }
+                        shouldThrow<AutomationException> { runtime.closer.close(id, f.caller) }.code shouldBe ErrorCode.CLOSE_NOT_READY
+                        transaction { RunRouteRows.selectAll().count() } shouldBe 0L
+                    } finally {
+                        proceed.complete(Unit)
+                    }
+                    requireNotNull(evaluation.await()).verdict.routes.getValue("hold_sales").rowCount shouldBe 1L
+                    val closed = runtime.closer.close(id, f.caller)
+                    runtime.closer.close(id, f.caller) shouldBe closed
+                    transaction { RunRouteRows.selectAll().count() } shouldBe 1L
+                }
+            } finally {
+                runtime.shutdown()
+                f.close()
+            }
+        }
     })
 
 private fun routeFixture(
     rows: Map<String, List<List<Any?>>>,
     composite: Boolean = false,
     policy: String? = null,
+    beforeRead: suspend () -> Unit = {},
 ): DurableRuntimeFixture {
     val columns =
         listOf(ManifestColumn("order_number", "text")) +
@@ -127,6 +170,7 @@ private fun routeFixture(
     val keyWidth = columns.size - 1
     val candidates = rows.values.flatten().map { it.take(keyWidth) + null }.distinct()
     return DurableRuntimeFixture(
+        beforeRead = beforeRead,
         transformBundle = { bundle ->
             val original = bundle.recipes.getValue("release_order")
             val recipe =
@@ -193,12 +237,14 @@ private suspend fun openRun(
     val id =
         UUID.fromString(
             runtime.sessions
-                .open("release_order", f.request.copy(port = buildJsonObject { put("none", true) }), f.caller)
+                .open("release_order", allOrders(f), f.caller)
                 .response.runId,
         )
     requireNotNull(runtime.sessions.evaluate(id, f.caller))
     return id
 }
+
+private fun allOrders(f: DurableRuntimeFixture) = f.request.copy(port = buildJsonObject { put("none", true) })
 
 private fun routeApi(
     runtime: RunRuntime,

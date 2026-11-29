@@ -91,6 +91,7 @@ object Runs : Table("automation.runs") {
     val kind = text("kind")
     val error = json("error").nullable()
     val refusedIsland = text("refused_island").nullable()
+    val routeHistory = text("route_history").nullable()
 
     /** D-150/D-159 (V11, S3.2): what an engine-run open carries; null on every other run. */
     val engineInstanceId = text("engine_instance_id").nullable()
@@ -200,6 +201,15 @@ object RunProtocol : Table("automation.run_protocol") {
     override val primaryKey = PrimaryKey(run, section, seq)
 }
 
+object RunRouteRows : Table("automation.run_route_rows") {
+    val run = javaUUID("run")
+    val route = text("route")
+    val ordinal = integer("ordinal")
+    val payload = text("payload")
+
+    override val primaryKey = PrimaryKey(run, route, ordinal)
+}
+
 /** Every ledger table, in an order that respects their foreign keys (a test reads each one back). */
 val LEDGER_TABLES: List<Table> =
     listOf(
@@ -212,4 +222,5 @@ val LEDGER_TABLES: List<Table> =
         Batches,
         BatchRows,
         RunProtocol,
+        RunRouteRows,
     )

@@ -3089,7 +3089,7 @@ private class PreviewFixture(
             scope,
             { _, _ -> legacy.incrementAndGet() },
             preview = ApplyPlanner(Clock.fixed(PREVIEW_NOW.plusSeconds(1), ZoneOffset.UTC), zones)::preview,
-            recordPreview = { _, _, value ->
+            recordPreview = { _, _, value, _ ->
                 journals.incrementAndGet()
                 if (refuseJournal) error("journal refused")
                 plan =

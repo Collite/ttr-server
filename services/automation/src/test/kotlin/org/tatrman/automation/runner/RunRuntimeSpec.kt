@@ -561,7 +561,7 @@ private class RuntimeFixture(
             evaluations[firstArg()] = secondArg()
             states[firstArg()] = RunStatus.EVALUATED
         }
-        every { ledger.completeEvaluation(any(), any(), any()) } answers {
+        every { ledger.completeEvaluation(any(), any(), any(), any()) } answers {
             previews[firstArg()] = thirdArg()
             evaluations[firstArg()] = secondArg()
             states[firstArg()] = RunStatus.EVALUATED

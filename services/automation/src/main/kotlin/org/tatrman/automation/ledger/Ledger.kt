@@ -36,6 +36,7 @@ import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.runner.EvaluationResult
 import org.tatrman.automation.runner.GuardResult
 import org.tatrman.automation.runner.LocatedGuardRefusal
+import org.tatrman.automation.runner.RouteHistoryAvailability
 import org.tatrman.automation.runner.RunProgress
 import org.tatrman.automation.runner.RunFingerprints
 import org.tatrman.automation.runner.RunBatch
@@ -492,27 +493,39 @@ class Ledger(
     fun completeEvaluation(
         runId: UUID,
         result: EvaluationResult,
-    ) = completeEvaluationStep(runId, result, null)
+    ) = completeEvaluationStep(runId, result, preview = null, routes = null)
 
     /** P1 runtime completion: preview, action/write evidence, decision and status commit together. */
     fun completeEvaluation(
         runId: UUID,
         result: EvaluationResult,
         preview: PreviewPlan,
-    ) = completeEvaluationStep(runId, result, preview)
+    ) = completeEvaluationStep(runId, result, preview, routes = null)
+
+    fun completeEvaluation(
+        runId: UUID,
+        result: EvaluationResult,
+        preview: PreviewPlan,
+        routes: Map<String, List<JsonObject>>,
+    ) = completeEvaluationStep(runId, result, preview, routes)
 
     private fun completeEvaluationStep(
         runId: UUID,
         result: EvaluationResult,
         preview: PreviewPlan?,
+        routes: Map<String, List<JsonObject>>?,
     ) {
         outermost("completeEvaluation")
         require(preview == null || preview.run == runId.toString()) { "preview belongs to another run" }
         preview?.let { require(UUID.fromString(it.batch).toString() == it.batch) { "invalid preview batch id" } }
+        require(routes == null || routes.mapValues { it.value.size.toLong() } == result.verdict.routes.mapValues { it.value.rowCount }) {
+            "route evidence must include every row of every published route"
+        }
         val payload = Json.encodeToJsonElement(result)
         transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
             lockRun(runId)
-            val from = RunStatus.of(Runs.select(Runs.status).where { Runs.id eq runId }.single()[Runs.status])
+            val runRow = Runs.select(Runs.status, Runs.routeHistory).where { Runs.id eq runId }.single()
+            val from = RunStatus.of(runRow[Runs.status])
             if (from !in setOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED)) {
                 throw IllegalRunTransition(runId, from, RunStatus.EVALUATED)
             }
@@ -533,10 +546,20 @@ class Ledger(
                     "a pinned run's decision cannot change"
                 }
                 preview?.let { checkPreview(runId, it) }
+                routes?.let {
+                    check(runRow[Runs.routeHistory] == RouteHistoryAvailability.AVAILABLE.wire) {
+                        "a pinned run's route evidence cannot change"
+                    }
+                    checkRouteHistory(runId, it)
+                }
             } else {
                 ensureRunBudget(runId, defaultBudget, clock)
                 preview?.let {
                     insertPreview(runId, it)
+                    ensureRunBudget(runId, defaultBudget, clock)
+                }
+                routes?.let {
+                    insertRouteHistory(runId, it)
                     ensureRunBudget(runId, defaultBudget, clock)
                 }
                 RunProtocol.insert {
@@ -546,7 +569,10 @@ class Ledger(
                     it[RunProtocol.payload] = payload
                     it[at] = clock.instant().utc()
                 }
-                Runs.update({ Runs.id eq runId }) { it[status] = RunStatus.EVALUATED.wire }
+                Runs.update({ Runs.id eq runId }) {
+                    it[status] = RunStatus.EVALUATED.wire
+                    if (routes != null) it[routeHistory] = RouteHistoryAvailability.AVAILABLE.wire
+                }
             }
         }
     }
