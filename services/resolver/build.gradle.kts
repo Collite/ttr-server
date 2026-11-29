@@ -140,6 +140,12 @@ dependencies {
     // er renderer's dialects, `ErModelHandle`); none is an LLM client, so the zero-LLM guard below holds.
     implementation(libs.tatrman.ttr.concept)
 
+    // OL W3 S3: the basic chrono runs in-process in the resolver component spec.
+    "componentTestImplementation"(project(":services:chrono"))
+    "componentTestImplementation"(project(":shared:proto"))
+    "componentTestImplementation"(libs.grpc.inprocess)
+    "componentTestImplementation"(libs.logback.classic)
+
     testImplementation(libs.bundles.kotest)
     testImplementation(libs.mockk)
     testImplementation(libs.grpc.inprocess)
