@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.IntegerColumnType
 import org.jetbrains.exposed.v1.core.LongColumnType
@@ -18,12 +19,14 @@ import org.jetbrains.exposed.v1.core.TextColumnType
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.notInList
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.select
@@ -58,6 +61,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /** The nine sections of a protocol/v1 document (AU contracts §5; D-70). */
@@ -485,6 +489,28 @@ class Ledger(
         }
     }
 
+    /** Reads enforce the same cutoff before this bounded maintenance pass gets to a run. */
+    fun purgeExpiredRouteHistory() {
+        outermost("purgeExpiredRouteHistory")
+        val cutoff = clock.instant().minus(protocolHistory).truncatedTo(ChronoUnit.MICROS)
+        transaction {
+            exec(
+                """
+                WITH expired AS (
+                    SELECT id FROM automation.runs
+                    WHERE route_history = 'available' AND ended_at <= ?::timestamptz
+                    ORDER BY ended_at, id LIMIT 100 FOR UPDATE SKIP LOCKED
+                ), marked AS (
+                    UPDATE automation.runs SET route_history = 'expired'
+                    FROM expired WHERE runs.id = expired.id RETURNING runs.id
+                )
+                DELETE FROM automation.run_route_rows WHERE run IN (SELECT id FROM marked)
+                """.trimIndent(),
+                listOf(TextColumnType() to cutoff.toString()),
+            )
+        }
+    }
+
     /**
      * Commit evaluation as one transaction: immutable decision evidence and EVALUATED status. The decision
      * section is the run's durable verdict summary; no second mutable copy can drift from the protocol.
@@ -518,7 +544,10 @@ class Ledger(
         outermost("completeEvaluation")
         require(preview == null || preview.run == runId.toString()) { "preview belongs to another run" }
         preview?.let { require(UUID.fromString(it.batch).toString() == it.batch) { "invalid preview batch id" } }
-        require(routes == null || routes.mapValues { it.value.size.toLong() } == result.verdict.routes.mapValues { it.value.rowCount }) {
+        require(
+            routes == null ||
+                routes.mapValues { it.value.size.toLong() } == result.verdict.routes.mapValues { it.value.rowCount },
+        ) {
             "route evidence must include every row of every published route"
         }
         val payload = Json.encodeToJsonElement(result)
@@ -1206,6 +1235,11 @@ class Ledger(
             Watermark.advanceAtSeal(runId, program, port, now)
         }
         if (onRouteSilent(runId)) {
+            val purged =
+                Runs.update({ (Runs.id eq runId) and (Runs.routeHistory eq RouteHistoryAvailability.AVAILABLE.wire) }) {
+                    it[routeHistory] = RouteHistoryAvailability.SUPPRESSED.wire
+                }
+            if (purged != 0) RunRouteRows.deleteWhere { RunRouteRows.run eq runId }
             val exec = TransactionManager.current()
             exec.exec("SET LOCAL automation.retention = 'on'")
             exec.exec(
@@ -2136,16 +2170,7 @@ class Ledger(
                     .selectAll()
                     .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
                     .firstOrNull() ?: throw NoSuchRun(runId)
-            val decisions =
-                RunProtocol
-                    .select(RunProtocol.payload)
-                    .where { (RunProtocol.run eq runId) and (RunProtocol.section eq ProtocolSection.DECISION.wire) }
-                    .toList()
-            check(decisions.size <= 1) { "a run must have at most one decision" }
-            val result =
-                decisions.singleOrNull()?.let {
-                    DECISION_JSON.decodeFromJsonElement<EvaluationResult>(it[RunProtocol.payload])
-                }
+            val result = readDecision(runId)
             val guards = result?.guards.orEmpty()
             val error = row[Runs.error]
             val refused =
@@ -2188,6 +2213,12 @@ class Ledger(
                             .sortedWith(guardResultOrder)
                     },
                 warnings = result?.warnings.orEmpty(),
+                routeHistory =
+                    if (row[Runs.status] == RunStatus.CLOSED.wire && row[Runs.kind] == RUN_KIND_RECIPE) {
+                        routeHistory(row)
+                    } else {
+                        null
+                    },
                 mode = result?.mode,
                 protocolRef = row[Runs.protocolRef] ?: "/automation/runs/$runId/protocol",
                 recipe = row[Runs.recipe],
@@ -2219,6 +2250,75 @@ class Ledger(
                         val decided = own.takeIf { o -> o.isNotEmpty() && o.all { it.decided != null } }
                         action.copy(decided = decided?.first()?.decided)
                     },
+            )
+        }
+    }
+
+    /** An unavailable page stays an error. Only an authorized status GET discloses why. */
+    internal fun readClosedRoute(
+        runId: UUID,
+        subject: String,
+        name: String,
+        paging: () -> Pair<Int, Int>,
+    ): ClosedRoutePage? {
+        require(subject.isNotBlank())
+        outermost("readClosedRoute")
+        return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
+            val run =
+                Runs
+                    .select(Runs.status, Runs.kind, Runs.routeHistory, Runs.endedAt)
+                    .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
+                    .firstOrNull() ?: throw NoSuchRun(runId)
+            if (run[Runs.status] != RunStatus.CLOSED.wire || run[Runs.kind] != RUN_KIND_RECIPE) return@transaction null
+            if (routeHistory(run) != RouteHistoryAvailability.AVAILABLE) throw ProtocolSealed(runId)
+
+            // The recorded decision is the pinned route allow-list, including routes with zero rows.
+            val route =
+                checkNotNull(readDecision(runId)) { "route history has no decision" }.verdict.routes[name]
+                    ?: throw AutomationException(ErrorCode.BAD_REQUEST, "unknown route")
+            val (offset, limit) = paging()
+            val rows =
+                RunRouteRows
+                    .select(RunRouteRows.ordinal, RunRouteRows.payload)
+                    .where {
+                        (RunRouteRows.run eq runId) and (RunRouteRows.route eq name) and
+                            (RunRouteRows.ordinal greaterEq offset)
+                    }.orderBy(RunRouteRows.ordinal, SortOrder.ASC)
+                    .limit(limit)
+                    .mapIndexed { index, row ->
+                        check(row[RunRouteRows.ordinal] == offset + index) { "route history has a missing row" }
+                        Json.parseToJsonElement(row[RunRouteRows.payload]).jsonObject
+                    }
+            check(rows.size.toLong() == minOf((route.rowCount - offset).coerceAtLeast(0), limit.toLong())) {
+                "route history differs from the decision"
+            }
+            ClosedRoutePage(rows, route.rowCount)
+        }
+    }
+
+    private fun routeHistory(run: ResultRow): RouteHistoryAvailability =
+        when (run[Runs.routeHistory]) {
+            RouteHistoryAvailability.SUPPRESSED.wire -> RouteHistoryAvailability.SUPPRESSED
+            RouteHistoryAvailability.EXPIRED.wire -> RouteHistoryAvailability.EXPIRED
+            RouteHistoryAvailability.AVAILABLE.wire ->
+                if (requireNotNull(run[Runs.endedAt]).toInstant().plus(protocolHistory).isAfter(clock.instant())) {
+                    RouteHistoryAvailability.AVAILABLE
+                } else {
+                    RouteHistoryAvailability.EXPIRED
+                }
+            else -> RouteHistoryAvailability.UNRECORDED
+        }
+
+    private fun readDecision(runId: UUID): EvaluationResult? {
+        val decisions =
+            RunProtocol
+                .select(RunProtocol.payload)
+                .where { (RunProtocol.run eq runId) and (RunProtocol.section eq ProtocolSection.DECISION.wire) }
+                .toList()
+        check(decisions.size <= 1) { "a run must have at most one decision" }
+        return decisions.singleOrNull()?.let {
+            DECISION_JSON.decodeFromJsonElement<EvaluationResult>(
+                it[RunProtocol.payload],
             )
         }
     }

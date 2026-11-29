@@ -48,7 +48,7 @@ class PgmqVendorSpec :
             File("src/main/resources/db/LICENSE-pgmq").readText() shouldContain "The PostgreSQL License"
         }
 
-        "the migrations are ordered through V15, the retained refusal location" {
+        "the migrations are ordered through V16, the retained route projection" {
             migrations.list()!!.sortedBy { it.substringAfter("V").substringBefore("__").toInt() } shouldContainExactly
                 listOf(
                     "V1__ledger.sql",
@@ -66,6 +66,7 @@ class PgmqVendorSpec :
                     "V13__batches_run.sql",
                     "V14__answer_runs.sql",
                     "V15__run_refusal_island.sql",
+                    "V16__run_route_history.sql",
                 )
         }
     })

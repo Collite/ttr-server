@@ -45,3 +45,8 @@ internal fun checkRouteHistory(
         check(count == rows.size) { "a pinned run's route evidence cannot change" }
     }
 }
+
+internal data class ClosedRoutePage(
+    val rows: List<JsonObject>,
+    val rowCount: Long,
+)

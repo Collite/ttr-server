@@ -6,9 +6,11 @@ import kotlinx.coroutines.withContext
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.ledger.ClosedRoutePage
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.NoRunBatch
+import org.tatrman.automation.ledger.ProtocolSealed
 import org.tatrman.automation.apply.RunBatchPlan
 import java.util.UUID
 
@@ -27,6 +29,22 @@ class RunStatusReader(
                 throw AutomationException(ErrorCode.IDENTITY, "the run is not available to this caller")
             } catch (_: NoRunBatch) {
                 throw AutomationException(ErrorCode.BATCH_NOT_READY, "the run has no preview batch")
+            }
+        }
+
+    internal suspend fun closedRoute(
+        id: UUID,
+        caller: Caller,
+        name: String,
+        paging: () -> Pair<Int, Int>,
+    ): ClosedRoutePage? =
+        withContext(Dispatchers.IO) {
+            try {
+                ledger.readClosedRoute(id, caller.sub, name, paging)
+            } catch (_: NoSuchRun) {
+                throw AutomationException(ErrorCode.IDENTITY, "the run is not available to this caller")
+            } catch (_: ProtocolSealed) {
+                throw AutomationException(ErrorCode.RUN_CLOSED, "the run protocol is sealed")
             }
         }
 

@@ -30,6 +30,7 @@ class RunWorkers(
     /** Runtime supplies ledger abandonment followed by local session reaping. */
     private val maintenance: suspend () -> Unit,
     private val purgeRefusalLocations: suspend () -> Unit = {},
+    private val purgeRouteHistory: suspend () -> Unit = {},
     private val report: (Exception) -> Unit = { log.warn("automation evaluation worker failed", it) },
 ) {
     init {
@@ -62,6 +63,7 @@ class RunWorkers(
                     withContext(Dispatchers.IO) { queue.archiveFinished() }
                 }
                 runMaintenance(purgeRefusalLocations)
+                runMaintenance(purgeRouteHistory)
                 delay(maintenanceEvery.toMillis())
             }
         }

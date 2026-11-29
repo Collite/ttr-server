@@ -11,7 +11,7 @@ fun Route.runRoutes(runtime: RunRuntime) {
     openRoutes(runtime.sessions)
     evaluateRoutes(runtime.sessions)
     runReadRoutes(runtime.sessions, runtime.displayRows)
-    routeRows(runtime.sessions, runtime.displayRows)
+    routeRows(runtime.sessions, runtime.displayRows, runtime.status)
     outputRoutes(runtime.sessions, runtime.displayRows)
     durableRunRoutes(runtime.status, runtime.protocol)
     closeRoutes(runtime.closer)

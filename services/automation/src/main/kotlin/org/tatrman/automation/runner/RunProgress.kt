@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -34,6 +36,9 @@ data class RunProgress(
     val kind: String? = null,
     /** S3.5 (contract 3): an answer run's decision. */
     val answer: AnswerOutcome? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val routeHistory: RouteHistoryAvailability? = null,
 )
 
 @Serializable
