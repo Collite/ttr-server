@@ -76,6 +76,15 @@ class H1EngineCertificationFixtureSpec :
             val engine = opened.getValue("engine").jsonObject
             engine["instanceId"] shouldBe JsonPrimitive("16ce6cf7-e4fa-11f1-942b-7e60a2870a34")
             engine["businessKey"] shouldBe JsonPrimitive("200117739")
+            val originalEngine =
+                originalProtocol.sections
+                    .getValue("automation")
+                    .first()
+                    .payload.jsonObject
+                    .getValue("engine")
+                    .jsonObject
+            originalEngine["instanceId"] shouldBe engine.getValue("instanceId")
+            originalEngine["businessKey"] shouldBe engine.getValue("businessKey")
             engine["answeredBy"] shouldBe JsonPrimitive(decision.by)
             engine["personVerified"] shouldBe JsonPrimitive(true)
 
@@ -126,6 +135,11 @@ class H1EngineCertificationFixtureSpec :
             expired["holdRun"] shouldBe JsonPrimitive(perform.runId)
             expired["after_seal"] shouldBe JsonPrimitive(true)
             expired["group"] shouldBe approval.key
+            expired["rows"] shouldBe JsonPrimitive(1)
+            expired["applied"] shouldBe JsonPrimitive(0)
+            expired["skipped"] shouldBe JsonPrimitive(1)
+            expired["failed"] shouldBe JsonPrimitive(0)
+            expired["unknown"] shouldBe JsonPrimitive(0)
             val evidence = expired.getValue("expiry").jsonObject
             evidence["source"] shouldBe JsonPrimitive("engine:history")
             evidence["originalRunId"] shouldBe JsonPrimitive(original.runId)
@@ -147,17 +161,26 @@ class H1EngineCertificationFixtureSpec :
             hold.getValue("key").jsonObject["order"] shouldBe order
             hold.getValue("params").jsonObject["department"] shouldBe JsonPrimitive("Sales")
             hold["expiry"] shouldBe evidence
-            hold.getValue("engine").jsonObject["taskId"] shouldBe evidence["taskId"]
+            val holdEngine = hold.getValue("engine").jsonObject
+            holdEngine["taskId"] shouldBe evidence.getValue("taskId")
+            holdEngine["instanceId"] shouldBe engine.getValue("instanceId")
+            holdEngine["businessKey"] shouldBe engine.getValue("businessKey")
             val outcome =
                 performProtocol.sections
                     .getValue("writes")
                     .last()
                     .payload.jsonObject
             outcome["event"] shouldBe JsonPrimitive("performed")
+            outcome["action"] shouldBe hold.getValue("action")
+            outcome["key"] shouldBe hold.getValue("key")
             outcome["outcome"] shouldBe JsonPrimitive("applied")
-            outcome.getValue("rows").jsonArray.forEach { row ->
-                row.jsonObject["status"] shouldBe JsonPrimitive("applied")
+            val rows = outcome.getValue("rows").jsonArray.map { it.jsonObject }
+            rows.map { it["op"] } shouldBe listOf(JsonPrimitive("update"), JsonPrimitive("transition"))
+            rows.forEach { row ->
+                row["entity"] shouldBe JsonPrimitive("er.entity.order")
+                row["status"] shouldBe JsonPrimitive("applied")
             }
+            rows.single { it["op"] == JsonPrimitive("transition") }["history"] shouldBe JsonPrimitive("applied")
         }
 
         "the morning batch holds one order per group and each group's digest is the mail delivered to it" {
@@ -181,6 +204,21 @@ class H1EngineCertificationFixtureSpec :
             run.actions.forEach { action ->
                 action.key.getValue("order_number") shouldBe JsonPrimitive(orders.getValue(action.route))
             }
+            val batch = checkNotNull(run.batch)
+            batch.state shouldBe "committed"
+            batch.rows shouldBe 12
+            val writes =
+                protocol.sections
+                    .getValue("writes")
+                    .map { it.payload.jsonObject }
+                    .single { it["event"] == JsonPrimitive("closed") }
+            writes["batch"] shouldBe JsonPrimitive(batch.id)
+            writes["state"] shouldBe JsonPrimitive(batch.state)
+            writes["rows"] shouldBe JsonPrimitive(batch.rows)
+            writes["applied"] shouldBe JsonPrimitive(batch.rows)
+            val orderWrites = writes.getValue("entities").jsonObject.getValue("er.entity.order").jsonObject
+            orderWrites["applied"] shouldBe JsonPrimitive(4)
+            orderWrites.getValue("history").jsonObject["applied"] shouldBe JsonPrimitive(2)
             val opened =
                 protocol.sections
                     .getValue("automation")
@@ -198,25 +236,23 @@ class H1EngineCertificationFixtureSpec :
                 run.actions
                     .filter { it.action == "notify" }
                     .associate { it.arguments.getValue("who") to it.key.getValue("order_number") }
-            digest.groups.map { it.who }.toSet() shouldBe notified.keys.map { (it as JsonPrimitive).content }.toSet()
+            val notifiedGroups = notified.keys.map { (it as JsonPrimitive).content }.sorted()
+            digest.groups.map { it.who }.sorted() shouldBe notifiedGroups
 
             // The mail: exactly one message per group, addressed to that group, carrying its rendered text and HTML.
-            val recipients =
+            // Each Message-ID comes from that group's external task.
+            val deliveries =
                 mapOf(
-                    "role.sales" to "hartland-sales@hartland.example",
-                    "role.ar" to "hartland-ar@hartland.example",
+                    "role.ar" to ("hartland-ar@hartland.example" to "8f662f80-e8b1-11f1-86d7-c23630ba32e0"),
+                    "role.sales" to ("hartland-sales@hartland.example" to "0e483251-e8f5-11f1-86d7-c23630ba32e0"),
                 )
             mails.size shouldBe digest.groups.size
-            // The Message-ID is the external task's: the recovered AR task and the Sales task the loop created after it.
-            mails.map { it.messageId }.toSet() shouldBe
-                setOf(
-                    "ttr-mail.8f662f80-e8b1-11f1-86d7-c23630ba32e0@hartland.local",
-                    "ttr-mail.0e483251-e8f5-11f1-86d7-c23630ba32e0@hartland.local",
-                )
             digest.groups.forEach { group ->
                 group.entries shouldBe 1
                 group.rows shouldBe 1
-                val mail = mails.single { it.to == listOf(recipients.getValue(group.who)) }
+                val (recipient, taskId) = deliveries.getValue(group.who)
+                val mail = mails.single { it.to == listOf(recipient) }
+                mail.messageId shouldBe "ttr-mail.$taskId@hartland.local"
                 mail.from shouldBe "automation@hartland.local"
                 mail.subject shouldBe "[hartland] notify ${group.who}"
                 group.text shouldContain
