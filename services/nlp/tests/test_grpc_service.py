@@ -25,6 +25,22 @@ from nlp_service.api.grpc_server import NlpServicer
 from nlp_service.engines import EngineRegistry
 from nlp_service.engines.base import EngineResult, Token
 
+_BATCH_TEXTS = ["Veverky, 12.", "?!", "žáby žáby a"]
+_BATCH_VERTICAL = """Veverky\tveverka\tNNFP1
+,\t,
+12\t12
+.\t.
+
+ttrnlpbatchbreak\tttrnlpbatchbreak
+?\t?
+!\t!
+
+ttrnlpbatchbreak\tttrnlpbatchbreak
+žáby\tžába
+a
+"""
+_RAW_BATCH_RESULTS = [["veverka", ",", "12", "."], ["?", "!"], ["žába", "a"]]
+
 
 def _config() -> AppConfig:
     return AppConfig(
@@ -123,3 +139,41 @@ async def test_batch_lemmatize_over_grpc():
     assert [list(r.lemmas) for r in resp.results] == [["Octavia"], ["pobočka"]]
     assert resp.used[0].engine == "morphodita"
     assert resp.used[0].model
+
+
+@pytest.mark.asyncio
+async def test_normal_batch_wire_retains_raw_sequence_and_backend_identity(monkeypatch):
+    registry = EngineRegistry(_config())
+    calls = []
+
+    def read_vertical(form):
+        calls.append(form)
+        return _BATCH_VERTICAL
+
+    monkeypatch.setattr(registry.get_engine("morphodita")._client, "result_text", read_vertical)
+    server, port = await _boot(registry)
+    try:
+        async with grpc.aio.insecure_channel(f"localhost:{port}") as ch:
+            stub = nlp_pb2_grpc.NlpServiceStub(ch)
+            response = await stub.BatchLemmatize(
+                nlp_pb2.BatchLemmatizeRequest(texts=_BATCH_TEXTS, language="cs"),
+            )
+            opted_out = await stub.BatchLemmatize(
+                nlp_pb2.BatchLemmatizeRequest(
+                    texts=_BATCH_TEXTS, language="cs", include_word_alignment=False,
+                ),
+            )
+    finally:
+        await server.stop(None)
+
+    expected = nlp_pb2.BatchLemmatizeResponse(
+        results=[nlp_pb2.LemmaList(lemmas=lemmas) for lemmas in _RAW_BATCH_RESULTS],
+        used=[nlp_pb2.EngineVersion(
+            op="LEMMATIZE", engine="morphodita", model="czech-morfflex2.0-pdtc1.0-220710",
+            model_version="czech-morfflex2.0-pdtc1.0-220710",
+        )],
+    )
+    assert response.SerializeToString() == opted_out.SerializeToString() == expected.SerializeToString()
+    assert not response.word_alignments
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert calls[0]["data"] == "\n\nttrnlpbatchbreak\n\n".join(_BATCH_TEXTS)

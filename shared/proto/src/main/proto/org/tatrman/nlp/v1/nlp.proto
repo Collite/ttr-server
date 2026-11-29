@@ -163,6 +163,7 @@ message EngineVersion {
 message BatchLemmatizeRequest {
   repeated string texts = 1;
   string language = 2;       // empty ⇒ langid detect, fallback = deployment default
+  bool include_word_alignment = 3; // opt in to the companion without changing raw lemmas
 }
 
 message LemmaList {
@@ -172,6 +173,19 @@ message LemmaList {
 message BatchLemmatizeResponse {
   repeated LemmaList results = 1;   // positional to BatchLemmatizeRequest.texts
   repeated EngineVersion used = 2;  // S-1
+  repeated WordLemmaAlignment word_alignments = 3; // one per input when requested, otherwise empty
+}
+
+message WordLemmaAlignment {
+  uint32 version = 1;       // 1: one slot per maximal run of Unicode letters and decimal digits in NFC text
+  string content_hash = 2;   // "sha256:" followed by lowercase hex SHA-256 of the NFC text's UTF-8 bytes
+  repeated WordLemmaSlot slots = 3; // in input order, including unknown words
+}
+
+message WordLemmaSlot {
+  uint32 start = 1; // inclusive code-point offset in NFC text
+  uint32 end = 2;   // exclusive code-point offset in NFC text
+  optional string lemma = 3; // NFC word, absent if exact-span evidence is missing or ambiguous
 }
 
 // ---------------------------------------------------------------------------
