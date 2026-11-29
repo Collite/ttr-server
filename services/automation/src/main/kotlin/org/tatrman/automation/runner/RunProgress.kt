@@ -66,7 +66,7 @@ data class EvaluationPending(
     val location: String,
 )
 
-/** Availability of successful historical route evidence for an authorized closed recipe run. */
+/** Availability of successful historical route evidence for an authorized recipe run after close. */
 @Serializable
 enum class RouteHistoryAvailability(
     val wire: String,

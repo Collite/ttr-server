@@ -573,15 +573,15 @@ private class RuntimeFixture(
             evaluations[firstArg()] = secondArg()
             states[firstArg()] = RunStatus.EVALUATED
         }
-        every { ledger.readClosedRoute(any(), any(), any(), any()) } answers {
+        every { ledger.readHistoricalRoute(any(), any(), any(), any()) } answers {
             val id = firstArg<UUID>()
             if (records[id]?.callerSubject != secondArg<String>()) throw NoSuchRun(id)
-            if (states[id] != RunStatus.CLOSED) {
+            if (states[id] !in setOf(RunStatus.WAITING, RunStatus.CLOSED)) {
                 null
             } else {
                 val rows = routeEvidence[id]?.get(thirdArg<String>()) ?: throw ProtocolSealed(id)
                 val (offset, limit) = arg<() -> Pair<Int, Int>>(3).invoke()
-                ClosedRoutePage(rows.drop(offset).take(limit), rows.size.toLong())
+                HistoricalRoutePage(rows.drop(offset).take(limit), rows.size.toLong())
             }
         }
         every { ledger.readRunBatch(any(), any()) } answers {

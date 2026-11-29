@@ -46,7 +46,7 @@ internal fun checkRouteHistory(
     }
 }
 
-internal data class ClosedRoutePage(
+internal data class HistoricalRoutePage(
     val rows: List<JsonObject>,
     val rowCount: Long,
 )

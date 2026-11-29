@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.identity.Caller
-import org.tatrman.automation.ledger.ClosedRoutePage
+import org.tatrman.automation.ledger.HistoricalRoutePage
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.NoRunBatch
@@ -32,15 +32,15 @@ class RunStatusReader(
             }
         }
 
-    internal suspend fun closedRoute(
+    internal suspend fun historicalRoute(
         id: UUID,
         caller: Caller,
         name: String,
         paging: () -> Pair<Int, Int>,
-    ): ClosedRoutePage? =
+    ): HistoricalRoutePage? =
         withContext(Dispatchers.IO) {
             try {
-                ledger.readClosedRoute(id, caller.sub, name, paging)
+                ledger.readHistoricalRoute(id, caller.sub, name, paging)
             } catch (_: NoSuchRun) {
                 throw AutomationException(ErrorCode.IDENTITY, "the run is not available to this caller")
             } catch (_: ProtocolSealed) {

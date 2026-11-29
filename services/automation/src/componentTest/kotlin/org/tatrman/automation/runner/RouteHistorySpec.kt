@@ -3,9 +3,11 @@ package org.tatrman.automation.runner
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
+import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
@@ -35,8 +37,10 @@ import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.ManifestRoute
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
+import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.RunOpen
 import org.tatrman.automation.ledger.RunRouteRows
 import org.tatrman.mcp.identity.HttpJwksKeySource
@@ -113,6 +117,97 @@ class RouteHistorySpec :
             } finally {
                 runtime.shutdown()
                 f.close()
+            }
+        }
+
+        "route history survives a waiting close and expires only after the last approval settles" {
+            val (f, _, _) =
+                wetRuntimeFixture(
+                    tempdir().toPath(),
+                    protocol = "on_route",
+                    wire = "release_confirmed",
+                    initial = "placed",
+                )
+            val runtime = f.start()
+            try {
+                val id =
+                    UUID.fromString(
+                        runtime.sessions
+                            .open("release_order", f.request.copy(dryRun = null), f.caller)
+                            .response.runId,
+                    )
+                requireNotNull(runtime.sessions.evaluate(id, f.caller))
+                val base = "/automation/runs/$id"
+                val path = "$base/routes/release?limit=1"
+                val token = realm.person()
+                lateinit var evaluated: JsonObject
+                routeApi(runtime, realm) {
+                    evaluated = page(path, token)
+                    evaluated["rowCount"] shouldBe JsonPrimitive(1)
+                    val row =
+                        evaluated
+                            .getValue("rows")
+                            .jsonArray
+                            .single()
+                            .jsonObject
+                    row["order_number"] shouldBe JsonPrimitive("4711")
+                    row["verdict_reason"] shouldBe JsonPrimitive("SQL reason")
+                    val close = client.post("$base/close") { bearerAuth(token) }
+                    close.status shouldBe HttpStatusCode.OK
+                    Json.parseToJsonElement(close.bodyAsText()).jsonObject["status"] shouldBe JsonPrimitive("waiting")
+                }
+                runtime.sessions.pinned(id) shouldBe null
+                runtime.shutdown()
+
+                val horizon = Duration.ofDays(f.config.retention.protocolDays)
+                f.base.now =
+                    f.base.now
+                        .plus(horizon)
+                        .plusSeconds(1)
+                val restarted = f.start()
+                try {
+                    f.ledger.purgeExpiredRouteHistory()
+                    routeApi(restarted, realm) {
+                        val reads = f.reads.get()
+                        val status = page(base, token)
+                        status["status"] shouldBe JsonPrimitive("waiting")
+                        status["endedAt"] shouldBe JsonNull
+                        status["routeHistory"] shouldBe JsonPrimitive("available")
+                        page(path, token) shouldBe evaluated
+                        checkDenied(base, realm, "release")
+                        client.get("$base/routes/missing") { bearerAuth(token) }.status shouldBe
+                            HttpStatusCode.BadRequest
+                        f.reads.get() shouldBe reads
+
+                        val key = buildJsonObject { put("order_number", "4711") }
+                        val ops =
+                            Caller(
+                                "sub-olga",
+                                "olga",
+                                emptySet(),
+                                TokenKind.PERSON,
+                                "fixture",
+                                groups = setOf("hartland-ops"),
+                            )
+                        restarted.held.rejectHeld(id, key, ops).runStatus shouldBe "closed"
+                        f.base.now =
+                            f.base.now
+                                .plus(horizon)
+                                .minusSeconds(1)
+                        page(path, token) shouldBe evaluated
+                        f.base.now = f.base.now.plusSeconds(1)
+                        page(base, token)["routeHistory"] shouldBe JsonPrimitive("expired")
+                        unavailablePage(path, token)
+                        f.ledger.purgeExpiredRouteHistory()
+                        transaction { RunRouteRows.selectAll().where { RunRouteRows.run eq id }.count() } shouldBe 0L
+                    }
+                } finally {
+                    restarted.shutdown()
+                }
+            } finally {
+                runtime.shutdown()
+                f.close()
+                dropWetRuntime()
             }
         }
 

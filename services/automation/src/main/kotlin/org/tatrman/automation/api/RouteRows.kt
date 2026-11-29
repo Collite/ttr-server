@@ -51,7 +51,7 @@ fun Route.routeRows(
 
         suspend fun historicalPage(): RoutePage? {
             val name = call.parameters["route"].orEmpty()
-            val page = history?.closedRoute(id, caller, name) { call.pageBounds(displayRows) } ?: return null
+            val page = history?.historicalRoute(id, caller, name) { call.pageBounds(displayRows) } ?: return null
             val rows = page.rows.map { JsonObject(it + ("detail" to JsonObject(emptyMap()))) }
             return RoutePage(rows, page.rowCount, "/automation/runs/$id/routes/$name", page.rowCount > rows.size)
         }

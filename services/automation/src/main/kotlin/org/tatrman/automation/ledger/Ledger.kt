@@ -2213,12 +2213,7 @@ class Ledger(
                             .sortedWith(guardResultOrder)
                     },
                 warnings = result?.warnings.orEmpty(),
-                routeHistory =
-                    if (row[Runs.status] == RunStatus.CLOSED.wire && row[Runs.kind] == RUN_KIND_RECIPE) {
-                        routeHistory(row)
-                    } else {
-                        null
-                    },
+                routeHistory = if (row.isSealedRecipeRun()) routeHistory(row) else null,
                 mode = result?.mode,
                 protocolRef = row[Runs.protocolRef] ?: "/automation/runs/$runId/protocol",
                 recipe = row[Runs.recipe],
@@ -2255,21 +2250,21 @@ class Ledger(
     }
 
     /** An unavailable page stays an error. Only an authorized status GET discloses why. */
-    internal fun readClosedRoute(
+    internal fun readHistoricalRoute(
         runId: UUID,
         subject: String,
         name: String,
         paging: () -> Pair<Int, Int>,
-    ): ClosedRoutePage? {
+    ): HistoricalRoutePage? {
         require(subject.isNotBlank())
-        outermost("readClosedRoute")
+        outermost("readHistoricalRoute")
         return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
             val run =
                 Runs
                     .select(Runs.status, Runs.kind, Runs.routeHistory, Runs.endedAt)
                     .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
                     .firstOrNull() ?: throw NoSuchRun(runId)
-            if (run[Runs.status] != RunStatus.CLOSED.wire || run[Runs.kind] != RUN_KIND_RECIPE) return@transaction null
+            if (!run.isSealedRecipeRun()) return@transaction null
             if (routeHistory(run) != RouteHistoryAvailability.AVAILABLE) throw ProtocolSealed(runId)
 
             // The recorded decision is the pinned route allow-list, including routes with zero rows.
@@ -2292,16 +2287,23 @@ class Ledger(
             check(rows.size.toLong() == minOf((route.rowCount - offset).coerceAtLeast(0), limit.toLong())) {
                 "route history differs from the decision"
             }
-            ClosedRoutePage(rows, route.rowCount)
+            HistoricalRoutePage(rows, route.rowCount)
         }
     }
+
+    /** Wet close seals and releases the executor before pending approval groups settle. */
+    private fun ResultRow.isSealedRecipeRun(): Boolean =
+        this[Runs.kind] == RUN_KIND_RECIPE &&
+            (this[Runs.status] == RunStatus.WAITING.wire || this[Runs.status] == RunStatus.CLOSED.wire)
 
     private fun routeHistory(run: ResultRow): RouteHistoryAvailability =
         when (run[Runs.routeHistory]) {
             RouteHistoryAvailability.SUPPRESSED.wire -> RouteHistoryAvailability.SUPPRESSED
             RouteHistoryAvailability.EXPIRED.wire -> RouteHistoryAvailability.EXPIRED
             RouteHistoryAvailability.AVAILABLE.wire ->
-                if (requireNotNull(run[Runs.endedAt]).toInstant().plus(protocolHistory).isAfter(clock.instant())) {
+                if (run[Runs.status] == RunStatus.WAITING.wire ||
+                    requireNotNull(run[Runs.endedAt]).toInstant().plus(protocolHistory).isAfter(clock.instant())
+                ) {
                     RouteHistoryAvailability.AVAILABLE
                 } else {
                     RouteHistoryAvailability.EXPIRED
