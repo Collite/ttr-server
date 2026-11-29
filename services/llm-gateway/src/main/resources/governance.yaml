@@ -3,8 +3,8 @@
 # A key validates only while its team is listed here: removing a team refuses its keys from the next boot
 # (its `teams` row stays in the database as their FK target).
 #
-# ⚠ INTERIM: budget/rate-limit numbers are placeholders pending Bora — mode is `soft` so nothing blocks
-# (D-6 soft default). `keys:` is empty on purpose: seeded key SHA-256 hashes are imported at cutover from
+# ⚠ INTERIM: the placeholder budgets use `soft` mode (D-6 soft default).
+# `keys:` is empty on purpose: seeded key SHA-256 hashes are imported at cutover from
 # the k8s secrets (G-3, pre-cutover checklist) — never commit plaintext or a fake hash here.
 teams:
   - id: golem
@@ -35,5 +35,8 @@ teams:
     costCenterPrefix: "docwh-pipeline/"
     budget: { id: docwh-pipeline-monthly, usdPerMonth: 100.0, mode: soft } # interim
     rateLimit: { id: docwh-pipeline-rl, requestsPerMinute: 120 }           # interim
+  - id: studio-a5s
+    costCenterPrefix: "studio-a5s/"
+    budget: { id: studio-a5s-monthly, usdPerMonth: 20.0, mode: hard }
 
 keys: []   # seeded at cutover (G-3) — hashes from k8s secrets, never committed
