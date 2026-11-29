@@ -87,6 +87,19 @@ class ConfigLoadingSpec :
             governance.keys.none { it.team == "hermes" } shouldBe true
         }
 
+        "packaged governance gives Studio A5s its own hard monthly budget" {
+            val governance = ConfigLoader.loadFromResources().governance
+            governance.teams.filter { it.id == "studio-a5s" } shouldBe
+                listOf(
+                    Team(
+                        id = "studio-a5s",
+                        costCenterPrefix = "studio-a5s/",
+                        budget = BudgetDef("studio-a5s-monthly", 20.0, "hard"),
+                    ),
+                )
+            governance.keys.none { it.team == "studio-a5s" } shouldBe true
+        }
+
         // ── rejection rules ─────────────────────────────────────────────────────────────────────────
         "rejects duplicate model ids" {
             errorsContain(validate(chat("dup", "a"), chat("dup", "b")), "duplicate model id: dup")
