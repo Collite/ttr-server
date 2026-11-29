@@ -308,6 +308,15 @@ Run NLP analysis on input text.
 
 Health check endpoint.
 
+When a stage reports entitlement availability, the production process also
+serves this response on `/health` and includes `licensed` and `reason`.
+`GetStatus.pack_state.diagnostics` reports one `NLS-PACK-007` error per
+unavailable stage. The service remains ready when its engines and independent
+sources are ready. `RunPipeline` returns `FAILED_PRECONDITION` for a pipeline
+that needs the unavailable stage. Availability changes take effect without
+restarting the process. Errors in available sources and shared configuration
+still cause a load or reload to fail.
+
 ### GET /readyz
 
 Readiness check - returns 503 if no engines are available.

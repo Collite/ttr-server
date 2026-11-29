@@ -15,27 +15,27 @@ import logging
 import uvicorn
 
 from nlp_service.api.grpc_server import serve_grpc
+from nlp_service.api.routes import app as app
 from nlp_service.api.routes import create_app
 from nlp_service.config import load_config
+from nlp_service.morph_state import MorphSnapshot
+from nlp_service.packs_state import PackState
 
 logger = logging.getLogger("nlp-service")
-
-# ASGI app for `uvicorn nlp_service.api.routes:app` / the Dockerfile entrypoint.
-app = create_app()
-
 
 async def _run() -> None:
     config = load_config()
 
-    grpc_server = await serve_grpc(config)
-
+    packs = PackState(config)
+    morph = MorphSnapshot(config)
     uvicorn_config = uvicorn.Config(
-        app,
+        create_app(config=config, snapshots=(packs, morph)),
         host=config.service.host,
         port=config.service.port,
         log_level=config.log_level.lower(),
     )
     rest_server = uvicorn.Server(uvicorn_config)
+    grpc_server = await serve_grpc(config, packs=packs, morph=morph)
 
     logger.info(
         "nlp up | gRPC :%d (contract) · REST :%d (dev/health mirror)",

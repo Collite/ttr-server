@@ -87,6 +87,41 @@ class StageError(RuntimeError):
     """The installed stages cannot be used — a boot error, never a diagnostic."""
 
 
+@dataclass(frozen=True)
+class StageAvailability:
+    """Current usability of a stage that opts into availability reporting.
+
+    A reason means the stage cannot be used. Entitlement-aware stages also set
+    ``licence_managed`` so the service can report their licence status. That
+    flag describes the plugin and stays fixed across observations.
+    """
+
+    reason: str | None = None
+    licence_managed: bool = False
+
+    def __post_init__(self) -> None:
+        if self.reason is not None and not self.reason.strip():
+            raise ValueError("an unavailable stage needs a non-empty reason")
+
+
+def stage_availability(stages: Mapping[str, Stage]) -> dict[str, StageAvailability]:
+    """Observe the optional ``availability() -> StageAvailability`` hook.
+
+    Stages without a hook retain the ordinary load and validation path. The
+    hook may be called more often than ``load``, so it should reuse any cached
+    observation and return the current result without loading sources.
+    """
+    result: dict[str, StageAvailability] = {}
+    for name, stage in stages.items():
+        probe = getattr(stage, "availability", None)
+        if callable(probe):
+            observation = probe()
+            if not isinstance(observation, StageAvailability):
+                raise StageError(f"stage {name!r} returned invalid availability")
+            result[name] = observation
+    return result
+
+
 def _check_shape(stage: object, origin: str) -> Stage:
     name = getattr(stage, "name", None)
     suffixes = getattr(stage, "source_suffixes", None)

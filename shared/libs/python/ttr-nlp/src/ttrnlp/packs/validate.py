@@ -76,6 +76,7 @@ def validate_sources(
     gathered = gather_sources(sources, stages=stages)
     diagnostics = list(gathered.diagnostics)
     diagnostics.extend(check_pipelines(gathered, pipelines))
+    diagnostics.extend(gathered.availability_diagnostics)
     if model is not None:
         diagnostics.extend(check_against_model(gathered, model))
     return diagnostics

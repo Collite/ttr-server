@@ -37,10 +37,15 @@ from datetime import UTC, datetime
 
 from ttrnlp.packs.diag import NLS_PACK_001, Diagnostic
 from ttrnlp.packs.diag import error as diagnostic
-from ttrnlp.packs.loader import LoadedState, LoadError, load_sources
-from ttrnlp.stages import Stage, installed_stages
+from ttrnlp.packs.loader import (
+    LoadedState,
+    LoadError,
+    load_sources,
+    stage_unavailable_diagnostic,
+)
+from ttrnlp.stages import Stage, StageAvailability, installed_stages, stage_availability
 
-from nlp_service.config import AppConfig
+from nlp_service.config import AppConfig, PipelineConfig
 from nlp_service.diagnostics import NLS_PACK_010, meaning
 
 logger = logging.getLogger(__name__)
@@ -66,6 +71,11 @@ class PackState:
         # error (`StageError`), not a diagnostic a reload could clear (OL-C6).
         self._stages = installed_stages() if stages is None else stages
         self._lock = asyncio.Lock()
+        self._availability = stage_availability(self._stages)
+        self._awaiting_activation = {
+            name for name, item in self._availability.items() if item.reason is not None
+        }
+        self._activation_diagnostics: list[Diagnostic] = []
         self._state: LoadedState | None = None
         self._boot_diagnostics: list[Diagnostic] = []
         self.load()
@@ -84,17 +94,84 @@ class PackState:
 
     @property
     def diagnostics(self) -> list[Diagnostic]:
-        """Why boot could not load. Empty once anything is serving."""
-        return list(self._boot_diagnostics)
+        """Boot or activation failures and the current availability diagnostics."""
+        return [
+            *self._boot_diagnostics,
+            *self._activation_diagnostics,
+            *(
+                stage_unavailable_diagnostic(name, item.reason)
+                for name, item in self._availability.items()
+                if item.reason is not None
+            ),
+        ]
+
+    @property
+    def licence_reasons(self) -> dict[str, str | None]:
+        return {
+            name: observation.reason
+            for name, observation in self._availability.items()
+            if observation.licence_managed
+        }
+
+    @property
+    def serving_packs_loaded(self) -> int:
+        """Count only callable stages, even if a rejected reload left more cached."""
+        if self._state is None:
+            return 0
+        return sum(
+            status.get("packs_loaded", 0)
+            for name, status in self._state.stage_status.items()
+            if name not in self._awaiting_activation
+        )
+
+    def pipeline_unavailability(self, spec: PipelineConfig) -> str | None:
+        """Why a configured pipeline cannot enter the runner at this observation."""
+        state = self._state
+        for ref in spec.stages:
+            observation = self._availability.get(ref.stage)
+            if observation is None:
+                continue
+            if observation.reason is not None:
+                return stage_unavailable_diagnostic(ref.stage, observation.reason).message
+            if ref.stage in self._awaiting_activation or (
+                state is not None and ref.stage not in state.stages
+            ):
+                return f"stage {ref.stage!r} has no valid snapshot — see GetStatus.pack_state"
+        return None
+
+    @property
+    def observes_availability(self) -> bool:
+        return bool(self._availability)
+
+    def observe_availability(self) -> bool:
+        """Update reasons and report whether a stage changed usability.
+
+        Called under the reload lock. Revocation blocks immediately, even if
+        the old snapshot must keep serving. A grant needs a successful commit
+        before that stage can run again.
+        """
+        previous = self._availability
+        current = stage_availability(self._stages)
+        self._availability = current
+        self._awaiting_activation.update(
+            name for name, item in current.items() if item.reason is not None
+        )
+        return any(
+            (previous[name].reason is None) != (item.reason is None)
+            for name, item in current.items()
+        )
+
+    def record_activation_failure(self, diagnostics: list[Diagnostic]) -> None:
+        self._activation_diagnostics = diagnostics
 
     @property
     def ready(self) -> bool:
-        """Whether `RunPipeline` can serve.
+        """Whether a pack and list snapshot is serving.
 
         A deployment with no pack sources configured at all is ready: it has no
         pipelines, and `RunPipeline` rejects an unknown pipeline name with
-        `INVALID_ARGUMENT`, which is the accurate complaint. Only a load that
-        *failed* makes this false.
+        `INVALID_ARGUMENT`. A particular pipeline may be unavailable while the
+        service continues to serve independent pipelines from the snapshot.
         """
         return self._state is not None
 
@@ -107,7 +184,9 @@ class PackState:
 
     # ---- loading ----------------------------------------------------------
 
-    def _attempt(self) -> tuple[LoadedState | None, list[Diagnostic]]:
+    def _attempt(
+        self, availability: Mapping[str, StageAvailability]
+    ) -> tuple[LoadedState | None, list[Diagnostic]]:
         """Try to build a snapshot. Never mutates anything."""
         pipelines = {
             name: spec.model_dump() for name, spec in self._config.pipelines.items()
@@ -118,6 +197,7 @@ class PackState:
                 pipelines=pipelines,
                 loaded_at=self._clock(),
                 stages=self._stages,
+                availability=availability,
             )
         except LoadError as exc:
             return None, list(exc.diagnostics)
@@ -142,11 +222,13 @@ class PackState:
     #: either half applying while the other refuses (`reload.py`). `reload()`
     #: below is still the single-owner path, unchanged.
     def prepare(self) -> tuple[LoadedState | None, list[Diagnostic]]:
-        return self._attempt()
+        return self._attempt(self._availability)
 
     def commit(self, state: LoadedState, diagnostics: list[Diagnostic]) -> None:
         self._state = state
+        self._awaiting_activation.difference_update(state.stages)
         self._boot_diagnostics = []
+        self._activation_diagnostics = []
 
     @property
     def lock(self) -> asyncio.Lock:
@@ -154,7 +236,7 @@ class PackState:
 
     def load(self) -> bool:
         """Boot load. Returns whether a snapshot is now serving."""
-        state, diagnostics = self._attempt()
+        state, diagnostics = self._attempt(self._availability)
         if state is None:
             self._boot_diagnostics = diagnostics
             logger.error(
@@ -166,8 +248,7 @@ class PackState:
             )
             return False
 
-        self._state = state
-        self._boot_diagnostics = []
+        self.commit(state, diagnostics)
         logger.info(
             "packs loaded: state_id=%s packs=%d lists=%d pipelines=%d",
             state.state_id,
@@ -185,8 +266,11 @@ class PackState:
         nothing" is not something it can establish from the response.
         """
         async with self._lock:
-            state, diagnostics = self._attempt()
+            availability_changed = self.observe_availability()
+            state, diagnostics = self.prepare()
             if state is None:
+                if availability_changed:
+                    self.record_activation_failure(diagnostics)
                 logger.error(
                     "reload refused (%d diagnostic(s)) — snapshot %s still "
                     "serving",
@@ -199,8 +283,7 @@ class PackState:
                     [diagnostic(NLS_PACK_010, meaning(NLS_PACK_010)), *diagnostics],
                 )
 
-            self._state = state
-            self._boot_diagnostics = []
+            self.commit(state, diagnostics)
             logger.info("reload applied: state_id=%s", state.state_id)
             return True, state.state_id, []
 

@@ -58,7 +58,7 @@ from nlp_service.morph_state import MorphSnapshot
 from nlp_service.packs_state import PackState
 from nlp_service.pipeline.orchestrator import AnalyzeResponse, Orchestrator
 from nlp_service.pipeline.runner import PipelineRunner, UnknownPipelineError
-from nlp_service.reload import reload_all
+from nlp_service.reload import refresh_stage_availability, reload_all
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +211,7 @@ class NlpServicer(nlp_pb2_grpc.NlpServiceServicer):
                 + (", ".join(self._runner.pipeline_names()) or "none configured"),
             )
 
+        await refresh_stage_availability(self._packs, self._morph)
         state = self._packs.state
         if state is None:
             # The request is fine; the server is not ready for it. The pack
@@ -224,6 +225,10 @@ class NlpServicer(nlp_pb2_grpc.NlpServiceServicer):
             )
 
         spec = self._config.pipelines.get(request.pipeline)
+        if spec is not None:
+            reason = self._packs.pipeline_unavailability(spec)
+            if reason is not None:
+                await context.abort(grpc.StatusCode.FAILED_PRECONDITION, reason)
         if spec is not None and not self._runner.morph_ready(spec):
             # Same posture, same code, other snapshot: a `morph: true` pipeline
             # with no lexicon loaded cannot run its own front, and running it on
@@ -358,6 +363,7 @@ class NlpServicer(nlp_pb2_grpc.NlpServiceServicer):
     # ---- GetStatus --------------------------------------------------------
 
     async def GetStatus(self, request, context):  # noqa: N802
+        await refresh_stage_availability(self._packs, self._morph)
         # `ready` is BOTH halves. The registry answers for the engines; the pack
         # snapshot answers for RunPipeline, and a boot with a broken pack tree
         # leaves it None while every RunPipeline aborts FAILED_PRECONDITION. On
@@ -402,7 +408,7 @@ class NlpServicer(nlp_pb2_grpc.NlpServiceServicer):
         resp.pack_state.CopyFrom(
             nlp_pb2.PackState(
                 state_id=state.state_id if state else "",
-                packs_loaded=state.packs_loaded if state else 0,
+                packs_loaded=self._packs.serving_packs_loaded,
                 lists_loaded=state.lists_loaded if state else 0,
                 diagnostics=[
                     _pack_diagnostic_proto(d) for d in self._packs.diagnostics
@@ -473,7 +479,13 @@ def _tier_to_proto(tier: str) -> int:
     }.get(tier, nlp_pb2.TIER_UNSPECIFIED)
 
 
-async def serve_grpc(config: AppConfig, registry: EngineRegistry | None = None) -> grpc.aio.Server:
+async def serve_grpc(
+    config: AppConfig,
+    registry: EngineRegistry | None = None,
+    *,
+    packs: PackState | None = None,
+    morph: MorphSnapshot | None = None,
+) -> grpc.aio.Server:
     """Create + start the async gRPC server. Caller awaits termination.
 
     Also starts the morph queue's retention sweep (LM contracts §6). It is
@@ -483,7 +495,7 @@ async def serve_grpc(config: AppConfig, registry: EngineRegistry | None = None) 
     process that will not exit.
     """
     server = grpc.aio.server()
-    servicer = NlpServicer(config, registry)
+    servicer = NlpServicer(config, registry, packs=packs, morph=morph)
     nlp_pb2_grpc.add_NlpServiceServicer_to_server(servicer, server)
     listen = f"{config.service.host}:{config.service.grpc_port}"
     server.add_insecure_port(listen)

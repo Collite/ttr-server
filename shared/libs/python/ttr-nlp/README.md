@@ -162,6 +162,16 @@ stage owns is one INFO `NLS-PACK-006` and is not read. `LoadedState.stages` hold
 each stage's state; `LoadedState.packs` is a read-only view of the `rules` stage's
 packs, kept until the rule engine moves out.
 
+A stage may also provide `availability() -> StageAvailability` from
+`ttrnlp.stages`. Return `StageAvailability(reason=...)` while the stage is
+unavailable and `StageAvailability()` when it can load and run. For example, a
+stage under maintenance can report `reason="fixture catalogue rebuilding"`.
+The loader skips that stage's files and records one **`NLS-PACK-007`** error
+without invalidating independent stages or lists. When the stage becomes
+available, its sources and references must pass ordinary validation before
+it can run. Entitlement-aware stages can set `licence_managed=True` in both
+observations to include their result in service health.
+
 ## Talking to the `nlp` service
 
 ```python

@@ -314,7 +314,7 @@ message PackState {
   string state_id = 1;
   int32 packs_loaded = 2;
   int32 lists_loaded = 3;
-  repeated PackDiagnostic diagnostics = 4;  // non-empty only when boot load failed
+  repeated PackDiagnostic diagnostics = 4;  // load failures or unavailable stages, which can coexist with readiness
 }
 
 // ---------------------------------------------------------------------------
