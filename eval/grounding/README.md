@@ -1,11 +1,11 @@
 # Grounding eval (A14)
 
-> **RG-P3.S2.T7 (tatrman-server):** the 109-case bulk corpus + 21-case e2e corpus, moved here as a
-> runnable. It is **not CI-gating yet** — RG-P6 tiers it. The no-cluster tier (corpus validity +
-> the pure `report.py` eval core) runs green with no services:
-> `python3 -m venv .venv && .venv/bin/pip install pytest pytest-asyncio && .venv/bin/python -m pytest tests/`.
-> The live tiers (`run_eval.py` → `grounding-mcp`; e2e → the agent chat surface) run against a
-> deployed stack. `.venv/`, `.pytest_cache/`, `__pycache__/` are gitignored.
+The 123-case bulk corpus and 21-case e2e corpus are restored from `b3f1e040`.
+The chrono cases exercise [basic time grounding](../../services/chrono/README.md)
+on supplied spans. Phrase scanning is a separate, optional capability of
+`grounding.v1`. Corpus validity and `report.py` scoring are checked locally and
+in CI with `just eval-grounding-test`. The live tiers use `grounding-mcp` and
+the agent chat surface on a deployed stack.
 
 Standalone, reference-clock-pinned eval for the deterministic time/geo/money grounding
 feature. Runbook + architecture: [`docs/implementation/grounding.md`](../../docs/implementation/grounding.md).
