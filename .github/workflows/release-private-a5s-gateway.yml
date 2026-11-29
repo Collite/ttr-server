@@ -19,6 +19,11 @@ jobs:
       contents: read
       packages: write
     steps:
+      - name: Require the exact publishing ref
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'Collite/ttr-server'
+          test "$GITHUB_REF" = 'refs/heads/master'
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.GATEWAY_REVISION }}
