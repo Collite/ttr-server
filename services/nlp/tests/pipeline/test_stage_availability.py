@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,13 +23,18 @@ from nlp_service.config import (
     AppConfig,
     BackendConfig,
     EnginesConfig,
+    MorphConfig,
     PipelineConfig,
     SourcesConfig,
     StageRef,
 )
 from nlp_service.engines import EngineRegistry
 from nlp_service.engines.base import EngineResult, Token
+from nlp_service.morph_state import MorphSnapshot
 from nlp_service.packs_state import PackState
+from nlp_service.reload import refresh_stage_availability
+
+from tests.conftest import _compile
 
 TEXT = "Aster"
 
@@ -214,10 +220,11 @@ async def assert_refused(stub, reason):
     assert reason in failure.value.details()
 
 
-@pytest.mark.asyncio
-async def test_loopback_service_paths_and_entitlement_transitions(sources, monkeypatch):
+@asynccontextmanager
+async def loopback(sources, monkeypatch):
     packs = PackState(sources.config, stages=sources.stages)
-    app = create_app(config=sources.config, packs=packs)
+    morph = MorphSnapshot(sources.config)
+    app = create_app(config=sources.config, snapshots=(packs, morph))
     registry = EngineRegistry(sources.config)
     engine_calls = []
 
@@ -228,7 +235,7 @@ async def test_loopback_service_paths_and_entitlement_transitions(sources, monke
     monkeypatch.setattr(registry.get_engine("stanza"), "analyze", tokenize)
     server = grpc.aio.server()
     nlp_pb2_grpc.add_NlpServiceServicer_to_server(
-        NlpServicer(sources.config, registry, packs), server
+        NlpServicer(sources.config, registry, packs, morph=morph), server
     )
     port = server.add_insecure_port("localhost:0")
     await server.start()
@@ -239,66 +246,64 @@ async def test_loopback_service_paths_and_entitlement_transitions(sources, monke
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client,
         ):
-            stub = nlp_pb2_grpc.NlpServiceStub(channel)
-            before = await stub.GetStatus(nlp_pb2.StatusRequest())
-            assert before.ready and before.pack_state.lists_loaded == 1
-            assert [d.code for d in before.pack_state.diagnostics] == ["NLS-PACK-007"]
-            await assert_refused(stub, "entitlement missing")
-            assert engine_calls == []
-            assert {"Lookup", "marker_free"} <= await annotations(stub, "free")
-            assert (await client.get("/readyz")).json() == {"status": "ready"}
-            expected = {
-                "status": "ok",
-                "licensed": False,
-                "reason": "entitlement missing",
-            }
-            assert (await client.get("/health")).json() == expected
-            assert (await client.get("/healthz")).json() == expected
-
-            sources.plugin.reason = None
-            assert "marker_optional" in await annotations(stub, "optional")
-            assert sources.plugin.loads == 1
-            assert (await client.get("/health")).json() == {
-                "status": "ok",
-                "licensed": True,
-                "reason": None,
-            }
-            granted = await stub.GetStatus(nlp_pb2.StatusRequest())
-            assert granted.ready and not granted.pack_state.diagnostics
-
-            sources.free_file.write_text("malformed", encoding="utf-8")
-            response = await stub.ReloadPacks(nlp_pb2.ReloadPacksRequest())
-            assert (
-                not response.applied
-                and response.state_id == granted.pack_state.state_id
-            )
-            assert [d.code for d in response.diagnostics] == [
-                "NLS-PACK-010",
-                "NLS-PACK-001",
-                "NLS-PACK-004",
-            ]
-            assert "marker_optional" in await annotations(stub, "optional")
-
-            sources.plugin.reason = "entitlement expired"
-            await assert_refused(stub, "entitlement expired")
-            assert {"Lookup", "marker_free"} <= await annotations(stub, "free")
-            after = await stub.GetStatus(nlp_pb2.StatusRequest())
-            assert (
-                after.ready and after.pack_state.state_id == granted.pack_state.state_id
-            )
-            assert after.pack_state.lists_loaded == 1
-            assert after.pack_state.packs_loaded == 1
-            assert [d.code for d in after.pack_state.diagnostics] == [
-                "NLS-PACK-001",
-                "NLS-PACK-004",
-                "NLS-PACK-007",
-            ]
-            assert "entitlement expired" in after.pack_state.diagnostics[-1].message
-            assert (await client.get("/health")).json()[
-                "reason"
-            ] == "entitlement expired"
+            yield nlp_pb2_grpc.NlpServiceStub(channel), client, engine_calls
     finally:
         await server.stop(None)
+
+
+@pytest.mark.asyncio
+async def test_loopback_service_paths_and_entitlement_transitions(sources, monkeypatch):
+    async with loopback(sources, monkeypatch) as (stub, client, engine_calls):
+        before = await stub.GetStatus(nlp_pb2.StatusRequest())
+        assert before.ready and before.pack_state.lists_loaded == 1
+        assert [d.code for d in before.pack_state.diagnostics] == ["NLS-PACK-007"]
+        await assert_refused(stub, "entitlement missing")
+        assert engine_calls == []
+        assert {"Lookup", "marker_free"} <= await annotations(stub, "free")
+        assert (await client.get("/readyz")).json() == {"status": "ready"}
+        expected = {
+            "status": "ok",
+            "licensed": False,
+            "reason": "entitlement missing",
+        }
+        assert (await client.get("/health")).json() == expected
+        assert (await client.get("/healthz")).json() == expected
+
+        sources.plugin.reason = None
+        assert "marker_optional" in await annotations(stub, "optional")
+        assert sources.plugin.loads == 1
+        assert (await client.get("/health")).json() == {
+            "status": "ok",
+            "licensed": True,
+            "reason": None,
+        }
+        granted = await stub.GetStatus(nlp_pb2.StatusRequest())
+        assert granted.ready and not granted.pack_state.diagnostics
+
+        sources.free_file.write_text("malformed", encoding="utf-8")
+        response = await stub.ReloadPacks(nlp_pb2.ReloadPacksRequest())
+        assert not response.applied and response.state_id == granted.pack_state.state_id
+        assert [d.code for d in response.diagnostics] == [
+            "NLS-PACK-010",
+            "NLS-PACK-001",
+            "NLS-PACK-004",
+        ]
+        assert "marker_optional" in await annotations(stub, "optional")
+
+        sources.plugin.reason = "entitlement expired"
+        await assert_refused(stub, "entitlement expired")
+        assert {"Lookup", "marker_free"} <= await annotations(stub, "free")
+        after = await stub.GetStatus(nlp_pb2.StatusRequest())
+        assert after.ready and after.pack_state.state_id == granted.pack_state.state_id
+        assert after.pack_state.lists_loaded == 1
+        assert after.pack_state.packs_loaded == 1
+        assert [d.code for d in after.pack_state.diagnostics] == [
+            "NLS-PACK-001",
+            "NLS-PACK-004",
+            "NLS-PACK-007",
+        ]
+        assert "entitlement expired" in after.pack_state.diagnostics[-1].message
+        assert (await client.get("/health")).json()["reason"] == "entitlement expired"
 
 
 @pytest.mark.asyncio
@@ -306,7 +311,9 @@ async def test_ordinary_maintenance_keeps_the_legacy_health_response(sources):
     sources.plugin.reason = "maintenance"
     sources.plugin.licence_managed = False
     packs = PackState(sources.config, stages=sources.stages)
-    app = create_app(config=sources.config, packs=packs)
+    app = create_app(
+        config=sources.config, snapshots=(packs, MorphSnapshot(sources.config))
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -326,9 +333,85 @@ async def test_grant_waits_for_valid_stage_references(sources):
     packs = PackState(sources.config, stages=sources.stages)
     original = packs.state
     sources.plugin.reason = None
-    await packs.refresh_stage_availability()
+    await refresh_stage_availability(packs, MorphSnapshot(sources.config))
     assert packs.state is original
     assert [d.code for d in packs.diagnostics] == ["NLS-PACK-004"]
     assert "has no valid snapshot" in packs.pipeline_unavailability(
         sources.config.pipelines["optional"]
     )
+
+
+@pytest.mark.asyncio
+async def test_regrant_needs_a_commit_after_revocation_retains_the_old_stage(
+    sources, monkeypatch
+):
+    sources.plugin.reason = None
+    async with loopback(sources, monkeypatch) as (stub, _, _):
+        assert "marker_optional" in await annotations(stub, "optional")
+        initial = await stub.GetStatus(nlp_pb2.StatusRequest())
+
+        sources.free_file.write_text("malformed", encoding="utf-8")
+        sources.optional_file.write_text("malformed", encoding="utf-8")
+        sources.plugin.reason = "entitlement expired"
+        await assert_refused(stub, "entitlement expired")
+
+        sources.plugin.reason = None
+        refused = await stub.ReloadPacks(nlp_pb2.ReloadPacksRequest())
+        assert not refused.applied and refused.state_id == initial.pack_state.state_id
+        await assert_refused(stub, "no valid snapshot")
+        after = await stub.GetStatus(nlp_pb2.StatusRequest())
+        assert after.ready and after.pack_state.state_id == initial.pack_state.state_id
+        assert after.pack_state.packs_loaded == 1
+        assert {"Lookup", "marker_free"} <= await annotations(stub, "free")
+
+        sources.free_file.write_text("open\n", encoding="utf-8")
+        sources.optional_file.write_text("closed", encoding="utf-8")
+        restored = await stub.ReloadPacks(nlp_pb2.ReloadPacksRequest())
+        assert restored.applied and restored.state_id != initial.pack_state.state_id
+        assert "marker_optional" in await annotations(stub, "optional")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trigger", ["GetStatus", "/health"])
+async def test_availability_refresh_commits_or_rejects_pack_and_morph_together(
+    sources, monkeypatch, tmp_path, trigger
+):
+    layer = tmp_path / "invented.morph.yaml"
+    entry = (
+        "layer: core-hand\nversion: 1\nlanguage: cs\nlicense: suite\nattribution: null\n"
+        "entries:\n"
+        "  - { lemma: asteroid, upos: NOUN, vzor: hrad, provenance: manual }\n"
+    )
+    layer.write_text(entry, encoding="utf-8")
+    snapshot = _compile(layer, tmp_path / "out", version="0.1.0")
+    sources.config.morph = MorphConfig(sources=[str(snapshot)])
+
+    async with loopback(sources, monkeypatch) as (stub, client, _):
+        initial = await stub.GetStatus(nlp_pb2.StatusRequest())
+        assert initial.ready and initial.morph_state.content_hash
+
+        snapshot.write_text("malformed", encoding="utf-8")
+        sources.free_file.write_text("open\n", encoding="utf-8")
+        refused = await stub.ReloadPacks(nlp_pb2.ReloadPacksRequest())
+        assert not refused.applied and refused.state_id == initial.pack_state.state_id
+        assert "LM-MORPH-001" in [d.code for d in refused.diagnostics]
+
+        sources.plugin.reason = None
+        if trigger == "/health":
+            assert (await client.get(trigger)).json()["licensed"] is True
+        after = await stub.GetStatus(nlp_pb2.StatusRequest())
+        assert after.ready and after.pack_state.state_id == initial.pack_state.state_id
+        assert after.morph_state.content_hash == initial.morph_state.content_hash
+        await assert_refused(stub, "no valid snapshot")
+        assert {"Lookup", "marker_free"} <= await annotations(stub, "free")
+
+        layer.write_text(entry.replace("asteroid", "comet"), encoding="utf-8")
+        assert _compile(layer, tmp_path / "out", version="0.1.1") == snapshot
+        accepted = await stub.ReloadPacks(nlp_pb2.ReloadPacksRequest())
+        restored = await stub.GetStatus(nlp_pb2.StatusRequest())
+        assert (
+            accepted.applied
+            and restored.pack_state.state_id != initial.pack_state.state_id
+        )
+        assert restored.morph_state.content_hash != initial.morph_state.content_hash
+        assert "marker_optional" in await annotations(stub, "optional")

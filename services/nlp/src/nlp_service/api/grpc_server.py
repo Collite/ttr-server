@@ -58,7 +58,7 @@ from nlp_service.morph_state import MorphSnapshot
 from nlp_service.packs_state import PackState
 from nlp_service.pipeline.orchestrator import AnalyzeResponse, Orchestrator
 from nlp_service.pipeline.runner import PipelineRunner, UnknownPipelineError
-from nlp_service.reload import reload_all
+from nlp_service.reload import refresh_stage_availability, reload_all
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +211,7 @@ class NlpServicer(nlp_pb2_grpc.NlpServiceServicer):
                 + (", ".join(self._runner.pipeline_names()) or "none configured"),
             )
 
-        await self._packs.refresh_stage_availability()
+        await refresh_stage_availability(self._packs, self._morph)
         state = self._packs.state
         if state is None:
             # The request is fine; the server is not ready for it. The pack
@@ -363,7 +363,7 @@ class NlpServicer(nlp_pb2_grpc.NlpServiceServicer):
     # ---- GetStatus --------------------------------------------------------
 
     async def GetStatus(self, request, context):  # noqa: N802
-        await self._packs.refresh_stage_availability()
+        await refresh_stage_availability(self._packs, self._morph)
         # `ready` is BOTH halves. The registry answers for the engines; the pack
         # snapshot answers for RunPipeline, and a boot with a broken pack tree
         # leaves it None while every RunPipeline aborts FAILED_PRECONDITION. On
@@ -484,6 +484,7 @@ async def serve_grpc(
     registry: EngineRegistry | None = None,
     *,
     packs: PackState | None = None,
+    morph: MorphSnapshot | None = None,
 ) -> grpc.aio.Server:
     """Create + start the async gRPC server. Caller awaits termination.
 
@@ -494,7 +495,7 @@ async def serve_grpc(
     process that will not exit.
     """
     server = grpc.aio.server()
-    servicer = NlpServicer(config, registry, packs=packs)
+    servicer = NlpServicer(config, registry, packs=packs, morph=morph)
     nlp_pb2_grpc.add_NlpServiceServicer_to_server(servicer, server)
     listen = f"{config.service.host}:{config.service.grpc_port}"
     server.add_insecure_port(listen)

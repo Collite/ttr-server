@@ -19,8 +19,9 @@ and `commit()` (one pointer assignment). This runs every `prepare` first, and
 only reaches the commits if all of them succeeded.
 
 A refusal is still not an error *state*: `applied=false` plus `NLS-PACK-010` and
-the diagnostics is the whole outcome, and the service is exactly as healthy as it
-was a moment before.
+the diagnostics leaves both serving snapshots in place. Availability is
+observed independently so a revoked stage stays blocked even if a replacement
+snapshot fails validation.
 """
 
 from __future__ import annotations
@@ -39,7 +40,10 @@ logger = logging.getLogger(__name__)
 
 
 async def reload_all(
-    packs: PackState, morph: MorphSnapshot | None = None
+    packs: PackState,
+    morph: MorphSnapshot | None = None,
+    *,
+    availability_only: bool = False,
 ) -> tuple[bool, str, list[Diagnostic]]:
     """Re-read every snapshot. Returns `(applied, state_id, diagnostics)`.
 
@@ -53,6 +57,10 @@ async def reload_all(
         if morph is not None:
             await stack.enter_async_context(morph.lock)
 
+        availability_changed = packs.observe_availability()
+        if availability_only and not availability_changed:
+            return True, packs.state_id, []
+
         pack_state, pack_diagnostics = packs.prepare()
         morph_state, morph_diagnostics = (
             morph.prepare() if morph is not None else (None, [])
@@ -65,6 +73,8 @@ async def reload_all(
             refused.extend(morph_diagnostics)
 
         if refused:
+            if availability_changed:
+                packs.record_activation_failure(refused)
             logger.error(
                 "reload refused (%d diagnostic(s)) — snapshot %s still serving",
                 len(refused),
@@ -90,4 +100,10 @@ async def reload_all(
         return True, packs.state_id, list(morph_diagnostics)
 
 
-__all__ = ["reload_all"]
+async def refresh_stage_availability(packs: PackState, morph: MorphSnapshot) -> None:
+    """Use the ordinary joint reload when a stage's availability changes."""
+    if packs.observes_availability:
+        await reload_all(packs, morph, availability_only=True)
+
+
+__all__ = ["refresh_stage_availability", "reload_all"]

@@ -72,6 +72,9 @@ class PackState:
         self._stages = installed_stages() if stages is None else stages
         self._lock = asyncio.Lock()
         self._availability = stage_availability(self._stages)
+        self._awaiting_activation = {
+            name for name, item in self._availability.items() if item.reason is not None
+        }
         self._activation_diagnostics: list[Diagnostic] = []
         self._state: LoadedState | None = None
         self._boot_diagnostics: list[Diagnostic] = []
@@ -118,7 +121,7 @@ class PackState:
         return sum(
             status.get("packs_loaded", 0)
             for name, status in self._state.stage_status.items()
-            if name not in self._availability or self._availability[name].reason is None
+            if name not in self._awaiting_activation
         )
 
     def pipeline_unavailability(self, spec: PipelineConfig) -> str | None:
@@ -130,32 +133,36 @@ class PackState:
                 continue
             if observation.reason is not None:
                 return stage_unavailable_diagnostic(ref.stage, observation.reason).message
-            if state is not None and ref.stage not in state.stages:
+            if ref.stage in self._awaiting_activation or (
+                state is not None and ref.stage not in state.stages
+            ):
                 return f"stage {ref.stage!r} has no valid snapshot — see GetStatus.pack_state"
         return None
 
-    async def refresh_stage_availability(self) -> None:
-        """Observe, then try to swap the snapshot when a stage changes usability."""
-        if not self._availability:
-            return
-        async with self._lock:
-            previous = self._availability
-            current = stage_availability(self._stages)
-            if current == previous:
-                return
-            if all(
-                (previous[name].reason is None) == (item.reason is None)
-                for name, item in current.items()
-            ):
-                self._availability = current
-                return
-            state, diagnostics = await asyncio.to_thread(self._attempt, current)
-            # Revocation takes effect even when bad sources prevent a replacement.
-            self._availability = current
-            if state is None:
-                self._activation_diagnostics = diagnostics
-                return
-            self.commit(state, diagnostics)
+    @property
+    def observes_availability(self) -> bool:
+        return bool(self._availability)
+
+    def observe_availability(self) -> bool:
+        """Update reasons and report whether a stage changed usability.
+
+        Called under the reload lock. Revocation blocks immediately, even if
+        the old snapshot must keep serving. A grant needs a successful commit
+        before that stage can run again.
+        """
+        previous = self._availability
+        current = stage_availability(self._stages)
+        self._availability = current
+        self._awaiting_activation.update(
+            name for name, item in current.items() if item.reason is not None
+        )
+        return any(
+            (previous[name].reason is None) != (item.reason is None)
+            for name, item in current.items()
+        )
+
+    def record_activation_failure(self, diagnostics: list[Diagnostic]) -> None:
+        self._activation_diagnostics = diagnostics
 
     @property
     def ready(self) -> bool:
@@ -215,11 +222,11 @@ class PackState:
     #: either half applying while the other refuses (`reload.py`). `reload()`
     #: below is still the single-owner path, unchanged.
     def prepare(self) -> tuple[LoadedState | None, list[Diagnostic]]:
-        self._availability = stage_availability(self._stages)
         return self._attempt(self._availability)
 
     def commit(self, state: LoadedState, diagnostics: list[Diagnostic]) -> None:
         self._state = state
+        self._awaiting_activation.difference_update(state.stages)
         self._boot_diagnostics = []
         self._activation_diagnostics = []
 
@@ -259,8 +266,11 @@ class PackState:
         nothing" is not something it can establish from the response.
         """
         async with self._lock:
+            availability_changed = self.observe_availability()
             state, diagnostics = self.prepare()
             if state is None:
+                if availability_changed:
+                    self.record_activation_failure(diagnostics)
                 logger.error(
                     "reload refused (%d diagnostic(s)) — snapshot %s still "
                     "serving",

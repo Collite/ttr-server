@@ -13,8 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from nlp_service.config import AppConfig, load_config
 from nlp_service.engines.base import NlpOp
+from nlp_service.morph_state import MorphSnapshot
 from nlp_service.packs_state import PackState
 from nlp_service.pipeline.orchestrator import Orchestrator
+from nlp_service.reload import refresh_stage_availability
 from otel_config import setup_opentelemetry, instrument_fastapi
 
 logger = logging.getLogger("nlp-service")
@@ -91,7 +93,9 @@ class AnalyzeResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 def create_app(
-    *, config: AppConfig | None = None, packs: PackState | None = None
+    *,
+    config: AppConfig | None = None,
+    snapshots: tuple[PackState, MorphSnapshot] | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application."""
     config = config or load_config()
@@ -168,8 +172,9 @@ def create_app(
     @app.get("/healthz")
     async def healthz() -> dict[str, str | bool | None]:
         body: dict[str, str | bool | None] = {"status": "ok"}
-        if packs is not None:
-            await packs.refresh_stage_availability()
+        if snapshots is not None:
+            await refresh_stage_availability(*snapshots)
+            packs, _ = snapshots
             observed = packs.licence_reasons
             if observed:
                 reasons = [
@@ -180,7 +185,7 @@ def create_app(
                 body.update(licensed=not reasons, reason=", ".join(reasons) or None)
         return body
 
-    if packs is not None and packs.licence_reasons:
+    if snapshots is not None and snapshots[0].licence_reasons:
         app.add_api_route("/health", healthz, methods=["GET"])
 
     @app.get("/readyz")
