@@ -11,8 +11,9 @@ from fastapi.responses import JSONResponse
 from opentelemetry import metrics, trace
 from pydantic import BaseModel, ConfigDict, Field
 
-from nlp_service.config import load_config
+from nlp_service.config import AppConfig, load_config
 from nlp_service.engines.base import NlpOp
+from nlp_service.packs_state import PackState
 from nlp_service.pipeline.orchestrator import Orchestrator
 from otel_config import setup_opentelemetry, instrument_fastapi
 
@@ -89,9 +90,11 @@ class AnalyzeResponse(BaseModel):
 # Application factory
 # ---------------------------------------------------------------------------
 
-def create_app() -> FastAPI:
+def create_app(
+    *, config: AppConfig | None = None, packs: PackState | None = None
+) -> FastAPI:
     """Create and configure the FastAPI application."""
-    config = load_config()
+    config = config or load_config()
     service_name = "nlp"
 
     # OpenTelemetry is OFF unless a collector is named. The chart renders
@@ -163,13 +166,28 @@ def create_app() -> FastAPI:
 
     # Health endpoints
     @app.get("/healthz")
-    def healthz():
-        return {"status": "ok"}
+    async def healthz() -> dict[str, str | bool | None]:
+        body: dict[str, str | bool | None] = {"status": "ok"}
+        if packs is not None:
+            await packs.refresh_stage_availability()
+            observed = packs.licence_reasons
+            if observed:
+                reasons = [
+                    reason
+                    for _, reason in sorted(observed.items())
+                    if reason is not None
+                ]
+                body.update(licensed=not reasons, reason=", ".join(reasons) or None)
+        return body
+
+    if packs is not None and packs.licence_reasons:
+        app.add_api_route("/health", healthz, methods=["GET"])
 
     @app.get("/readyz")
     def readyz():
         # Engines only, and deliberately NOT the pack snapshot — unlike
-        # `GetStatus.ready`, which is both. This is the k8s readinessProbe:
+        # `GetStatus.ready`, which also reports snapshot readiness. This is the
+        # k8s readinessProbe:
         # failing it pulls the pod out of service, taking Analyze and
         # BatchLemmatize down with it, and those need no packs. A YAML typo in a
         # pack tree must cost RunPipeline and nothing else (`packs_state.py`), so

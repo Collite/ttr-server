@@ -50,7 +50,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -63,12 +63,13 @@ from ttrnlp.packs.diag import (
     NLS_PACK_003,
     NLS_PACK_004,
     NLS_PACK_006,
+    NLS_PACK_007,
     Diagnostic,
     PackError,
     error,
     info,
 )
-from ttrnlp.stages import Stage, installed_stages
+from ttrnlp.stages import Stage, StageAvailability, installed_stages, stage_availability
 
 LIST_SUFFIX = ".list.yaml"
 
@@ -188,6 +189,14 @@ class Gathered:
     installed: Mapping[str, Stage] = _NO_STATE  # type: ignore[assignment]
     #: stage name -> the state its `load` returned.
     stages: dict[str, object] = field(default_factory=dict)
+    unavailable_stages: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def availability_diagnostics(self) -> list[Diagnostic]:
+        return [
+            stage_unavailable_diagnostic(name, reason)
+            for name, reason in self.unavailable_stages.items()
+        ]
 
     @property
     def packs(self) -> Mapping[str, Any]:
@@ -243,7 +252,7 @@ def _is_url(source: str) -> bool:
 
 
 def _read_url(
-    source: str, owners: Mapping[str, FileKind]
+    source: str, owners: Mapping[str, FileKind], unavailable: Set[str]
 ) -> tuple[list[SourceFile], list[Diagnostic]]:
     """Fetch one file over HTTP. ``httpx`` comes from the ``[http]`` extra.
 
@@ -252,6 +261,8 @@ def _read_url(
     """
     name = source.split("?")[0]
     kind = _kind_of(name, owners)
+    if kind in unavailable:
+        return [], []
     if kind is None:
         if _TYPED_FILE.search(name):
             return [], [_unowned(name, source)]
@@ -321,11 +332,13 @@ def _in_tree(root: Path, path: Path) -> bool:
 
 
 def _read_dir(
-    source: str, root: Path, owners: Mapping[str, FileKind]
+    source: str, root: Path, owners: Mapping[str, FileKind], unavailable: Set[str]
 ) -> tuple[list[SourceFile], list[Diagnostic]]:
     files: list[SourceFile] = []
     problems: list[Diagnostic] = []
     for suffix, kind in owners.items():
+        if kind in unavailable:
+            continue
         for path in sorted(p for p in root.rglob(f"*{suffix}") if _in_tree(root, p)):
             try:
                 text = _read_file(path)
@@ -350,11 +363,15 @@ def _read_dir(
 
 
 def read_sources(
-    sources: Iterable[str], *, stages: Mapping[str, Stage] | None = None
+    sources: Iterable[str],
+    *,
+    stages: Mapping[str, Stage] | None = None,
+    unavailable: Set[str] = frozenset(),
 ) -> tuple[list[SourceFile], list[Diagnostic]]:
     """Read every file every source names, in a stable order.
 
     ``stages`` defaults to the installed ones; their suffixes say what is read.
+    A file owned by an unavailable stage is recognized but never opened.
 
     Sorted per source and sources in the order given, so the state id and the
     diagnostic order are both deterministic — a reload that changed nothing must
@@ -366,11 +383,13 @@ def read_sources(
 
     for source in sources:
         if _is_url(source):
-            found, problems = _read_url(source, owners)
+            found, problems = _read_url(source, owners, unavailable)
         else:
             path = Path(source)
             if path.is_dir():
-                found, problems = _read_dir(source, path, owners)
+                found, problems = _read_dir(source, path, owners, unavailable)
+            elif _kind_of(path.name, owners) in unavailable:
+                found, problems = [], []
             elif path.is_file():
                 kind = _kind_of(path.name, owners)
                 if kind is None and _TYPED_FILE.search(path.name):
@@ -436,8 +455,15 @@ def state_id_for(files: Iterable[SourceFile]) -> str:
 # ── compiling ────────────────────────────────────────────────────────────────
 
 
+def stage_unavailable_diagnostic(name: str, reason: str) -> Diagnostic:
+    return error(NLS_PACK_007, f"stage {name!r} unavailable: {reason}")
+
+
 def gather_sources(
-    sources: Iterable[str], *, stages: Mapping[str, Stage] | None = None
+    sources: Iterable[str],
+    *,
+    stages: Mapping[str, Stage] | None = None,
+    availability: Mapping[str, StageAvailability] | None = None,
 ) -> Gathered:
     """Read, parse, cross-check and compile everything — collecting complaints.
 
@@ -446,14 +472,25 @@ def gather_sources(
     prints ``diagnostics``. ``stages`` defaults to the installed ones.
     """
     installed = installed_stages() if stages is None else stages
-    gathered = Gathered(installed=installed)
-    files, read_problems = read_sources(sources, stages=installed)
+    observed = stage_availability(installed) if availability is None else availability
+    gathered = Gathered(
+        installed=installed,
+        unavailable_stages={
+            name: item.reason
+            for name, item in observed.items()
+            if item.reason is not None
+        },
+    )
+    files, read_problems = read_sources(
+        sources, stages=installed, unavailable=gathered.unavailable_stages.keys()
+    )
     gathered.files = files
     gathered.diagnostics.extend(read_problems)
 
-    # Each stage gets its own files, in reading order; every installed stage
-    # loads, with no files too, so its state is always there to be asked.
+    # Each available stage gets its own files in reading order, even if empty.
     for name, stage in installed.items():
+        if name in gathered.unavailable_stages:
+            continue
         state, problems = stage.load([f for f in files if f.kind == name])
         gathered.stages[name] = state
         gathered.diagnostics.extend(problems)
@@ -549,6 +586,10 @@ def check_pipelines(
                         )
                     )
                 continue
+            if stage_name in gathered.unavailable_stages:
+                # A ref that needs this stage cannot run. Check the stage's
+                # own reference semantics when it can load its state again.
+                continue
             for found in stage.check_refs(gathered.stages.get(stage_name), [ref]):
                 diagnostics.append(
                     dataclasses.replace(found, message=f"{at}: {found.message}")
@@ -601,8 +642,9 @@ def load_sources(
     pipelines: Mapping[str, Any] | None = None,
     loaded_at: str = "",
     stages: Mapping[str, Stage] | None = None,
+    availability: Mapping[str, StageAvailability] | None = None,
 ) -> LoadedState:
-    """Load everything, or nothing.
+    """Build an atomic snapshot of the available stages and gazetteer.
 
     Args:
         sources: Directories, single files, or ``http(s)`` URLs.
@@ -610,6 +652,7 @@ def load_sources(
             Its references are validated against what loaded.
         loaded_at: A timestamp for the snapshot, from the caller's clock.
         stages: The stages to load through; defaults to the installed ones.
+        availability: An already observed set of stage availability values.
 
     Returns:
         An immutable ``LoadedState``.
@@ -619,7 +662,7 @@ def load_sources(
             Nothing is loaded — see the module docstring on why partial loading
             is the worse failure.
     """
-    gathered = gather_sources(sources, stages=stages)
+    gathered = gather_sources(sources, stages=stages, availability=availability)
     gathered.diagnostics.extend(check_pipelines(gathered, pipelines))
 
     if gathered.has_errors:
@@ -631,6 +674,7 @@ def load_sources(
             {
                 name: MappingProxyType(dict(stage.status(gathered.stages[name])))
                 for name, stage in gathered.installed.items()
+                if name in gathered.stages
             }
         ),
         lists=MappingProxyType(dict(gathered.lists)),
@@ -638,7 +682,7 @@ def load_sources(
         state_id=state_id_for(gathered.files),
         loaded_at=loaded_at,
         files=tuple(gathered.files),
-        diagnostics=tuple(gathered.diagnostics),
+        diagnostics=tuple(gathered.diagnostics + gathered.availability_diagnostics),
     )
 
 
