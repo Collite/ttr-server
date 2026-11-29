@@ -216,7 +216,8 @@ class H1EngineCertificationFixtureSpec :
             writes["state"] shouldBe JsonPrimitive(batch.state)
             writes["rows"] shouldBe JsonPrimitive(batch.rows)
             writes["applied"] shouldBe JsonPrimitive(batch.rows)
-            val orderWrites = writes.getValue("entities").jsonObject.getValue("er.entity.order").jsonObject
+            val entities = writes.getValue("entities").jsonObject
+            val orderWrites = entities.getValue("er.entity.order").jsonObject
             orderWrites["applied"] shouldBe JsonPrimitive(4)
             orderWrites.getValue("history").jsonObject["applied"] shouldBe JsonPrimitive(2)
             val opened =
