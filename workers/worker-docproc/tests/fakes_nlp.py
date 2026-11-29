@@ -64,7 +64,7 @@ class RecordedNlp(rpc.NlpServiceServicer):
 
 
 @contextmanager
-def recorded_nlp(servicer: RecordedNlp | None = None) -> Iterator[NlpClient]:
+def recorded_nlp(servicer: rpc.NlpServiceServicer | None = None) -> Iterator[NlpClient]:
     with ThreadPoolExecutor(max_workers=2) as executor:
         server = grpc.server(executor)
         rpc.add_NlpServiceServicer_to_server(servicer or RecordedNlp(), server)  # type: ignore[no-untyped-call]
