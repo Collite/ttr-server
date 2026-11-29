@@ -1,0 +1,53 @@
+name: Publish private A5s gateway image
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: publish-private-llm-gateway-0.11.13
+  cancel-in-progress: false
+
+env:
+  GATEWAY_REVISION: e4d9591dc80b413ec330751ba7b9aaadfa4af18c
+  GATEWAY_IMAGE: ghcr.io/collite/llm-gateway-internal:0.11.13
+
+jobs:
+  publish:
+    if: github.repository == 'Collite/ttr-server' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.GATEWAY_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ secrets.TATRMAN_PKG_USER != '' && secrets.TATRMAN_PKG_USER || github.actor }}
+          password: ${{ secrets.TATRMAN_PKG_TOKEN != '' && secrets.TATRMAN_PKG_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Publish the reviewed gateway with Jib
+        env:
+          CI: 'true'
+          GITHUB_ACTOR: ${{ secrets.TATRMAN_PKG_USER != '' && secrets.TATRMAN_PKG_USER || github.actor }}
+          GITHUB_TOKEN: ${{ secrets.TATRMAN_PKG_TOKEN != '' && secrets.TATRMAN_PKG_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GATEWAY_REVISION"
+          if manifest_error=$(docker manifest inspect "$GATEWAY_IMAGE" 2>&1); then
+            echo "The release tag already exists. Verify its index and source revision."
+            exit 1
+          fi
+          case "$manifest_error" in
+            "manifest unknown"*|"no such manifest:"*) ;;
+            *) printf '%s\n' "$manifest_error" >&2; exit 1 ;;
+          esac
+          ./gradlew :services:llm-gateway:jib --no-configuration-cache --stacktrace \
+            -Djib.to.image="$GATEWAY_IMAGE" \
+            -Djib.container.labels="org.opencontainers.image.revision=$GATEWAY_REVISION"
