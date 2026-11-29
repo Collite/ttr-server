@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **chrono 0.11.39 — basic time grounding (OL W3 S3).** The open service and grounding corpus return to
+  `b3f1e040`. Basic chrono grounds supplied time spans and omits the optional `scan` capability from
+  `GetStatus`. `chrono/v0.11.38` was the last open TS image with phrase scanning.
+
 - **Package-qualified YAML bindings (MW S4.4b).** Snapshot translation resolves authored table and filter bindings
   using their package. Tag scope includes each bound entity's generated filter query and reports mapped targets outside
   the selected scope. Same-name declarations in another package cannot satisfy a qualified binding.

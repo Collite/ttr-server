@@ -48,8 +48,9 @@ built) · **parked** (deliberately deferred).
 - **[docs/operations.md](docs/operations.md)** — operating the open Server: the read-only
   health & status page (version, model fingerprint, per-service health), the config
   reference, and the "no admin app" stance (FO-28).
-- **[services/resolver/README.md](services/resolver/README.md)** — deterministic resolution and
-  chrono time-span scanning, grounding and failure behavior.
+- **[services/resolver/README.md](services/resolver/README.md)** — deterministic resolution and failure behavior.
+  [Basic chrono](services/chrono/README.md) grounds supplied time spans. Phrase scanning is an optional
+  `grounding.v1` capability.
 - **[docs/superset.md](docs/superset.md)** — BI via the semantic layer: self-serve Superset
   over the Flight SQL edge on the open tier (`pip install ttr-sqlalchemy`, a compose
   convenience), and the operated Superset add-on (operate tier).

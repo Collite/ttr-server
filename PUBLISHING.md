@@ -326,6 +326,17 @@ answered:
 
 The probe container was removed afterwards. No deployed workload changed.
 
+## OL W3·S3 internal release — basic chrono 0.11.39
+
+`chrono/v0.11.39` ships `ghcr.io/collite/chrono:0.11.39`, the basic image for
+grounding supplied time spans. The tag is cut from the reviewed merge.
+
+The release build's expected `linux/arm64` and `linux/amd64` manifest-list digest
+is `sha256:a6212e4f6bf5de1db64fb56b877e76aa70a1724c3c30b7e60cc4df1b447d2e07`,
+measured with the release Jib configuration against an isolated registry and the
+Temurin base index `sha256:9f830bc7322308fd07174c034657b856eb21787f2118691b869e64b16db6851d`.
+Verify the published digest against the tagged release run and registry manifest.
+
 ## OL W3·S1 internal release — the grounding kernel, `server-libs` 0.12.6, 2026-11-17
 
 The tag `server-libs/v0.12.6` points to merge `906c9ef45c6ff55b32e3731aa1ffed4ade866eff`
