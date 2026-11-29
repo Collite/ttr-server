@@ -15,8 +15,10 @@ from typing import Set
 
 from ttrnlp.client.backends import (
     BackendClient,
+    MorphoditaLemmaRow,
     analyze_morphodita,
     batch_lemmatize_morphodita,
+    batch_lemmatize_morphodita_with_forms,
 )
 
 from nlp_service.config import BackendConfig
@@ -59,3 +61,6 @@ class MorphoditaEngine:
         see `batch_lemmatize_morphodita`).
         """
         return batch_lemmatize_morphodita(self._client, texts)
+
+    def batch_lemmatize_with_forms(self, texts: list[str], lang: str) -> list[list[MorphoditaLemmaRow]]:
+        return batch_lemmatize_morphodita_with_forms(self._client, texts)

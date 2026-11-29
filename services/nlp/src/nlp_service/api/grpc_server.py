@@ -192,13 +192,22 @@ class NlpServicer(nlp_pb2_grpc.NlpServiceServicer):
 
     async def BatchLemmatize(self, request, context):  # noqa: N802
         outcome = await asyncio.to_thread(
-            self._orchestrator.batch_lemmatize, list(request.texts), request.language
+            self._orchestrator.batch_lemmatize, list(request.texts), request.language,
+            include_word_alignment=request.include_word_alignment,
         )
         resp = nlp_pb2.BatchLemmatizeResponse()
         for lemmas in outcome.results:
             resp.results.append(nlp_pb2.LemmaList(lemmas=lemmas))
         for ev in outcome.used:
             resp.used.append(_engine_version_proto(ev))
+        for alignment in outcome.word_alignments:
+            companion = resp.word_alignments.add(
+                version=alignment.version, content_hash=alignment.content_hash,
+            )
+            for slot in alignment.slots:
+                word = companion.slots.add(start=slot.start, end=slot.end)
+                if slot.lemma is not None:
+                    word.lemma = slot.lemma
         return resp
 
     # ---- RunPipeline (NLS-P3.2) -------------------------------------------

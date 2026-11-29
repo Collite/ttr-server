@@ -183,12 +183,14 @@ class EngineVersion(_message.Message):
     def __init__(self, op: _Optional[str] = ..., engine: _Optional[str] = ..., model: _Optional[str] = ..., model_version: _Optional[str] = ...) -> None: ...
 
 class BatchLemmatizeRequest(_message.Message):
-    __slots__ = ("texts", "language")
+    __slots__ = ("texts", "language", "include_word_alignment")
     TEXTS_FIELD_NUMBER: _ClassVar[int]
     LANGUAGE_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_WORD_ALIGNMENT_FIELD_NUMBER: _ClassVar[int]
     texts: _containers.RepeatedScalarFieldContainer[str]
     language: str
-    def __init__(self, texts: _Optional[_Iterable[str]] = ..., language: _Optional[str] = ...) -> None: ...
+    include_word_alignment: bool
+    def __init__(self, texts: _Optional[_Iterable[str]] = ..., language: _Optional[str] = ..., include_word_alignment: _Optional[bool] = ...) -> None: ...
 
 class LemmaList(_message.Message):
     __slots__ = ("lemmas",)
@@ -197,12 +199,34 @@ class LemmaList(_message.Message):
     def __init__(self, lemmas: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class BatchLemmatizeResponse(_message.Message):
-    __slots__ = ("results", "used")
+    __slots__ = ("results", "used", "word_alignments")
     RESULTS_FIELD_NUMBER: _ClassVar[int]
     USED_FIELD_NUMBER: _ClassVar[int]
+    WORD_ALIGNMENTS_FIELD_NUMBER: _ClassVar[int]
     results: _containers.RepeatedCompositeFieldContainer[LemmaList]
     used: _containers.RepeatedCompositeFieldContainer[EngineVersion]
-    def __init__(self, results: _Optional[_Iterable[_Union[LemmaList, _Mapping]]] = ..., used: _Optional[_Iterable[_Union[EngineVersion, _Mapping]]] = ...) -> None: ...
+    word_alignments: _containers.RepeatedCompositeFieldContainer[WordLemmaAlignment]
+    def __init__(self, results: _Optional[_Iterable[_Union[LemmaList, _Mapping]]] = ..., used: _Optional[_Iterable[_Union[EngineVersion, _Mapping]]] = ..., word_alignments: _Optional[_Iterable[_Union[WordLemmaAlignment, _Mapping]]] = ...) -> None: ...
+
+class WordLemmaAlignment(_message.Message):
+    __slots__ = ("version", "content_hash", "slots")
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_HASH_FIELD_NUMBER: _ClassVar[int]
+    SLOTS_FIELD_NUMBER: _ClassVar[int]
+    version: int
+    content_hash: str
+    slots: _containers.RepeatedCompositeFieldContainer[WordLemmaSlot]
+    def __init__(self, version: _Optional[int] = ..., content_hash: _Optional[str] = ..., slots: _Optional[_Iterable[_Union[WordLemmaSlot, _Mapping]]] = ...) -> None: ...
+
+class WordLemmaSlot(_message.Message):
+    __slots__ = ("start", "end", "lemma")
+    START_FIELD_NUMBER: _ClassVar[int]
+    END_FIELD_NUMBER: _ClassVar[int]
+    LEMMA_FIELD_NUMBER: _ClassVar[int]
+    start: int
+    end: int
+    lemma: str
+    def __init__(self, start: _Optional[int] = ..., end: _Optional[int] = ..., lemma: _Optional[str] = ...) -> None: ...
 
 class StatusRequest(_message.Message):
     __slots__ = ()

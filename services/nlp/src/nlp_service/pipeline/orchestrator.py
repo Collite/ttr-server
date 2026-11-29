@@ -24,6 +24,11 @@ from nlp_service.diagnostics import RG_NLP_003, RG_NLP_010, message, split_code
 from nlp_service.engines import EngineRegistry
 from nlp_service.engines.base import EngineResult, EngineVersion, NerEntity, NlpOp, Token
 from nlp_service.floor import FloorEngine
+from nlp_service.pipeline.word_alignment import (
+    WordLemmaAlignment,
+    align_morphodita_forms,
+    align_positioned_tokens,
+)
 from nlp_service.routing import normalize_language
 
 logger = logging.getLogger(__name__)
@@ -55,10 +60,11 @@ class EngineNotFoundError(NlpPipelineError):
 
 @dataclass
 class BatchLemmatizeResult:
-    """Positional lemma lists + the S-1 model-identity echo."""
+    """Positional legacy lemmas, the model-identity echo and opt-in word slots."""
 
     results: List[List[str]] = field(default_factory=list)
     used: List[EngineVersion] = field(default_factory=list)
+    word_alignments: list[WordLemmaAlignment] = field(default_factory=list)
 
 
 @dataclass
@@ -92,6 +98,8 @@ class Orchestrator:
         ops: Set[NlpOp],
         mode: str = "NORMAL",
         engine_hints: Optional[Dict[str, str]] = None,
+        *,
+        retain_backend_results: bool = False,
     ) -> AnalyzeResponse:
         start_time = time.perf_counter()
         trace_id = _generate_trace_id()
@@ -149,7 +157,8 @@ class Orchestrator:
             resp = self._analyze_compare(text, detected_lang, ops, engine_hints, trace_id, start_time, messages)
         else:
             resp = self._analyze_normal(
-                text, detected_lang, ops, engine_hints, trace_id, start_time, messages, used
+                text, detected_lang, ops, engine_hints, trace_id, start_time, messages, used,
+                retain_backend_results=retain_backend_results,
             )
         resp.language_confidence = detected_confidence if resp.language_confidence == 1.0 else resp.language_confidence
         return resp
@@ -164,6 +173,8 @@ class Orchestrator:
         start_time: float,
         messages: List[dict],
         used: List[EngineVersion],
+        *,
+        retain_backend_results: bool,
     ) -> AnalyzeResponse:
         # Route every op; group the non-floor ones by engine, note the floor ones.
         ops_by_engine: Dict[str, Set[NlpOp]] = {}
@@ -292,7 +303,7 @@ class Orchestrator:
             sentences=final_sentences,
             paragraphs=final_paragraphs,
             entities=final_entities,
-            by_engine={},
+            by_engine=engine_results if retain_backend_results else {},
             used=used,
             trace_id=trace_id,
             elapsed_ms=elapsed_ms,
@@ -370,7 +381,9 @@ class Orchestrator:
             messages=messages,
         )
 
-    def batch_lemmatize(self, texts: List[str], language: str = "") -> BatchLemmatizeResult:
+    def batch_lemmatize(
+        self, texts: List[str], language: str = "", *, include_word_alignment: bool = False,
+    ) -> BatchLemmatizeResult:
         """Batched lemmatization for fuzzy's RG-P2 lemma axis (RS-6 / C4-T2).
 
         Fans a single batched request to the routed backend (MorphoDiTa) — the
@@ -385,14 +398,38 @@ class Orchestrator:
         route = self._registry.route(language, NlpOp.LEMMATIZE)
         engine = self._registry.get_engine(route.engine)
         batched = getattr(engine, "batch_lemmatize", None) if engine else None
+        word_alignments: list[WordLemmaAlignment] = []
 
         if batched is not None and not route.is_floor:
-            groups = batched(list(texts), language)
+            batched_with_forms = (
+                getattr(engine, "batch_lemmatize_with_forms", None) if include_word_alignment else None
+            )
+            if batched_with_forms is not None:
+                rows = batched_with_forms(list(texts), language)
+                groups = [[row.legacy_lemma for row in group] for group in rows]
+                if len(rows) == len(texts):
+                    word_alignments = [
+                        align_morphodita_forms(text, group)
+                        for text, group in zip(texts, rows, strict=True)
+                    ]
+            else:
+                groups = batched(list(texts), language)
         else:
-            groups = [
-                [t.lemma or t.text for t in self.analyze(text, language, {NlpOp.LEMMATIZE}).tokens]
-                for text in texts
-            ]
+            groups = []
+            for text in texts:
+                result = self.analyze(
+                    text, language, {NlpOp.LEMMATIZE}, retain_backend_results=include_word_alignment,
+                )
+                groups.append([t.lemma or t.text for t in result.tokens])
+                if include_word_alignment:
+                    # Use the routed tokens before legacy merging deduplicates spans.
+                    backend_result = result.by_engine.get(route.engine)
+                    tokens = backend_result.tokens if backend_result is not None else []
+                    word_alignments.append(align_positioned_tokens(text, tokens))
+
+        if include_word_alignment and not word_alignments:
+            # A raw-only or misgrouped batch contains no per-input span evidence.
+            word_alignments = [align_positioned_tokens(text, []) for text in texts]
 
         used = [
             EngineVersion(
@@ -402,7 +439,7 @@ class Orchestrator:
                 model_version=route.model_version,
             )
         ]
-        return BatchLemmatizeResult(results=groups, used=used)
+        return BatchLemmatizeResult(results=groups, used=used, word_alignments=word_alignments)
 
     def _detect_language(self, text: str) -> EngineResult:
         langid_engine = self._registry.get_engine("langid")

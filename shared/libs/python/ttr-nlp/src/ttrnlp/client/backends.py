@@ -44,9 +44,10 @@ import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, TypeVar
 
 from ttrnlp.client.pdt import lemma_stem, pdt_tag_to_upos, pdt_to_ud
 from ttrnlp.doc.labels import CNEC_PREFIX, cnec_to_universal
@@ -363,9 +364,43 @@ def analyze_morphodita(client: BackendClient, text: str) -> EngineResult:
 MORPHODITA_BATCH_BREAK = "ttrnlpbatchbreak"
 
 
+@dataclass(frozen=True)
+class MorphoditaLemmaRow:
+    """A vertical row's exact form and legacy lemma, with explicit lemma presence."""
+
+    form: str
+    legacy_lemma: str
+    has_lemma: bool
+
+
+_Row = TypeVar("_Row")
+
+
+def _legacy_morphodita_lemma(parts: list[str]) -> str:
+    return lemma_stem(parts[1] if len(parts) > 1 else parts[0])
+
+
+def _morphodita_lemma_row(parts: list[str]) -> MorphoditaLemmaRow:
+    return MorphoditaLemmaRow(parts[0], _legacy_morphodita_lemma(parts), len(parts) > 1)
+
+
 def batch_lemmatize_morphodita(
     client: BackendClient, texts: list[str]
 ) -> list[list[str]]:
+    """Return the legacy lemma groups in a single batched pass."""
+    return _batch_morphodita(client, texts, _legacy_morphodita_lemma)
+
+
+def batch_lemmatize_morphodita_with_forms(
+    client: BackendClient, texts: list[str]
+) -> list[list[MorphoditaLemmaRow]]:
+    """Keep each row's form as alignment evidence from the same batched pass."""
+    return _batch_morphodita(client, texts, _morphodita_lemma_row)
+
+
+def _batch_morphodita(
+    client: BackendClient, texts: list[str], read_row: Callable[[list[str]], _Row],
+) -> list[list[_Row]]:
     """N strings, ONE round trip (RS-6 / Q-10 §4).
 
     The texts are joined with a break token between them, and the vertical
@@ -384,20 +419,20 @@ def batch_lemmatize_morphodita(
     Blank texts are not sent alone: the backend answers empty `data` with a body
     that is not JSON.
     """
-    results: list[list[str]] = [[] for _ in texts]
+    results: list[list[_Row]] = [[] for _ in texts]
     batched = [i for i, t in enumerate(texts) if MORPHODITA_BATCH_BREAK not in t]
-    groups = _lemmatize_morphodita_batch(client, [texts[i] for i in batched])
+    groups = _lemmatize_morphodita_batch(client, [texts[i] for i in batched], read_row)
     for i, lemmas in zip(batched, groups, strict=True):
         results[i] = lemmas
     for i, text in enumerate(texts):
         if MORPHODITA_BATCH_BREAK in text:
-            results[i] = _lemmatize_morphodita_one(client, text)
+            results[i] = _lemmatize_morphodita_one(client, text, read_row)
     return results
 
 
 def _lemmatize_morphodita_batch(
-    client: BackendClient, texts: list[str]
-) -> list[list[str]]:
+    client: BackendClient, texts: list[str], read_row: Callable[[list[str]], _Row],
+) -> list[list[_Row]]:
     """One round trip for `texts`, none of which holds the break token.
 
     No round trip at all when every text is blank (or there is none).
@@ -408,7 +443,7 @@ def _lemmatize_morphodita_batch(
     vertical = client.result_text(
         {"data": joined, "model": client.spec.model, **MORPHODITA_FORM}
     )
-    groups = parse_morphodita_lemma_groups(vertical, len(texts))
+    groups = _parse_morphodita_groups(vertical, len(texts), read_row)
     if groups is None:
         logger.warning(
             "morphodita batch of %d texts did not split back into %d groups; "
@@ -416,20 +451,19 @@ def _lemmatize_morphodita_batch(
             len(texts),
             len(texts),
         )
-        return [_lemmatize_morphodita_one(client, t) for t in texts]
+        return [_lemmatize_morphodita_one(client, t, read_row) for t in texts]
     return groups
 
 
-def _lemmatize_morphodita_one(client: BackendClient, text: str) -> list[str]:
+def _lemmatize_morphodita_one(
+    client: BackendClient, text: str, read_row: Callable[[list[str]], _Row],
+) -> list[_Row]:
     if not text.strip():
         return []
     vertical = client.result_text(
         {"data": text, "model": client.spec.model, **MORPHODITA_FORM}
     )
-    return [
-        lemma_stem(parts[1] if len(parts) > 1 else parts[0])
-        for parts in (line.split("\t") for line in vertical.split("\n") if line)
-    ]
+    return [read_row(line.split("\t")) for line in vertical.split("\n") if line]
 
 
 def parse_morphodita_vertical(
@@ -487,6 +521,13 @@ def parse_morphodita_vertical(
 
 
 def parse_morphodita_lemma_groups(vertical: str, count: int) -> list[list[str]] | None:
+    """Split the legacy lemma sequence at the batch break tokens."""
+    return _parse_morphodita_groups(vertical, count, _legacy_morphodita_lemma)
+
+
+def _parse_morphodita_groups(
+    vertical: str, count: int, read_row: Callable[[list[str]], _Row],
+) -> list[list[_Row]] | None:
     """Split batched vertical output into `count` positional lemma lists.
 
     A group ends at a `MORPHODITA_BATCH_BREAK` token, not at a blank line (those
@@ -497,8 +538,8 @@ def parse_morphodita_lemma_groups(vertical: str, count: int) -> list[list[str]] 
     request, and a list that has the right length but the wrong lemmas in it
     passes every count check a caller can make.
     """
-    groups: list[list[str]] = []
-    current: list[str] = []
+    groups: list[list[_Row]] = []
+    current: list[_Row] = []
     for line in vertical.split("\n"):
         if line == "":
             continue
@@ -507,7 +548,7 @@ def parse_morphodita_lemma_groups(vertical: str, count: int) -> list[list[str]] 
             groups.append(current)
             current = []
             continue
-        current.append(lemma_stem(parts[1] if len(parts) > 1 else parts[0]))
+        current.append(read_row(parts))
     groups.append(current)
 
     return groups if len(groups) == count else None
@@ -631,6 +672,7 @@ __all__ = [
     "BackendError",
     "BackendSpec",
     "EngineResult",
+    "MorphoditaLemmaRow",
     "RATE_LIMITED_CODE",
     "RateLimited",
     "NerEntity",
@@ -640,6 +682,7 @@ __all__ = [
     "analyze_nametag",
     "analyze_uniform_json",
     "batch_lemmatize_morphodita",
+    "batch_lemmatize_morphodita_with_forms",
     "parse_morphodita_lemma_groups",
     "parse_morphodita_vertical",
     "parse_nametag_conll",

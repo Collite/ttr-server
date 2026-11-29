@@ -98,6 +98,25 @@ class TestMessageShapes:
         assert [list(r.lemmas) for r in parsed.results] == [["Octavia"], ["pobočka"]]
         assert parsed.used[0].model  # S-1
 
+    def test_word_alignment_is_opt_in_and_preserves_lemma_presence(self):
+        default = nlp_pb2.BatchLemmatizeRequest(texts=["Pěny"])
+        opt_out = nlp_pb2.BatchLemmatizeRequest(texts=["Pěny"], include_word_alignment=False)
+        assert default.SerializeToString() == opt_out.SerializeToString()
+        assert not nlp_pb2.BatchLemmatizeRequest.FromString(default.SerializeToString()).include_word_alignment
+
+        response = nlp_pb2.BatchLemmatizeResponse(word_alignments=[
+            nlp_pb2.WordLemmaAlignment(version=1, slots=[
+                nlp_pb2.WordLemmaSlot(start=0, end=4, lemma="pěna"),
+                nlp_pb2.WordLemmaSlot(start=5, end=9),
+            ]),
+            nlp_pb2.WordLemmaAlignment(version=1),
+        ])
+        parsed = nlp_pb2.BatchLemmatizeResponse.FromString(response.SerializeToString())
+        assert parsed.word_alignments[0].slots[0].lemma == "pěna"
+        assert parsed.word_alignments[0].slots[0].HasField("lemma")
+        assert not parsed.word_alignments[0].slots[1].HasField("lemma")
+        assert not parsed.word_alignments[1].slots
+
     def test_status_response_capability_matrix(self):
         resp = nlp_pb2.StatusResponse(
             ready=True,
@@ -260,6 +279,7 @@ WIRE_SHAPES: dict[str, list[tuple[str, int, str]]] = {
     "BatchLemmatizeRequest": [
         ("texts", 1, "repeated string"),
         ("language", 2, "string"),
+        ("include_word_alignment", 3, "bool"),
     ],
     "LemmaList": [
         ("lemmas", 1, "repeated string"),
@@ -267,6 +287,17 @@ WIRE_SHAPES: dict[str, list[tuple[str, int, str]]] = {
     "BatchLemmatizeResponse": [
         ("results", 1, "repeated LemmaList"),
         ("used", 2, "repeated EngineVersion"),
+        ("word_alignments", 3, "repeated WordLemmaAlignment"),
+    ],
+    "WordLemmaAlignment": [
+        ("version", 1, "uint32"),
+        ("content_hash", 2, "string"),
+        ("slots", 3, "repeated WordLemmaSlot"),
+    ],
+    "WordLemmaSlot": [
+        ("start", 1, "uint32"),
+        ("end", 2, "uint32"),
+        ("lemma", 3, "string"),
     ],
     "StatusRequest": [],
     "Capability": [
