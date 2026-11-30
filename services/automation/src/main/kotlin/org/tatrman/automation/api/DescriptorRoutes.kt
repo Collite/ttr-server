@@ -174,7 +174,7 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
     get("/automation/") {
         val caller = call.caller()
         val id = call.request.queryParameters["bundle"]
-        val preview = id?.let { withContext(Dispatchers.IO) { sources.bundles.previewFor(it, caller.sub) } }
+        val preview = id?.let { withContext(Dispatchers.IO) { sources.bundles.previewFor(it, caller) } }
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.respond(describe(sources, caller, preview))
     }
@@ -234,7 +234,12 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
                 "${caller.principal} may not refresh: it needs one of the roles ${sources.refreshRoles.sorted()}",
             )
         }
-        val outcome = sources.bundles.refresh(call.request.queryParameters["branch"], caller.sub)
+        val branches =
+            call.request.queryParameters
+                .getAll("branch")
+                .orEmpty()
+        if (branches.size > 1) throw AutomationException(ErrorCode.BRANCH_NOT_ALLOWED, "supply one Change branch")
+        val outcome = sources.bundles.refresh(branches.singleOrNull(), caller)
         call.respond(RefreshResponse(outcome.bundle.id, outcome.bundle.commit, outcome.changed))
     }
 }
@@ -259,7 +264,7 @@ suspend fun describe(
         served = served?.let { ServedBundle(it.id, it.commit, it.modelFp, it.loadedAt.toString()) },
         latest = bundles.latestCommit?.let { LatestCommit(it) },
         previews =
-            bundles.visiblePreviews(caller.sub).map {
+            withContext(Dispatchers.IO) { bundles.visiblePreviews(caller) }.map {
                 PreviewDescriptor(it.bundle.branch, it.bundle.id, it.bundle.commit, it.lastUsedAt.toString())
             },
         recipes =

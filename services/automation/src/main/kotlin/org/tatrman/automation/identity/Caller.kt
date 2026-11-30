@@ -42,6 +42,7 @@ data class Caller(
     val kind: TokenKind,
     val token: String,
     val groups: Set<String> = emptySet(),
+    val issuer: String? = null,
 ) {
     /** The bearer stays out of logs and protocol records. */
     override fun toString(): String = "Caller(sub=$sub, principal=$principal, roles=$roles, kind=$kind)"
@@ -82,7 +83,15 @@ data class Caller(
                     .filterIsInstance<String>()
                     .map { it.removePrefix("/") }
                     .toSet()
-            return Caller(sub, principal, roles, if (service) TokenKind.SERVICE else TokenKind.PERSON, token, groups)
+            return Caller(
+                sub,
+                principal,
+                roles,
+                if (service) TokenKind.SERVICE else TokenKind.PERSON,
+                token,
+                groups,
+                decoded.issuer,
+            )
         }
     }
 }

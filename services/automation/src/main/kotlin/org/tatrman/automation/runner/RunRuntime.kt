@@ -11,7 +11,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.PreviewAccess
 import org.tatrman.automation.config.AutomationConfig
+import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.RunQueue
@@ -50,7 +52,7 @@ class RunRuntime(
     golem: org.tatrman.automation.query.Golem = org.tatrman.automation.query.NoGolem,
     /** S3.2 (D-159): the engine's task history for answer runs; none configured = answer opens refuse (503). */
     engineHistory: org.tatrman.automation.engine.EngineHistory = org.tatrman.automation.engine.NoEngine,
-    previewBundle: ((String, String) -> Bundle)? = null,
+    previewBundle: ((String, Caller) -> PreviewAccess)? = null,
 ) {
     private val shutdownLock = Mutex()
     private var shutdownComplete = false

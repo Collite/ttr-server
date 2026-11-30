@@ -31,8 +31,8 @@ fun Route.programRoutes(bundles: Bundles) {
             if (id == null || served?.id == id) {
                 served
             } else {
-                val subject = call.caller().sub
-                withContext(Dispatchers.IO) { bundles.previewFor(id, subject) }
+                val caller = call.caller()
+                withContext(Dispatchers.IO) { bundles.previewFor(id, caller) }
             }
         val manifest = programManifest(bundle, call.parameters["p"].orEmpty())
         call.response.header(HttpHeaders.ETag, "\"${manifest.etag}\"")

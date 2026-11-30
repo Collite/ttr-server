@@ -78,7 +78,7 @@ class Open(
     private val watermark: (String, List<String>) -> Instant = { _, _ -> Watermark.EPOCH },
     /** `automation.engine.clientId` — required, so no construction site can silently enforce a literal (N6). */
     private val engineClient: String,
-    private val previewBundle: ((String, String) -> Bundle)? = null,
+    private val previewBundle: ((String, Caller) -> PreviewAccess)? = null,
 ) {
     fun open(
         recipeName: String,
@@ -91,14 +91,15 @@ class Open(
         check(engine?.ref?.answeredBy == null) { "an answer run decides at Open (AnswerRuns), never through Open.open" }
         refuseIfPaused()
         val served = served()
-        val preview =
+        val previewAccess =
             request.bundle?.let { id ->
                 if (request.dryRun != true || request.engine != null) {
                     throw AutomationException(ErrorCode.BUNDLE, "a preview needs an explicit debug dry run")
                 }
-                previewBundle?.invoke(id, caller.sub)
+                previewBundle?.invoke(id, caller)
                     ?: throw AutomationException(ErrorCode.BUNDLE, "preview opens are not supported here")
             }
+        val preview = previewAccess?.bundle
         val bundle = preview ?: served
         val recipe =
             bundle?.recipes?.get(recipeName)
@@ -364,6 +365,7 @@ class Open(
                         programName,
                         port,
                         dry,
+                        previewAccess?.proof,
                     ),
                 openingProtocol =
                     buildJsonObject {
@@ -410,6 +412,7 @@ class Open(
                         put("approvals", if (draftValues) "draft-values" else "required")
                     },
             )
+        previewAccess?.confirm?.invoke()
         val claimed = claim(run)
         val id = claimed.runId
         val location = "/automation/runs/$id"
@@ -600,6 +603,7 @@ class Open(
         programName: String,
         port: OpenPort,
         dry: Boolean,
+        preview: ChangePreviewProof? = null,
     ): String {
         if (request.idempotencyKey != null &&
             request.idempotencyKey.isBlank()
@@ -622,8 +626,15 @@ class Open(
             JsonArray(
                 listOf(JsonPrimitive(caller.sub), JsonPrimitive(request.deployment), JsonPrimitive("open-v1"), key) +
                     when {
-                        bundle.kind == BundleKind.PREVIEW ->
-                            listOf(JsonPrimitive("preview"), JsonPrimitive(bundle.id), JsonPrimitive(bundle.commit))
+                        preview != null ->
+                            listOf(
+                                JsonPrimitive("preview"),
+                                JsonPrimitive(preview.repositoryId),
+                                JsonPrimitive(preview.changeId),
+                                JsonPrimitive(preview.entitlementRevision),
+                                JsonPrimitive(preview.head),
+                                JsonPrimitive(caller.issuer),
+                            )
                         dry -> emptyList()
                         else -> listOf(JsonPrimitive("auto"))
                     },

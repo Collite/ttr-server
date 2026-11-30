@@ -117,7 +117,19 @@ object BundleFixture {
         source: BundleSource,
         allowed: List<String> = emptyList(),
         book: BundleBook = MemoryBook(),
-    ) = Bundles("master", PreviewsConfig(allowed, 24), source, loader(), book, clock)
+        authority: ChangePreviewAuthority? = null,
+        previewSource: PreviewBundleSource? = source as? PreviewBundleSource,
+    ) = Bundles(
+        "master",
+        PreviewsConfig(allowed, 24),
+        source,
+        loader(),
+        book,
+        clock,
+        previewAuthority = authority,
+        previewSource = previewSource,
+        refreshRoles = setOf("ops"),
+    )
 
     fun sources(
         bundles: Bundles,

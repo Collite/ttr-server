@@ -2,6 +2,8 @@
 package org.tatrman.automation.config
 
 import com.typesafe.config.Config
+import org.tatrman.automation.identity.ClientCredential
+import java.net.URI
 import java.time.Duration
 
 data class DoorConfig(
@@ -63,7 +65,41 @@ data class BundleGitConfig(
 data class PreviewsConfig(
     val allowedBranches: List<String>,
     val idleEvictHours: Long,
+    val authority: ChangePreviewAuthorityConfig? = null,
 )
+
+data class ChangePreviewAuthorityConfig(
+    val endpoint: URI,
+    val repositoryId: String,
+    val credential: ClientCredential,
+) {
+    companion object {
+        fun load(
+            origin: String?,
+            repositoryId: String?,
+            credential: String?,
+        ): ChangePreviewAuthorityConfig? {
+            if (origin == null && repositoryId == null && credential == null) return null
+            val url = requireNotNull(origin?.let { URI.create(it) }) { "preview authority URL is required" }
+            require(
+                url.scheme in setOf("http", "https") &&
+                    url.host != null &&
+                    url.userInfo == null &&
+                    url.query == null &&
+                    url.fragment == null &&
+                    url.path in setOf("", "/"),
+            ) { "preview authority URL must be a service origin" }
+            require(repositoryId != null && repositoryId.matches(Regex("[1-9][0-9]*"))) {
+                "preview authority repositoryId must be a positive decimal repository ID"
+            }
+            val client =
+                requireNotNull(credential?.let { ClientCredential.parse(it) }) {
+                    "preview authority requires a dedicated client credential"
+                }
+            return ChangePreviewAuthorityConfig(url.resolve("/internal/change-preview/authorize"), repositoryId, client)
+        }
+    }
+}
 
 /** Raw immutable staging; credentials stay in the Redis URL or the AWS provider chain. */
 data class StagingConfig(
@@ -267,6 +303,12 @@ data class AutomationConfig(
                     PreviewsConfig(
                         allowedBranches = c.getStringList("bundle.previews.allowedBranches"),
                         idleEvictHours = c.getLong("bundle.previews.idleEvictHours"),
+                        authority =
+                            ChangePreviewAuthorityConfig.load(
+                                c.optString("bundle.previews.authority.url"),
+                                c.optString("bundle.previews.authority.repositoryId"),
+                                c.optString("bundle.previews.authority.credential"),
+                            ),
                     ),
                 staging =
                     StagingConfig(

@@ -28,6 +28,7 @@ import org.tatrman.automation.bundle.GitBundleSource
 import org.tatrman.automation.bundle.GrpcMetadataStatus
 import org.tatrman.automation.bundle.Registry
 import org.tatrman.automation.bundle.MetadataHandshake
+import org.tatrman.automation.bundle.StudioChangePreviewAuthority
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.engine.DeploymentDefinitions
 import org.tatrman.automation.identity.AUTOMATION_AUTH
@@ -120,6 +121,17 @@ fun Application.module(config: Config) {
             automation.pgSchemas,
             automation.pgDoorRole,
         )
+    val previewAuthority =
+        automation.previews.authority?.let { authority ->
+            val credential = authority.credential
+            val tokenName = "change-preview-authority"
+            val serviceTokens =
+                ServiceTokens.keycloak(
+                    mapOf(tokenName to "${credential.clientId}:${credential.secret}"),
+                    automation.auth.tokenUrl,
+                )
+            StudioChangePreviewAuthority(authority.endpoint, authority.repositoryId, { serviceTokens.token(tokenName) })
+        }
     val bundles =
         Bundles(
             servedBranch = automation.bundleGit.branch,
@@ -130,6 +142,8 @@ fun Application.module(config: Config) {
             clock = clock,
             refreshed = telemetry::refreshed,
             prepare = writerDdl::refresh,
+            previewAuthority = previewAuthority,
+            refreshRoles = automation.auth.refreshRoles,
         )
     val sources = LedgerHealthSources(ledger, automation, bundles)
 
@@ -187,7 +201,7 @@ fun Application.module(config: Config) {
                         .HttpEngineHistory(it, automation.engine.ca, automation.engine.timeout)
                 }
                     ?: org.tatrman.automation.engine.NoEngine,
-            previewBundle = bundles::previewFor,
+            previewBundle = bundles::previewAccess,
         ).also { execution = it }
     // Fence new execution and join its workers/sessions before HTTP drain and dependency cleanup.
     // Use a worker dispatcher: shutdown must not depend on a blocked engine/event-loop thread.

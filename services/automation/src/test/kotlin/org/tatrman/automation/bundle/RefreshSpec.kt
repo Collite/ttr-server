@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.TokenKind
+
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
@@ -102,32 +105,57 @@ class RefreshSpec :
 
         "`?branch=` loads a preview beside the served bundle (D-111); a branch outside allowedBranches is 403" {
             val repo = BundleFixture.gitRepo()
+            val branch = "model/maya/1"
             val sha =
-                BundleFixture.commit(repo, branch = "preview-tolerance") {
+                BundleFixture.commit(repo, branch = branch) {
                     edit("automation/automation.ttrm") { it.replace("value: 0.01", "value: 0.02") }
                 }
-            val bundles = BundleFixture.bundles(source(repo), allowed = listOf("preview-*"))
+            val proof = ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", "refs/heads/$branch", sha, 1)
+            val owner =
+                Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = "https://realm.test")
+            val bundles =
+                BundleFixture.bundles(
+                    source(repo),
+                    allowed = listOf("model/maya/*"),
+                    authority =
+                        ChangePreviewAuthority { _, ref, _ ->
+                            ref shouldBe proof.fullRef
+                            proof
+                        },
+                )
             val served = bundles.refresh().bundle
-            val preview = bundles.refresh("preview-tolerance").bundle
+            val preview = bundles.refresh(branch, owner).bundle
             preview.kind shouldBe BundleKind.PREVIEW
             preview.commit shouldBe sha
-            preview.id shouldBe "preview:preview-tolerance@${sha.take(12)}"
+            preview.id shouldBe "preview:$branch@${sha.take(12)}"
             bundles.served shouldBe served
             bundles.previews().map { it.bundle } shouldBe listOf(preview)
 
-            val e = bundles.refusal("feature-x")
+            val e = shouldThrow<AutomationException> { bundles.refresh("model/other/1", owner) }
             e.code shouldBe ErrorCode.BRANCH_NOT_ALLOWED
-            e.message!! shouldContain "feature-x"
         }
 
-        "a branch the repo does not have is 502 checkout-failed, and leaves no clone behind" {
+        "an authorized Change missing from Git is 502 checkout-failed with no published preview" {
             val clones = Files.createTempDirectory("clones")
             val source =
                 GitBundleSource(BundleGitConfig(BundleFixture.gitRepo().toUri().toString(), "master", "", null), clones)
-            val bundles = BundleFixture.bundles(source, allowed = listOf("*"))
+            val owner =
+                Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = "https://realm.test")
+            val bundles =
+                BundleFixture.bundles(
+                    source,
+                    allowed = listOf("model/maya/*"),
+                    authority =
+                        ChangePreviewAuthority { _, ref, _ ->
+                            ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", ref, "a".repeat(40), 1)
+                        },
+                )
             bundles.refresh()
-            bundles.refusal("nope").code shouldBe ErrorCode.CHECKOUT_FAILED
-            bundles.refusal("nope-2").code shouldBe ErrorCode.CHECKOUT_FAILED
+            shouldThrow<AutomationException> { bundles.refresh("model/maya/1", owner) }.code shouldBe
+                ErrorCode.CHECKOUT_FAILED
+            shouldThrow<AutomationException> { bundles.refresh("model/maya/2", owner) }.code shouldBe
+                ErrorCode.CHECKOUT_FAILED
+            bundles.previews().size shouldBe 0
             Files.list(clones).use { s -> s.map { it.fileName.toString() }.toList() } shouldBe listOf("master")
         }
 

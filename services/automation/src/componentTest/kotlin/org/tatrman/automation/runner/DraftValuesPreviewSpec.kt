@@ -25,6 +25,8 @@ import kotlinx.serialization.json.*
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.MutableClock
 import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.api.descriptorRoutes
@@ -54,7 +56,7 @@ import kotlin.io.path.writeText
 
 private const val DEPLOYMENT = "release_native_event"
 private const val RECIPE = "release_order"
-private const val CHANGE = "change/try-1"
+private const val CHANGE = "model/maya/1"
 
 class DraftValuesPreviewSpec :
     StringSpec({
@@ -127,22 +129,62 @@ class DraftValuesPreviewSpec :
             val registryClock = MutableClock(Instant.parse("2000-01-01T12:00:00Z"))
             var head = baseline
             var commit = "b".repeat(40)
+            var revision = 1L
+            var checkouts = 0
+            var bookWrites = 0
+            var moveAfterCheckout = false
+            var open = true
+            var checksUntilClose: Int? = null
+            val fullRef = "refs/heads/$CHANGE"
             val bundles =
                 Bundles(
                     "master",
-                    PreviewsConfig(listOf("change/*"), 24),
+                    PreviewsConfig(listOf("model/*"), 24),
                     BundleSource { branch ->
-                        Checkout(
-                            if (branch == "master") baseline else head,
-                            branch,
-                            if (branch == "master") "a".repeat(40) else commit,
-                            "maya",
-                            "maya@example.org",
-                        )
+                        check(branch == "master")
+                        Checkout(baseline, branch, "a".repeat(40), "maya", "maya@example.org")
                     },
                     BundleLoader(AuthorMap(mapOf("maya@example.org" to "maya"))),
-                    book,
+                    object : BundleBook by book {
+                        override fun record(bundle: Bundle) {
+                            bookWrites++
+                            book.record(bundle)
+                        }
+
+                        override fun touch(
+                            id: String,
+                            at: Instant,
+                        ) {
+                            bookWrites++
+                            book.touch(id, at)
+                        }
+                    },
                     registryClock,
+                    previewAuthority =
+                        ChangePreviewAuthority { person, ref, expected ->
+                            checksUntilClose = checksUntilClose?.minus(1)
+                            if (checksUntilClose == 0) open = false
+                            if (!open ||
+                                person != PreviewPerson(TestRealm.ISSUER, "sub-maya") ||
+                                ref != fullRef
+                            ) {
+                                throw AutomationException(ErrorCode.REFRESH_FORBIDDEN, "change denied")
+                            }
+                            val proof =
+                                ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", ref, commit, revision)
+                            if (expected != null && expected != proof) {
+                                throw AutomationException(ErrorCode.CHANGE_HEAD_CHANGED, "binding moved")
+                            }
+                            proof
+                        },
+                    previewSource =
+                        PreviewBundleSource { branch, sha, load ->
+                            checkouts++
+                            val bundle = load(Checkout(head, branch, sha, "maya", "maya@example.org"))
+                            if (moveAfterCheckout) revision++
+                            bundle
+                        },
+                    refreshRoles = setOf("hartland-ops"),
                 )
             val served = bundles.refresh().bundle
             val program = served.deployments.getValue(DEPLOYMENT).program
@@ -192,7 +234,7 @@ class DraftValuesPreviewSpec :
                         }
                     },
                 )
-            val runtime = fixture.start(bundles::previewFor)
+            val runtime = fixture.start(bundles::previewAccess)
             try {
                 TestRealm().use { realm ->
                     val role = "hartland-ops"
@@ -283,6 +325,22 @@ class DraftValuesPreviewSpec :
                         baselineOpen.status shouldBe HttpStatusCode.Created
                         val servedId = Json.decodeFromString<OpenResponse>(baselineOpen.bodyAsText()).runId
                         decideAndClose(servedId).verdict.none shouldBe 0L
+
+                        val beforeFirstRefresh = bookWrites
+                        val denied = client.post("/automation/refresh?branch=$CHANGE") { bearerAuth(stranger) }
+                        denied.status shouldBe HttpStatusCode.Forbidden
+                        checkouts shouldBe 0
+                        bookWrites shouldBe beforeFirstRefresh
+                        bundles.previews().size shouldBe 0
+
+                        moveAfterCheckout = true
+                        val stale = client.post("/automation/refresh?branch=$CHANGE") { bearerAuth(owner) }
+                        stale.status shouldBe HttpStatusCode.Conflict
+                        checkouts shouldBe 1
+                        bookWrites shouldBe beforeFirstRefresh
+                        bundles.previews().size shouldBe 0
+                        moveAfterCheckout = false
+
                         val unchanged = refresh()
                         val unchangedOpen = open(unchanged)
                         withClue(unchangedOpen.bodyAsText()) { unchangedOpen.status shouldBe HttpStatusCode.Created }
@@ -323,6 +381,25 @@ class DraftValuesPreviewSpec :
                         val replay = open(bundleId)
                         replay.status shouldBe HttpStatusCode.OK
                         Json.decodeFromString<OpenResponse>(replay.bodyAsText()).runId shouldBe result.runId
+
+                        val beforeClose = bookWrites
+                        checksUntilClose = 2
+                        open(bundleId).status shouldBe HttpStatusCode.NotFound
+                        bookWrites shouldBe beforeClose
+                        client.get("/automation/?bundle=$bundleId") { bearerAuth(owner) }.status shouldBe
+                            HttpStatusCode.NotFound
+                        val unavailable = client.get("/automation/") { bearerAuth(owner) }
+                        unavailable.status shouldBe HttpStatusCode.OK
+                        Json
+                            .parseToJsonElement(
+                                unavailable.bodyAsText(),
+                            ).jsonObject
+                            .getValue("previews")
+                            .jsonArray.size shouldBe
+                            0
+                        bookWrites shouldBe beforeClose
+                        checksUntilClose = null
+                        open = true
 
                         transaction {
                             val rows = Runs.selectAll().associateBy { it[Runs.id].toString() }

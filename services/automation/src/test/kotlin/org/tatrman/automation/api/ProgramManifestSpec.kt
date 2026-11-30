@@ -35,10 +35,15 @@ import org.tatrman.automation.bundle.BundleFixture
 import org.tatrman.automation.bundle.BundleFixture.edit
 import org.tatrman.automation.bundle.BundleSource
 import org.tatrman.automation.bundle.Bundles
+import org.tatrman.automation.bundle.ChangePreviewAuthority
+import org.tatrman.automation.bundle.ChangePreviewProof
+import org.tatrman.automation.bundle.PreviewBundleSource
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.TokenKind
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Files
@@ -75,7 +80,17 @@ class ProgramManifestSpec :
                             BundleFixture.checkout(preview!!, commit = previewCommit, branch = branch)
                         }
                     },
-                    allowed = listOf("flow-*"),
+                    allowed = listOf("model/maya/*"),
+                    authority =
+                        ChangePreviewAuthority { _, ref, _ ->
+                            ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", ref, previewCommit, 1)
+                        },
+                    previewSource =
+                        preview?.let { root ->
+                            PreviewBundleSource { branch, commit, load ->
+                                load(BundleFixture.checkout(root, commit = commit, branch = branch))
+                            }
+                        },
                 )
             runBlocking { bundles.refresh() }
             return bundles
@@ -99,7 +114,10 @@ class ProgramManifestSpec :
             bundle: String? = null,
         ): HttpResponse =
             client.get(path) {
-                header(HttpHeaders.Authorization, "Bearer ${realm.person("maya", listOf("hartland-sales-managers"))}")
+                header(
+                    HttpHeaders.Authorization,
+                    "Bearer ${realm.person("maya", listOf("hartland-sales-managers", "ops"))}",
+                )
                 bundle?.let { parameter("bundle", it) }
             }
 
@@ -194,8 +212,10 @@ class ProgramManifestSpec :
             (served.contentEquals(previewed)) shouldBe false
             testApplication {
                 val bundles = registry(preview = preview)
-                val id = runBlocking { bundles.refresh("flow-x", ownerSubject = "sub-maya") }.bundle.id
-                id shouldBe "preview:flow-x@${previewCommit.take(12)}"
+                val owner =
+                    Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = TestRealm.ISSUER)
+                val id = runBlocking { bundles.refresh("model/maya/1", owner) }.bundle.id
+                id shouldBe "preview:model/maya/1@${previewCommit.take(12)}"
                 service(bundles)
                 val r = get("/automation/programs/morning_release/manifest", bundle = id)
                 r.status shouldBe HttpStatusCode.OK

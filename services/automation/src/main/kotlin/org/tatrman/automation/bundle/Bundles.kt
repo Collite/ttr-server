@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.config.PreviewsConfig
+import org.tatrman.automation.identity.Caller
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -31,7 +32,15 @@ interface BundleBook {
 data class Preview(
     val bundle: Bundle,
     val lastUsedAt: Instant,
-    val ownerSubject: String? = null,
+    val owner: PreviewPerson,
+    val proof: ChangePreviewProof,
+)
+
+/** Selection proves visibility. [confirm] proves entitlement again immediately before a run claim. */
+class PreviewAccess(
+    val bundle: Bundle,
+    val proof: ChangePreviewProof,
+    val confirm: () -> Unit,
 )
 
 /** What a refresh did: [changed] = a new commit was loaded and swapped in; false = the commit was already served. */
@@ -61,6 +70,9 @@ class Bundles(
     private val refreshed: (outcome: String) -> Unit = {},
     /** Validated served-bundle DDL runs before publication; preview bundles get no tables (P4). */
     private val prepare: (Bundle) -> Unit = {},
+    private val previewAuthority: ChangePreviewAuthority? = null,
+    private val previewSource: PreviewBundleSource? = source as? PreviewBundleSource,
+    private val refreshRoles: Set<String> = emptySet(),
 ) {
     @Volatile
     var served: Bundle? = null
@@ -81,55 +93,104 @@ class Bundles(
 
     fun previews(): List<Preview> = previews.values.sortedBy { it.bundle.branch }
 
-    fun preview(branch: String): Preview? = previews[branch]
-
-    fun visiblePreviews(subject: String): List<Preview> {
+    fun visiblePreviews(caller: Caller): List<Preview> {
+        val person = caller.previewPerson() ?: return emptyList()
+        if (caller.roles.none { it in refreshRoles }) return emptyList()
         val now = clock.instant()
-        return previews().filter { it.ownerSubject == subject && !expired(it, now) }
+        return previews().filter { entry ->
+            entry.owner == person &&
+                !expired(entry, now) &&
+                allowed(entry.bundle.branch) &&
+                try {
+                    revalidate(person, entry.proof)
+                    previews[entry.bundle.branch]?.proof == entry.proof
+                } catch (_: AutomationException) {
+                    false
+                }
+        }
     }
 
-    /** Resolve and touch the exact caller-owned snapshot in one per-branch operation. */
     fun previewFor(
         id: String,
-        subject: String,
+        caller: Caller,
     ): Bundle {
-        fun unknown(): Nothing = throw AutomationException(ErrorCode.BUNDLE_UNKNOWN, "no bundle $id is available")
-
-        val branch = id.substringBeforeLast('@', "").removePrefix("preview:")
-        return previews
-            .computeIfPresent(branch) { _, current ->
-                val now = clock.instant()
-                if (current.bundle.id != id || current.ownerSubject != subject || expired(current, now)) {
-                    unknown()
-                }
-                book.touch(id, now)
-                current.copy(lastUsedAt = now)
-            }?.bundle ?: unknown()
+        val entry = candidate(id, caller)
+        confirmAccess(id, entry)
+        return entry.bundle
     }
+
+    fun previewAccess(
+        id: String,
+        caller: Caller,
+    ): PreviewAccess {
+        val entry = candidate(id, caller)
+        authorizeAccess(id, entry)
+        return PreviewAccess(entry.bundle, entry.proof) { confirmAccess(id, entry) }
+    }
+
+    private fun candidate(
+        id: String,
+        caller: Caller,
+    ): Preview {
+        val person = caller.previewPerson() ?: unknown(id)
+        val branch = id.substringBeforeLast('@', "").removePrefix("preview:")
+        return previews[branch]
+            ?.takeIf {
+                it.bundle.id == id &&
+                    it.owner == person &&
+                    !expired(it, clock.instant()) &&
+                    allowed(branch) &&
+                    caller.roles.any { role -> role in refreshRoles }
+            } ?: unknown(id)
+    }
+
+    private fun authorizeAccess(
+        id: String,
+        entry: Preview,
+    ) {
+        try {
+            revalidate(entry.owner, entry.proof)
+        } catch (error: AutomationException) {
+            if (error.code == ErrorCode.REFRESH_FORBIDDEN) unknown(id)
+            throw error
+        }
+    }
+
+    private fun confirmAccess(
+        id: String,
+        entry: Preview,
+    ) {
+        authorizeAccess(id, entry)
+        previews.compute(entry.bundle.branch) { _, current ->
+            val now = clock.instant()
+            if (current == null ||
+                current.bundle !== entry.bundle ||
+                current.proof != entry.proof ||
+                expired(current, now)
+            ) {
+                unknown(id)
+            }
+            book.touch(id, now)
+            current.copy(lastUsedAt = now)
+        }
+    }
+
+    private fun unknown(id: String): Nothing =
+        throw AutomationException(ErrorCode.BUNDLE_UNKNOWN, "no bundle $id is available")
 
     private fun expired(
         preview: Preview,
         now: Instant,
     ): Boolean = Duration.between(preview.lastUsedAt, now).toHours() >= previewsConfig.idleEvictHours
 
-    /**
-     * Marks a preview used (a run on it — P4); the ledger row follows. Atomic per branch: a refresh swapping the
-     * preview's bundle meanwhile is never undone by a stale copy.
-     */
-    fun touch(branch: String) {
-        val now = clock.instant()
-        val touched = previews.computeIfPresent(branch) { _, p -> p.copy(lastUsedAt = now) } ?: return
-        book.touch(touched.bundle.id, now)
-    }
-
     suspend fun refresh(
         branch: String? = null,
-        ownerSubject: String? = null,
+        caller: Caller? = null,
     ): RefreshOutcome {
-        val target = branch?.takeIf { it.isNotBlank() } ?: servedBranch
+        val target = branch ?: servedBranch
         val kind = if (target == servedBranch) BundleKind.SERVED else BundleKind.PREVIEW
         return try {
-            refreshLocked(target, kind, ownerSubject).also { refreshed(if (it.changed) LOADED else UNCHANGED) }
+            refreshLocked(target, kind, caller).also { refreshed(if (it.changed) LOADED else UNCHANGED) }
         } catch (e: AutomationException) {
             refreshed(e.code.code)
             throw e
@@ -146,76 +207,102 @@ class Bundles(
     private suspend fun refreshLocked(
         target: String,
         kind: BundleKind,
-        ownerSubject: String?,
+        caller: Caller?,
     ): RefreshOutcome {
-        if (kind == BundleKind.PREVIEW && !allowed(target)) {
-            throw AutomationException(ErrorCode.BRANCH_NOT_ALLOWED, "branch $target is not an allowed preview branch")
-        }
         if (!lock.tryLock()) throw AutomationException(ErrorCode.REFRESH_IN_PROGRESS, "a refresh is in progress; retry")
         try {
-            return withContext(Dispatchers.IO) { swap(target, kind, ownerSubject) }
+            return withContext(Dispatchers.IO) {
+                if (kind == BundleKind.SERVED) swapServed(target) else swapPreview(target, caller)
+            }
         } finally {
             lock.unlock()
         }
     }
 
-    private fun swap(
-        branch: String,
-        kind: BundleKind,
-        ownerSubject: String?,
-    ): RefreshOutcome {
-        val prior = if (kind == BundleKind.PREVIEW) previews[branch] else null
-        if (prior?.ownerSubject != null && prior.ownerSubject != ownerSubject) {
-            throw AutomationException(ErrorCode.REFRESH_FORBIDDEN, "the preview branch belongs to another caller")
-        }
-        val current = if (kind == BundleKind.SERVED) served else prior?.bundle
+    private fun swapServed(branch: String): RefreshOutcome {
+        val current = served
         val checkout =
             try {
                 source.checkout(branch)
             } catch (e: CheckoutFailedException) {
-                if (kind == BundleKind.SERVED) refreshFailed = true
+                refreshFailed = true
                 log.warn("automation: refresh of {} failed: {}", branch, e.message)
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, e.message ?: "checkout failed")
             }
-        if (kind == BundleKind.SERVED) latestCommit = checkout.commit
+        latestCommit = checkout.commit
         if (current != null && current.commit == checkout.commit) {
-            if (kind == BundleKind.SERVED) refreshFailed = false
-            if (prior != null) {
-                val now = clock.instant()
-                book.touch(current.id, now)
-                previews[branch] = Preview(current, now, ownerSubject)
-            }
+            refreshFailed = false
             return RefreshOutcome(current, changed = false)
         }
-        val bundle =
-            try {
-                loader.load(checkout, kind)
-            } catch (e: BundleInvalidException) {
-                if (kind == BundleKind.SERVED) refreshFailed = true
-                log.warn("automation: {} at {} refused: {}", branch, checkout.commit.take(12), e.diagnostics)
-                throw AutomationException(
-                    ErrorCode.BUNDLE_INVALID,
-                    "the bundle at ${checkout.commit.take(12)} is invalid (${e.diagnostics.size} finding(s))",
-                    buildJsonObject { put("diagnostics", JsonArray(e.diagnostics.map { JsonPrimitive(it) })) },
-                )
-            }
+        val bundle = load(checkout, BundleKind.SERVED)
         try {
-            if (kind == BundleKind.SERVED) prepare(bundle)
+            prepare(bundle)
         } catch (e: AutomationException) {
-            if (kind == BundleKind.SERVED) refreshFailed = true
+            refreshFailed = true
             throw e
         }
         book.record(bundle)
-        when (kind) {
-            BundleKind.SERVED -> {
-                served = bundle
-                refreshFailed = false
-            }
-            BundleKind.PREVIEW -> previews[branch] = Preview(bundle, bundle.loadedAt, ownerSubject)
-        }
-        log.info("automation: {} now serves {}", kind.wire, bundle.id)
+        served = bundle
+        refreshFailed = false
+        log.info("automation: served now serves {}", bundle.id)
         return RefreshOutcome(bundle, changed = true)
     }
+
+    private fun swapPreview(
+        branch: String,
+        caller: Caller?,
+    ): RefreshOutcome {
+        val person = caller?.previewPerson() ?: previewForbidden()
+        if (caller.roles.none { it in refreshRoles }) previewForbidden()
+        if (!changeBranch.matches(branch) || !allowed(branch)) {
+            throw AutomationException(ErrorCode.BRANCH_NOT_ALLOWED, "not an allowed Change branch")
+        }
+        val verify = previewAuthority ?: previewUnavailable()
+        val source = previewSource ?: previewUnavailable()
+        val ref = "refs/heads/$branch"
+        val proof = verify.authorize(person, ref, null)
+        if (proof.fullRef != ref || !fullCommit.matches(proof.head)) previewUnavailable()
+        val prior = previews[branch]?.takeIf { it.proof == proof && it.owner == person }
+        val bundle =
+            prior?.bundle ?: try {
+                source.load(branch, proof.head) { checkout ->
+                    if (checkout.branch != branch || checkout.commit != proof.head) previewChanged()
+                    load(checkout, BundleKind.PREVIEW)
+                }
+            } catch (_: CheckoutFailedException) {
+                throw AutomationException(ErrorCode.CHECKOUT_FAILED, "could not check out the authorized Change")
+            }
+        if (bundle.branch != branch || bundle.commit != proof.head) previewChanged()
+        revalidate(person, proof)
+        val now = clock.instant()
+        if (prior == null) book.record(bundle) else book.touch(bundle.id, now)
+        previews[branch] = Preview(bundle, now, person, proof)
+        return RefreshOutcome(bundle, changed = prior == null)
+    }
+
+    private fun revalidate(
+        person: PreviewPerson,
+        expected: ChangePreviewProof,
+    ) {
+        val verify = previewAuthority ?: previewUnavailable()
+        if (verify.authorize(person, expected.fullRef, expected) != expected) previewChanged()
+    }
+
+    private fun load(
+        checkout: Checkout,
+        kind: BundleKind,
+    ): Bundle =
+        try {
+            loader.load(checkout, kind)
+        } catch (e: BundleInvalidException) {
+            if (kind == BundleKind.SERVED) refreshFailed = true
+            log.warn("automation: {} at {} refused: {}", checkout.branch, checkout.commit.take(12), e.diagnostics)
+            throw AutomationException(
+                ErrorCode.BUNDLE_INVALID,
+                "the bundle at ${checkout.commit.take(12)} is invalid (${e.diagnostics.size} finding(s))",
+                buildJsonObject { put("diagnostics", JsonArray(e.diagnostics.map { JsonPrimitive(it) })) },
+            )
+        }
 
     private fun allowed(branch: String): Boolean =
         previewsConfig.allowedBranches.any { p ->

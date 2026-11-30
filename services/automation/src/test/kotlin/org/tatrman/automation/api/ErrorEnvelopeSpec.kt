@@ -151,6 +151,8 @@ class ErrorEnvelopeSpec :
                 ErrorCode.PORT,
                 ErrorCode.AS_OF,
                 ErrorCode.BUNDLE,
+                ErrorCode.CHANGE_HEAD_CHANGED,
+                ErrorCode.CHANGE_AUTHORITY_UNAVAILABLE,
                 ErrorCode.DISABLED,
                 ErrorCode.RECIPE_STALE,
                 ErrorCode.PROGRAM_STALE,
