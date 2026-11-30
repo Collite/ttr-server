@@ -159,6 +159,41 @@ class RefreshSpec :
             Files.list(clones).use { s -> s.map { it.fileName.toString() }.toList() } shouldBe listOf("master")
         }
 
+        "a close ordered after final authorization fences subsequent access to an overlapping publication" {
+            val branch = "model/maya/1"
+            val head = "a".repeat(40)
+            val proof = ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", "refs/heads/$branch", head, 1)
+            val owner =
+                Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = "https://realm.test")
+            val book = BundleFixture.MemoryBook()
+            var open = true
+            val bundles =
+                BundleFixture.bundles(
+                    BundleSource { error("served checkout is not used") },
+                    allowed = listOf("model/maya/*"),
+                    book = book,
+                    authority =
+                        ChangePreviewAuthority { _, _, expected ->
+                            if (!open) previewForbidden()
+                            if (expected == proof) open = false
+                            proof
+                        },
+                    previewSource =
+                        PreviewBundleSource { change, sha, load ->
+                            load(BundleFixture.checkout(branch = change, commit = sha))
+                        },
+                )
+            val published = bundles.refresh(branch, owner).bundle
+            book.rows.keys shouldBe setOf(published.id)
+            val receipt = book.rows.getValue(published.id)
+            bundles.visiblePreviews(owner) shouldBe emptyList()
+            shouldThrow<AutomationException> { bundles.previewFor(published.id, owner) }.code shouldBe
+                ErrorCode.BUNDLE_UNKNOWN
+            shouldThrow<AutomationException> { bundles.refresh(branch, owner) }.code shouldBe
+                ErrorCode.REFRESH_FORBIDDEN
+            book.rows.getValue(published.id) shouldBe receipt
+        }
+
         "one refresh at a time: a second one meanwhile is 409 refresh-in-progress" {
             val entered = CompletableDeferred<Unit>()
             val release = CountDownLatch(1)
