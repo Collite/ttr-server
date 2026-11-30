@@ -16,6 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **NLP open/paid split (OL W4 S2).** The open wheel and NLP image keep
+  annotation, gazetteers, morphology and the installed-stage interface. Use
+  the paid `nlp-rules` image for the bundled rules provider. A pipeline using
+  `rules` on the open image gets `NLS-PACK-006`. The wire fields are unchanged
+  and the open image reports zero loaded packs. Model cross-checks move from
+  `ttr-nlp validate --model` and `ttrnlp.packs.validate_sources(..., model=...)`
+  to the `ttr-nlp-rules` CLI and validator. The last verified open source with
+  the engine is `85ab8bfe`. PyPI `ttr-nlp==0.10.1` retains the engine and old CLI.
+
 - **chrono 0.11.39 — basic time grounding (OL W3 S3).** The open service and grounding corpus return to
   `b3f1e040`. Basic chrono grounds supplied time spans and omits the optional `scan` capability from
   `GetStatus`. `chrono/v0.11.38` was the last open TS image with phrase scanning.

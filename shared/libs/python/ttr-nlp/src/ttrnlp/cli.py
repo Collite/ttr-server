@@ -3,12 +3,12 @@
 
 The command that matters is ``ttr-nlp validate``, and its whole point is that it
 runs the *same* ``ttrnlp.packs.validate`` code path as the service boot and
-``ReloadPacks``: a pack that validates on a laptop validates identically in the
-cluster, and the DFP model-validator wraps this rather than reimplementing it.
+``ReloadPacks``: a source that validates on a laptop is checked the same way in the
+service.
 
 Written with stdlib ``argparse`` and nothing else. A CLI framework would be a
 mandatory dependency for every consumer that only wants the library, and this
-surface is one subcommand and three options.
+surface is one subcommand.
 
 Exit codes (contracts §9)::
 
@@ -45,29 +45,23 @@ EXIT_USAGE = 2
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ttr-nlp",
-        description="Tatrman NLP suite — rule-pack and gazetteer-list tooling.",
+        description="Tatrman NLP suite — gazetteer and pipeline stage tooling.",
     )
     parser.add_argument("--version", action="version", version=f"ttr-nlp {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     validate = sub.add_parser(
         "validate",
-        help="validate rule packs and gazetteer lists",
+        help="validate gazetteer lists and installed stage sources",
         description=(
             "Validate each PATH (a list or stage source file, or a directory of "
-            "them) through the stages installed in the `ttrnlp.stages` group — "
-            "the rule engine owns `*.pack.yaml`. This runs the same code path as "
+            "them) through the stages installed in the `ttrnlp.stages` group. "
+            "This runs the same code path as "
             "the nlp service's boot-time load and its ReloadPacks RPC, so a "
             "source that passes here passes there."
         ),
     )
     validate.add_argument("paths", nargs="+", metavar="PATH")
-    validate.add_argument(
-        "--model",
-        metavar="DIR",
-        help="also cross-check QueryPattern query ids and parameter names "
-        "against a TTR-M model (contracts §5)",
-    )
     validate.add_argument(
         "--json",
         action="store_true",
@@ -144,15 +138,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return EXIT_USAGE
 
-    if args.model is not None and not Path(args.model).exists():
-        print(
-            f"ttr-nlp validate: --model directory does not exist: {args.model}",
-            file=sys.stderr,
-        )
-        return EXIT_USAGE
-
     try:
-        diagnostics = validate_sources(args.paths, model=args.model)
+        diagnostics = validate_sources(args.paths)
     except StageError as exc:
         # The environment, not the sources: two installed stages clash.
         print(f"ttr-nlp validate: {exc}", file=sys.stderr)

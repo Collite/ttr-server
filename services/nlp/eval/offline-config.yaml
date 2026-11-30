@@ -82,18 +82,16 @@ lane_overrides:
     DEP_PARSE.cs: "stanza"
     NER.cs: "nametag3"
 
-# The wheel's own fixtures, mounted by the compose file. Using them rather than a
-# copy is what makes the recipe runnable from a clean checkout with nothing to
-# fetch — and it means this run exercises the same packs the unit suite does.
+# Gazetteer lists from the library fixtures. This drill has no installed stage sources.
 packs:
-  sources: ["/etc/nlp/packs"]
+  sources: []
 lists:
   sources: ["/etc/nlp/lists"]
 
 # LM (NLS-P9.1) — the compiled Czech snapshot, mounted by the compose file from
 # `dist/morph` (run `just morph-compile` first). `sources` lists the body and
 # its separable share-alike member files; fail-all, so a directory that did not
-# mount reports LM-MORPH-001 on GetStatus.morph_state and costs `morph-patterns`
+# mount reports LM-MORPH-001 on GetStatus.morph_state and costs `morph-mentions`
 # only.
 #
 # The queue spools to a container-local directory rather than posting: the
@@ -112,34 +110,13 @@ morph:
     dfp: { spans: false, retention_days: 90 }
 
 pipelines:
-  # One pipeline per hero pack. They are separate packs (each names its own
-  # phases), and `rules.jsonl` names the pipeline per case — so the invoices
-  # corpus lines run the invoices pack and the role lines run the role pack,
-  # rather than one pipeline being asked to be both.
-  query-patterns:
+  mentions:
     ops: [TOKENIZE, SENTENCE_SPLIT, LEMMATIZE, NER]
     gazetteer: [dfp-entity-aliases]
-    rules:
-      - { pack: hero-cs-invoices, phase: name-candidates }
-      - { pack: hero-cs-invoices, phase: query-match }
-  role-patterns:
-    ops: [TOKENIZE, SENTENCE_SPLIT, LEMMATIZE]
-    gazetteer: [dfp-entity-aliases]
-    rules:
-      - { pack: hero-cs-role, phase: query-match }
-  # The same invoices pack, run over the LEXICON instead of an engine
-  # (NLS-P9.1). `morph: true` replaces TOKENIZE + LEMMATIZE with MORPH_TOKENIZE
-  # + MORPH_ANNOTATE, in-process; `NER` stays, so the lane matrix is untouched —
-  # NameTag in the option lane, NLS-NLP-011 in the default one. Declared BESIDE
-  # `query-patterns` rather than replacing it so a single drill can run both and
-  # compare, which is the only way to see what the swap changed.
-  morph-patterns:
+  morph-mentions:
     morph: true
     ops: [NER]
     gazetteer: [dfp-entity-aliases]
-    rules:
-      - { pack: hero-cs-invoices, phase: name-candidates }
-      - { pack: hero-cs-invoices, phase: query-match }
 
 default_language: "cs"
 log_level: "INFO"

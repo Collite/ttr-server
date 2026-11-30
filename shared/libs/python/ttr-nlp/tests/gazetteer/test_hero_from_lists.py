@@ -1,17 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""NLS-P2.1.T5 — the heroes, with the gazetteer where the hand-adding was.
-
-`test_hero.py` builds each hero's `Lookup` annotations from its `expected.yaml`,
-and says in its own docstring why: that file is the contract between the phases,
-and P2 has to produce exactly those Lookups from a list file instead. This is
-that half.
-
-The test is deliberately *not* a rewrite of `test_hero.py`. That suite keeps
-running unchanged — it is the proof that the rules still work off the contract —
-and this one proves the gazetteer satisfies the contract, feature for feature and
-offset for offset. Both together mean the pipeline is real end to end, and either
-one failing says which half broke.
-"""
+"""Match the original hero Lookup goldens in both NLP lanes."""
 
 from __future__ import annotations
 
@@ -22,11 +10,8 @@ import pytest
 from tests.conftest import load_engines, load_expected
 from ttrnlp.doc import build_document
 from ttrnlp.gazetteer import build_gazetteer, load_list
-from ttrnlp.rules import build_pack
-from ttrnlp.rules.pipeline import run_phases
 
 LISTS = Path(__file__).parent.parent / "fixtures" / "lists" / "valid"
-PACKS = Path(__file__).parent.parent / "fixtures" / "packs" / "valid"
 
 HEROES = ["hero-cs-invoices", "hero-cs-role"]
 
@@ -78,26 +63,6 @@ def test_the_gazetteer_produces_exactly_the_expected_lookups(hero, lane):
         )
         assert doc.text[actual.start : actual.end] == want["text"]
         assert dict(actual.features) == want["features"]
-
-
-@pytest.mark.parametrize("hero", HEROES)
-@pytest.mark.parametrize("lane", ["option", "default"])
-def test_the_hero_answer_survives_the_swap(hero, lane):
-    """The point of the whole phase: gazetteer-produced Lookups drive the same
-    rules to the same `QueryPattern` the hand-added ones did."""
-    doc, expected, _ = hero_document(hero, lane=lane)
-    run_phases(doc, [build_pack(PACKS / f"{hero}.pack.yaml")])
-
-    produced = sorted(doc.annset("").with_type("QueryPattern"), key=lambda a: a.start)
-    wanted = expected["query_patterns"][f"{lane}_lane"]
-
-    assert len(produced) == len(wanted), [
-        (a.start, a.end, dict(a.features)) for a in produced
-    ]
-    for actual, want in zip(produced, wanted, strict=True):
-        assert (actual.start, actual.end) == (want["start"], want["end"])
-        for key, value in want["features"].items():
-            assert actual.features.get(key) == value
 
 
 def test_lemma_mode_is_what_carries_the_invoices_hero():

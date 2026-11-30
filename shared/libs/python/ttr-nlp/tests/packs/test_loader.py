@@ -36,36 +36,12 @@ from ttrnlp.packs.loader import (
 )
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
-VALID_PACKS = FIXTURES / "packs" / "valid"
-INVALID_PACKS = FIXTURES / "packs" / "invalid"
 VALID_LISTS = FIXTURES / "lists" / "valid"
 INVALID_LISTS = FIXTURES / "lists" / "invalid"
 
-GOOD_PACK = """
-pack: <ID>
-version: 1
-phases:
-  - phase: p
-    input: [Token]
-    control: appelt
-    rules:
-      - rule: R
-        lhs: [ { ann: Token } ]
-        rhs: [ { add: { type: M } } ]
-"""
+pytestmark = pytest.mark.usefixtures("installed_probe_stage")
 
-BAD_PACK = """
-pack: broken
-version: 1
-phases:
-  - phase: p
-    input: [Token]
-    control: appelts
-    rules:
-      - rule: R
-        lhs: [ { ann: Token } ]
-        rhs: [ { add: { type: M } } ]
-"""
+BAD_PACK = "bad entry"
 
 GOOD_LIST = """
 list: <ID>
@@ -78,10 +54,7 @@ entries:
 
 
 def good_pack(pack_id: str) -> str:
-    """`.format()` is unusable here — a pack body is full of YAML flow mappings
-    (`{ ann: Token }`) and every brace would need doubling, which is exactly the
-    kind of noise that makes a fixture unreadable."""
-    return GOOD_PACK.replace("<ID>", pack_id)
+    return pack_id + "\n"
 
 
 def good_list(list_id: str) -> str:
@@ -99,10 +72,7 @@ def tree(root: Path, files: dict[str, str]) -> Path:
 def three_good(root: Path) -> Path:
     return tree(
         root,
-        {
-            f"{name}.pack.yaml": good_pack(name)
-            for name in ("alpha", "beta", "gamma")
-        }
+        {f"{name}.sample.yaml": good_pack(name) for name in ("alpha", "beta", "gamma")}
         | {"vocab.list.yaml": good_list("vocab")},
     )
 
@@ -112,7 +82,7 @@ def three_good(root: Path) -> Path:
 
 def test_three_good_packs_and_one_bad_one_load_nothing(tmp_path):
     three_good(tmp_path)
-    (tmp_path / "broken.pack.yaml").write_text(BAD_PACK, encoding="utf-8")
+    (tmp_path / "broken.sample.yaml").write_text(BAD_PACK, encoding="utf-8")
 
     with pytest.raises(LoadError) as raised:
         load_sources([str(tmp_path)])
@@ -120,16 +90,14 @@ def test_three_good_packs_and_one_bad_one_load_nothing(tmp_path):
     # Exactly the bad pack's diagnostics — the good three contribute none.
     assert [d.pack for d in raised.value.diagnostics] == ["broken"]
     assert raised.value.codes == [NLS_PACK_001]
-    assert "appelts" in raised.value.diagnostics[0].message
+    assert "bad entry" in raised.value.diagnostics[0].message
 
 
-def test_the_error_names_every_broken_file_not_just_the_first():
-    """One round trip per fix would make a six-typo pack tree a six-run job."""
+def test_the_error_names_every_broken_file_not_just_the_first(tmp_path):
+    files = {"first.sample.yaml": BAD_PACK, "second.sample.yaml": BAD_PACK}
     with pytest.raises(LoadError) as raised:
-        load_sources([str(INVALID_PACKS)])
-
-    sources = {Path(d.source).name for d in raised.value.diagnostics}
-    assert len(sources) == len(list(INVALID_PACKS.glob("*.pack.yaml")))
+        load_sources([str(tree(tmp_path, files))])
+    assert {Path(d.source).name for d in raised.value.diagnostics} == set(files)
 
 
 def test_all_good_sources_produce_a_state(tmp_path):
@@ -171,12 +139,10 @@ def test_a_configmap_update_with_the_same_content_keeps_the_state_id(tmp_path):
     assert before == after
 
 
-def test_the_shipped_fixtures_load_as_one_state():
-    """The coverage packs and the hero list, together, the way a deployment holds
-    them — a pack tree and a list tree as two separate sources."""
-    state = load_sources([str(VALID_PACKS), str(VALID_LISTS)])
-
-    assert "hero-cs-invoices" in state.packs
+def test_the_shipped_lists_and_stage_fixtures_load_as_one_state(tmp_path):
+    root = tree(tmp_path, {"entry.sample.yaml": good_pack("entry")})
+    state = load_sources([str(root), str(VALID_LISTS)])
+    assert "entry" in state.packs
     assert "dfp-entity-aliases" in state.lists
 
 
@@ -215,7 +181,7 @@ def test_a_file_that_cannot_be_read_is_a_diagnostic_not_a_crash(tmp_path):
     came back from `ReloadPacks` as UNKNOWN. What an operator needs is
     NLS-PACK-001 naming the file.
     """
-    path = tmp_path / "sealed.pack.yaml"
+    path = tmp_path / "sealed.sample.yaml"
     path.write_text(good_pack("sealed"), encoding="utf-8")
     path.chmod(0o000)
     try:
@@ -233,7 +199,7 @@ def test_a_file_that_is_not_utf8_is_a_diagnostic_not_a_crash(tmp_path):
     """`UnicodeDecodeError` is a `ValueError`, NOT an `OSError`, so guarding only
     the latter left it escaping — and one stray byte in a mounted configmap is
     the likeliest way a cluster meets this."""
-    (tmp_path / "latin.pack.yaml").write_bytes(
+    (tmp_path / "latin.sample.yaml").write_bytes(
         b"pack: x\nversion: 1\n# z\xe1kazn\xedk\n"
     )
 
@@ -249,7 +215,7 @@ def test_an_unreadable_file_does_not_hide_the_rest_of_the_tree(tmp_path):
     suffix pass — so an author fixed one unreadable pack only to be told about
     the next, and the lists were never even looked at."""
     three_good(tmp_path)
-    (tmp_path / "latin.pack.yaml").write_bytes(b"# z\xe1kazn\xedk\n")
+    (tmp_path / "latin.sample.yaml").write_bytes(b"# z\xe1kazn\xedk\n")
     (tmp_path / "bad.list.yaml").write_text(
         "id: nope\nentries: not-a-list\n", encoding="utf-8"
     )
@@ -258,14 +224,16 @@ def test_an_unreadable_file_does_not_hide_the_rest_of_the_tree(tmp_path):
         load_sources([str(tmp_path)])
 
     messages = " ".join(d.message for d in raised.value.diagnostics)
-    assert "latin.pack.yaml" in messages
+    assert "latin.sample.yaml" in messages
     # The list was reached, parsed and complained about in the SAME run.
     assert NLS_PACK_003 in raised.value.codes
 
 
-def test_a_single_file_is_a_valid_source():
-    state = load_sources([str(VALID_PACKS / "hero-cs-role.pack.yaml")])
-    assert sorted(state.packs) == ["hero-cs-role"]
+def test_a_single_file_is_a_valid_source(tmp_path):
+    source = (
+        tree(tmp_path, {"entry.sample.yaml": good_pack("entry")}) / "entry.sample.yaml"
+    )
+    assert sorted(load_sources([str(source)]).packs) == ["entry"]
 
 
 def test_a_file_of_an_unknown_kind_is_rejected(tmp_path):
@@ -278,7 +246,7 @@ def test_a_file_of_an_unknown_kind_is_rejected(tmp_path):
 
 
 def test_files_are_found_recursively(tmp_path):
-    tree(tmp_path, {"world/dfp/deep.pack.yaml": good_pack("deep")})
+    tree(tmp_path, {"world/dfp/deep.sample.yaml": good_pack("deep")})
     assert sorted(load_sources([str(tmp_path)]).packs) == ["deep"]
 
 
@@ -295,7 +263,7 @@ def test_any_byte_change_gives_a_new_state_id(tmp_path):
     root = three_good(tmp_path)
     before = load_sources([str(root)]).state_id
 
-    pack = root / "alpha.pack.yaml"
+    pack = root / "alpha.sample.yaml"
     pack.write_text(pack.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 
     assert load_sources([str(root)]).state_id != before
@@ -317,8 +285,8 @@ def test_the_state_id_ignores_mtimes(tmp_path):
 
 def test_the_state_id_does_not_depend_on_the_order_sources_are_given(tmp_path):
     """Two mount points listed either way round are the same snapshot."""
-    a = tree(tmp_path / "a", {"a.pack.yaml": good_pack("a")})
-    b = tree(tmp_path / "b", {"b.pack.yaml": good_pack("b")})
+    a = tree(tmp_path / "a", {"a.sample.yaml": good_pack("a")})
+    b = tree(tmp_path / "b", {"b.sample.yaml": good_pack("b")})
 
     assert (
         load_sources([str(a), str(b)]).state_id
@@ -344,8 +312,8 @@ def test_an_empty_source_is_not_an_error(tmp_path):
 
 
 def test_two_packs_with_the_same_id_across_sources_are_rejected(tmp_path):
-    a = tree(tmp_path / "a", {"one.pack.yaml": good_pack("clash")})
-    b = tree(tmp_path / "b", {"two.pack.yaml": good_pack("clash")})
+    a = tree(tmp_path / "a", {"one.sample.yaml": good_pack("clash")})
+    b = tree(tmp_path / "b", {"two.sample.yaml": good_pack("clash")})
 
     with pytest.raises(LoadError) as raised:
         load_sources([str(a), str(b)])
@@ -354,8 +322,8 @@ def test_two_packs_with_the_same_id_across_sources_are_rejected(tmp_path):
     assert diagnostic.code == NLS_PACK_001
     assert "duplicate pack id 'clash'" in diagnostic.message
     # Both sides named: "which two files" is the only useful thing to say.
-    assert "one.pack.yaml" in diagnostic.message
-    assert diagnostic.source.endswith("two.pack.yaml")
+    assert "one.sample.yaml" in diagnostic.message
+    assert diagnostic.source.endswith("two.sample.yaml")
 
 
 def test_two_lists_with_the_same_id_across_sources_are_rejected(tmp_path):
@@ -376,7 +344,7 @@ def test_a_pack_and_a_list_may_share_an_id(tmp_path):
     root = tree(
         tmp_path,
         {
-            "p.pack.yaml": good_pack("same"),
+            "p.sample.yaml": good_pack("same"),
             "l.list.yaml": good_list("same"),
         },
     )
@@ -468,18 +436,16 @@ def test_a_url_source_is_fetched_and_loaded(monkeypatch):
         return _Response(good_pack("remote"))
 
     monkeypatch.setattr(httpx, "get", fake_get)
-    state = load_sources(["https://packs.example/dfp/remote.pack.yaml"])
+    state = load_sources(["https://packs.example/dfp/remote.sample.yaml"])
 
-    assert seen["url"] == "https://packs.example/dfp/remote.pack.yaml"
+    assert seen["url"] == "https://packs.example/dfp/remote.sample.yaml"
     assert sorted(state.packs) == ["remote"]
 
 
 def test_a_url_may_serve_a_list_too(monkeypatch):
     import httpx
 
-    monkeypatch.setattr(
-        httpx, "get", lambda url, **kw: _Response(good_list("remote"))
-    )
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: _Response(good_list("remote")))
     state = load_sources(["https://packs.example/remote.list.yaml"])
     assert sorted(state.lists) == ["remote"]
 
@@ -495,7 +461,7 @@ def test_a_connection_error_is_a_diagnostic(monkeypatch):
     monkeypatch.setattr(httpx, "get", refuse)
 
     with pytest.raises(LoadError) as raised:
-        load_sources(["https://packs.example/remote.pack.yaml"])
+        load_sources(["https://packs.example/remote.sample.yaml"])
 
     (diagnostic,) = raised.value.diagnostics
     assert diagnostic.code == NLS_PACK_001
@@ -509,7 +475,7 @@ def test_an_http_error_status_is_a_diagnostic(monkeypatch):
     monkeypatch.setattr(httpx, "get", lambda url, **kw: _Response("", status=404))
 
     with pytest.raises(LoadError) as raised:
-        load_sources(["https://packs.example/remote.pack.yaml"])
+        load_sources(["https://packs.example/remote.sample.yaml"])
     assert "HTTP 404" in raised.value.diagnostics[0].message
 
 
@@ -526,7 +492,7 @@ def test_the_http_extra_being_absent_says_so(monkeypatch):
     monkeypatch.setitem(sys.modules, "httpx", None)
 
     with pytest.raises(LoadError) as raised:
-        load_sources(["https://packs.example/remote.pack.yaml"])
+        load_sources(["https://packs.example/remote.sample.yaml"])
     assert "ttr-nlp[http]" in raised.value.diagnostics[0].message
 
 
@@ -546,12 +512,12 @@ def test_packs_are_read_before_lists(tmp_path):
     otherwise identical input."""
     files, _ = read_sources([str(three_good(tmp_path))])
     kinds = [f.kind for f in files]
-    assert kinds == sorted(kinds, key=lambda k: k != "pack")
+    assert kinds == ["rules", "rules", "rules", "list"]
 
 
 def test_gathering_collects_without_raising(tmp_path):
     three_good(tmp_path)
-    (tmp_path / "broken.pack.yaml").write_text(BAD_PACK, encoding="utf-8")
+    (tmp_path / "broken.sample.yaml").write_text(BAD_PACK, encoding="utf-8")
 
     gathered = gather_sources([str(tmp_path)])
 

@@ -9,7 +9,7 @@ so a pack that validates on a laptop validates identically in the cluster.
 **The names below resolve on first use, not at import.** contracts §6 puts
 ``load_sources`` and ``validate_sources`` on this package, but importing them
 here eagerly creates a cycle: ``diag.py`` lives under ``packs``, so
-``ttrnlp.rules`` and ``ttrnlp.gazetteer`` both import from this package, while
+Stage providers and ``ttrnlp.gazetteer`` import diagnostics from this package, while
 ``loader`` imports from both of them. Initialising the package would then
 initialise its own dependents, and whichever of the three a consumer imported
 first would decide whether it worked. PEP 562's module ``__getattr__`` gives the

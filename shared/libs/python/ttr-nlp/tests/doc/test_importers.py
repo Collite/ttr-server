@@ -179,9 +179,7 @@ def test_label_is_trusted_when_there_is_no_cnec_tag(sample_en_invoices):
 
 
 def test_secondary_hero_has_tokens_but_no_entities(hero_cs_role):
-    doc = build_document(
-        hero_cs_role["text"], hero_cs_role["engines"], language="cs"
-    )
+    doc = build_document(hero_cs_role["text"], hero_cs_role["engines"], language="cs")
     assert len(_by_type(doc, "Token")) == 4
     # An AnnotationSet iterates in offset order, not insertion order, so compare
     # the multiset of types rather than a sequence.
@@ -268,35 +266,6 @@ def test_the_first_engine_to_report_a_span_owns_it_whole():
         assert "upos" not in token.features
 
 
-def test_matching_is_indifferent_to_duplicate_spans_either_way():
-    """Rule matching is NOT the reason the dedup exists — pinned so that nobody
-    reasons their way to the opposite conclusion.
-
-    It looks like it should be: `Ann` matches the next annotation in the visible
-    list and will not skip a non-matching one, which is the boundary
-    `rules/compiler.py` documents for mixed `input:` types. But it re-syncs to the
-    current text offset first (`useoffset=True`), and that skips any annotation
-    starting before it — so a duplicate at the same span is stepped straight over
-    and three adjacent lemmas match the same way with one engine or three.
-    """
-    from ttrnlp.rules import build_pack
-    from ttrnlp.rules.pipeline import run_phases
-
-    pack = build_pack(
-        "pack: adjacency\nversion: 1\nphases:\n"
-        "  - phase: p\n    input: [Token]\n    control: appelt\n"
-        "    rules:\n      - rule: R\n"
-        "        lhs: [ { lemma: alpha }, { lemma: beta }, { lemma: gamma } ]\n"
-        "        rhs: [ { add: { type: M } } ]\n"
-    )
-    one, two = _two_token_engines()[:1], _two_token_engines()
-    for engines in (one, two):
-        doc = build_document(DUPLICATED_TEXT, engines, language="en")
-        report = run_phases(doc, [pack])
-        assert report.firings == 1
-        assert [(a.start, a.end) for a in _by_type(doc, "M")] == [(0, 16)]
-
-
 def test_annotations_of_different_types_at_one_span_both_survive():
     """The dedup is per (type, span). A `Lookup` laid over a `Token`, or an
     entity exactly covering one, is not a duplicate of it."""
@@ -305,8 +274,9 @@ def test_annotations_of_different_types_at_one_span_both_survive():
             "engine": "spacy",
             "tokens": [{"text": "Microsoft", "charStart": 0, "charEnd": 9}],
             "sentences": [{"charStart": 0, "charEnd": 9}],
-            "entities": [{"text": "Microsoft", "label": "ORG",
-                          "charStart": 0, "charEnd": 9}],
+            "entities": [
+                {"text": "Microsoft", "label": "ORG", "charStart": 0, "charEnd": 9}
+            ],
         }
     ]
     doc = build_document("Microsoft", engines, language="en")

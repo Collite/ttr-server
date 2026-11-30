@@ -20,14 +20,11 @@ import pytest
 
 from ttrnlp.cli import EXIT_OK, EXIT_USAGE, EXIT_VALIDATION_ERRORS, main
 
-from .test_loader import good_pack, three_good, tree
+from .test_loader import BAD_PACK, good_pack, three_good, tree
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
-VALID_PACKS = FIXTURES / "packs" / "valid"
-INVALID_PACKS = FIXTURES / "packs" / "invalid"
 VALID_LISTS = FIXTURES / "lists" / "valid"
 INVALID_LISTS = FIXTURES / "lists" / "invalid"
-MODEL = FIXTURES / "model"
 
 
 def run(capsys, *argv: str) -> tuple[int, str, str]:
@@ -39,17 +36,23 @@ def run(capsys, *argv: str) -> tuple[int, str, str]:
 # ── exit 0 ───────────────────────────────────────────────────────────────────
 
 
-def test_valid_sources_exit_zero(capsys):
-    code, out, _ = run(capsys, str(VALID_PACKS), str(VALID_LISTS))
+def test_valid_sources_exit_zero(capsys, tmp_path, installed_probe_stage):
+    stage_sources = tree(tmp_path, {"entry.sample.yaml": good_pack("entry")})
+    code, out, _ = run(capsys, str(stage_sources), str(VALID_LISTS))
     assert code == EXIT_OK
     assert out.startswith("OK — ")
     # The paths are echoed: with several sources, "OK" alone leaves the reader
     # unsure which of them was actually looked at.
-    assert str(VALID_PACKS) in out
+    assert str(stage_sources) in out
 
 
-def test_a_single_pack_file_is_a_valid_argument(capsys):
-    code, _, _ = run(capsys, str(VALID_PACKS / "hero-cs-role.pack.yaml"))
+def test_a_single_stage_file_is_a_valid_argument(
+    capsys, tmp_path, installed_probe_stage
+):
+    path = (
+        tree(tmp_path, {"entry.sample.yaml": good_pack("entry")}) / "entry.sample.yaml"
+    )
+    code, _, _ = run(capsys, str(path))
     assert code == EXIT_OK
 
 
@@ -62,12 +65,15 @@ def test_an_empty_directory_exits_zero(capsys, tmp_path):
 # ── exit 1 ───────────────────────────────────────────────────────────────────
 
 
-def test_invalid_packs_exit_one_and_print_every_diagnostic(capsys):
-    code, out, _ = run(capsys, str(INVALID_PACKS))
+def test_invalid_stage_sources_exit_one_and_print_every_diagnostic(
+    capsys, tmp_path, installed_probe_stage
+):
+    files = {"first.sample.yaml": BAD_PACK, "second.sample.yaml": BAD_PACK}
+    code, out, _ = run(capsys, str(tree(tmp_path, files)))
 
     assert code == EXIT_VALIDATION_ERRORS
     lines = [line for line in out.splitlines() if line.startswith("ERROR")]
-    assert len(lines) >= len(list(INVALID_PACKS.glob("*.pack.yaml")))
+    assert len(lines) == len(files)
 
 
 def test_the_human_line_carries_severity_code_where_and_message(capsys):
@@ -86,36 +92,17 @@ def test_the_human_line_carries_severity_code_where_and_message(capsys):
 def test_the_summary_says_nothing_would_load(capsys):
     """A pack author reading a per-file error list has to be told the verdict is
     all-or-nothing — otherwise "8 of 9 are fine" is the natural reading."""
-    _, out, _ = run(capsys, str(INVALID_PACKS))
+    _, out, _ = run(capsys, str(INVALID_LISTS))
     assert "nothing would load (fail-all)" in out
 
 
-def test_a_broken_pack_beside_good_ones_still_exits_one(capsys, tmp_path):
+def test_a_broken_stage_source_beside_good_ones_still_exits_one(
+    capsys, tmp_path, installed_probe_stage
+):
     three_good(tmp_path)
-    (tmp_path / "bad.pack.yaml").write_text(
-        good_pack("bad").replace("appelt", "appelts"), encoding="utf-8"
-    )
+    (tmp_path / "bad.sample.yaml").write_text(BAD_PACK, encoding="utf-8")
     code, _, _ = run(capsys, str(tmp_path))
     assert code == EXIT_VALIDATION_ERRORS
-
-
-def test_model_cross_check_errors_exit_one(capsys, tmp_path):
-    tree(
-        tmp_path,
-        {
-            "q.pack.yaml": (
-                "pack: qp\nversion: 1\nphases:\n"
-                "  - phase: p\n    input: [Token]\n    control: appelt\n"
-                "    rules:\n      - rule: R\n"
-                "        lhs: [ { ann: Token } ]\n"
-                "        rhs: [ { add: { type: QueryPattern, features: "
-                "{ query: not_in_the_model } } } ]\n"
-            )
-        },
-    )
-    code, out, _ = run(capsys, str(tmp_path), "--model", str(MODEL))
-    assert code == EXIT_VALIDATION_ERRORS
-    assert "NLS-PACK-005" in out
 
 
 # ── exit 2 ───────────────────────────────────────────────────────────────────
@@ -135,12 +122,6 @@ def test_every_missing_path_is_named(capsys):
     assert code == EXIT_USAGE
     assert "/nope/one" in err
     assert "/nope/two" in err
-
-
-def test_a_missing_model_directory_exits_two(capsys):
-    code, _, err = run(capsys, str(VALID_PACKS), "--model", "/nope/model")
-    assert code == EXIT_USAGE
-    assert "--model" in err
 
 
 def test_no_subcommand_is_a_usage_error():
@@ -173,7 +154,7 @@ def test_json_output_is_an_array_of_pack_diagnostics(capsys):
 
 
 def test_json_output_on_success_is_an_empty_array(capsys):
-    code, out, _ = run(capsys, str(VALID_PACKS), "--json")
+    code, out, _ = run(capsys, str(VALID_LISTS), "--json")
     assert code == EXIT_OK
     assert json.loads(out) == []
 
@@ -196,8 +177,8 @@ def test_json_output_keeps_czech_readable(capsys, tmp_path):
 
 
 def test_json_and_human_output_agree_on_the_verdict(capsys):
-    human_code, human_out, _ = run(capsys, str(INVALID_PACKS))
-    json_code, json_out, _ = run(capsys, str(INVALID_PACKS), "--json")
+    human_code, human_out, _ = run(capsys, str(INVALID_LISTS))
+    json_code, json_out, _ = run(capsys, str(INVALID_LISTS), "--json")
 
     assert human_code == json_code
     human_lines = [ln for ln in human_out.splitlines() if ln.startswith("ERROR")]
@@ -213,12 +194,12 @@ def test_the_cli_runs_the_shared_path_and_nothing_of_its_own(monkeypatch, capsys
     in the cluster" quietly stops being true otherwise."""
     calls = []
 
-    def spy(sources, *, model=None, pipelines=None):
-        calls.append((list(sources), model, pipelines))
+    def spy(sources):
+        calls.append(list(sources))
         return []
 
     monkeypatch.setattr("ttrnlp.cli.validate_sources", spy)
-    code, _, _ = run(capsys, str(VALID_PACKS), "--model", str(MODEL))
+    code, _, _ = run(capsys, str(VALID_LISTS))
 
     assert code == EXIT_OK
-    assert calls == [([str(VALID_PACKS)], str(MODEL), None)]
+    assert calls == [[str(VALID_LISTS)]]

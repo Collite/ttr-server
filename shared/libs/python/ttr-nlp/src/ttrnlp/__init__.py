@@ -8,15 +8,14 @@ the DFP model-validator import it, and the CLI wraps the same code path.
 Module map (architecture §2):
 
     ttrnlp.doc          annotation model — engine JSON -> gatenlp Document
-    ttrnlp.rules        the JAPE-class rule engine — YAML DSL -> PAMPAC
     ttrnlp.gazetteer    list interchange + Lookup annotation
-    ttrnlp.packs        pack/list loading (fail-all) + THE validation path
+    ttrnlp.packs        stage source and list loading (fail-all) + THE validation path
     ttrnlp.client       gRPC client + HTTP engine-adapter clients
     ttrnlp.cli          `ttr-nlp validate`
 
 The load-bearing property (P-4): annotations are the interface. Engine output,
-gazetteer `Lookup`s and rule output all live in one `Document`; the rule engine
-neither knows nor cares which producer wrote an annotation.
+gazetteer `Lookup`s and optional stage output all live in one `Document`. A stage
+consumes those annotations through the same interface.
 
 The version here is a build-time artifact: the repo tree always says 0.0.0 and
 the publish workflow injects the real version from the release tag. Read it from

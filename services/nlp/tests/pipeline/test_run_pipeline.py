@@ -1,23 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""NLS-P3.2.T1 — RunPipeline, ReloadPacks, lanes and the NL-14 degrade.
-
-Driven over a real `grpc.aio` channel with canned engines, following
-`test_grpc_service.py`: the status codes and the response shapes are the contract
-three other services read, and a servicer called directly would not exercise the
-`context.abort` paths at all.
-
-**The lane matrix is the centre of the file.** Both lanes must reach the same
-`QueryPattern` by *different routes* — that is what makes the degrade a degrade
-rather than a failure. Asserting only the output would pass even if the fallback
-rule were firing in both lanes, which would mean the NER path was dead and nobody
-noticed; asserting only the message would pass if the answer had been lost. So
-both are asserted, in both lanes.
-
-**Reload is asserted for what does not change.** A refused reload must leave the
-`state_id` identical and the previous packs serving. "It returned applied=false"
-is the easy half; "and the old snapshot is still answering" is the half that
-actually protects a cluster.
-"""
+"""The free RunPipeline, status and reload paths over real loopback gRPC."""
 
 from __future__ import annotations
 
@@ -37,7 +19,6 @@ from nlp_service.config import (
     EnginesConfig,
     LangidEngineConfig,
     PipelineConfig,
-    RuleRef,
     SourcesConfig,
 )
 from nlp_service.diagnostics import NLS_NLP_011, NLS_PACK_010
@@ -46,9 +27,9 @@ from nlp_service.engines.base import EngineResult, NerEntity, NlpOp, Token
 from nlp_service.packs_state import PackState
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
-PACKS = FIXTURES / "packs"
 LISTS = FIXTURES / "lists"
-BROKEN = FIXTURES / "packs-broken"
+LIST_FILE = "hero-aliases.list.yaml"
+BAD_LIST = "list: [\n"
 
 TEXT = "Zobraz všechny faktury od zákazníka Microsoft"
 
@@ -60,7 +41,9 @@ HERO_TOKENS = [
     Token(text="faktury", char_start=15, char_end=22, lemma="faktura", upos="NOUN"),
     Token(text="od", char_start=23, char_end=25, lemma="od", upos="ADP"),
     Token(text="zákazníka", char_start=26, char_end=35, lemma="zákazník", upos="NOUN"),
-    Token(text="Microsoft", char_start=36, char_end=45, lemma="Microsoft", upos="PROPN"),
+    Token(
+        text="Microsoft", char_start=36, char_end=45, lemma="Microsoft", upos="PROPN"
+    ),
 ]
 
 HERO_ENTITY = NerEntity(
@@ -75,17 +58,13 @@ HERO_ENTITY = NerEntity(
 PIPELINE = PipelineConfig(
     ops=["TOKENIZE", "SENTENCE_SPLIT", "LEMMATIZE", "NER"],
     gazetteer=["hero-aliases"],
-    rules=[
-        RuleRef(pack="hero-patterns", phase="name-candidates"),
-        RuleRef(pack="hero-patterns", phase="query-match"),
-    ],
 )
 
 
 def a_config(
     *,
     lane: str = "option",
-    packs: list[str] | None = None,
+    lists: list[str] | None = None,
     pipelines: dict | None = None,
 ) -> AppConfig:
     """The service config the whole file runs against.
@@ -134,8 +113,7 @@ def a_config(
                 "NER.cs": "nametag3",
             }
         },
-        packs=SourcesConfig(sources=packs if packs is not None else [str(PACKS)]),
-        lists=SourcesConfig(sources=[str(LISTS)]),
+        lists=SourcesConfig(sources=lists if lists is not None else [str(LISTS)]),
         pipelines=pipelines if pipelines is not None else {"query-patterns": PIPELINE},
         default_language="cs",
     )
@@ -185,9 +163,9 @@ def codes(response) -> list[str]:
     return [m.code for m in response.messages]
 
 
-def query_patterns(response):
+def lookup_spans(response):
     doc = doc_from_proto(response.document)
-    return sorted(doc.annset("").with_type("QueryPattern"), key=lambda a: a.start)
+    return sorted((a.start, a.end) for a in doc.annset("").with_type("Lookup"))
 
 
 # ── the happy path ───────────────────────────────────────────────────────────
@@ -205,27 +183,10 @@ async def test_run_pipeline_returns_every_layer_it_built():
 
     doc = doc_from_proto(resp.document)
     types = {a.type for a in doc.annset("")}
-    # Engine layer, gazetteer layer, lifted layer, rule output — the whole chain.
-    assert {"Token", "Sentence", "ORGANIZATION", "Lookup", "QueryPattern"} <= types
+    # Engine layer, gazetteer layer, lifted layer, rule output — the free pipeline.
+    assert {"Token", "Sentence", "ORGANIZATION", "Lookup"} <= types
     assert doc.features["pipeline"] == "query-patterns"
     assert doc.features["lane"] == "option"
-
-
-@pytest.mark.asyncio
-async def test_the_pipeline_produces_the_hero_query_pattern():
-    server, port, _ = await boot(a_config())
-    try:
-        resp = await run_pipeline(
-            port, text=TEXT, language="cs", pipeline="query-patterns"
-        )
-    finally:
-        await server.stop(None)
-
-    (pattern,) = query_patterns(resp)
-    assert pattern.features["query"] == "faktury_zakaznika"
-    # contracts §5: the parameter value is the binding's span TEXT, not a
-    # normalised id.
-    assert pattern.features["nazev_zakaznika"] == "Microsoft"
 
 
 @pytest.mark.asyncio
@@ -245,8 +206,8 @@ async def test_used_names_a_model_for_every_op_that_ran():
 
 
 @pytest.mark.asyncio
-async def test_phase_traces_cover_all_three_kinds_in_order():
-    """"The rules produced nothing" has at least four causes — no tokens, no
+async def test_phase_traces_cover_engines_and_gazetteer_in_order():
+    """ "The rules produced nothing" has at least four causes — no tokens, no
     lemmas, no Lookups, no match. The trace is what tells them apart without a
     second request."""
     server, port, _ = await boot(a_config())
@@ -258,10 +219,9 @@ async def test_phase_traces_cover_all_three_kinds_in_order():
         await server.stop(None)
 
     kinds = [p.kind for p in resp.phases]
-    assert kinds == ["engine", "gazetteer", "rules", "rules"]
+    assert kinds == ["engine", "gazetteer"]
     by_phase = {p.phase: p for p in resp.phases}
     assert by_phase["hero-aliases"].annotations_added == 2
-    assert by_phase["hero-patterns:query-match"].annotations_added == 1
 
 
 @pytest.mark.asyncio
@@ -273,23 +233,20 @@ async def test_the_output_filters_are_honoured():
             text=TEXT,
             language="cs",
             pipeline="query-patterns",
-            include_types=["QueryPattern"],
+            include_types=["Lookup"],
         )
     finally:
         await server.stop(None)
 
     doc = doc_from_proto(resp.document)
-    assert {a.type for a in doc.annset("")} == {"QueryPattern"}
+    assert {a.type for a in doc.annset("")} == {"Lookup"}
 
 
 # ── the lane matrix (NL-4 / NL-14) ───────────────────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_the_default_lane_degrades_explicitly_and_still_answers():
-    """The NL-14 case, whole. cs NER is unroutable, so: the op is skipped, the
-    response says `NLS-NLP-011`, and the pack's fallback rule still reaches the
-    same QueryPattern through morphology."""
+async def test_the_default_lane_degrades_explicitly_and_keeps_lookups():
     server, port, _ = await boot(a_config(lane="default"))
     try:
         resp = await run_pipeline(
@@ -302,13 +259,9 @@ async def test_the_default_lane_degrades_explicitly_and_still_answers():
     degrade = next(m for m in resp.messages if m.code == NLS_NLP_011)
     assert "cs/NER" in degrade.human_message
 
-    # The answer survived.
-    (pattern,) = query_patterns(resp)
-    assert pattern.features["nazev_zakaznika"] == "Microsoft"
-    # And it came the other way: no NER annotation exists at all.
+    assert lookup_spans(resp) == [(15, 22), (26, 35)]
     doc = doc_from_proto(resp.document)
     assert not list(doc.annset("").with_type("ORGANIZATION"))
-    assert list(doc.annset("").with_type("NameCandidate"))
 
 
 @pytest.mark.asyncio
@@ -324,29 +277,6 @@ async def test_the_option_lane_does_not_degrade():
     assert NLS_NLP_011 not in codes(resp)
     doc = doc_from_proto(resp.document)
     assert len(list(doc.annset("").with_type("ORGANIZATION"))) == 1
-
-
-@pytest.mark.asyncio
-async def test_the_two_lanes_reach_the_same_answer_by_different_rules():
-    """Asserting the output alone would pass even if the fallback fired in both
-    lanes — which would mean the NER path was dead and nobody noticed."""
-    answers = {}
-    fired = {}
-    for lane in ("option", "default"):
-        server, port, _ = await boot(a_config(lane=lane))
-        try:
-            resp = await run_pipeline(
-                port, text=TEXT, language="cs", pipeline="query-patterns"
-            )
-        finally:
-            await server.stop(None)
-        (pattern,) = query_patterns(resp)
-        answers[lane] = pattern.features["nazev_zakaznika"]
-        doc = doc_from_proto(resp.document)
-        fired[lane] = bool(list(doc.annset("").with_type("ORGANIZATION")))
-
-    assert answers["option"] == answers["default"] == "Microsoft"
-    assert fired == {"option": True, "default": False}
 
 
 @pytest.mark.asyncio
@@ -440,11 +370,12 @@ async def test_a_missing_pipeline_name_is_invalid_argument():
 
 
 @pytest.mark.asyncio
-async def test_a_broken_pack_tree_leaves_analyze_working_and_fails_run_pipeline():
+async def test_a_broken_list_leaves_analyze_working_and_fails_run_pipeline(tmp_path):
     """The fail-all posture, from the outside: `ready=false`, the diagnostics on
     `GetStatus.pack_state`, `RunPipeline` refused — and `Analyze` untouched,
     because it needs no packs and it is what the deployed consumers call."""
-    config = a_config(packs=[str(BROKEN)])
+    (tmp_path / LIST_FILE).write_text(BAD_LIST, encoding="utf-8")
+    config = a_config(lists=[str(tmp_path)])
     server, port, _ = await boot(config)
     try:
         async with grpc.aio.insecure_channel(f"localhost:{port}") as channel:
@@ -453,7 +384,7 @@ async def test_a_broken_pack_tree_leaves_analyze_working_and_fails_run_pipeline(
             status = await stub.GetStatus(nlp_pb2.StatusRequest())
             assert status.ready is False
             assert status.pack_state.diagnostics
-            assert status.pack_state.diagnostics[0].code == "NLS-PACK-001"
+            assert status.pack_state.diagnostics[0].code == "NLS-PACK-003"
             assert status.pack_state.state_id == ""
 
             with pytest.raises(grpc.aio.AioRpcError) as raised:
@@ -465,9 +396,7 @@ async def test_a_broken_pack_tree_leaves_analyze_working_and_fails_run_pipeline(
             assert raised.value.code() == grpc.StatusCode.FAILED_PRECONDITION
 
             analyze = await stub.Analyze(
-                nlp_pb2.AnalyzeRequest(
-                    text=TEXT, language="cs", ops=[nlp_pb2.TOKENIZE]
-                )
+                nlp_pb2.AnalyzeRequest(text=TEXT, language="cs", ops=[nlp_pb2.TOKENIZE])
             )
             assert analyze.tokens
     finally:
@@ -494,14 +423,14 @@ async def test_a_reload_that_finds_nothing_new_keeps_the_same_state_id():
 
 
 @pytest.mark.asyncio
-async def test_a_reload_over_a_broken_tree_is_refused_and_the_old_packs_keep_serving(
+async def test_a_reload_over_a_broken_tree_is_refused_and_the_old_lists_keep_serving(
     tmp_path,
 ):
     """The half that protects a cluster. `applied=false` is easy; "and the
     previous snapshot is still answering" is the assertion that matters."""
-    mutable = tmp_path / "packs"
-    shutil.copytree(PACKS, mutable)
-    config = a_config(packs=[str(mutable)])
+    mutable = tmp_path / "lists"
+    shutil.copytree(LISTS, mutable)
+    config = a_config(lists=[str(mutable)])
 
     server, port, _ = await boot(config)
     try:
@@ -509,29 +438,21 @@ async def test_a_reload_over_a_broken_tree_is_refused_and_the_old_packs_keep_ser
             stub = nlp_pb2_grpc.NlpServiceStub(channel)
             before = (await stub.GetStatus(nlp_pb2.StatusRequest())).pack_state.state_id
 
-            # Break the mounted pack the way a bad push would.
-            pack = mutable / "hero-patterns.pack.yaml"
-            pack.write_text(
-                pack.read_text(encoding="utf-8").replace(
-                    "control: appelt", "control: appelts"
-                ),
-                encoding="utf-8",
-            )
+            (mutable / LIST_FILE).write_text(BAD_LIST, encoding="utf-8")
 
             refused = await stub.ReloadPacks(nlp_pb2.ReloadPacksRequest())
             assert refused.applied is False
             assert refused.state_id == before
             assert refused.diagnostics[0].code == NLS_PACK_010
-            assert any(d.code == "NLS-PACK-001" for d in refused.diagnostics)
+            assert any(d.code == "NLS-PACK-003" for d in refused.diagnostics)
 
-            # The old packs are still serving — the answer is unchanged.
+            # The old lists are still serving — the answer is unchanged.
             resp = await stub.RunPipeline(
                 nlp_pb2.RunPipelineRequest(
                     text=TEXT, language="cs", pipeline="query-patterns"
                 )
             )
-            (pattern,) = query_patterns(resp)
-            assert pattern.features["query"] == "faktury_zakaznika"
+            assert lookup_spans(resp) == [(15, 22), (26, 35)]
 
             # contracts §2.4: pack_state.diagnostics is for a failed BOOT. Boot
             # was fine, so it stays empty — the refusal went to whoever asked.
@@ -544,9 +465,9 @@ async def test_a_reload_over_a_broken_tree_is_refused_and_the_old_packs_keep_ser
 
 @pytest.mark.asyncio
 async def test_a_reload_after_a_real_change_applies_and_gives_a_new_state_id(tmp_path):
-    mutable = tmp_path / "packs"
-    shutil.copytree(PACKS, mutable)
-    config = a_config(packs=[str(mutable)])
+    mutable = tmp_path / "lists"
+    shutil.copytree(LISTS, mutable)
+    config = a_config(lists=[str(mutable)])
 
     server, port, _ = await boot(config)
     try:
@@ -554,9 +475,9 @@ async def test_a_reload_after_a_real_change_applies_and_gives_a_new_state_id(tmp
             stub = nlp_pb2_grpc.NlpServiceStub(channel)
             before = (await stub.GetStatus(nlp_pb2.StatusRequest())).pack_state.state_id
 
-            pack = mutable / "hero-patterns.pack.yaml"
-            pack.write_text(
-                pack.read_text(encoding="utf-8") + "\n# a real edit\n",
+            source = mutable / LIST_FILE
+            source.write_text(
+                source.read_text(encoding="utf-8") + "\n# a real edit\n",
                 encoding="utf-8",
             )
 
@@ -572,19 +493,20 @@ async def test_a_reload_after_a_real_change_applies_and_gives_a_new_state_id(tmp
 async def test_a_reload_recovers_a_service_that_booted_broken(tmp_path):
     """The other direction: boot NOT_READY, fix the mount, reload, serve. Without
     this, a bad push would mean a restart rather than a reload."""
-    mutable = tmp_path / "packs"
+    mutable = tmp_path / "lists"
     mutable.mkdir()
-    shutil.copy(BROKEN / "broken.pack.yaml", mutable / "broken.pack.yaml")
-    config = a_config(packs=[str(mutable)])
+    (mutable / LIST_FILE).write_text(BAD_LIST, encoding="utf-8")
+    config = a_config(lists=[str(mutable)])
 
     server, port, _ = await boot(config)
     try:
         async with grpc.aio.insecure_channel(f"localhost:{port}") as channel:
             stub = nlp_pb2_grpc.NlpServiceStub(channel)
-            assert (await stub.GetStatus(nlp_pb2.StatusRequest())).pack_state.diagnostics
+            assert (
+                await stub.GetStatus(nlp_pb2.StatusRequest())
+            ).pack_state.diagnostics
 
-            (mutable / "broken.pack.yaml").unlink()
-            shutil.copy(PACKS / "hero-patterns.pack.yaml", mutable)
+            shutil.copy(LISTS / LIST_FILE, mutable)
 
             resp = await stub.ReloadPacks(nlp_pb2.ReloadPacksRequest())
             assert resp.applied is True
@@ -595,7 +517,7 @@ async def test_a_reload_recovers_a_service_that_booted_broken(tmp_path):
                     text=TEXT, language="cs", pipeline="query-patterns"
                 )
             )
-            assert query_patterns(served)
+            assert lookup_spans(served) == [(15, 22), (26, 35)]
             status = await stub.GetStatus(nlp_pb2.StatusRequest())
             assert not status.pack_state.diagnostics
     finally:
@@ -623,8 +545,6 @@ async def test_get_status_lists_the_configured_pipelines_with_their_steps():
         "LEMMATIZE",
         "NER",
         "hero-aliases",
-        "hero-patterns:name-candidates",
-        "hero-patterns:query-match",
     ]
 
 
@@ -638,7 +558,7 @@ async def test_get_status_reports_what_loaded():
     finally:
         await server.stop(None)
 
-    assert status.pack_state.packs_loaded == 1
+    assert status.pack_state.packs_loaded == 0
     assert status.pack_state.lists_loaded == 1
     assert len(status.pack_state.state_id) == 16
     assert not status.pack_state.diagnostics
@@ -673,7 +593,7 @@ async def test_no_pack_sources_is_ready_with_no_pipelines():
     """A fresh deployment. Not an error state: there is nothing to load and
     nothing to run, and `RunPipeline` says so per request rather than the service
     refusing to be ready."""
-    config = a_config(packs=[], pipelines={})
+    config = a_config(lists=[], pipelines={})
     config.lists = SourcesConfig(sources=[])
     server, port, _ = await boot(config)
     try:
@@ -764,13 +684,14 @@ async def test_detection_still_stamps_the_langid_engine_in_used():
 
 
 @pytest.mark.asyncio
-async def test_a_broken_pack_tree_reports_not_ready():
-    """`ready` is what a consumer gates traffic on, and with a failed pack load
+async def test_a_broken_list_tree_reports_not_ready(tmp_path):
+    """`ready` is what a consumer gates traffic on, and with a failed list load
     every `RunPipeline` answers FAILED_PRECONDITION. Reporting the engine
     registry alone put a healthy front in front of a service that could not serve
     the rpc — which is not what the README, `config.yaml`, `k8s/values.yaml` or
     `packs_state.py` say happens."""
-    server, port, _ = await boot(a_config(packs=[str(BROKEN)]))
+    (tmp_path / LIST_FILE).write_text(BAD_LIST, encoding="utf-8")
+    server, port, _ = await boot(a_config(lists=[str(tmp_path)]))
     try:
         async with grpc.aio.insecure_channel(f"localhost:{port}") as channel:
             stub = nlp_pb2_grpc.NlpServiceStub(channel)
@@ -783,7 +704,7 @@ async def test_a_broken_pack_tree_reports_not_ready():
 
 
 @pytest.mark.asyncio
-async def test_a_sound_pack_tree_reports_ready():
+async def test_a_sound_list_tree_reports_ready():
     server, port, _ = await boot(a_config())
     try:
         async with grpc.aio.insecure_channel(f"localhost:{port}") as channel:
@@ -804,5 +725,7 @@ def test_unrouted_ops_names_only_what_the_lane_cannot_serve():
     for lane, expected in (("option", []), ("default", [NlpOp.NER])):
         config = a_config(lane=lane)
         runner = PipelineRunner(config, EngineRegistry(config))
-        unrouted = runner.unrouted_ops("cs", [NlpOp.TOKENIZE, NlpOp.LEMMATIZE, NlpOp.NER])
+        unrouted = runner.unrouted_ops(
+            "cs", [NlpOp.TOKENIZE, NlpOp.LEMMATIZE, NlpOp.NER]
+        )
         assert unrouted == expected, lane

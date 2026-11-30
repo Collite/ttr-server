@@ -2,8 +2,7 @@
 """Pipeline stages — the entry-point group ``ttrnlp.stages`` (OL-C6).
 
 A pipeline runs engines → morphology → gazetteer → its ``stages``, in the
-listed order (OL-C7). What a stage *is* — the rule engine today — is not known
-to the loader or the runner: both reach a stage through this group only, so a
+listed order (OL-C7). Both the loader and runner use this group, so a
 distribution that is not installed is simply a stage the image does not have,
 and a pipeline naming it fails validation with ``NLS-PACK-006`` (OL-C8).
 
@@ -12,9 +11,9 @@ zero-argument factory (a class is the usual one) returning an object with the
 ``Stage`` shape below::
 
     [project.entry-points."ttrnlp.stages"]
-    rules = "ttrnlp.rules.stage:RulesStage"
+    sample = "example_nlp.stage:SampleStage"
 
-``name`` is the id pipelines use (``stages: [{stage: rules, …}]``) and the trace
+``name`` is the id pipelines use (``stages: [{stage: sample, …}]``) and the trace
 ``kind``; ``source_suffixes`` are the source files the stage owns — the loader
 hands it every file with one of those suffixes and nothing else. The state
 ``load`` returns is opaque to everything but the stage: the loader keeps it in

@@ -61,7 +61,7 @@ def test_the_ttr_nlp_wheel_brings_no_engine_with_it():
     for mod in (
         "ttrnlp.doc",
         "ttrnlp.doc.serialize",
-        "ttrnlp.rules",
+        "ttrnlp.stages",
         "ttrnlp.gazetteer",
         "ttrnlp.packs.loader",
         "ttrnlp.packs.validate",

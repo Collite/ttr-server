@@ -35,13 +35,13 @@ the UFAL stack). It is the NLP foundation consumed by Themis (via
   `morph: true` run feeds the miss queue, which is mutated from the loop thread only.
 
 **NLS-P3 (the NLP suite):** the front gained the **pipeline surface** — a named
-pipeline runs engine ops, then gazetteer lists, then rule phases, and answers with
+pipeline runs engine ops, then gazetteer lists, then installed stages, and answers with
 an annotated document.
 
 - **`RunPipeline`** / **`ReloadPacks`** on the same gRPC service; the REST mirror
   gains **no** pipeline surface (NL-16, and there is a test for the absence).
-- **`ttr-nlp` runs in-process here.** The rule engine, gazetteers, pack loader and
-  the `Document ⇄ proto` serializer all come from the wheel, which is model-free —
+- **`ttr-nlp` runs in-process here.** Gazetteers, the source loader and the
+  `Document ⇄ proto` serializer come from the wheel, which is model-free —
   that is what lets the engine-free front host them (⚑NLS-D3). The HTTP
   engine-adapter clients moved INTO the wheel at NLS-P3.3 (⚑NLS-D7):
   `ttrnlp.client.backends` owns the transport and the four response protocols,
@@ -71,12 +71,12 @@ an annotated document.
   older `rules: [{pack, phase}]` stays valid and means the same entries with
   `stage: rules` (writing both is refused). The runner does not import the rule
   engine — it asks the installed stage by name, and a trace's `kind` is the stage's
-  name. A stage is any installed distribution's entry in the group (what it must
-  provide: the `ttr-nlp` README, *Pipeline stages*); this image has `rules`, from
-  the `ttr-nlp` wheel. A pipeline naming a stage the image lacks fails the load with
-  `NLS-PACK-006` at boot and on reload, like any pack error.
-  `GetStatus.pack_state.packs_loaded` is the installed stages' `packs_loaded`
-  summed — 0 with no packs mounted.
+  name. The paid `nlp-rules` image provides the `rules` stage. A pipeline
+  naming that stage in the open image fails validation with `NLS-PACK-006`.
+  On a rejected reload the previous snapshot keeps serving. The public
+  `nlp.v1` fields stay available, and `GetStatus.pack_state.packs_loaded`
+  reads zero on the open image.
+
 
 > **Proto stubs.** nlp owns its generated `org.tatrman.{nlp,common}.v1`
 > Python stubs under `generated/` (gitignored), produced from the shared
@@ -215,11 +215,10 @@ morph:
     dfp: { spans: false, retention_days: 90 }
 
 pipelines:
-  query-patterns:
+  mentions:
     morph: true
     ops: [NER]        # TOKENIZE + LEMMATIZE are the morph front's now
     gazetteer: [dfp-entity-aliases]
-    rules: [{ pack: dfp-query-patterns, phase: query-match }]
 ```
 
 Env overrides, like the lane: `NLP_MORPH_SOURCES` (comma-separated),

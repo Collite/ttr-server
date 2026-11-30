@@ -1,18 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""NLS-P7.3 T5/T6 — the LM hero at the wheel tier, both variants.
-
-    "Porovnej tržby Kauflandu za loňský rok s letošním"
-
-Snapshot -> tokenize -> annotate -> match-if-any gazetteer -> P1 rule phases ->
-`QueryPattern`. No engine, no model, no network: everything the hero needs is a
-28-row fixture snapshot and the wheel.
-
-Both variants must reach the same pattern. The diacritics-less twin resolves
-through the compiled fold index, which is the claim the whole B-F4-α design
-rests on, and *Kauflandu* — the one word the curated lexicon does not have — is
-both the miss that goes to the enrichment queue (the NLS-P9 loop's entry point)
-and the name candidate that makes the query match today.
-"""
+"""Morphology and gazetteer controls for the original hero spellings."""
 
 from __future__ import annotations
 
@@ -30,8 +17,6 @@ from ttrnlp.morph.records import (
     PROVENANCE_STATISTICAL,
 )
 from ttrnlp.morph.snapshot import load_morph
-from ttrnlp.rules import build_pack
-from ttrnlp.rules.pipeline import run_phases
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "morph"
 SNAPSHOT = FIXTURES / "cs-test.morph.snap"
@@ -46,41 +31,22 @@ def state():
 
 
 @pytest.fixture(scope="module")
-def pack():
-    return build_pack(FIXTURES / "lm-hero.pack.yaml")
-
-
-@pytest.fixture(scope="module")
 def gazetteer():
     return build_morph_gazetteer([load_list(FIXTURES / "lm-hero.list.yaml")])
 
 
-def run(text: str, state, pack, gazetteer):
+def run(text: str, state, gazetteer):
     events: list[tuple[str, str, str]] = []
     doc = build_document(text)
     annotate_morph(doc, state, miss_sink=lambda *e: events.append(e), world="lm-test")
     gazetteer.annotate(doc)
-    run_phases(doc, [pack])
     return doc, events
 
 
-def patterns(doc):
-    return sorted(doc.annset("").with_type("QueryPattern"), key=lambda a: a.start)
-
-
 @pytest.mark.parametrize("text", [HERO, HERO_FOLDED])
-def test_the_hero_reaches_the_query_pattern(text, state, pack, gazetteer):
-    doc, _ = run(text, state, pack, gazetteer)
-    found = patterns(doc)
-    assert len(found) == 1
-    assert found[0].features["query"] == "porovnani_trzeb"
-    assert found[0].features["nazev_subjektu"] in ("Kauflandu", "kauflandu")
-
-
-@pytest.mark.parametrize("text", [HERO, HERO_FOLDED])
-def test_the_unknown_entity_is_reported_and_marked(text, state, pack, gazetteer):
+def test_the_unknown_entity_is_reported_and_marked(text, state, gazetteer):
     """One miss, and it is the word the query is about."""
-    doc, events = run(text, state, pack, gazetteer)
+    doc, events = run(text, state, gazetteer)
     assert [e[1] for e in events] == [text.split()[2]]
     assert events[0][0] == "lm-test"
     token = next(
@@ -154,20 +120,3 @@ def test_feats_has_splits_atoms_rather_than_substring_matching(hero_doc):
     assert feats_has("Case=Gen")(analyses)
     assert not feats_has("Case=Gen2")(analyses)
     assert not feats_has("Case")(analyses)
-
-
-def test_a_rule_built_in_python_can_use_the_helpers(hero_doc):
-    """The helpers are for rules built in code — a pack is data, and a callable
-    is not something YAML can carry. A pack author keeps writing
-    ``lemma: tržba``, which the head-of-list feature still satisfies."""
-    from gatenlp.pam.pampac import AnnAt, Pampac, Rule
-    from gatenlp.pam.pampac.actions import AddAnn
-
-    parser = AnnAt(type="Token", features={"lemmas": lemma_any("tržba", "obrat")})
-    annset = hero_doc.annset("")
-    Pampac(Rule(parser, AddAnn(type="TrzbaHere"))).run(
-        hero_doc, list(annset.with_type("Token")), outset=annset
-    )
-    hits = list(hero_doc.annset("").with_type("TrzbaHere"))
-    assert len(hits) == 1
-    assert hero_doc.text[hits[0].start : hits[0].end] == "tržby"
