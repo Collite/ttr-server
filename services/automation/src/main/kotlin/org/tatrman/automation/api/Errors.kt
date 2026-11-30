@@ -28,6 +28,8 @@ enum class ErrorCode(
     CHECKOUT_FAILED("checkout-failed", HttpStatusCode.BadGateway, "S0.2"),
     BUNDLE_INVALID("bundle-invalid", HttpStatusCode.UnprocessableEntity, "S0.2"),
     REFRESH_FORBIDDEN("refresh-forbidden", HttpStatusCode.Forbidden, "S0.2"),
+    CHANGE_HEAD_CHANGED("change-head-changed", HttpStatusCode.Conflict, "S4.2"),
+    CHANGE_AUTHORITY_UNAVAILABLE("change-authority-unavailable", HttpStatusCode.ServiceUnavailable, "S4.2"),
 
     // §1.1 — a program's manifest (S3.4, D-209): the program, the `?bundle=` id, a program with no manifest.
     PROGRAM_UNKNOWN("program-unknown", HttpStatusCode.NotFound, "S3.4"),

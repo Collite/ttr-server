@@ -2417,7 +2417,7 @@ internal class DurableRuntimeFixture(
             }
         }
 
-    fun start() =
+    fun start(previewBundle: ((String, Caller) -> PreviewAccess)? = null) =
         RunRuntime(
             config,
             { refreshed ?: bundle },
@@ -2435,6 +2435,7 @@ internal class DurableRuntimeFixture(
             query,
             LocalStagingStore(stagingRoot),
             engineHistory = engineHistory,
+            previewBundle = previewBundle,
         )
 
     fun close() {

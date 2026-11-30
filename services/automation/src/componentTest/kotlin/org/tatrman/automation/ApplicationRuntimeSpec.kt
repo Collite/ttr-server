@@ -2,6 +2,8 @@
 package org.tatrman.automation
 
 import com.google.protobuf.ByteString
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
 import com.typesafe.config.ConfigFactory
 import io.grpc.ServerBuilder
 import io.kotest.core.spec.style.StringSpec
@@ -35,6 +37,7 @@ import org.tatrman.plan.v1.Warning
 import org.tatrman.query.v1.*
 import org.tatrman.worker.v1.ResultBatch
 import java.net.URI
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -147,6 +150,8 @@ class ApplicationRuntimeSpec :
         "preview refresh changes no served table and master remains refreshable" {
             val f = fixture()
             val operator = realm.person(roles = listOf("ops"))
+            val branch = "model/maya/1"
+            val authority = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
             fun columns() =
                 db.getDataSource().connection.use { c ->
@@ -160,10 +165,45 @@ class ApplicationRuntimeSpec :
                     }
                 }
             try {
-                f.api { _ ->
+                val head = f.previewColumn(branch)
+                val verifier = realm.service(clientId = "change-verifier")
+                val proof =
+                    ChangePreviewProof(
+                        "00000000-0000-0000-0000-000000000001",
+                        "17",
+                        "refs/heads/$branch",
+                        head,
+                        1,
+                    )
+                authority.createContext("/token") { call ->
+                    call.requestBody.use { it.readBytes() }
+                    call.json(
+                        200,
+                        buildJsonObject {
+                            put("access_token", verifier)
+                            put("expires_in", 300)
+                        }.toString(),
+                    )
+                }
+                authority.createContext("/internal/change-preview/authorize") { call ->
+                    val request = Json.parseToJsonElement(call.requestBody.readBytes().decodeToString()).jsonObject
+                    val person = request["person"]?.jsonObject
+                    if (call.requestHeaders.getFirst("Authorization") == "Bearer $verifier" &&
+                        request["repositoryId"] == JsonPrimitive(proof.repositoryId) &&
+                        request["fullRef"] == JsonPrimitive(proof.fullRef) &&
+                        person?.get("issuer") == JsonPrimitive(TestRealm.ISSUER) &&
+                        person["subject"] == JsonPrimitive("sub-maya")
+                    ) {
+                        call.json(200, Json.encodeToString(proof))
+                    } else {
+                        call.json(403, "{}")
+                    }
+                }
+                authority.start()
+                val origin = "http://127.0.0.1:${authority.address.port}"
+                f.api(previewAuthorityOrigin = origin) { _ ->
                     val before = columns()
-                    f.previewColumn()
-                    client.post("/automation/refresh?branch=preview/note") { bearerAuth(operator) }.status shouldBe
+                    client.post("/automation/refresh?branch=$branch") { bearerAuth(operator) }.status shouldBe
                         HttpStatusCode.OK
                     columns() shouldBe before
                     // Force a new served commit, so the check exercises DDL rather than the same-commit shortcut.
@@ -172,6 +212,7 @@ class ApplicationRuntimeSpec :
                     columns() shouldBe before
                 }
             } finally {
+                authority.stop(0)
                 f.close()
                 // A failed preview-isolation assertion must not leave the next test on a poisoned schema.
                 db.getDataSource().connection.use { connection ->
@@ -547,6 +588,18 @@ class ApplicationRuntimeSpec :
         }
     })
 
+private fun HttpExchange.json(
+    status: Int,
+    body: String,
+) {
+    use {
+        val bytes = body.encodeToByteArray()
+        responseHeaders.add("Content-Type", "application/json")
+        sendResponseHeaders(status, bytes.size.toLong())
+        responseBody.write(bytes)
+    }
+}
+
 private class ApplicationRuntimeFixture(
     private val root: Path,
     private val realm: TestRealm,
@@ -678,21 +731,23 @@ private class ApplicationRuntimeFixture(
         }
     }
 
-    fun previewColumn() {
+    fun previewColumn(branch: String): String {
         Git.open(source.toFile()).use { git ->
             git
                 .checkout()
                 .setCreateBranch(true)
-                .setName("preview/note")
+                .setName(branch)
                 .call()
         }
-        changeVerdictCatalog {
-            it.replace(
-                "def attribute written_at",
-                "def attribute preview_note { type: text, optional: true }, def attribute written_at",
-            )
-        }
+        val head =
+            changeVerdictCatalog {
+                it.replace(
+                    "def attribute written_at",
+                    "def attribute preview_note { type: text, optional: true }, def attribute written_at",
+                )
+            }
         Git.open(source.toFile()).use { it.checkout().setName("master").call() }
+        return head
     }
 
     fun duplicateErpHost() {
@@ -765,6 +820,7 @@ private class ApplicationRuntimeFixture(
     suspend fun api(
         batchBudget: String = "30m",
         graceHours: Long = 1,
+        previewAuthorityOrigin: String? = null,
         block: suspend ApplicationTestBuilder.(Application) -> Unit,
     ) {
         val db = LedgerTestDb.db
@@ -778,7 +834,7 @@ private class ApplicationRuntimeFixture(
             automation.door.metadataUrl = "127.0.0.1:1"
             automation.door.routes = "demo/erp_db=fixture-erp,demo/automation_db=fixture-automation"
             automation.pgSchemas = "demo=cz"
-            automation.bundle.previews.allowedBranches = ["preview/*"]
+            automation.bundle.previews.allowedBranches = ["model/*"]
             automation.auth.jwksUrl = "${realm.jwksUrl}"
             automation.auth.issuer = "${TestRealm.ISSUER}"
             automation.auth.audience = "${TestRealm.AUDIENCE}"
@@ -791,8 +847,20 @@ private class ApplicationRuntimeFixture(
             automation.budgets.batchDefault = $batchBudget
             automation.retention.graceHours = $graceHours
             """,
-                ).withFallback(ConfigFactory.parseResources("application.conf"))
-                .resolve()
+                ).let { base ->
+                    val preview =
+                        previewAuthorityOrigin?.let { origin ->
+                            ConfigFactory.parseMap(
+                                mapOf(
+                                    "automation.bundle.previews.authority.url" to origin,
+                                    "automation.bundle.previews.authority.repositoryId" to "17",
+                                    "automation.bundle.previews.authority.credential" to "change-verifier:synthetic",
+                                    "automation.auth.tokenUrl" to "$origin/token",
+                                ),
+                            )
+                        } ?: ConfigFactory.empty()
+                    preview.withFallback(base).withFallback(ConfigFactory.parseResources("application.conf")).resolve()
+                }
         try {
             testApplication {
                 lateinit var installed: Application

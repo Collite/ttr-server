@@ -7,11 +7,14 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.ManifestFile
+import org.tatrman.automation.identity.caller
 import org.tatrman.ttr.metadata.model.AutomationProgram
 
 /**
@@ -22,23 +25,20 @@ import org.tatrman.ttr.metadata.model.AutomationProgram
  */
 fun Route.programRoutes(bundles: Bundles) {
     get("/automation/programs/{p}/manifest") {
-        val bundle = bundleOf(bundles, call.request.queryParameters["bundle"])
+        val id = call.request.queryParameters["bundle"]
+        val served = bundles.served
+        val bundle =
+            if (id == null || served?.id == id) {
+                served
+            } else {
+                val caller = call.caller()
+                withContext(Dispatchers.IO) { bundles.previewFor(id, caller) }
+            }
         val manifest = programManifest(bundle, call.parameters["p"].orEmpty())
         call.response.header(HttpHeaders.ETag, "\"${manifest.etag}\"")
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.respondBytes(manifest.bytes, ContentType.Application.Json)
     }
-}
-
-/** The bundle a read names: the served one without an id, else the loaded bundle of that id (`404 bundle-unknown`). */
-internal fun bundleOf(
-    bundles: Bundles,
-    id: String?,
-): Bundle? {
-    if (id == null) return bundles.served
-    return bundles.served?.takeIf { it.id == id }
-        ?: bundles.previews().firstOrNull { it.bundle.id == id }?.bundle
-        ?: throw AutomationException(ErrorCode.BUNDLE_UNKNOWN, "no bundle $id is loaded")
 }
 
 /**

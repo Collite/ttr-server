@@ -58,7 +58,7 @@ data class OpenResult(
  * Open validates an immutable bundle snapshot before its atomic ledger claim. It does no reads through the door.
  * §1.2 `dryRun` is only true-ward: a request or a `dry_run: true` deployment makes the run dry; otherwise it is an
  * `auto` run whose batch applies at close (S2.2). A replay `asOf` needs `debug` or a dry run.
- * Approvals are always required (S2.3 removed the development bypass): a fingerprint without an `approved` row refuses.
+ * A governed run requires approvals. D-299 permits draft parameter values only on a caller-owned debug dry run.
  * S3.2: a windowed program's open resolves its window from [watermark] (D-143); an engine-run open carries the
  * [EngineRun] that [EngineRuns] verified before Open (D-159); the engine client ([engineClient], D-150) cannot run
  * a deployment as its caller (`403 identity · token-exchange`: the instance's initiator is not the engine).
@@ -78,6 +78,7 @@ class Open(
     private val watermark: (String, List<String>) -> Instant = { _, _ -> Watermark.EPOCH },
     /** `automation.engine.clientId` — required, so no construction site can silently enforce a literal (N6). */
     private val engineClient: String,
+    private val previewBundle: ((String, Caller) -> PreviewAccess)? = null,
 ) {
     fun open(
         recipeName: String,
@@ -89,9 +90,17 @@ class Open(
         // S3.5 (D-230): a verified answer decides at Open through [AnswerRuns]; it is never an ordinary run of the recipe.
         check(engine?.ref?.answeredBy == null) { "an answer run decides at Open (AnswerRuns), never through Open.open" }
         refuseIfPaused()
-        // Preview opens arrive with P4; silently running a preview request on served would mislabel the evidence.
-        if (request.bundle != null) throw AutomationException(ErrorCode.BUNDLE, "preview opens are not supported yet")
-        val bundle = served()
+        val served = served()
+        val previewAccess =
+            request.bundle?.let { id ->
+                if (request.dryRun != true || request.engine != null) {
+                    throw AutomationException(ErrorCode.BUNDLE, "a preview needs an explicit debug dry run")
+                }
+                previewBundle?.invoke(id, caller)
+                    ?: throw AutomationException(ErrorCode.BUNDLE, "preview opens are not supported here")
+            }
+        val preview = previewAccess?.bundle
+        val bundle = preview ?: served
         val recipe =
             bundle?.recipes?.get(recipeName)
                 ?: throw AutomationException(ErrorCode.RECIPE, "no recipe $recipeName is served")
@@ -102,12 +111,26 @@ class Open(
         val programName =
             bundle.programsOf(d).singleOrNull { bundle.programs[it]?.recipe == recipeName }
                 ?: portRefused("deployment does not select exactly one program for recipe $recipeName")
-        val program = bundle.programs.getValue(programName)
-        val world = bundle.worldOf(d) ?: error("loaded deployment has no world")
+        val executionBundle =
+            if (preview != null) {
+                if (!d.debug) throw AutomationException(ErrorCode.BUNDLE, "a preview needs an enabled debug deployment")
+                requirePreviewBaseline(served, preview, recipe, programName, request.deployment)
+            } else {
+                bundle
+            }
+        val program = executionBundle.programs.getValue(programName)
+        val executionRecipe = executionBundle.recipes.getValue(recipeName)
+        val baselineValues = if (preview != null) executionRecipe.recipe.fingerprints.values else null
+        val world = executionBundle.worldOf(d) ?: error("loaded deployment has no world")
         val identity =
             RunAs(GrantMap(world.grants, world.identities, world.roles), world.identities, tokens).resolve(
                 caller,
-                DeploymentIdentity(request.deployment, programName, BundleLoader.runAs(d.runAs), bundle.author),
+                DeploymentIdentity(
+                    request.deployment,
+                    programName,
+                    BundleLoader.runAs(d.runAs),
+                    executionBundle.author,
+                ),
                 if (d.debug) DebugAs.CALLER else null,
             )
         if (identity.runAs == RunAsRef.Caller && caller.isEngine(engineClient)) {
@@ -134,7 +157,8 @@ class Open(
                 },
             )
         }
-        val pinnedActions = coverage.actions
+        val executionCoverage = executionRecipe.coverage
+        val pinnedActions = executionCoverage.actions
         val fps = recipe.recipe.fingerprints
         val programFp = bundle.programFps.getValue(programName)
         val deploymentFp = bundle.deploymentFps.getValue(request.deployment)
@@ -161,6 +185,7 @@ class Open(
                 .toList(),
             supplied,
         )
+        val draftValues = baselineValues != null && baselineValues != fps.values
         run {
             val snapshot = approvals.snapshot(listOf(recipeName, programName, request.deployment))
             val objects =
@@ -175,6 +200,10 @@ class Open(
                     val (approvalKind, obj) = objects.getValue(kind)
                     !snapshot.approved(approvalKind, obj, current.getValue(kind))
                 }
+            val latest = objects.mapValues { (_, pair) -> snapshot.latestApproved(pair.first, pair.second) }
+            if (baselineValues != null && !snapshot.approved("values", recipeName, baselineValues)) {
+                stale(current + ("values" to baselineValues), listOf("values"), latest)
+            }
             // D-185 / D-137: a text fp moved only by a toolchain bump is a rebuild, not a new approval — the latest
             // approved text row was given under another (recorded) toolchain and the current values are approved.
             val served = recipe.manifest.toolchain
@@ -185,12 +214,12 @@ class Open(
                     snapshot.latestToolchain("recipe", recipeName).let { it != null && it != served }
             stale(
                 current,
-                missing,
-                objects.mapValues { (_, pair) -> snapshot.latestApproved(pair.first, pair.second) },
+                if (draftValues) missing - "values" else missing,
+                latest,
                 if (rebuild) listOf("text") else emptyList(),
             )
         }
-        val requested = OpenPort.resolve(bundle, recipe, program, request.port)
+        val requested = OpenPort.resolve(executionBundle, recipe, program, request.port)
         val dry = request.dryRun == true || d.dryRun
         if (!dry && !d.debug && request.asOf != null && request.asOf != "now") {
             throw AutomationException(ErrorCode.AS_OF, "a replay asOf needs a debug deployment or a dry run")
@@ -255,7 +284,7 @@ class Open(
                 obligationStorage =
                     if (fulfilment) {
                         org.tatrman.automation.apply.PreviewObligationStorage
-                            .resolve(bundle, world.name)
+                            .resolve(executionBundle, world.name)
                     } else {
                         null
                     },
@@ -263,7 +292,7 @@ class Open(
                 protocol = program.protocol,
                 calendar =
                     org.tatrman.automation.apply.PreviewCalendar.plan(
-                        bundle,
+                        executionBundle,
                         world.name,
                         recipe.recipe,
                         pinnedActions,
@@ -271,11 +300,11 @@ class Open(
                 previewMetadata =
                     org.tatrman.automation.apply.PreviewMetadata(
                         pinnedActions,
-                        bundle.entities,
-                        coverage.targets,
-                        { obj -> bundle.prepared.index.isAutomationStdlib(obj) },
+                        executionBundle.entities,
+                        executionCoverage.targets,
+                        { obj -> executionBundle.prepared.index.isAutomationStdlib(obj) },
                         org.tatrman.automation.apply.PlanPlacement
-                            .source(bundle, world.name, recipe),
+                            .source(executionBundle, world.name, recipe),
                     ),
             )
         context.calendar?.let { calendar ->
@@ -336,6 +365,7 @@ class Open(
                         programName,
                         port,
                         dry,
+                        previewAccess?.proof,
                     ),
                 openingProtocol =
                     buildJsonObject {
@@ -379,9 +409,10 @@ class Open(
                         put("detailLimits", JsonObject(context.detailLimits.mapValues { JsonPrimitive(it.value) }))
                         put("budgetSyncMs", sync.toMillis())
                         put("budgetBatchMs", batch.toMillis())
-                        put("approvals", "required")
+                        put("approvals", if (draftValues) "draft-values" else "required")
                     },
             )
+        previewAccess?.confirm?.invoke()
         val claimed = claim(run)
         val id = claimed.runId
         val location = "/automation/runs/$id"
@@ -424,7 +455,11 @@ class Open(
         val ref = engineRun(request.engine, verified)?.ref
         checkNotNull(ref?.answeredBy) { "not an answer" }
         refuseIfPaused()
-        if (request.bundle != null) throw AutomationException(ErrorCode.BUNDLE, "preview opens are not supported yet")
+        if (request.bundle !=
+            null
+        ) {
+            throw AutomationException(ErrorCode.BUNDLE, "engine runs cannot use preview bundles")
+        }
         val bundle = served()
         bundle?.recipes?.get(recipeName)
             ?: throw AutomationException(ErrorCode.RECIPE, "no recipe $recipeName is served")
@@ -568,6 +603,7 @@ class Open(
         programName: String,
         port: OpenPort,
         dry: Boolean,
+        preview: ChangePreviewProof? = null,
     ): String {
         if (request.idempotencyKey != null &&
             request.idempotencyKey.isBlank()
@@ -589,7 +625,19 @@ class Open(
         val material =
             JsonArray(
                 listOf(JsonPrimitive(caller.sub), JsonPrimitive(request.deployment), JsonPrimitive("open-v1"), key) +
-                    if (dry) emptyList() else listOf(JsonPrimitive("auto")),
+                    when {
+                        preview != null ->
+                            listOf(
+                                JsonPrimitive("preview"),
+                                JsonPrimitive(preview.repositoryId),
+                                JsonPrimitive(preview.changeId),
+                                JsonPrimitive(preview.entitlementRevision),
+                                JsonPrimitive(preview.head),
+                                JsonPrimitive(caller.issuer),
+                            )
+                        dry -> emptyList()
+                        else -> listOf(JsonPrimitive("auto"))
+                    },
             )
         return org.tatrman.automation.ledger
             .idempotencyKey("open", material)
