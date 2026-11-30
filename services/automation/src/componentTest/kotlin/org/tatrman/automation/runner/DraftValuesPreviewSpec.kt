@@ -42,6 +42,7 @@ import org.tatrman.automation.ledger.Approvals
 import org.tatrman.automation.ledger.Batches
 import org.tatrman.automation.ledger.LedgerBundles
 import org.tatrman.automation.ledger.ProgramWindows
+import org.tatrman.automation.ledger.ProtocolSection
 import org.tatrman.automation.ledger.RunProtocol
 import org.tatrman.automation.ledger.Runs
 import org.tatrman.mcp.identity.HttpJwksKeySource
@@ -337,16 +338,24 @@ class DraftValuesPreviewSpec :
                                 approvals
                             ProgramWindows.selectAll().count() shouldBe 0L
                             Batches.selectAll().map { it[Batches.state] } shouldBe List(3) { "preview" }
-                            val events =
+                            val protocol =
                                 RunProtocol
                                     .selectAll()
                                     .filter { it[RunProtocol.run].toString() == result.runId }
-                                    .mapNotNull { it[RunProtocol.payload] as? JsonObject }
-                            val opening = events.single { it["event"] == JsonPrimitive("opened") }
+                                    .groupBy({ it[RunProtocol.section] }, { it[RunProtocol.payload].jsonObject })
+                            val opening =
+                                protocol.getValue(ProtocolSection.AUTOMATION.wire).single {
+                                    it["event"] ==
+                                        JsonPrimitive("opened")
+                                }
                             opening["approvals"] shouldBe JsonPrimitive("draft-values")
                             opening.getValue("fps").jsonObject["values"] shouldBe JsonPrimitive(draftValues)
-                            events.single { it["event"] == JsonPrimitive("closed") }["applied"] shouldBe
-                                JsonPrimitive(0)
+                            val close =
+                                protocol.getValue(ProtocolSection.WRITES.wire).single {
+                                    it["event"] ==
+                                        JsonPrimitive("closed")
+                                }
+                            close["applied"] shouldBe JsonPrimitive(0)
                         }
                         fixture.rowWrites.get() shouldBe 0
 
