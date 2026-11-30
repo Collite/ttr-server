@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.api
 
+import io.ktor.http.HttpHeaders
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -37,7 +41,8 @@ import org.tatrman.ttr.metadata.model.WorldDeployment
  * `GET /automation/` (AU contracts §1.1): what is served, and what may run where. The shape is frozen at S0.2 —
  * fields a later stage fills are present now as `null` / empty (`approved` until P2, `connectors` until S3.1),
  * so the Studio contract reads one shape throughout. [modelDrift] (T6) = Metadata serves another commit of the
- * model than the served bundle's (null = not known). [version] is the run API's.
+ * model than the served bundle's (null = not known). With `?bundle=<id>`, [bundle] names the caller's exact
+ * preview and its lists describe that preview. [served] still names the shared served bundle.
  */
 @Serializable
 data class Descriptor(
@@ -53,6 +58,9 @@ data class Descriptor(
     val warnings: List<String>,
     val paused: Boolean,
     val version: String,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val bundle: String? = null,
 )
 
 @Serializable
@@ -108,6 +116,7 @@ data class DeploymentDescriptor(
     val runAs: String,
     val trigger: String?,
     val dryRun: Boolean,
+    val debug: Boolean,
     val enabled: Boolean,
     val stale: Boolean,
     val granted: Boolean,
@@ -163,7 +172,11 @@ class DescriptorSources(
 /** Authenticated: mounted under the bearer check — the caller is known to every route here. */
 fun Route.descriptorRoutes(sources: DescriptorSources) {
     get("/automation/") {
-        call.respond(describe(sources, call.caller()))
+        val caller = call.caller()
+        val id = call.request.queryParameters["bundle"]
+        val preview = id?.let { withContext(Dispatchers.IO) { sources.bundles.previewFor(it, caller.sub) } }
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        call.respond(describe(sources, caller, preview))
     }
     get("/automation/recipes/{r}") {
         val bundle = sources.bundles.served
@@ -221,7 +234,7 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
                 "${caller.principal} may not refresh: it needs one of the roles ${sources.refreshRoles.sorted()}",
             )
         }
-        val outcome = sources.bundles.refresh(call.request.queryParameters["branch"])
+        val outcome = sources.bundles.refresh(call.request.queryParameters["branch"], caller.sub)
         call.respond(RefreshResponse(outcome.bundle.id, outcome.bundle.commit, outcome.changed))
     }
 }
@@ -229,9 +242,11 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
 suspend fun describe(
     sources: DescriptorSources,
     caller: Caller,
+    preview: Bundle? = null,
 ): Descriptor {
     val bundles = sources.bundles
-    val bundle = bundles.served
+    val served = bundles.served
+    val bundle = preview ?: served
     // Once per request, not per deployment: the approvals in one query, a RunAs per world.
     val approvals =
         bundle?.let {
@@ -241,10 +256,10 @@ suspend fun describe(
         } ?: sources.approvals
     val runAs = bundle?.let { runAsByWorld(it, sources) }.orEmpty()
     return Descriptor(
-        served = bundle?.let { ServedBundle(it.id, it.commit, it.modelFp, it.loadedAt.toString()) },
+        served = served?.let { ServedBundle(it.id, it.commit, it.modelFp, it.loadedAt.toString()) },
         latest = bundles.latestCommit?.let { LatestCommit(it) },
         previews =
-            bundles.previews().map {
+            bundles.visiblePreviews(caller.sub).map {
                 PreviewDescriptor(it.bundle.branch, it.bundle.id, it.bundle.commit, it.lastUsedAt.toString())
             },
         recipes =
@@ -268,10 +283,11 @@ suspend fun describe(
                 }.orEmpty(),
         connectors = emptyList(),
         registry = bundle?.let { sources.registry.grid(it) }.orEmpty(),
-        modelDrift = bundle?.let { sources.metadata?.drift(it.commit) },
+        modelDrift = served?.let { sources.metadata?.drift(it.commit) },
         warnings = bundle?.warnings.orEmpty(),
         paused = sources.paused(),
         version = RUN_API_VERSION,
+        bundle = preview?.id,
     )
 }
 
@@ -333,6 +349,7 @@ private fun deploymentOf(
         runAs = Fingerprints.runAsWire(d.runAs),
         trigger = null,
         dryRun = d.dryRun,
+        debug = d.debug,
         enabled = d.enabled,
         stale = stale,
         granted = granted,

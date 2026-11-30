@@ -13,6 +13,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.config.PreviewsConfig
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
@@ -30,6 +31,7 @@ interface BundleBook {
 data class Preview(
     val bundle: Bundle,
     val lastUsedAt: Instant,
+    val ownerSubject: String? = null,
 )
 
 /** What a refresh did: [changed] = a new commit was loaded and swapped in; false = the commit was already served. */
@@ -81,6 +83,35 @@ class Bundles(
 
     fun preview(branch: String): Preview? = previews[branch]
 
+    fun visiblePreviews(subject: String): List<Preview> {
+        val now = clock.instant()
+        return previews().filter { it.ownerSubject == subject && !expired(it, now) }
+    }
+
+    /** Resolve and touch the exact caller-owned snapshot in one per-branch operation. */
+    fun previewFor(
+        id: String,
+        subject: String,
+    ): Bundle {
+        fun unknown(): Nothing = throw AutomationException(ErrorCode.BUNDLE_UNKNOWN, "no bundle $id is available")
+
+        val branch = id.substringBeforeLast('@', "").removePrefix("preview:")
+        return previews
+            .computeIfPresent(branch) { _, current ->
+                val now = clock.instant()
+                if (current.bundle.id != id || current.ownerSubject != subject || expired(current, now)) {
+                    unknown()
+                }
+                book.touch(id, now)
+                current.copy(lastUsedAt = now)
+            }?.bundle ?: unknown()
+    }
+
+    private fun expired(
+        preview: Preview,
+        now: Instant,
+    ): Boolean = Duration.between(preview.lastUsedAt, now).toHours() >= previewsConfig.idleEvictHours
+
     /**
      * Marks a preview used (a run on it — P4); the ledger row follows. Atomic per branch: a refresh swapping the
      * preview's bundle meanwhile is never undone by a stale copy.
@@ -91,11 +122,14 @@ class Bundles(
         book.touch(touched.bundle.id, now)
     }
 
-    suspend fun refresh(branch: String? = null): RefreshOutcome {
+    suspend fun refresh(
+        branch: String? = null,
+        ownerSubject: String? = null,
+    ): RefreshOutcome {
         val target = branch?.takeIf { it.isNotBlank() } ?: servedBranch
         val kind = if (target == servedBranch) BundleKind.SERVED else BundleKind.PREVIEW
         return try {
-            refreshLocked(target, kind).also { refreshed(if (it.changed) LOADED else UNCHANGED) }
+            refreshLocked(target, kind, ownerSubject).also { refreshed(if (it.changed) LOADED else UNCHANGED) }
         } catch (e: AutomationException) {
             refreshed(e.code.code)
             throw e
@@ -112,13 +146,14 @@ class Bundles(
     private suspend fun refreshLocked(
         target: String,
         kind: BundleKind,
+        ownerSubject: String?,
     ): RefreshOutcome {
         if (kind == BundleKind.PREVIEW && !allowed(target)) {
             throw AutomationException(ErrorCode.BRANCH_NOT_ALLOWED, "branch $target is not an allowed preview branch")
         }
         if (!lock.tryLock()) throw AutomationException(ErrorCode.REFRESH_IN_PROGRESS, "a refresh is in progress; retry")
         try {
-            return withContext(Dispatchers.IO) { swap(target, kind) }
+            return withContext(Dispatchers.IO) { swap(target, kind, ownerSubject) }
         } finally {
             lock.unlock()
         }
@@ -127,8 +162,13 @@ class Bundles(
     private fun swap(
         branch: String,
         kind: BundleKind,
+        ownerSubject: String?,
     ): RefreshOutcome {
-        val current = if (kind == BundleKind.SERVED) served else previews[branch]?.bundle
+        val prior = if (kind == BundleKind.PREVIEW) previews[branch] else null
+        if (prior?.ownerSubject != null && prior.ownerSubject != ownerSubject) {
+            throw AutomationException(ErrorCode.REFRESH_FORBIDDEN, "the preview branch belongs to another caller")
+        }
+        val current = if (kind == BundleKind.SERVED) served else prior?.bundle
         val checkout =
             try {
                 source.checkout(branch)
@@ -140,6 +180,11 @@ class Bundles(
         if (kind == BundleKind.SERVED) latestCommit = checkout.commit
         if (current != null && current.commit == checkout.commit) {
             if (kind == BundleKind.SERVED) refreshFailed = false
+            if (prior != null) {
+                val now = clock.instant()
+                book.touch(current.id, now)
+                previews[branch] = Preview(current, now, ownerSubject)
+            }
             return RefreshOutcome(current, changed = false)
         }
         val bundle =
@@ -166,7 +211,7 @@ class Bundles(
                 served = bundle
                 refreshFailed = false
             }
-            BundleKind.PREVIEW -> previews[branch] = Preview(bundle, bundle.loadedAt)
+            BundleKind.PREVIEW -> previews[branch] = Preview(bundle, bundle.loadedAt, ownerSubject)
         }
         log.info("automation: {} now serves {}", kind.wire, bundle.id)
         return RefreshOutcome(bundle, changed = true)

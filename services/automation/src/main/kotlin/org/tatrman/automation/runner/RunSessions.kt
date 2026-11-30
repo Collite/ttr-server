@@ -76,6 +76,9 @@ class RunSessions(
         // review-280 F4: the cheap refusals first — a paused or stopping service never pays an engine round-trip.
         policy.refuseIfPaused()
         if (stopped) unavailable()
+        if (request.bundle != null && request.engine != null) {
+            throw AutomationException(ErrorCode.BUNDLE, "engine runs cannot use preview bundles")
+        }
         val verified = engineRuns.verify(request.engine, caller)
         if (verified?.ref?.answeredBy != null) {
             // review-354 F6: shutdown may have begun during the engine round-trip; a decision claims nothing then.

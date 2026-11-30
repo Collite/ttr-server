@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.runner
+
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.shouldBe
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.authenticate
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.*
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.MutableClock
+import org.tatrman.automation.api.DescriptorSources
+import org.tatrman.automation.api.descriptorRoutes
+import org.tatrman.automation.api.installAutomationErrors
+import org.tatrman.automation.api.runRoutes
+import org.tatrman.automation.bundle.*
+import org.tatrman.automation.config.PreviewsConfig
+import org.tatrman.automation.identity.AUTOMATION_AUTH
+import org.tatrman.automation.identity.AuthorMap
+import org.tatrman.automation.identity.AutomationBearerProvider
+import org.tatrman.automation.identity.CallerVerifier
+import org.tatrman.automation.identity.ServiceTokens
+import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.ledger.Approvals
+import org.tatrman.automation.ledger.Batches
+import org.tatrman.automation.ledger.LedgerBundles
+import org.tatrman.automation.ledger.ProgramWindows
+import org.tatrman.automation.ledger.RunProtocol
+import org.tatrman.automation.ledger.Runs
+import org.tatrman.mcp.identity.HttpJwksKeySource
+import org.tatrman.mcp.identity.JwksBearerVerifier
+import java.time.Instant
+import java.time.Duration
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+private const val DEPLOYMENT = "release_native_event"
+private const val RECIPE = "release_order"
+private const val CHANGE = "change/try-1"
+
+class DraftValuesPreviewSpec :
+    StringSpec({
+        beforeEach { LedgerTestDb.reset() }
+
+        "the authenticated Change dry run uses its draft value and closes without business effects" {
+            val baseline = ApprovalFixture.copyTo(tempdir().toPath())
+            val world = baseline.resolve("model/worlds/demo.ttrm")
+            world.writeText(
+                world.readText().replace(
+                    "def deployment $DEPLOYMENT   {",
+                    "def deployment $DEPLOYMENT   { debug: true,",
+                ),
+            )
+            val bundlePath = "automation/$RECIPE/$RECIPE.bundle"
+            val servedDirectory = baseline.resolve(bundlePath)
+            val manifestPath = servedDirectory.resolve("manifest.json")
+            val manifest = RecipeManifest.parse(manifestPath.readText())
+            val routeFile = "islands/verdict.release.sql"
+            val sql = servedDirectory.resolve(routeFile).readText().trimEnd() + " WHERE :tolerance < 0.05\n"
+            val hash = Fingerprints.sha256(sql)
+            servedDirectory.resolve(routeFile).writeText(sql)
+            val servedManifest =
+                manifest.copy(
+                    islands =
+                        manifest.islands.map { island ->
+                            island.copy(
+                                outputs =
+                                    island.outputs.map { output ->
+                                        if (output.file == routeFile) {
+                                            output.copy(sha256 = hash, params = listOf("tolerance"))
+                                        } else {
+                                            output
+                                        }
+                                    },
+                            )
+                        },
+                    files = manifest.files + (routeFile to hash),
+                    recipe = requireNotNull(manifest.recipe).copy(tests = listOf("tests/invented.yaml")),
+                )
+            manifestPath.writeText(RecipeManifest.JSON.encodeToString(servedManifest))
+            val draft = tempdir().toPath()
+            copyFixtureTree(baseline, draft)
+            val draftValues =
+                Fingerprints.sha256(
+                    "ttrp-recipe-values/1\nconfirmation_threshold\tdecimal\t50000\ntolerance\tdecimal\t0.10\n",
+                )
+            val servedRecipe = requireNotNull(servedManifest.recipe)
+            val draftRecipe =
+                servedRecipe.copy(
+                    parameters =
+                        servedRecipe.parameters.map {
+                            if (it.name ==
+                                "tolerance"
+                            ) {
+                                it.copy(value = "0.10")
+                            } else {
+                                it
+                            }
+                        },
+                    fingerprints = servedRecipe.fingerprints.copy(values = draftValues),
+                )
+            draft.resolve("$bundlePath/manifest.json").writeText(
+                RecipeManifest.JSON.encodeToString(servedManifest.copy(recipe = draftRecipe)),
+            )
+            val parameters = draft.resolve("automation/automation.ttrm")
+            parameters.writeText(parameters.readText().replace("value: 0.01", "value: 0.10"))
+
+            val book = LedgerBundles()
+            val registryClock = MutableClock(Instant.parse("2000-01-01T12:00:00Z"))
+            var head = baseline
+            var commit = "b".repeat(40)
+            val bundles =
+                Bundles(
+                    "master",
+                    PreviewsConfig(listOf("change/*"), 24),
+                    BundleSource { branch ->
+                        Checkout(
+                            if (branch == "master") baseline else head,
+                            branch,
+                            if (branch == "master") "a".repeat(40) else commit,
+                            "maya",
+                            "maya@example.org",
+                        )
+                    },
+                    BundleLoader(AuthorMap(mapOf("maya@example.org" to "maya"))),
+                    book,
+                    registryClock,
+                )
+            val served = bundles.refresh().bundle
+            val program = served.deployments.getValue(DEPLOYMENT).program
+            val approver = Approver({ bundles.served }, book, Instant::now)
+            val fps = ApprovalFps(text = servedRecipe.fingerprints.text, values = servedRecipe.fingerprints.values)
+            approver.approve("recipe", RECIPE, fps, "recipe", "approver")
+            approver.approve("recipe", RECIPE, fps, "values", "approver")
+            approver.approve(
+                "program",
+                program,
+                ApprovalFps(fp = served.programFps.getValue(program)),
+                "program",
+                "approver",
+            )
+            approver.approve(
+                "deployment",
+                DEPLOYMENT,
+                ApprovalFps(fp = served.deploymentFps.getValue(DEPLOYMENT)),
+                "deployment",
+                "approver",
+            )
+            served.recipes
+                .getValue(RECIPE)
+                .coverage.refusal shouldBe null
+            val approvals =
+                transaction { Approvals.selectAll().map { it[Approvals.id] to it[Approvals.status] }.toSet() }
+            val fixture =
+                DurableRuntimeFixture(
+                    approvalReader = book,
+                    transformBundle = { served },
+                    runAsCaller = false,
+                    writeRoutes = "demo/erp_db=us-erp,demo/automation_db=us-automation",
+                    queryTable = { request ->
+                        request.context.userId shouldBe "maya"
+                        request.context.modelVersion shouldBe served.modelFp
+                        request.context.authRolesList shouldBe listOf("hartland-ops")
+                        request.allowedErReads.objectsList shouldBe listOf("er.entity.order")
+                        if ("approved writer fixture" in request.source) {
+                            val tolerance = request.context.parametersList.single { it.name == "tolerance" }
+                            val matches = tolerance.value.floatValue < 0.05
+                            Table(
+                                listOf("order_number", "route", "verdict_reason").map { ManifestColumn(it, "text") },
+                                if (matches) listOf(listOf("4711", "release", "invented comparison")) else emptyList(),
+                            )
+                        } else {
+                            Table(listOf(ManifestColumn("order_number", "text")), listOf(listOf("4711")))
+                        }
+                    },
+                )
+            val runtime = fixture.start(bundles::previewFor)
+            try {
+                TestRealm().use { realm ->
+                    val role = "hartland-ops"
+                    val owner = realm.person(roles = listOf(role))
+                    val stranger = realm.person(roles = listOf(role), subject = "other-maya")
+                    testApplication {
+                        application {
+                            install(ContentNegotiation) { json() }
+                            install(StatusPages) { installAutomationErrors() }
+                            install(Authentication) {
+                                AutomationBearerProvider.register(
+                                    this,
+                                    CallerVerifier(
+                                        JwksBearerVerifier(
+                                            HttpJwksKeySource(realm.jwksUrl),
+                                            TestRealm.ISSUER,
+                                            TestRealm.AUDIENCE,
+                                        ),
+                                    ),
+                                )
+                            }
+                            routing {
+                                authenticate(AUTOMATION_AUTH) {
+                                    runRoutes(runtime)
+                                    descriptorRoutes(
+                                        DescriptorSources(
+                                            bundles,
+                                            Registry(ExecutorType.builtin()),
+                                            book,
+                                            ServiceTokens(
+                                                emptyMap(),
+                                                { error("a debug run must use the caller's bearer") },
+                                            ),
+                                            metadata = null,
+                                            paused = { false },
+                                            refreshRoles = setOf(role),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+
+                        suspend fun open(
+                            bundle: String? = null,
+                            token: String = owner,
+                            dry: Boolean = true,
+                            expected: String? = null,
+                        ) = client.post("/automation/recipes/$RECIPE/runs") {
+                            bearerAuth(token)
+                            contentType(ContentType.Application.Json)
+                            setBody(
+                                Json.encodeToString(
+                                    fixture.request.copy(
+                                        asOf = "2000-01-01T12:00:00Z",
+                                        bundle = bundle,
+                                        dryRun = dry,
+                                        idempotencyKey = "try-4711",
+                                        recipeValuesFingerprint = expected,
+                                    ),
+                                ),
+                            )
+                        }
+
+                        suspend fun decideAndClose(runId: String): EvaluationResult {
+                            val base = "/automation/runs/$runId"
+                            val evaluation = client.post("$base/evaluate") { bearerAuth(owner) }
+                            val body = evaluation.bodyAsText()
+                            withClue(body) { evaluation.status shouldBe HttpStatusCode.OK }
+                            val close = client.post("$base/close") { bearerAuth(owner) }
+                            val closed = close.bodyAsText()
+                            withClue(closed) { close.status shouldBe HttpStatusCode.OK }
+                            Json.parseToJsonElement(closed).jsonObject["status"] shouldBe JsonPrimitive("closed")
+                            return Json.decodeFromString(body)
+                        }
+
+                        suspend fun refresh(): String {
+                            val response = client.post("/automation/refresh?branch=$CHANGE") { bearerAuth(owner) }
+                            val body = response.bodyAsText()
+                            withClue(body) { response.status shouldBe HttpStatusCode.OK }
+                            return Json
+                                .parseToJsonElement(body)
+                                .jsonObject
+                                .getValue("bundle")
+                                .jsonPrimitive.content
+                        }
+
+                        val baselineOpen = open()
+                        baselineOpen.status shouldBe HttpStatusCode.Created
+                        val servedId = Json.decodeFromString<OpenResponse>(baselineOpen.bodyAsText()).runId
+                        decideAndClose(servedId).verdict.none shouldBe 0L
+                        val unchanged = refresh()
+                        val unchangedOpen = open(unchanged)
+                        withClue(unchangedOpen.bodyAsText()) { unchangedOpen.status shouldBe HttpStatusCode.Created }
+                        val unchangedId = Json.decodeFromString<OpenResponse>(unchangedOpen.bodyAsText()).runId
+                        decideAndClose(unchangedId).verdict.none shouldBe 0L
+
+                        head = draft
+                        commit = "c".repeat(40)
+                        val bundleId = refresh()
+                        open(unchanged).status shouldBe HttpStatusCode.NotFound
+                        val opened = open(bundleId, expected = draftValues)
+                        withClue(opened.bodyAsText()) { opened.status shouldBe HttpStatusCode.Created }
+                        val result = Json.decodeFromString<OpenResponse>(opened.bodyAsText())
+                        result.dryRun shouldBe true
+                        decideAndClose(result.runId).verdict.none shouldBe 1L
+
+                        val descriptor = client.get("/automation/?bundle=$bundleId") { bearerAuth(owner) }
+                        descriptor.status shouldBe HttpStatusCode.OK
+                        val selected = Json.parseToJsonElement(descriptor.bodyAsText()).jsonObject
+                        selected["bundle"] shouldBe JsonPrimitive(bundleId)
+                        val row =
+                            selected.getValue("deployments").jsonArray.single {
+                                it.jsonObject["name"] ==
+                                    JsonPrimitive(DEPLOYMENT)
+                            }
+                        row.jsonObject["debug"] shouldBe JsonPrimitive(true)
+                        row.jsonObject["enabled"] shouldBe JsonPrimitive(true)
+                        row.jsonObject["program"] shouldBe JsonPrimitive(program)
+
+                        open(bundleId, token = stranger).status shouldBe HttpStatusCode.NotFound
+                        client.get("/automation/?bundle=$bundleId") { bearerAuth(stranger) }.status shouldBe
+                            HttpStatusCode.NotFound
+                        client.post("/automation/refresh?branch=$CHANGE") { bearerAuth(stranger) }.status shouldBe
+                            HttpStatusCode.Forbidden
+                        open(bundleId, dry = false).status shouldBe HttpStatusCode.BadRequest
+                        open(bundleId, expected = servedRecipe.fingerprints.values).status shouldBe
+                            HttpStatusCode.Conflict
+                        val replay = open(bundleId)
+                        replay.status shouldBe HttpStatusCode.OK
+                        Json.decodeFromString<OpenResponse>(replay.bodyAsText()).runId shouldBe result.runId
+
+                        transaction {
+                            val rows = Runs.selectAll().associateBy { it[Runs.id].toString() }
+                            rows.size shouldBe 3
+                            rows.getValue(servedId)[Runs.bundle] shouldBe served.id
+                            rows.getValue(unchangedId)[Runs.bundle] shouldBe unchanged
+                            val run = rows.getValue(result.runId)
+                            run[Runs.bundle] shouldBe bundleId
+                            run[Runs.fpValues] shouldBe draftValues
+                            run[Runs.runAs] shouldBe "maya"
+                            run[Runs.dryRun] shouldBe true
+                            Approvals.selectAll().map { it[Approvals.id] to it[Approvals.status] }.toSet() shouldBe
+                                approvals
+                            ProgramWindows.selectAll().count() shouldBe 0L
+                            Batches.selectAll().map { it[Batches.state] } shouldBe List(3) { "preview" }
+                            val events =
+                                RunProtocol
+                                    .selectAll()
+                                    .filter { it[RunProtocol.run].toString() == result.runId }
+                                    .mapNotNull { it[RunProtocol.payload] as? JsonObject }
+                            val opening = events.single { it["event"] == JsonPrimitive("opened") }
+                            opening["approvals"] shouldBe JsonPrimitive("draft-values")
+                            opening.getValue("fps").jsonObject["values"] shouldBe JsonPrimitive(draftValues)
+                            events.single { it["event"] == JsonPrimitive("closed") }["applied"] shouldBe
+                                JsonPrimitive(0)
+                        }
+                        fixture.rowWrites.get() shouldBe 0
+
+                        registryClock.now = registryClock.now.plus(Duration.ofHours(24))
+                        open(bundleId).status shouldBe HttpStatusCode.NotFound
+                        client.get("/automation/?bundle=$bundleId") { bearerAuth(owner) }.status shouldBe
+                            HttpStatusCode.NotFound
+
+                        val draftWorld = draft.resolve("model/worlds/demo.ttrm")
+                        val enabledDebug = draftWorld.readText()
+                        draftWorld.writeText(enabledDebug.replace("debug: true,", "debug: true, enabled: false,"))
+                        commit = "d".repeat(40)
+                        open(refresh()).status shouldBe HttpStatusCode.Forbidden
+                        draftWorld.writeText(enabledDebug.replace("debug: true,", "debug: false,"))
+                        commit = "e".repeat(40)
+                        open(refresh()).status shouldBe HttpStatusCode.BadRequest
+                        draftWorld.writeText(enabledDebug)
+
+                        val draftManifestPath = draft.resolve("$bundlePath/manifest.json")
+                        val pristineDraft = draftManifestPath.readText()
+                        draftManifestPath.writeText(
+                            pristineDraft.replace(draftValues, servedRecipe.fingerprints.values),
+                        )
+                        commit = "1".repeat(40)
+                        open(refresh()).status shouldBe HttpStatusCode.BadRequest
+
+                        // A loader-valid draft cannot substitute different executable text under the old text hash.
+                        val changedSql = sql.replace("0.05", "0.09")
+                        val changedHash = Fingerprints.sha256(changedSql)
+                        draft.resolve("$bundlePath/$routeFile").writeText(changedSql)
+                        draftManifestPath.writeText(pristineDraft.replace(hash, changedHash))
+                        commit = "f".repeat(40)
+                        open(refresh()).status shouldBe HttpStatusCode.BadRequest
+                        transaction { Runs.selectAll().count() } shouldBe 3L
+                    }
+                }
+            } finally {
+                runtime.shutdown()
+                fixture.close()
+            }
+        }
+    })

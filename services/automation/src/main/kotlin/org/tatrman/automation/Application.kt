@@ -187,6 +187,7 @@ fun Application.module(config: Config) {
                         .HttpEngineHistory(it, automation.engine.ca, automation.engine.timeout)
                 }
                     ?: org.tatrman.automation.engine.NoEngine,
+            previewBundle = bundles::previewFor,
         ).also { execution = it }
     // Fence new execution and join its workers/sessions before HTTP drain and dependency cleanup.
     // Use a worker dispatcher: shutdown must not depend on a blocked engine/event-loop thread.

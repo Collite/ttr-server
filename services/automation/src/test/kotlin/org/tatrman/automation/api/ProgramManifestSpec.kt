@@ -194,7 +194,7 @@ class ProgramManifestSpec :
             (served.contentEquals(previewed)) shouldBe false
             testApplication {
                 val bundles = registry(preview = preview)
-                val id = runBlocking { bundles.refresh("flow-x") }.bundle.id
+                val id = runBlocking { bundles.refresh("flow-x", ownerSubject = "sub-maya") }.bundle.id
                 id shouldBe "preview:flow-x@${previewCommit.take(12)}"
                 service(bundles)
                 val r = get("/automation/programs/morning_release/manifest", bundle = id)

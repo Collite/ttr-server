@@ -50,6 +50,7 @@ class RunRuntime(
     golem: org.tatrman.automation.query.Golem = org.tatrman.automation.query.NoGolem,
     /** S3.2 (D-159): the engine's task history for answer runs; none configured = answer opens refuse (503). */
     engineHistory: org.tatrman.automation.engine.EngineHistory = org.tatrman.automation.engine.NoEngine,
+    previewBundle: ((String, String) -> Bundle)? = null,
 ) {
     private val shutdownLock = Mutex()
     private var shutdownComplete = false
@@ -176,6 +177,7 @@ class RunRuntime(
                     .toSet(),
                 org.tatrman.automation.ledger.Watermark::lastTo,
                 config.engine.clientId,
+                previewBundle,
             )
         // The registry exists before a consumer or its maintenance job can start. The dispatcher is only
         // called by a session created after construction returns, when workers has been assigned.
