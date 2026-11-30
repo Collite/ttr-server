@@ -401,6 +401,8 @@ jobs:
       # relied on the runner guessing an app name the package does not ship.
       - name: build the wheel
         run: uv build --wheel shared/libs/python/ttr-nlp
+      - name: Check the open wheel fence
+        run: python shared/libs/python/ttr-nlp/scripts/check_open_wheel.py shared/libs/python/ttr-nlp/dist/*.whl
 
   # NLS-P8.2 — the Python unit gate for `ttr-morph` (the LM editorial toolchain:
   # paradigm engine, layer models, snapshot compiler).

@@ -10,7 +10,7 @@ action; no workflow publishes anything from a branch.
 |---|---|---|---|---|
 | `server-libs/v<x.y.z>` | the `org.tatrman:*` Kotlin library set | GitHub Packages | `publish.yml` | every tag |
 | `server-libs/v<x.y.z>-RELEASE` | ↑ same set | **+ Maven Central** | `publish.yml` | `-RELEASE` marker |
-| `python-nlp/v<x.y.z>` | `ttr-nlp` wheel | *(build only — nothing published)* | `publish-python.yml` | every tag |
+| `python-nlp/v<x.y.z>` | `ttr-nlp` wheel | GitHub Actions build artifact | `publish-python.yml` | every tag |
 | `python-nlp/v<x.y.z>-RELEASE` | `ttr-nlp` wheel | **PyPI** | `publish-python.yml` | `-RELEASE` marker + `pypi` env |
 | `<module>/v<x.y.z>` | one container image | `ghcr.io/collite/<module>` | `release-image.yml` | every tag |
 | *(manual dispatch only)* | the four `nlp-<backend>` images | `ghcr.io/collite/nlp-*` | `release-nlp-backends.yml` | human dispatch + FI-4 legal gate |
@@ -407,3 +407,21 @@ values: `NLP_LANE=option`; `NLP_PIPELINES` with the gazetteer-only `hartland-min
 ```
 
 `installed_stages()` in the container returned `['rules']`. The container was removed afterwards.
+
+
+## OL W4 S2 open NLP release procedure
+
+Source baseline `85ab8bfe` is the last verified open master with the bundled
+provider. After independent source review and ordinary merge, use the reviewed
+merge for the separately authorized wheel and image tags.
+
+- The bare `python-nlp/v0.11.0` tag runs `publish-python.yml`. It builds and
+  checks the open wheel and attaches the distribution as an Actions artifact
+  in this public repository. The PyPI job is gated by the `-RELEASE` marker.
+  Existing PyPI `0.10.1` stays available.
+- The authorized `nlp/v*` tag runs `release-image.yml` and publishes to
+  `ghcr.io/collite/nlp`. Verify the source ref and both workflow results,
+  pull the published image by digest, and use the bp-dsk list inputs locally.
+  Check free Lookup, zero loaded packs, and `NLS-PACK-006` for a pipeline
+  naming the absent stage. Record the actual digest and commands in the
+  source PR and OL status after the release.

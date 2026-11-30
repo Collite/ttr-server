@@ -48,22 +48,3 @@ ner:
 # The same QueryPattern must come out of BOTH lanes. That is the whole point of
 # the NL-14 degrade being *explicit*: losing cs NER costs the pack a rule, not
 # an answer, and the pack author decides what the fallback is allowed to match.
-query_patterns:
-  option_lane:
-    # {Lookup entity=faktura} {Lookup entity=zakaznik} {ORGANIZATION}
-    - type: QueryPattern
-      start: 15
-      end: 45
-      features:
-        query: faktury_zakaznika
-        nazev_zakaznika: Microsoft
-  default_lane:
-    # No ORGANIZATION annotation exists. A lower-priority fallback leans on the
-    # morphology that survives without NER — {Token upos=PROPN} — and reaches
-    # the same answer. `NLS-NLP-011` rides the response (service-side, P3).
-    - type: QueryPattern
-      start: 15
-      end: 45
-      features:
-        query: faktury_zakaznika
-        nazev_zakaznika: Microsoft

@@ -118,21 +118,23 @@ async def run(port, text):
 def token(response, text):
     doc = doc_from_proto(response.document)
     return next(
-        t
-        for t in doc.annset("").with_type("Token")
-        if t.features.get("text") == text
+        t for t in doc.annset("").with_type("Token") if t.features.get("text") == text
     )
 
 
 @pytest.mark.asyncio
-async def test_the_invoices_hero_answers_from_the_published_lexicon(front):
+async def test_the_invoices_hero_gets_lookups_from_the_published_lexicon(front):
     port, _ = front
     resp = await run(port, INVOICES)
 
     doc = doc_from_proto(resp.document)
-    (pattern,) = list(doc.annset("").with_type("QueryPattern"))
-    assert pattern.features["query"] == "faktury_zakaznika"
-    assert pattern.features["nazev_zakaznika"] == "Microsoft"
+    assert sorted(
+        (a.start, a.end, a.features["matching"])
+        for a in doc.annset("").with_type("Lookup")
+    ) == [
+        (15, 22, "morph-lemma"),
+        (26, 35, "morph-lemma"),
+    ]
 
 
 @pytest.mark.asyncio

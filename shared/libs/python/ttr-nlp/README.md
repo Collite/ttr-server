@@ -1,23 +1,12 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ttr-nlp
 
-The Tatrman NLP suite as a library: an annotation model, a JAPE-class rule
-engine, gazetteers, and the clients that talk to the `nlp` service. Apache-2.0,
-published to PyPI as **`ttr-nlp`**, imported as **`ttrnlp`**.
+This Apache-2.0 library provides the Tatrman annotation model, gazetteers,
+Czech morphology, pipeline stage discovery and clients for the NLP service.
+The Python distribution is `ttr-nlp`, imported as `ttrnlp`.
 
-Built once in `tatrman-server` and consumed everywhere (NL-9): the `services/nlp`
-front hosts it in-process, `nlp-mcp` imports its gRPC client, and the DFP
-model-validator wraps its CLI. Rule-pack and list **content** is never part of
-the suite — each world maintains its own packs.
-
-## Why it exists
-
-An LLM can be asked what a sentence means. A deterministic pipeline has to be
-*told*, and told in something a domain analyst can read, diff and review. GATE's
-JAPE is the proven shape for that, but JAPE is a Java DSL inside a Java platform.
-This library keeps the semantics and drops the platform: a YAML rule DSL with
-JAPE's vocabulary (phases, `input:` visibility, control styles, priorities,
-bindings), compiled onto [python-gatenlp]'s PAMPAC matcher.
+Each deployment supplies its lists and stage sources. The paid
+`ttr-nlp-rules` distribution provides the optional `rules` stage.
 
 ## Module map
 
@@ -26,9 +15,8 @@ Full detail in the effort's `architecture.md` §2.
 | Module | What it holds |
 |---|---|
 | `ttrnlp.doc` | Annotation model — engine JSON → gatenlp `Document`; `Document ⇄ proto` (P3) |
-| `ttrnlp.rules` | The rule engine — YAML DSL → PAMPAC; the JAPE-exact executor |
 | `ttrnlp.gazetteer` | List interchange + `Lookup` annotation (lemma / ci / fold-diacritics / exact) |
-| `ttrnlp.packs` | Pack + list loading (fail-all) and **the** validation code path |
+| `ttrnlp.packs` | List and stage-source loading, diagnostics and validation |
 | `ttrnlp.stages` | The `ttrnlp.stages` entry-point group — the `Stage` protocol a pipeline stage implements |
 | `ttrnlp.client` | `NlpClient` (gRPC, `[grpc]`) + the HTTP engine-adapter clients (`[http]`) |
 | `ttrnlp.cli` | `ttr-nlp validate` |
@@ -82,64 +70,41 @@ added = gazetteer.annotate(doc, lists=["dfp-keywords", "dfp-entity-aliases"])
 
 ## `ttr-nlp validate`
 
-```bash
-ttr-nlp validate packs/ lists/                 # a pack file, a pack dir, a list dir
-ttr-nlp validate packs/ --model models/dfp     # + the query/parameter cross-check
-ttr-nlp validate packs/ --json                 # machine output
+```sh
+ttr-nlp validate lists/
+ttr-nlp validate lists/ stage-sources/ --json
 ```
 
-```text
-ERROR NLS-PACK-002 packs/dfp-query-patterns.pack.yaml:dfp-query-patterns — $.phases[query-match].rules[FakturyZakaznika]: `add.features.nazev_zakaznika.from` references `name`, which this rule's LHS never binds (bound here: subjekt) — bindings are rule-scoped
-
-1 error(s) in packs/, lists/ — nothing would load (fail-all).
-```
-
-Exit codes: **0** these sources would load · **1** validation errors · **2** the
-command could not be run as asked (a path that is not there, a missing
-`--model` directory). The 1/2 split says *whose* mistake it is, so a wrapper does
-not retry a typo'd path forever.
-
-**Same code path as the service.** This command, the `nlp` service's boot-time
-load and its `ReloadPacks` RPC all call `ttrnlp.packs.validate.validate_sources`
-— not three readers that agree, one reader. A pack that passes here passes there,
-and a test asserts the CLI and the loader emit byte-identical diagnostics on the
-same fixtures. It is what lets the DFP model-validator wrap this rather than
-reimplement it.
-
-The one exception is `--model` (`NLS-PACK-005`): cross-checking a
-`QueryPattern`'s query id and parameter names against a TTR-M model is CLI-only,
-because the service never sees model files (contracts §5). `load_sources` has no
-`model` parameter at all — and a test asserts that, so the absence reads as the
-boundary it is rather than as an omission.
-
-**Fail-all-or-nothing** (NL-15). Three good packs beside one broken one load
-*nothing*. The alternative is worse than it sounds: the service comes up looking
-healthy, answers most questions, and silently cannot answer the ones the broken
-pack was for.
+The command and service share the list reader, installed stages and diagnostics.
+It accepts directories, individual files and HTTP(S) URLs naming an individual
+file. URL sources require `ttr-nlp[http]`. JSON diagnostics keep the wire fields
+`source`, `pack`, `severity`, `code` and `message`. Exit codes are 0 for a valid
+source, 1 for validation errors and 2 for usage or I/O errors.
 
 ```python
 from ttrnlp.packs import load_sources, validate_sources
 
-diagnostics = validate_sources(["packs/", "lists/"], model="models/dfp")
-state = load_sources(["packs/", "lists/"], pipelines=config.pipelines)
-state.state_id       # same bytes ⇒ same id; what ReloadPacks reports
+diagnostics = validate_sources(["lists/"])
+state = load_sources(["lists/", "stage-sources/"], pipelines=config.pipelines)
+state.state_id  # Same source bytes produce the same reload identity.
 ```
 
-A source is a directory (globbed for `**/*.list.yaml` and every suffix an
-installed stage owns — `**/*.pack.yaml` for the rule engine), a single file, or an
-`http(s)` URL naming one file (needs the `[http]` extra).
+The paid TTR-M model cross-check moved to `ttr-nlp-rules validate --model DIR`
+and `ttrnlp_rules.validate.validate_sources(..., model=...)`. The open
+`ttr-nlp validate` and `ttrnlp.packs.validate_sources` support lists and
+installed stages. Existing PyPI `ttr-nlp==0.10.1` retains the earlier CLI and
+Python model option for legacy consumers.
 
 ## Pipeline stages — the `ttrnlp.stages` group
 
 A pipeline runs engines → morphology → gazetteer → its **stages**, in the order
 written. A stage is whatever an installed distribution registers in the
 `ttrnlp.stages` entry-point group; the loader, the CLI and the `nlp` runner reach
-stages through that group only. The rule engine is one: until it moves to its own
-distribution, this wheel registers it itself —
+stages through that group. An extension registers its own factory, for example
 
 ```toml
 [project.entry-points."ttrnlp.stages"]
-rules = "ttrnlp.rules.stage:RulesStage"
+sample = "example_nlp.stage:SampleStage"
 ```
 
 **What a distribution must provide:** one entry whose value is a zero-argument
@@ -160,7 +125,7 @@ installed fails validation with **`NLS-PACK-006`** — fail-all, the previous
 snapshot keeps serving. A source file whose `x.<kind>.yaml` suffix no installed
 stage owns is one INFO `NLS-PACK-006` and is not read. `LoadedState.stages` holds
 each stage's state; `LoadedState.packs` is a read-only view of the `rules` stage's
-packs, kept until the rule engine moves out.
+packs when an external rules provider is installed.
 
 A stage may also provide `availability() -> StageAvailability` from
 `ttrnlp.stages`. Return `StageAvailability(reason=...)` while the stage is
@@ -211,7 +176,7 @@ Needs the `[grpc]` extra.
 ## Install
 
 ```bash
-pip install ttr-nlp              # core: annotation model, rules, gazetteers, packs
+pip install ttr-nlp              # PyPI distribution
 pip install 'ttr-nlp[grpc]'      # + the org.tatrman.nlp.v1 client
 pip install 'ttr-nlp[http]'      # + the HTTP engine-adapter clients
 ```
@@ -228,19 +193,8 @@ importable copy of one generated module for protobuf's descriptor pool to
 collide over. In a source checkout `generated/` is on `pythonpath` and the
 bundled copy is not consulted at all.
 
-The mandatory dependency set is deliberately tiny and **model-free** —
-`gatenlp`, `pydantic`, `pyyaml`, `jsonschema`. No torch, no Stanza, no spaCy, no
-models. That is what lets the rule engine run in-process inside the engine-free
-`nlp` front without breaking its engine-free invariant (⚑NLS-D3), and it is
-enforced by a test, not just by intent.
-
-### The gatenlp pin
-
-`gatenlp==1.0.8` is an **exact pin** (NL-2), asserted at import time in
-`ttrnlp.doc.model`. The rule compiler and the executor are written against
-PAMPAC's parser and selection internals, so the pin is a contract rather than a
-floor. A vendored-subset exit is pre-approved once local patches exceed two —
-record any patch here before reaching for it.
+The annotation and gazetteer runtime is model-free. The
+`gatenlp==1.0.8` annotation-model pin is checked by `ttrnlp.doc.model`.
 
 **Local patches to gatenlp: none.**
 
@@ -255,18 +209,6 @@ just build-py shared/libs/python/ttr-nlp    # uv sync --frozen
 ```
 
 `just test-py ttr-nlp` (bare module name) resolves too.
-
-## What `0.1.0` is, and is not
-
-**In:** the annotation model, the rule DSL and its JAPE-exact executor,
-gazetteers with the four matching modes, the fail-all pack loader,
-`ttr-nlp validate`, `Document ⇄ proto`, and the gRPC + HTTP clients.
-
-**Not in:** Czech morphology (`ttrnlp.morph`, arriving at NLS-P7…P9), anything
-trained on a corpus (post-v1 by ruling), and rule-pack or list **content** —
-that is never part of the suite (NL-17). Each world maintains its own packs.
-
-Full detail in the repo's [`CHANGELOG.md`](https://github.com/Collite/ttr-server/blob/master/CHANGELOG.md).
 
 ## Publishing
 

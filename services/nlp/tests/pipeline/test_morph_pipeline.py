@@ -1,29 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""NLS-P9.1 T1/T3/T5 — the cs morph pipeline, over the wire.
-
-Driven over a real `grpc.aio` channel like `test_run_pipeline.py`, and reusing
-that file's config and canned engines **by import rather than by copy**. That is
-deliberate: T2's requirement is that the lane matrix is untouched by the morph
-swap, and the only way to assert it is for both files to run the same routing
-table. A copied one would drift, and the drift would look like a passing test.
-
-What this file is really about:
-
-*The hero still answers, and it answers from the lexicon.* Both lanes reach the
-same `QueryPattern` — the option lane through NameTag's `ORGANIZATION`, the
-default lane through the world overlay's `PROPN`. The second path is the one
-worth staring at: with no cs NER engine anywhere, a Czech deployment reaches the
-customer's name because a world put *Microsoft* in its own entity layer (LM-10),
-and the token that carries it says `morph_provenance: lexicon`.
-
-*One substrate.* The morph tokenizer owns the `Token` layer, and an engine op
-that runs beside it contributes its sentences and entities and none of its
-tokens. Two `Token` layers at two sets of offsets is the failure that makes a
-rule fire on a laptop and not in production (LM-9).
-
-*Engine-free means engine-free.* A morph pipeline with no leftover engine ops
-calls no backend at all — asserted by making every canned engine raise.
-"""
+"""The service morphology, gazetteer, provenance and reload paths."""
 
 from __future__ import annotations
 
@@ -42,7 +18,6 @@ from nlp_service.config import (
     MorphQueueConfig,
     MorphWorldConfig,
     PipelineConfig,
-    RuleRef,
 )
 from nlp_service.diagnostics import NLS_NLP_011, NLS_PACK_010
 from nlp_service.engines import EngineRegistry
@@ -64,17 +39,15 @@ MORPH_PIPELINE = PipelineConfig(
     # one. TOKENIZE/LEMMATIZE are gone — they are the morph front's now.
     ops=["NER"],
     gazetteer=["hero-aliases"],
-    rules=[
-        RuleRef(pack="hero-patterns", phase="name-candidates"),
-        RuleRef(pack="hero-patterns", phase="query-match"),
-    ],
 )
 
 ENGINE_FREE_PIPELINE = MORPH_PIPELINE.model_copy(update={"ops": []})
 
 
 def morph_config(sources, *, lane="option", pipelines=None, sink="none", spool=""):
-    config = a_config(lane=lane, pipelines=pipelines or {"query-patterns": MORPH_PIPELINE})
+    config = a_config(
+        lane=lane, pipelines=pipelines or {"query-patterns": MORPH_PIPELINE}
+    )
     config.morph = MorphConfig(
         sources=list(sources),
         world=WORLD,
@@ -118,7 +91,9 @@ async def boot(config, *, queue=None, explode=False, silent=False):
 
 
 def _never_call(text, lang, ops):  # pragma: no cover — the assertion is that it isn't
-    raise AssertionError(f"an engine was called for {ops} — this pipeline is engine-free")
+    raise AssertionError(
+        f"an engine was called for {ops} — this pipeline is engine-free"
+    )
 
 
 def _nothing(text, lang, ops):
@@ -269,22 +244,7 @@ async def test_the_engine_leg_is_still_traced_and_still_degrades(morph_sources):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("lane", ["option", "default"])
-async def test_both_lanes_reach_the_hero_query_pattern(morph_sources, lane):
-    server, port, _ = await boot(morph_config(morph_sources, lane=lane))
-    try:
-        resp = await run(port, text=INVOICES, language="cs", pipeline="query-patterns")
-    finally:
-        await server.stop(None)
-
-    doc = doc_from_proto(resp.document)
-    (pattern,) = list(doc.annset("").with_type("QueryPattern"))
-    assert pattern.features["query"] == "faktury_zakaznika"
-    assert pattern.features["nazev_zakaznika"] == "Microsoft"
-
-
-@pytest.mark.asyncio
-async def test_the_default_lane_reaches_it_through_the_WORLD_OVERLAY(morph_sources):
+async def test_the_default_lane_uses_the_world_overlay(morph_sources):
     """⚑ The load-bearing one. With no cs NER anywhere, the fallback rule needs
     `upos: PROPN` on *Microsoft* — and the core lexicon does not know proper
     nouns, by design (LM-10). The world's own entity layer is what supplies it,
@@ -300,7 +260,7 @@ async def test_the_default_lane_reaches_it_through_the_WORLD_OVERLAY(morph_sourc
     name = by_text(resp, "Microsoft")
     assert name.features["upos"] == "PROPN"
     assert name.features["morph_provenance"] == "lexicon"
-    assert list(doc.annset("").with_type("NameCandidate"))
+    assert list(doc.annset("").with_type("Lookup"))
 
 
 @pytest.mark.asyncio
@@ -327,8 +287,9 @@ async def test_a_language_the_snapshot_is_not_in_takes_the_engine_path(morph_sou
     rules and report every word to the enrichment queue as a miss."""
     server, port, _ = await boot(morph_config(morph_sources), silent=True)
     try:
-        resp = await run(port, text="Show me the invoices", language="en",
-                         pipeline="query-patterns")
+        resp = await run(
+            port, text="Show me the invoices", language="en", pipeline="query-patterns"
+        )
     finally:
         await server.stop(None)
 
@@ -369,9 +330,7 @@ async def test_a_word_the_lexicon_does_not_know_reaches_the_spool(
 async def test_the_misses_carry_this_deployments_world(morph_sources, tmp_path):
     sink = SpoolSink(tmp_path / "q", {WORLD: MorphWorldConfig()})
     server, port, _ = await boot(
-        morph_config(
-            morph_sources, pipelines={"query-patterns": ENGINE_FREE_PIPELINE}
-        ),
+        morph_config(morph_sources, pipelines={"query-patterns": ENGINE_FREE_PIPELINE}),
         queue=sink,
     )
     try:
@@ -385,9 +344,7 @@ async def test_the_misses_carry_this_deployments_world(morph_sources, tmp_path):
 @pytest.mark.asyncio
 async def test_nothing_is_spooled_when_the_sink_is_off(morph_sources, tmp_path):
     server, port, _ = await boot(
-        morph_config(
-            morph_sources, pipelines={"query-patterns": ENGINE_FREE_PIPELINE}
-        )
+        morph_config(morph_sources, pipelines={"query-patterns": ENGINE_FREE_PIPELINE})
     )
     try:
         await run(port, text="kvartální", language="cs", pipeline="query-patterns")
@@ -605,9 +562,7 @@ async def test_analyze_keeps_working_without_a_lexicon(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_reload_picks_up_a_snapshot_that_finally_mounted(
-    tmp_path, morph_core
-):
+async def test_a_reload_picks_up_a_snapshot_that_finally_mounted(tmp_path, morph_core):
     """The mount case coming good. This is why an unreadable source is a
     diagnostic and not a boot error."""
     late = tmp_path / "cs.morph.snap"
@@ -658,13 +613,12 @@ async def test_a_broken_morph_source_refuses_the_reload_and_keeps_serving(
 
 
 @pytest.mark.asyncio
-async def test_a_broken_pack_tree_does_not_swap_the_lexicon_either(
+async def test_a_broken_list_tree_does_not_swap_the_lexicon_either(
     tmp_path, morph_sources
 ):
     config = morph_config(morph_sources)
-    config.packs.sources = [str(tmp_path / "packs")]
-    (tmp_path / "packs").mkdir()
-    (tmp_path / "packs" / "broken.pack.yaml").write_text("pack: [\n", encoding="utf-8")
+    (tmp_path / "bad.list.yaml").write_text("list: [\n", encoding="utf-8")
+    config.lists.sources = [str(tmp_path)]
 
     server, port, servicer = await boot(config)
     try:

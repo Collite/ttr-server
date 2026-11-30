@@ -8,26 +8,19 @@ and a refused reload keeping the previous snapshot — is in `services/nlp`.
 from __future__ import annotations
 
 import sys
-from importlib.metadata import EntryPoint
 
 import pytest
 
 from ttrnlp.packs.diag import NLS_PACK_004, NLS_PACK_006, SEVERITY_INFO
 from ttrnlp.packs.loader import LoadError, load_sources, state_id_for
 from ttrnlp.packs.validate import validate_sources
-from ttrnlp.rules.stage import RulesStage
-from ttrnlp.stages import GROUP, StageError, installed_stages
+from ttrnlp.stages import StageError, installed_stages
 
+from .probe_stage import ProbeStage, entry
 from .test_loader import good_list, good_pack, three_good, tree
 
-RULES_ENTRY = "ttrnlp.rules.stage:RulesStage"
 
-
-def entry(name: str, value: str = RULES_ENTRY) -> EntryPoint:
-    return EntryPoint(name=name, value=value, group=GROUP)
-
-
-class OtherStage(RulesStage):
+class OtherStage(ProbeStage):
     """A second stage, for the clash specs: same machinery, another name."""
 
     name = "other"
@@ -37,11 +30,11 @@ class OtherStage(RulesStage):
 # ── the group (OL-C6) ────────────────────────────────────────────────────────
 
 
-def test_this_wheel_registers_the_rule_engine_through_the_group():
-    stages = installed_stages()
+def test_an_entry_point_registers_an_installed_stage():
+    stages = installed_stages([entry("rules")])
     assert list(stages) == ["rules"]
-    assert isinstance(stages["rules"], RulesStage)
-    assert stages["rules"].source_suffixes == (".pack.yaml",)
+    assert isinstance(stages["rules"], ProbeStage)
+    assert stages["rules"].source_suffixes == (".sample.yaml",)
 
 
 def test_b_two_entries_with_one_name_are_a_boot_error():
@@ -50,8 +43,8 @@ def test_b_two_entries_with_one_name_are_a_boot_error():
 
 
 def test_two_stages_owning_one_suffix_are_a_boot_error(monkeypatch):
-    monkeypatch.setattr(OtherStage, "source_suffixes", (".pack.yaml",))
-    with pytest.raises(StageError, match="both own '.pack.yaml'"):
+    monkeypatch.setattr(OtherStage, "source_suffixes", (".sample.yaml",))
+    with pytest.raises(StageError, match="both own '.sample.yaml'"):
         installed_stages([entry("rules"), entry("other", f"{__name__}:OtherStage")])
 
 
@@ -69,7 +62,9 @@ def test_a_factory_without_the_shape_is_a_boot_error():
 # ── the snapshot (OL-C9) ─────────────────────────────────────────────────────
 
 
-def test_the_snapshot_holds_each_stages_state_and_status(tmp_path):
+def test_the_snapshot_holds_each_stages_state_and_status(
+    tmp_path, installed_probe_stage
+):
     state = load_sources([str(three_good(tmp_path))])
 
     assert list(state.stages) == ["rules"]
@@ -95,7 +90,9 @@ def test_a_empty_group_loads_lists_and_the_gazetteer_as_today(tmp_path):
 # ── a stage that is not installed (OL-C8) ────────────────────────────────────
 
 
-def test_d_a_pipeline_naming_a_stage_not_installed_fails_all(tmp_path):
+def test_d_a_pipeline_naming_a_stage_not_installed_fails_all(
+    tmp_path, installed_probe_stage
+):
     pipelines = {
         "q": {"stages": [{"stage": "nope", "x": 1}, {"stage": "nope", "x": 2}]}
     }
@@ -159,7 +156,7 @@ def test_e_an_unowned_url_needs_no_http_extra(monkeypatch):
 # ── the pipeline table (OL-C7) ───────────────────────────────────────────────
 
 
-def test_stages_and_the_rules_alias_are_checked_alike(tmp_path):
+def test_stages_and_the_rules_alias_are_checked_alike(tmp_path, installed_probe_stage):
     root = str(three_good(tmp_path))
     good = [{"pack": "alpha", "phase": "p"}]
     bad = [{"pack": "alpha", "phase": "nope"}]
@@ -178,7 +175,9 @@ def test_stages_and_the_rules_alias_are_checked_alike(tmp_path):
     )
 
 
-def test_a_stage_entry_without_a_stage_name_is_rejected(tmp_path):
+def test_a_stage_entry_without_a_stage_name_is_rejected(
+    tmp_path, installed_probe_stage
+):
     with pytest.raises(LoadError) as raised:
         load_sources(
             [str(three_good(tmp_path))], pipelines={"q": {"stages": [{"pack": "a"}]}}

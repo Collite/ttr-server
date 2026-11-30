@@ -9,6 +9,7 @@ The wheel half (the group, the snapshot, unowned files) is in
 from __future__ import annotations
 
 import ast
+from importlib.metadata import EntryPoint
 from pathlib import Path
 
 import grpc
@@ -17,45 +18,50 @@ from pydantic import ValidationError
 
 from org.tatrman.nlp.v1 import nlp_pb2, nlp_pb2_grpc
 
+from ttrnlp.doc.serialize import doc_from_proto
+from ttrnlp.stages import GROUP, StageTrace, installed_stages
+
 from nlp_service.config import PipelineConfig, RuleRef, StageRef
 from nlp_service.diagnostics import NLS_PACK_010
 from nlp_service.packs_state import PackState
+from tests.pipeline.test_stage_availability import FreeStage
 from tests.pipeline.test_run_pipeline import (
     PIPELINE,
     TEXT,
     a_config,
     boot,
-    query_patterns,
+    lookup_spans,
     run_pipeline,
 )
 
 SRC = Path(__file__).resolve().parents[2] / "src"
-
+REF = RuleRef(pack="sample", phase="select")
+AS_ALIAS = PipelineConfig(ops=PIPELINE.ops, gazetteer=PIPELINE.gazetteer, rules=[REF])
 AS_STAGES = PipelineConfig(
     ops=PIPELINE.ops,
     gazetteer=PIPELINE.gazetteer,
-    stages=[
-        StageRef(stage="rules", pack="hero-patterns", phase="name-candidates"),
-        StageRef(stage="rules", pack="hero-patterns", phase="query-match"),
-    ],
+    stages=[StageRef(stage="rules", **REF.model_dump())],
 )
 
 
-async def a_run(pipeline: PipelineConfig):
-    server, port, _ = await boot(a_config(pipelines={"query-patterns": pipeline}))
-    try:
-        return await run_pipeline(port, text=TEXT, language="cs", pipeline="query-patterns")
-    finally:
-        await server.stop(None)
+class AliasStage(FreeStage):
+    """An invented provider with the reserved legacy stage name."""
 
+    name = "rules"
+    source_suffixes = (".alias.yaml",)
 
-# ── (c) `stages:` and the `rules:` alias are one pipeline ────────────────────
+    def check_refs(self, state, refs):
+        return super().check_refs(state, [{"entry": ref["pack"]} for ref in refs])
+
+    def run(self, doc, state, ref):
+        doc.annset("").add(0, 6, "StageMarker", {"source": ref["pack"]})
+        return StageTrace(f"{ref['pack']}:{ref['phase']}", 1, 0)
 
 
 def test_the_rules_alias_folds_into_stages():
-    assert PIPELINE.model_dump()["stages"] == AS_STAGES.model_dump()["stages"]
-    assert PIPELINE.model_dump()["rules"] == []
-    assert PIPELINE.steps() == AS_STAGES.steps()
+    assert AS_ALIAS.model_dump()["stages"] == AS_STAGES.model_dump()["stages"]
+    assert AS_ALIAS.model_dump()["rules"] == []
+    assert AS_ALIAS.steps() == AS_STAGES.steps()
 
 
 def test_a_pipeline_writing_both_is_refused():
@@ -67,17 +73,33 @@ def test_a_pipeline_writing_both_is_refused():
 
 
 @pytest.mark.asyncio
-async def test_c_stages_and_the_alias_give_the_same_run_and_traces():
-    alias, stages = await a_run(PIPELINE), await a_run(AS_STAGES)
+async def test_c_stages_and_the_alias_give_the_same_run_and_traces(tmp_path):
+    source = tmp_path / "entry.alias.yaml"
+    source.write_text("sample", encoding="utf-8")
+    config = a_config(pipelines={"alias": AS_ALIAS, "stages": AS_STAGES})
+    config.packs.sources = [str(source)]
+    entries = [EntryPoint(name="rules", value=f"{__name__}:AliasStage", group=GROUP)]
+    server, port, _ = await boot(
+        config, PackState(config, stages=installed_stages(entries))
+    )
+    try:
+        alias, stages = [
+            await run_pipeline(port, text=TEXT, language="cs", pipeline=name)
+            for name in ("alias", "stages")
+        ]
+    finally:
+        await server.stop(None)
 
     def shape(resp):
         return [(p.phase, p.kind, p.annotations_added) for p in resp.phases]
 
     assert shape(stages) == shape(alias)
-    assert [p.kind for p in stages.phases] == ["engine", "gazetteer", "rules", "rules"]
-    assert [dict(a.features) for a in query_patterns(stages)] == [
-        dict(a.features) for a in query_patterns(alias)
-    ]
+    assert [p.kind for p in stages.phases] == ["engine", "gazetteer", "rules"]
+    assert shape(stages)[-1] == ("sample:select", "rules", 1)
+    for response in (alias, stages):
+        document = doc_from_proto(response.document)
+        (marker,) = document.annset("").with_type("StageMarker")
+        assert (marker.start, marker.end, marker.features["source"]) == (0, 6, "sample")
 
 
 # ── (d) a stage that is not installed ────────────────────────────────────────
@@ -85,14 +107,18 @@ async def test_c_stages_and_the_alias_give_the_same_run_and_traces():
 
 def test_d_at_boot_the_pipeline_fails_validation_with_nls_pack_006():
     config = a_config(
-        pipelines={"q": PipelineConfig(stages=[StageRef(stage="ner-rules", x=1)])}
+        pipelines={
+            "q": PipelineConfig(
+                stages=[StageRef(stage="rules", pack="sample", phase="select")]
+            )
+        }
     )
     packs = PackState(config)
 
     assert packs.ready is False
     (diagnostic,) = packs.diagnostics
     assert diagnostic.code == "NLS-PACK-006"
-    assert "`ner-rules`, which is not installed in this image" in diagnostic.message
+    assert "`rules`, which is not installed in this image" in diagnostic.message
 
 
 @pytest.mark.asyncio
@@ -119,11 +145,10 @@ async def test_d_on_reload_it_is_refused_and_the_previous_snapshot_serves():
                     text=TEXT, language="cs", pipeline="query-patterns"
                 )
             )
-            (pattern,) = query_patterns(resp)
-            assert pattern.features["query"] == "faktury_zakaznika"
+            assert lookup_spans(resp) == [(15, 22), (26, 35)]
 
             after = (await stub.GetStatus(nlp_pb2.StatusRequest())).pack_state
-            assert (after.state_id, after.packs_loaded) == (before.state_id, 1)
+            assert (after.state_id, after.packs_loaded) == (before.state_id, 0)
     finally:
         await server.stop(None)
 

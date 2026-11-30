@@ -115,18 +115,7 @@ jobs:
           unzip -l dist/*.whl | grep -qE 'ttrnlp/__init__\.py' \
             || { echo "::error::ttrnlp package missing from the wheel"; exit 1; }
 
-          # The DSL JSON Schema is loaded from the INSTALLED package at runtime
-          # (importlib.resources), so a wheel without it fails at pack-load time
-          # rather than at build time. This check tightens itself: while the
-          # schema does not exist yet (it lands at NLS-P1) it only warns, and
-          # the moment the file appears in the source tree it becomes fatal.
-          if [ -f src/ttrnlp/rules/schema/pack.schema.json ]; then
-            unzip -l dist/*.whl | grep -qE 'ttrnlp/rules/schema/pack\.schema\.json' \
-              || { echo "::error::pack.schema.json is in the source tree but NOT in the wheel — fix the hatch build include"; exit 1; }
-            echo "pack.schema.json: present in the wheel"
-          else
-            echo "::warning::pack.schema.json does not exist yet (arrives at NLS-P1); content check skipped"
-          fi
+          python scripts/check_open_wheel.py dist/*.whl
 
           # The `[grpc]` extra brings grpcio/protobuf and NEITHER contains
           # `org.tatrman.nlp.v1` — that comes from `shared/proto` via the

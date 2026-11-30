@@ -148,14 +148,14 @@ lane_overrides:
     DEP_PARSE.cs: "stanza"
     NER.cs: "nametag3"
 
-# ── Rule packs, gazetteer lists, pipelines (NL-15, contracts §7) ──────────────
+# ── Stage sources, gazetteer lists, pipelines (NL-15, contracts §7) ──────────────
 #
-# Sources are directories (globbed for `**/*.pack.yaml` and `**/*.list.yaml`) or
+# Sources are directories (gazetteer lists and files owned by installed stages) or
 # `http(s)` URLs naming one file. FAIL-ALL-OR-NOTHING: one bad file anywhere and
 # nothing loads — the service still serves Analyze, reports `ready=false`, and
 # puts the diagnostics on `GetStatus.pack_state`.
 #
-# Pack CONTENT is never part of the suite (NL-17): each world mounts its own.
+# Gazetteer list and stage source content belongs to each world (NL-17).
 # These paths are the mount points; an unmounted directory is reported, not fatal.
 packs:
   sources: ["/etc/nlp/packs"]
@@ -207,8 +207,8 @@ morph:
 #
 # Commented out rather than shipped: the ids belong to a world's packs, and a
 # pipeline referring to packs that are not mounted would fail the boot load. The
-# hero recipe in `docker-compose.offline.yml` (NLS-P4.T4) mounts the pack tree and
-# turns this on. A cluster sets its world's pipelines with `NLP_PIPELINES` (a JSON
+# recipe in `docker-compose.offline.yml` mounts the gazetteer lists and enables
+# a second pipeline for the compiled morphology snapshot. A cluster sets its world's pipelines with `NLP_PIPELINES` (a JSON
 # object of name → pipeline, merged over this block by name; DX-P3 T8f), beside the
 # `packs.configMapName` / `lists.configMapName` it mounts.
 #
@@ -217,20 +217,20 @@ morph:
 # and every op morph does not cover (SENTENCE_SPLIT, NER, DEP_PARSE) still runs
 # on the engine and is merged onto the same document. The lane matrix is
 # untouched by it — `NER.cs` is still unrouted in the default lane, still says
-# so with `NLS-NLP-011`, and the gazetteer still reaches the same QueryPattern.
+# so with `NLS-NLP-011`, and the gazetteer still returns Lookup annotations.
 #
 # The flag is per pipeline and not global because only the Czech ones have a
 # snapshot to run against; a pipeline serving a language the snapshot is not in
 # takes the engine path unchanged, decided from the artifact's own header rather
 # than from config.
 pipelines: {}
-#  query-patterns:
+#  mentions:
 #    morph: true
 #    ops: [NER]              # TOKENIZE + LEMMATIZE are the morph front's now
 #    gazetteer: [dfp-entity-aliases]
-#    rules:
-#      - { pack: dfp-query-patterns, phase: lookup-cleanup }
-#      - { pack: dfp-query-patterns, phase: query-match }
+#    # Optional installed providers run after gazetteers. The rules stage ships in the paid image.
+#    # stages:
+#    #   - { stage: rules, pack: example, phase: query-match }
 
 default_language: "cs"
 log_level: "INFO"

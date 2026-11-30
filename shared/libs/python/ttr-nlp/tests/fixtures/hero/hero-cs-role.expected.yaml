@@ -38,15 +38,3 @@ ner: []
 # --- P1 (rules) -----------------------------------------------------------
 # Lane-independent: nothing here came from NER, so the default lane produces the
 # identical result and needs no fallback rule.
-query_patterns:
-  option_lane: &role_pattern
-    # {Lookup attribute=role} {Lookup kind=value_alias attribute=role}
-    # `nazev_role` takes the bound Lookup's @string — the span text, not the
-    # normalised value id (contracts §5).
-    - type: QueryPattern
-      start: 6
-      end: 28
-      features:
-        query: role
-        nazev_role: obchodní zástupce
-  default_lane: *role_pattern
