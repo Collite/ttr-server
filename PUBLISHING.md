@@ -17,6 +17,8 @@ action; no workflow publishes anything from a branch.
 | `superset/v<superset>-ttr<N>` | the operated Superset image (official + `ttr-sqlalchemy`) | `ghcr.io/collite/superset` | `release-image.yml` | every tag; the version must be `<x.y.z>-ttr<N>` |
 | `python-sqlalchemy/v<x.y.z>[-RELEASE]` | `ttr-sqlalchemy` wheel | PyPI on `-RELEASE` | `publish-python.yml` | as `python-nlp` |
 | `n8n-nodes-tatrman/v<x.y.z>` | `@collite/n8n-nodes-tatrman` + the derived n8n image `n8n-tatrman:<n8n>-<x.y.z>` | GitHub Packages (npm) + `ghcr.io/collite/n8n-tatrman` | `n8n-nodes.yml` | every tag; the version must equal `package.json` |
+| `platform-question/v<x.y.z>` | the platform-question contract and Camunda template archive | GitHub release asset | `platform-question.yml` | every tag after validation |
+| `morph/v<x.y.z>[-RELEASE]` | Czech morphology snapshot, separable members and notice | GitHub Actions build artifact; GitHub release assets and `ghcr.io/collite/nlp-morph-tools` on `-RELEASE` | `publish-morph.yml` | every tag compiles and checks; `-RELEASE` publishes and triggers list export |
 | *(manual dispatch only)* | the n8n base mirror `n8n:<n8n>` | `ghcr.io/collite/n8n` | `n8n-base-mirror.yml` | the requested version must equal the Dockerfile pin |
 
 ### The `server-libs` set
@@ -119,6 +121,8 @@ prove the *public* lane really is anonymously resolvable, so it must not be
 Package `shared/libs/python/ttr-nlp` → PyPI project [`ttr-nlp`], via **PyPI
 Trusted Publishing** (OIDC). There is no API token anywhere in this repo:
 PyPI mints a short-lived one per run for the `publish` job.
+
+From 0.11.0 the wheel carries no rule engine; 0.10.1 on PyPI is the last version that does.
 
 **Version comes from the tag.** The repo tree permanently keeps
 `version = "0.0.0"` in `pyproject.toml`; the workflow injects the tag's version
