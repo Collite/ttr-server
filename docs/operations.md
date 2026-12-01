@@ -92,8 +92,8 @@ The open tier ships **no operator web application** — and this is not a gap:
   where a tier has them at all, go through the governed door — never a side channel.
 
 If you want a graphical operations console (estate overview, planning rounds, reservation
-admin, runs & quota), the commercial operate tier offers the **Studio Operations**
-perspective on a managed estate.
+admin, runs & quota), that is the commercial **Studio Operations** perspective on a
+managed estate in the operate tier.
 
 ## BI / reporting
 
