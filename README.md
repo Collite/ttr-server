@@ -72,7 +72,7 @@ A miss in the open engine goes to the LLM; the commercial modules save that call
   `grounding.v1` capability.
 - **[docs/superset.md](docs/superset.md)** — BI via the semantic layer: self-serve Superset
   over the Flight SQL edge on the open tier (`pip install ttr-sqlalchemy`, a compose
-  convenience), and the operated Superset add-on (operate tier).
+  convenience), and the managed Superset add-on in the operate tier.
 
 ## Quickstart
 

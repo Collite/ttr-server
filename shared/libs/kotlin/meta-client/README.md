@@ -8,6 +8,6 @@ proto stubs and gRPC transport, independently of the server application module.
 
 The package move requires rebuilding JVM callers. The gRPC wire service is
 `org.tatrman.meta.v1.MetadataService`; the server and all consumers in ttr-server,
-kantheon and tatrman-platform (studio-bff) must roll together per cluster. Proto message types and package names are unchanged.
+kantheon and ttr-studio (studio-bff) must roll together per cluster. Proto message types and package names are unchanged.
 
 Run `just build meta-client` and `just test meta-client`.

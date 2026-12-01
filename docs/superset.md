@@ -6,7 +6,7 @@ path, and any SQL-speaking BI tool reads through it. Superset is the reference p
 service's [Flight SQL edge](jdbc.md) with [`ttr-sqlalchemy`](../shared/libs/python/ttr-sqlalchemy/README.md), which
 carries the `tatrman://` SQLAlchemy dialect and Superset's engine spec for it.
 
-| | Open tier (Apache-2.0) | Operate tier (Platform) |
+| | Open tier (Apache-2.0) | Operate tier (commercial) |
 | --- | --- | --- |
 | Superset | **self-serve**: you run it, with `pip install ttr-sqlalchemy` | **operated add-on**: run for you on the estate |
 | What you get | the driver, the dialect, the engine spec, a compose convenience, this page | the same, deployed and kept up |
@@ -110,7 +110,7 @@ not a production topology: one container, no workers, no cache, HTTP on localhos
 > **This is an operate-tier managed add-on, not an open-tier promise.** On an open, self-hosted Server you run
 > Superset yourself, as above.
 
-On a Platform estate, Superset runs as a managed add-on. It uses the same image recipe and engine spec, the estate's
+On a managed estate, Superset runs as an operate-tier add-on. It uses the same image recipe and engine spec, the estate's
 Keycloak for sign-in and per-database OAuth2, and the estate's Flight route. The estate's GitOps configuration
 deploys it, and its runbook (provisioning, upgrades, backups) lives with that configuration, not in this repo.
 

@@ -7,7 +7,7 @@ deliberate stance (FO-28), not a missing feature — there is no privileged web 
 to secure, and no write path an operator can reach that the governed architecture
 doesn't already mediate.
 
-> **Operate tier.** On a managed Platform estate the same runtime gains the commercial
+> **Operate tier.** On a managed estate the same runtime gains the commercial
 > **Studio Operations** perspective — an estate / round / reservation / runs-quota
 > console. That is an *operate-tier* add-on; the open tier's operator surface is the
 > read-only health page below.
@@ -92,8 +92,8 @@ The open tier ships **no operator web application** — and this is not a gap:
   where a tier has them at all, go through the governed door — never a side channel.
 
 If you want a graphical operations console (estate overview, planning rounds, reservation
-admin, runs & quota), that is the commercial **Studio Operations** perspective on a
-Platform estate.
+admin, runs & quota), the commercial operate tier offers the **Studio Operations**
+perspective on a managed estate.
 
 ## BI / reporting
 
