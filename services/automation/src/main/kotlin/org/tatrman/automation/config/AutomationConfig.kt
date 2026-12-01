@@ -72,14 +72,16 @@ data class ChangePreviewAuthorityConfig(
     val endpoint: URI,
     val repositoryId: String,
     val credential: ClientCredential,
+    val tokenUrl: String,
 ) {
     companion object {
         fun load(
             origin: String?,
             repositoryId: String?,
             credential: String?,
+            tokenUrl: String?,
         ): ChangePreviewAuthorityConfig? {
-            if (origin == null && repositoryId == null && credential == null) return null
+            if (origin == null && repositoryId == null && credential == null && tokenUrl == null) return null
             val url = requireNotNull(origin?.let { URI.create(it) }) { "preview authority URL is required" }
             require(
                 url.scheme in setOf("http", "https") &&
@@ -96,7 +98,25 @@ data class ChangePreviewAuthorityConfig(
                 requireNotNull(credential?.let { ClientCredential.parse(it) }) {
                     "preview authority requires a dedicated client credential"
                 }
-            return ChangePreviewAuthorityConfig(url.resolve("/internal/change-preview/authorize"), repositoryId, client)
+            val tokenEndpoint = tokenUrl?.let { runCatching { URI(it) }.getOrNull() }
+            require(
+                tokenEndpoint != null &&
+                    tokenEndpoint.scheme.equals("https", ignoreCase = true) &&
+                    tokenEndpoint.host != null &&
+                    tokenEndpoint.rawUserInfo == null &&
+                    (tokenEndpoint.port == -1 || tokenEndpoint.port in 1..65535) &&
+                    tokenEndpoint.rawPath.length > 1 &&
+                    tokenEndpoint.rawQuery == null &&
+                    tokenEndpoint.rawFragment == null,
+            ) {
+                "automation.bundle.previews.authority.tokenUrl must be an HTTPS endpoint with a path and no user info, query or fragment"
+            }
+            return ChangePreviewAuthorityConfig(
+                url.resolve("/internal/change-preview/authorize"),
+                repositoryId,
+                client,
+                tokenEndpoint.toString(),
+            )
         }
     }
 }
@@ -308,6 +328,7 @@ data class AutomationConfig(
                                 c.optString("bundle.previews.authority.url"),
                                 c.optString("bundle.previews.authority.repositoryId"),
                                 c.optString("bundle.previews.authority.credential"),
+                                c.optString("bundle.previews.authority.tokenUrl"),
                             ),
                     ),
                 staging =

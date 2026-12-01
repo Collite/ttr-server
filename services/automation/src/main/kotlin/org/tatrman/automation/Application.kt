@@ -128,7 +128,8 @@ fun Application.module(config: Config) {
             val serviceTokens =
                 ServiceTokens.keycloak(
                     mapOf(tokenName to "${credential.clientId}:${credential.secret}"),
-                    automation.auth.tokenUrl,
+                    authority.tokenUrl,
+                    strictEndpoint = true,
                 )
             StudioChangePreviewAuthority(authority.endpoint, authority.repositoryId, { serviceTokens.token(tokenName) })
         }

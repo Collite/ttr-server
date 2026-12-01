@@ -162,6 +162,48 @@ class AutomationConfigSpec :
                 "https://id.example/token"
         }
 
+        val previewAuthority =
+            """
+            automation.bundle.previews.authority {
+                url = "https://studio.example"
+                repositoryId = "17"
+                credential = "change-verifier:synthetic"
+            }
+            """.trimIndent()
+
+        "the verifier token URL is separate from the named identity endpoint" {
+            val base = "$required\n$previewAuthority\nautomation.auth.tokenUrl = \"http://keycloak/token\""
+            val c = load(base + "\nAUTOMATION_CHANGE_PREVIEW_TOKEN_URL = \"https://verifier.example:8443/token\"")
+            c.previews.authority?.tokenUrl shouldBe "https://verifier.example:8443/token"
+            c.auth.tokenUrl shouldBe "http://keycloak/token"
+        }
+
+        "the verifier token URL requires an HTTPS endpoint and a configured authority" {
+            shouldThrow<IllegalArgumentException> { load("$required\n$previewAuthority") }
+                .message shouldContain "automation.bundle.previews.authority.tokenUrl"
+            for (url in listOf(
+                "http://verifier.example/token",
+                "/token",
+                "https://verifier.example",
+                "https://verifier.example/",
+                "https://verifier.example:65536/token",
+                "https://user:fixture-secret@verifier.example/token",
+                "https://verifier.example/token?secret=fixture-secret",
+                "https://verifier.example/token#fixture-secret",
+                "https://user:fixture-secret@verifier.example/invalid path",
+            )) {
+                val error =
+                    shouldThrow<IllegalArgumentException> {
+                        load("$required\n$previewAuthority\nautomation.bundle.previews.authority.tokenUrl = \"$url\"")
+                    }
+                error.message shouldContain "automation.bundle.previews.authority.tokenUrl"
+                error.message shouldNotContain "fixture-secret"
+            }
+            shouldThrow<IllegalArgumentException> {
+                load(required + "\nautomation.bundle.previews.authority.tokenUrl = \"https://verifier.example/token\"")
+            }.message shouldContain "preview authority URL is required"
+        }
+
         "without a tokenUrl, a JWKS URL that is not Keycloak-shaped fails at load, named" {
             val e =
                 shouldThrow<IllegalArgumentException> {
