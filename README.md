@@ -33,7 +33,9 @@ sign off on "an LLM can now query production."
 ## What's here
 
 - **Services** — metadata serving (`metadata`), the governed query path (translate →
-  validate → dispatch), fuzzy match, NLP, and the LLM gateway.
+  validate → dispatch), fuzzy match, NLP, the LLM gateway, the resolver, basic time
+  (`chrono`), geo and money, automation, and the showcase agent (`golem-py`).
+  The integrations in `connectors/` include the n8n nodes, platform-question, and OpenMetadata.
 - **The MCP surface** — the tool contract that fronts the server for any MCP
   agent (per-user identity pass-through, provenance on every answer).
 - **Published artifacts** — `org.tatrman:*` libraries on Maven Central and
@@ -42,6 +44,23 @@ sign off on "an LLM can now query production."
 Status labels used across the docs: **live** (running at a production pilot) ·
 **extracted** (implemented in the open lineage) · **planned** (designed, not
 built) · **parked** (deliberately deferred).
+
+## Open and commercial
+
+> The **Tatrman Platform** is the Tatrman Server, Kantheon and the Tatrman Studio. The language, the contracts and an
+> engine that answers through the LLM are open source under Apache-2.0 (`ttr-core`, `ttr-server`). The
+> commercial modules of the Server, the Kantheon personas and the Studio are closed source; the Golem, Iris, Kleio and
+> Studio Free are free to run.
+
+| Here, open | Not here | Where it is |
+|---|---|---|
+| metadata, the governed query path, the workers, the LLM gateway, automation, the MCP tools | — | — |
+| the resolver; basic time (`chrono`), geo and money | phrase scanning and the advanced time readings | the time service, a commercial module. It speaks the same `grounding.v1`; `Scan` is an optional capability of that contract |
+| `nlp`: parsing, lemmatization, morphology, NER, gazetteer lists, source loading, the stage protocol | the NLP rule engine, its DSL and rule-pack compilation | the `nlp-rules` image, a commercial module. `ttr-nlp` 0.10.1 on PyPI is the last version that carries the engine |
+| `golem-py`, the showcase agent, with its LLM lane | the personas | Kantheon (the Golem, Iris and Kleio are free) |
+| the connectors: the n8n nodes, the platform-question contract and Camunda template, OpenMetadata | the Studio | `ttr-studio` (Studio Free is free) |
+
+A miss in the open engine goes to the LLM; the commercial modules save that call or find what the open engine misses.
 
 ## Operating & consuming
 
@@ -53,7 +72,7 @@ built) · **parked** (deliberately deferred).
   `grounding.v1` capability.
 - **[docs/superset.md](docs/superset.md)** — BI via the semantic layer: self-serve Superset
   over the Flight SQL edge on the open tier (`pip install ttr-sqlalchemy`, a compose
-  convenience), and the operated Superset add-on (operate tier).
+  convenience), and the managed Superset add-on in the operate tier.
 
 ## Quickstart
 

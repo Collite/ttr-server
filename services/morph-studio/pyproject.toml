@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "morph-studio — the editorial service for the Czech morphology lexicon (LM): PG working store, enrichment cascade, layer-file export"
 readme = "README.md"
 requires-python = ">=3.13"
+license = "Apache-2.0"
 dependencies = [
     "fastapi>=0.128.0",
     "uvicorn[standard]>=0.40.0",

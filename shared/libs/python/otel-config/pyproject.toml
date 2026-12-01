@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "OpenTelemetry configuration utilities for AIP Python services"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "Apache-2.0"
 dependencies = [
     "opentelemetry-api>=1.20.0",
     "opentelemetry-sdk>=1.20.0",
