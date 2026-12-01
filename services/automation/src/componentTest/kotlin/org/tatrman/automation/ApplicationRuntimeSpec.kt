@@ -4,6 +4,8 @@ package org.tatrman.automation
 import com.google.protobuf.ByteString
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import com.sun.net.httpserver.HttpsConfigurator
+import com.sun.net.httpserver.HttpsServer
 import com.typesafe.config.ConfigFactory
 import io.grpc.ServerBuilder
 import io.kotest.core.spec.style.StringSpec
@@ -40,12 +42,16 @@ import java.net.URI
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyStore
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -57,8 +63,15 @@ class ApplicationRuntimeSpec :
         beforeEach { LedgerTestDb.reset() }
         afterSpec { realm.close() }
 
-        fun fixture(beforeRead: suspend () -> Unit = {}) =
-            ApplicationRuntimeFixture(tempdir(prefix = "application-runtime-").toPath(), realm, beforeRead)
+        fun fixture(
+            namedIdentity: Boolean = false,
+            beforeRead: suspend () -> Unit = {},
+        ) = ApplicationRuntimeFixture(
+            tempdir(prefix = "application-runtime-").toPath(),
+            realm,
+            namedIdentity,
+            beforeRead,
+        )
 
         "production refresh maps demo to cz and a refused type change keeps the served bundle" {
             val f = fixture()
@@ -147,11 +160,19 @@ class ApplicationRuntimeSpec :
             }
         }
 
-        "preview refresh changes no served table and master remains refreshable" {
-            val f = fixture()
-            val operator = realm.person(roles = listOf("ops"))
+        "preview refresh exchanges only the verifier credential over HTTPS and changes no served table" {
+            val f = fixture(namedIdentity = true)
+            val operator = realm.person(roles = listOf("ops", "hartland-ops"))
+            val decider = realm.service()
             val branch = "model/maya/1"
             val authority = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            val tokenServer = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            val namedRequests = CopyOnWriteArrayList<String>()
+            val verifierRequests = CopyOnWriteArrayList<String>()
+            val redirect = AtomicBoolean(true)
+            val store = tempdir(prefix = "authority-tls-").toPath().resolve("loopback.p12")
+            val previousTrustStore = System.getProperty("javax.net.ssl.trustStore")
+            val previousTrustStorePassword = System.getProperty("javax.net.ssl.trustStorePassword")
 
             fun columns() =
                 db.getDataSource().connection.use { c ->
@@ -176,14 +197,18 @@ class ApplicationRuntimeSpec :
                         1,
                     )
                 authority.createContext("/token") { call ->
-                    call.requestBody.use { it.readBytes() }
-                    call.json(
-                        200,
-                        buildJsonObject {
-                            put("access_token", verifier)
-                            put("expires_in", 300)
-                        }.toString(),
-                    )
+                    namedRequests += call.requestBody.use { it.readBytes().decodeToString() }
+                    call.json(200, tokenResponse(decider))
+                }
+                tokenServer.httpsConfigurator = HttpsConfigurator(loopbackTls(store))
+                tokenServer.createContext("/token") { call ->
+                    verifierRequests += call.requestBody.use { it.readBytes().decodeToString() }
+                    if (redirect.get()) {
+                        call.responseHeaders.set("Location", "http://127.0.0.1:${authority.address.port}/token")
+                        call.json(307, tokenResponse(verifier))
+                    } else {
+                        call.json(200, tokenResponse(verifier))
+                    }
                 }
                 authority.createContext("/internal/change-preview/authorize") { call ->
                     val request = Json.parseToJsonElement(call.requestBody.readBytes().decodeToString()).jsonObject
@@ -200,11 +225,54 @@ class ApplicationRuntimeSpec :
                     }
                 }
                 authority.start()
+                tokenServer.start()
                 val origin = "http://127.0.0.1:${authority.address.port}"
-                f.api(previewAuthorityOrigin = origin) { _ ->
+                val tokenUrl = "https://localhost:${tokenServer.address.port}/token"
+                f.api(previewAuthorityOrigin = origin, previewTokenUrl = tokenUrl) { _ ->
+                    val response = client.post("/automation/refresh?branch=$branch") { bearerAuth(operator) }
+                    response.status shouldBe HttpStatusCode.ServiceUnavailable
+                    errorCode(response.bodyAsText()) shouldBe "change-authority-unavailable"
+                }
+                verifierRequests.size shouldBe 0
+                System.setProperty("javax.net.ssl.trustStore", store.toString())
+                System.setProperty("javax.net.ssl.trustStorePassword", LOOPBACK_STORE_PASSWORD)
+                f.api(
+                    previewAuthorityOrigin = origin,
+                    previewTokenUrl = tokenUrl.replace("localhost", "127.0.0.1"),
+                ) { _ ->
+                    val response = client.post("/automation/refresh?branch=$branch") { bearerAuth(operator) }
+                    response.status shouldBe HttpStatusCode.ServiceUnavailable
+                    errorCode(response.bodyAsText()) shouldBe "change-authority-unavailable"
+                }
+                verifierRequests.size shouldBe 0
+                f.api(previewAuthorityOrigin = origin, previewTokenUrl = tokenUrl) { _ ->
                     val before = columns()
+                    val refused = client.post("/automation/refresh?branch=$branch") { bearerAuth(operator) }
+                    refused.status shouldBe HttpStatusCode.ServiceUnavailable
+                    errorCode(refused.bodyAsText()) shouldBe "change-authority-unavailable"
+                    verifierRequests.size shouldBe 1
+                    namedRequests.size shouldBe 0
+                    redirect.set(false)
                     client.post("/automation/refresh?branch=$branch") { bearerAuth(operator) }.status shouldBe
                         HttpStatusCode.OK
+                    verifierRequests.size shouldBe 2
+                    verifierRequests.forEach {
+                        it.split("&").toSet() shouldBe
+                            setOf(
+                                "client_id=change-verifier",
+                                "client_secret=synthetic",
+                                "grant_type=client_credentials",
+                            )
+                    }
+                    namedRequests.size shouldBe 0
+                    f.evaluate(this, f.open(this, bearer = operator), bearer = operator)
+                    namedRequests.single().split("&").toSet() shouldBe
+                        setOf(
+                            "client_id=svc-hartland-automation",
+                            "client_secret=named-fixture",
+                            "grant_type=client_credentials",
+                        )
+                    verifierRequests.size shouldBe 2
                     columns() shouldBe before
                     // Force a new served commit, so the check exercises DDL rather than the same-commit shortcut.
                     f.changeVerdictCatalog { it + "\n// served refresh after preview\n" }
@@ -212,6 +280,9 @@ class ApplicationRuntimeSpec :
                     columns() shouldBe before
                 }
             } finally {
+                restoreProperty("javax.net.ssl.trustStore", previousTrustStore)
+                restoreProperty("javax.net.ssl.trustStorePassword", previousTrustStorePassword)
+                tokenServer.stop(0)
                 authority.stop(0)
                 f.close()
                 // A failed preview-isolation assertion must not leave the next test on a poisoned schema.
@@ -600,9 +671,58 @@ private fun HttpExchange.json(
     }
 }
 
+private fun tokenResponse(token: String): String =
+    buildJsonObject {
+        put("access_token", token)
+        put("expires_in", 300)
+    }.toString()
+
+private const val LOOPBACK_STORE_PASSWORD = "loopback-fixture"
+
+private fun loopbackTls(store: Path): SSLContext {
+    val keytool = Path.of(System.getProperty("java.home"), "bin", "keytool")
+    val generated =
+        ProcessBuilder(
+            keytool.toString(),
+            "-genkeypair",
+            "-alias",
+            "loopback",
+            "-keyalg",
+            "RSA",
+            "-dname",
+            "CN=localhost",
+            "-ext",
+            "SAN=dns:localhost",
+            "-validity",
+            "1",
+            "-keystore",
+            store.toString(),
+            "-storetype",
+            "PKCS12",
+            "-storepass",
+            LOOPBACK_STORE_PASSWORD,
+        ).redirectErrorStream(true).start()
+    check(generated.waitFor(15, TimeUnit.SECONDS) && generated.exitValue() == 0) {
+        generated.destroyForcibly()
+        "Failed to make the loopback TLS certificate"
+    }
+    val keys = KeyStore.getInstance(store.toFile(), LOOPBACK_STORE_PASSWORD.toCharArray())
+    val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+    managers.init(keys, LOOPBACK_STORE_PASSWORD.toCharArray())
+    return SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
+}
+
+private fun restoreProperty(
+    name: String,
+    previousValue: String?,
+) {
+    if (previousValue == null) System.clearProperty(name) else System.setProperty(name, previousValue)
+}
+
 private class ApplicationRuntimeFixture(
     private val root: Path,
     private val realm: TestRealm,
+    private val namedIdentity: Boolean,
     private val beforeRead: suspend () -> Unit,
 ) : AutoCloseable {
     val token = realm.person()
@@ -661,8 +781,10 @@ private class ApplicationRuntimeFixture(
             .start()
 
     init {
-        val world = source.resolve("model/worlds/demo.ttrm")
-        world.writeText(world.readText().replace("run_as: identity.automation_decider", "run_as: caller"))
+        if (!namedIdentity) {
+            val world = source.resolve("model/worlds/demo.ttrm")
+            world.writeText(world.readText().replace("run_as: identity.automation_decider", "run_as: caller"))
+        }
         // ⚑AU-S31-4: an on-event run lives by its sync budget. These specs drive the async (202) path with a 50 ms
         // sync wait and a batch deadline, so their keyed program runs in batch mode.
         val programs = source.resolve("automation/programs.ttrm")
@@ -775,10 +897,11 @@ private class ApplicationRuntimeFixture(
     suspend fun open(
         api: ApplicationTestBuilder,
         key: String = "preview",
+        bearer: String = token,
     ): String {
         val response =
             api.client.post("/automation/recipes/release_order/runs") {
-                bearerAuth(token)
+                bearerAuth(bearer)
                 contentType(ContentType.Application.Json)
                 setBody(request(key))
             }
@@ -795,10 +918,11 @@ private class ApplicationRuntimeFixture(
     suspend fun evaluate(
         api: ApplicationTestBuilder,
         id: String,
+        bearer: String = token,
     ) {
         withTimeout(10_000) {
             while (true) {
-                val response = api.client.post("/automation/runs/$id/evaluate") { bearerAuth(token) }
+                val response = api.client.post("/automation/runs/$id/evaluate") { bearerAuth(bearer) }
                 if (response.status == HttpStatusCode.OK) return@withTimeout
                 response.status shouldBe HttpStatusCode.Accepted
                 delay(20)
@@ -821,6 +945,7 @@ private class ApplicationRuntimeFixture(
         batchBudget: String = "30m",
         graceHours: Long = 1,
         previewAuthorityOrigin: String? = null,
+        previewTokenUrl: String? = null,
         block: suspend ApplicationTestBuilder.(Application) -> Unit,
     ) {
         val db = LedgerTestDb.db
@@ -851,12 +976,22 @@ private class ApplicationRuntimeFixture(
                     val preview =
                         previewAuthorityOrigin?.let { origin ->
                             ConfigFactory.parseMap(
-                                mapOf(
-                                    "automation.bundle.previews.authority.url" to origin,
-                                    "automation.bundle.previews.authority.repositoryId" to "17",
-                                    "automation.bundle.previews.authority.credential" to "change-verifier:synthetic",
-                                    "automation.auth.tokenUrl" to "$origin/token",
-                                ),
+                                buildMap {
+                                    put("automation.bundle.previews.authority.url", origin)
+                                    put("automation.bundle.previews.authority.repositoryId", "17")
+                                    put("automation.bundle.previews.authority.credential", "change-verifier:synthetic")
+                                    put(
+                                        "automation.bundle.previews.authority.tokenUrl",
+                                        requireNotNull(previewTokenUrl),
+                                    )
+                                    put("automation.auth.tokenUrl", "$origin/token")
+                                    if (namedIdentity) {
+                                        put(
+                                            "automation.connections.AUTOMATION_DECIDER",
+                                            "svc-hartland-automation:named-fixture",
+                                        )
+                                    }
+                                },
                             )
                         } ?: ConfigFactory.empty()
                     preview.withFallback(base).withFallback(ConfigFactory.parseResources("application.conf")).resolve()

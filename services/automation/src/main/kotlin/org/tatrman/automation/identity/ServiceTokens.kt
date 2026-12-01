@@ -76,9 +76,12 @@ class ServiceTokens(
         fun keycloak(
             connections: Map<String, String>,
             tokenUrl: String,
+            strictEndpoint: Boolean = false,
             provider: (
                 ClientCredential,
-            ) -> TokenProvider = { KeycloakTokenProvider.create(tokenUrl, it.clientId, it.secret) },
+            ) -> TokenProvider = {
+                KeycloakTokenProvider.create(tokenUrl, it.clientId, it.secret, strictEndpoint = strictEndpoint)
+            },
         ): ServiceTokens {
             val providers = ConcurrentHashMap<ClientCredential, TokenProvider>()
             return ServiceTokens(connections, { c -> providers.computeIfAbsent(c, provider).getToken() })

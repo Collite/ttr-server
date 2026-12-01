@@ -5,6 +5,7 @@ import com.typesafe.config.Config
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.apache.Apache
+import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.forms.FormDataContent
@@ -13,6 +14,7 @@ import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.Parameters
 import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
@@ -71,14 +73,29 @@ class KeycloakTokenProvider private constructor(
             return create(tokenUrl, clientId, clientSecret, timeoutMillis)
         }
 
+        /** A strict endpoint must return a successful response directly from [tokenUrl]. */
         fun create(
             tokenUrl: String,
             clientId: String,
             clientSecret: String,
             timeoutMillis: Long = 30_000L,
+            strictEndpoint: Boolean = false,
         ): KeycloakTokenProvider {
             val httpClient =
                 HttpClient(Apache) {
+                    if (strictEndpoint) {
+                        followRedirects = false
+                        engine {
+                            customizeRequest { setRedirectsEnabled(false) }
+                        }
+                        HttpResponseValidator {
+                            validateResponse { response ->
+                                check(response.status.isSuccess()) {
+                                    "Keycloak token endpoint returned HTTP ${response.status.value}"
+                                }
+                            }
+                        }
+                    }
                     install(ContentNegotiation) {
                         json(Json)
                     }
