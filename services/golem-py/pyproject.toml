@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "golem-py — the Python OS Golem: the RV-11 resolution loop over the deterministic core (reference implementation)"
 readme = "README.md"
 requires-python = ">=3.13"
+license = "Apache-2.0"
 dependencies = [
     # ⚑ PINNED EXACTLY (RV-P4, from the P0-3 spike): pydantic-graph's builder API is
     # young and the pin is load-bearing — a minor bump has already changed edge

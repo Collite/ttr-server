@@ -7,6 +7,7 @@ authors = [
     { name = "bora", email = "bora@post.cz" }
 ]
 requires-python = ">=3.12"
+license = "Apache-2.0"
 dependencies = [
     # PyPI's 2.0.6.0 is PEP 440-equivalent to 2.0.6; uv.lock records the exact wheel.
     "openmetadata-ingestion==2.0.6",

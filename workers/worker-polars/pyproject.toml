@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Polars — the Polars worker (DataFrame engine) for kantheon. Stateful, session-scoped workspace store; implements org.tatrman.worker.v1.WorkerService. Forked from the predecessor platform's workers/polars."
 readme = "README.md"
 requires-python = ">=3.13"
+license = "Apache-2.0"
 dependencies = [
     "grpcio>=1.66",
     "grpcio-tools>=1.66",

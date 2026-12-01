@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "NLP — NLP foundation service - multi-engine analysis (Stanza, spaCy, NameTag, langid)"
 readme = "README.md"
 requires-python = ">=3.13"
+license = "Apache-2.0"
 dependencies = [
     # ENGINE-FREE FRONT (RG-P1.S3.T6): NO torch / stanza / spaCy / models here —
     # every model-bearing engine is an HTTP-adapter client to its own backend
