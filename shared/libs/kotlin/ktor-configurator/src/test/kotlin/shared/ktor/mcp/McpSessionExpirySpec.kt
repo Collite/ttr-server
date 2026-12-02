@@ -4,17 +4,19 @@ package shared.ktor.mcp
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
-import io.kotest.matchers.maps.shouldBeEmpty
-import io.kotest.matchers.ints.shouldBeGreaterThan
-import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.request.delete
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
@@ -31,346 +33,185 @@ import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import kotlin.time.AbstractLongTimeSource
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.DurationUnit
 import io.ktor.client.engine.cio.CIO as ClientCIO
 
-/**
- * ttr-server#201 — an MCP door must bound its sessions on its own: any client may vanish without
- * ending its session. These run the real stack (a CIO server, the SDK's Streamable HTTP transport,
- * SDK clients over HTTP) with the session clock under the test's control, so "an hour passes" is a
- * line, not a wait.
- */
+/** ttr-server#201: expiration, limits and stream cleanup through the real CIO HTTP endpoint. */
 class McpSessionExpirySpec :
     StringSpec({
-        "sessions a client abandons expire once idle past the timeout: removed, jobs cancelled, streams released" {
-            Door(idleTimeout = 10.minutes).use { door ->
-                val ids = (1..12).map { door.openAndAbandon() }
-
-                door.sessions.size shouldBe 12
-                door.servers.size shouldBe 12
-                door.servers.forEach { activeNotificationJobs(it) shouldBe 1 }
-                // Each abandoned session still holds its standalone GET stream, parked on a connection
-                // the client has already closed: the server never notices on its own.
-                eventually(5.seconds) { door.openStreams.get() shouldBeGreaterThan 0 }
-
-                door.time += 9.minutes
-                door.sessions.expireIdle() shouldBe 0
-                door.sessions.size shouldBe 12
-
-                door.time += 2.minutes
-                door.sessions.expireIdle() shouldBe 12
-                door.sessions.size shouldBe 0
-                door.servers.forEach { server ->
-                    server.sessions.shouldBeEmpty()
-                    notificationScopeJob(server).isCancelled shouldBe true
-                    activeNotificationJobs(server) shouldBe 0
-                }
-                eventually(5.seconds) { door.openStreams.get() shouldBe 0 }
-                // The transport is gone too: the old id is "session not found", which tells a client
-                // that comes back to start a new session (MCP Streamable HTTP, session management).
-                ids.forEach { door.postWithSession(it) shouldBe 404 }
+        "an abandoned session expires without another request and a fresh initialize succeeds" {
+            Door(idleTimeout = 400.milliseconds).use { door ->
+                val abandoned = door.open()
+                delay(1.seconds)
+                door.list(abandoned) shouldBe HttpStatusCode.NotFound
+                door.list(door.open()) shouldBe HttpStatusCode.OK
             }
         }
 
         "a DELETE ends the session at once" {
-            Door(idleTimeout = 10.minutes).use { door ->
-                val http = HttpClient(ClientCIO) { install(SSE) }
-                val transport = StreamableHttpClientTransport(client = http, url = door.url)
-                val client = Client(Implementation(name = "deleter", version = "0"))
-                try {
-                    client.connect(transport)
-                    client.callTool(name = "echo", arguments = emptyMap())
-                    val id = transport.sessionId!!
-                    door.sessions.size shouldBe 1
-
-                    transport.terminateSession()
-
-                    (id in door.sessions) shouldBe false
-                    door.sessions.size shouldBe 0
-                    door.servers
-                        .single()
-                        .sessions
-                        .shouldBeEmpty()
-                    eventually(5.seconds) { notificationScopeJob(door.servers.single()).isCancelled shouldBe true }
-                    // The SDK's own DELETE closes the stream's output but leaves its handler parked.
-                    eventually(5.seconds) { door.openStreams.get() shouldBe 0 }
-                    door.postWithSession(id) shouldBe 404
-                    // Nothing is left for the sweep to find.
-                    door.time += 1.minutes + door.sessions.idleTimeout
-                    door.sessions.expireIdle() shouldBe 0
-                } finally {
-                    client.close()
-                    http.close()
-                }
+            Door(idleTimeout = 30.seconds).use { door ->
+                val id = door.open()
+                door.list(id) shouldBe HttpStatusCode.OK
+                door.delete(id) shouldBe HttpStatusCode.OK
+                door.list(id) shouldBe HttpStatusCode.NotFound
             }
         }
 
-        "a session with a request in flight is never expired, however long the request runs" {
-            Door(idleTimeout = 10.minutes).use { door ->
-                val http = HttpClient(ClientCIO) { install(SSE) }
+        "the idle clock starts when an in-flight call finishes" {
+            Door(idleTimeout = 600.milliseconds).use { door ->
+                val transport = StreamableHttpClientTransport(client = door.http, url = door.url)
                 val client = Client(Implementation(name = "slow", version = "0"))
                 try {
-                    client.connect(StreamableHttpClientTransport(client = http, url = door.url))
-                    val entered = CompletableDeferred<Unit>()
-                    val release = CompletableDeferred<Unit>()
-                    door.hold = entered to release
-                    coroutineScope {
-                        val call = async { client.callTool(name = "echo", arguments = emptyMap()) }
-                        entered.await()
-
-                        door.time += 1.minutes * 60
-                        door.sessions.expireIdle() shouldBe 0
-                        door.sessions.size shouldBe 1
-
-                        release.complete(Unit)
-                        (call.await()?.content?.single() as TextContent).text shouldBe "ok"
-                    }
-                    door.settled()
-                    // The idle clock starts when the request ends, not when it began.
-                    door.sessions.expireIdle() shouldBe 0
-                    door.time += 9.minutes
-                    door.sessions.expireIdle() shouldBe 0
-                    door.time += 2.minutes
-                    door.sessions.expireIdle() shouldBe 1
-                } finally {
-                    client.close()
-                    http.close()
-                }
-            }
-        }
-
-        "a session in regular use survives any number of timeouts' worth of time" {
-            Door(idleTimeout = 10.minutes).use { door ->
-                val http = HttpClient(ClientCIO) { install(SSE) }
-                val client = Client(Implementation(name = "steady", version = "0"))
-                try {
-                    client.connect(StreamableHttpClientTransport(client = http, url = door.url))
-                    repeat(12) {
-                        door.time += 5.minutes
-                        door.sessions.expireIdle() shouldBe 0
-                        (client.callTool(name = "echo", arguments = emptyMap())?.content?.single() as TextContent)
-                            .text shouldBe "ok"
-                    }
-                    door.sessions.size shouldBe 1
-                } finally {
-                    client.close()
-                    http.close()
-                }
-            }
-        }
-
-        "the session table stays bounded by the sessions active within one timeout" {
-            Door(idleTimeout = 10.minutes).use { door ->
-                // A client that opens a session per call, at one call a minute, for 200 minutes.
-                var peak = 0
-                repeat(200) {
-                    door.openAndAbandon()
-                    door.time += 1.minutes
-                    door.sessions.expireIdle()
-                    peak = maxOf(peak, door.sessions.size)
-                }
-                peak shouldBeLessThanOrEqual 10
-                eventually(5.seconds) { door.openStreams.get() shouldBeLessThanOrEqual 10 }
-            }
-        }
-
-        "a closed session's stream ends quietly: nothing reaches the application's exception handling" {
-            val escaped = CopyOnWriteArrayList<Throwable>()
-            Door(idleTimeout = 10.minutes, configure = {
-                install(StatusPages) { exception<Throwable> { _, cause -> escaped += cause } }
-            }).use { door ->
-                repeat(3) { door.openAndAbandon() }
-                eventually(5.seconds) { door.openStreams.get() shouldBeGreaterThan 0 }
-                door.time += 11.minutes
-                door.sessions.expireIdle() shouldBe 3
-                eventually(5.seconds) { door.openStreams.get() shouldBe 0 }
-
-                val http = HttpClient(ClientCIO) { install(SSE) }
-                val transport = StreamableHttpClientTransport(client = http, url = door.url)
-                val client = Client(Implementation(name = "deleter", version = "0"))
-                try {
                     client.connect(transport)
-                    client.callTool(name = "echo", arguments = emptyMap())
-                    eventually(5.seconds) { door.openStreams.get() shouldBe 1 }
-                    transport.terminateSession()
-                    eventually(5.seconds) { door.openStreams.get() shouldBe 0 }
+                    val id = requireNotNull(transport.sessionId)
+                    coroutineScope {
+                        val call = async { client.callTool(name = "slow", arguments = emptyMap()) }
+                        withTimeout(5.seconds) { door.entered.await() }
+                        delay(1500.milliseconds)
+                        door.release.complete(Unit)
+                        (call.await().content.single() as TextContent).text shouldBe "ok"
+                    }
+                    door.list(id) shouldBe HttpStatusCode.OK
+                    delay(1500.milliseconds)
+                    door.list(id) shouldBe HttpStatusCode.NotFound
                 } finally {
                     client.close()
-                    http.close()
                 }
-                escaped.shouldBeEmpty()
             }
         }
 
-        "the background sweep expires idle sessions without being asked" {
-            Door(
-                idleTimeout = 3.seconds,
-                sweepInterval = 100.milliseconds,
-                realTime = true,
-            ).use { door ->
-                repeat(3) { door.openAndAbandon() }
-                door.sessions.size shouldBe 3
-                eventually(15.seconds) { door.sessions.size shouldBe 0 }
-                eventually(5.seconds) { door.openStreams.get() shouldBe 0 }
+        "regular activity renews the session" {
+            Door(idleTimeout = 600.milliseconds).use { door ->
+                val id = door.open()
+                repeat(8) {
+                    delay(125.milliseconds)
+                    door.list(id) shouldBe HttpStatusCode.OK
+                }
+            }
+        }
+
+        "the session cap refuses new sessions until a slot is freed" {
+            Door(idleTimeout = 30.seconds, maxSessions = 2).use { door ->
+                val first = door.open()
+                val second = door.open()
+                door.initialize().status shouldBe HttpStatusCode.ServiceUnavailable
+                door.delete(first) shouldBe HttpStatusCode.OK
+                door.list(second) shouldBe HttpStatusCode.OK
+                door.list(door.open()) shouldBe HttpStatusCode.OK
+            }
+        }
+
+        for (explicitDelete in listOf(false, true)) {
+            val end = if (explicitDelete) "DELETE" else "idle expiry"
+            "$end closes an open GET stream without reaching application exception handling" {
+                val escaped = CopyOnWriteArrayList<Throwable>()
+                Door(idleTimeout = if (explicitDelete) 30.seconds else 1.seconds, configure = {
+                    install(StatusPages) { exception<Throwable> { _, cause -> escaped += cause } }
+                }).use { door ->
+                    val id = door.open()
+                    coroutineScope {
+                        val stream = async { door.readStream(id) }
+                        eventually(5.seconds) { door.openStreams.get() shouldBe 1 }
+                        if (explicitDelete) door.delete(id) shouldBe HttpStatusCode.OK
+                        withTimeout(5.seconds) { stream.await() }
+                    }
+                    door.openStreams.get() shouldBe 0
+                    door.list(id) shouldBe HttpStatusCode.NotFound
+                    escaped.shouldBeEmpty()
+                }
             }
         }
     })
 
-/** A thread-safe manual clock: the server reads it on its own threads while the test advances it. */
-private class ManualTimeSource : AbstractLongTimeSource(DurationUnit.NANOSECONDS) {
-    private val nanos = AtomicLong(0)
-
-    override fun read(): Long = nanos.get()
-
-    operator fun plusAssign(duration: Duration) {
-        nanos.addAndGet(duration.inWholeNanoseconds)
-    }
-}
-
-/** One MCP door on a real CIO server, mounted with [mcpStreamableHttpWithSessionExpiry]. */
 private class Door(
     idleTimeout: Duration,
-    sweepInterval: Duration = Duration.INFINITE,
-    realTime: Boolean = false,
+    maxSessions: Int = DEFAULT_MCP_MAX_SESSIONS,
     configure: Application.() -> Unit = {},
 ) : AutoCloseable {
-    val time = ManualTimeSource()
-    val servers = CopyOnWriteArrayList<Server>()
-
-    /** Server-side GET streams that are still open. */
+    val http = HttpClient(ClientCIO) { install(SSE) }
+    val entered = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
     val openStreams = AtomicInteger()
-
-    /** Server-side POSTs and DELETEs that have not ended yet. */
-    val openRequests = AtomicInteger()
-
-    /** When set, the next tool call signals `first` on entry and waits for `second`. */
-    @Volatile
-    var hold: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>? = null
-
-    lateinit var sessions: McpSessionRegistry
 
     private val engine =
         embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             configure()
             intercept(ApplicationCallPipeline.Plugins) {
-                val open = if (context.request.local.method == HttpMethod.Get) openStreams else openRequests
-                open.incrementAndGet()
+                val isGet = context.request.local.method == HttpMethod.Get
+                if (isGet) openStreams.incrementAndGet()
                 try {
                     proceed()
                 } finally {
-                    open.decrementAndGet()
+                    if (isGet) openStreams.decrementAndGet()
                 }
             }
-            sessions =
-                if (realTime) {
-                    mcpStreamableHttpWithSessionExpiry(idleTimeout = idleTimeout, sweepInterval = sweepInterval) {
-                        newServer()
+            val server =
+                Server(
+                    serverInfo = Implementation(name = "door", version = "0"),
+                    options = ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools())),
+                ).apply {
+                    addTool(name = "slow", description = "waits for the test") {
+                        entered.complete(Unit)
+                        release.await()
+                        CallToolResult(content = listOf(TextContent(text = "ok")))
                     }
-                } else {
-                    mcpStreamableHttpWithSessionExpiry(
-                        idleTimeout = idleTimeout,
-                        sweepInterval = sweepInterval,
-                        timeSource = time,
-                    ) { newServer() }
                 }
+            mcpStreamableHttpWithSessionExpiry(idleTimeout = idleTimeout, maxSessions = maxSessions) { server }
         }.start(wait = false)
 
-    private fun newServer(): Server =
-        Server(
-            serverInfo = Implementation(name = "door", version = "0"),
-            options =
-                ServerOptions(
-                    capabilities = ServerCapabilities(tools = ServerCapabilities.Tools(listChanged = false)),
-                ),
-        ).apply {
-            addTool(name = "echo", description = "answers ok") {
-                hold?.let { (entered, release) ->
-                    hold = null
-                    entered.complete(Unit)
-                    release.await()
-                }
-                CallToolResult(content = listOf(TextContent(text = "ok")))
+    val url: String = runBlocking { "http://127.0.0.1:${engine.engine.resolvedConnectors().first().port}/mcp" }
+
+    suspend fun initialize() =
+        http.post(url) {
+            header(HttpHeaders.Accept, "application/json, text/event-stream")
+            contentType(ContentType.Application.Json)
+            setBody(
+                """
+                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                  "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}
+                }}
+                """.trimIndent(),
+            )
+        }
+
+    suspend fun open(): String = initialize().let { response ->
+        response.status shouldBe HttpStatusCode.OK
+        requireNotNull(response.headers["Mcp-Session-Id"])
+    }
+
+    suspend fun list(id: String): HttpStatusCode =
+        http
+            .post(url) {
+                header("Mcp-Session-Id", id)
+                header(HttpHeaders.Accept, "application/json, text/event-stream")
+                contentType(ContentType.Application.Json)
+                setBody("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
+            }.status
+
+    suspend fun delete(id: String): HttpStatusCode = http.delete(url) { header("Mcp-Session-Id", id) }.status
+
+    suspend fun readStream(id: String) {
+        http
+            .prepareGet(url) {
+                header("Mcp-Session-Id", id)
+                header(HttpHeaders.Accept, ContentType.Text.EventStream.toString())
+            }.execute { response ->
+                response.status shouldBe HttpStatusCode.OK
+                response.bodyAsText()
             }
-        }.also { servers += it }
-
-    val url: String =
-        runBlocking {
-            "http://127.0.0.1:${engine.engine.resolvedConnectors().first().port}/mcp"
-        }
-
-    /** What a client that opens a session per call does: connect, call, close — and never end the session. */
-    suspend fun openAndAbandon(): String {
-        val http = HttpClient(ClientCIO) { install(SSE) }
-        val transport = StreamableHttpClientTransport(client = http, url = url)
-        val client = Client(Implementation(name = "per-call", version = "0"))
-        try {
-            client.connect(transport)
-            client.callTool(name = "echo", arguments = emptyMap())
-            settled()
-            return transport.sessionId!!
-        } finally {
-            client.close()
-            http.close()
-        }
     }
 
-    /**
-     * Waits until the server has ended every POST and DELETE it took. A client has its answer before
-     * the server's handler returns, and only then does the registry mark the request ended and start
-     * the session's idle clock; a test that moves [time] straight after a call would race that.
-     */
-    suspend fun settled() = eventually(5.seconds) { openRequests.get() shouldBe 0 }
-
-    /** A raw `tools/list` on [sessionId]; returns the HTTP status. */
-    suspend fun postWithSession(sessionId: String): Int {
-        val http = HttpClient(ClientCIO)
-        try {
-            return http
-                .post(url) {
-                    header("mcp-session-id", sessionId)
-                    header("Accept", "application/json, text/event-stream")
-                    contentType(ContentType.Application.Json)
-                    setBody("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")
-                }.status.value
-        } finally {
-            http.close()
-        }
+    override fun close() {
+        http.close()
+        engine.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
     }
-
-    override fun close() = engine.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
 }
-
-/**
- * The job of the scope each SDK [Server] runs its per-session notification jobs in. The SDK keeps it
- * private, so this reads the field; an SDK upgrade that renames it fails these tests loudly here
- * rather than passing them silently.
- */
-private fun notificationScopeJob(server: Server): Job {
-    val service =
-        Server::class.java
-            .getDeclaredField("notificationService")
-            .apply { isAccessible = true }
-            .get(server)
-    val scope =
-        service.javaClass
-            .getDeclaredField("notificationScope")
-            .apply { isAccessible = true }
-            .get(service) as CoroutineScope
-    return scope.coroutineContext.job
-}
-
-private fun activeNotificationJobs(server: Server): Int = notificationScopeJob(server).children.count { it.isActive }

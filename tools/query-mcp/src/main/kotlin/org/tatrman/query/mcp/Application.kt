@@ -185,9 +185,7 @@ fun main(): Unit =
                             )
                         }
                     }
-                    val sessions = installQueryMcp(cfg, registry, verifier)
-                    // ttr-server#201 — open MCP sessions; flat over a run of calls when expiry works.
-                    metrics.gauge("query_mcp_open_sessions", sessions) { it.size.toDouble() }
+                    installQueryMcp(cfg, registry, verifier, metrics)
                 }
             }
 

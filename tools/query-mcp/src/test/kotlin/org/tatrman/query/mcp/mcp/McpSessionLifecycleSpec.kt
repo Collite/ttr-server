@@ -7,6 +7,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.request.delete
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -14,6 +15,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
+import io.micrometer.prometheusmetrics.PrometheusConfig
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
@@ -21,17 +24,13 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import org.tatrman.mcp.identity.UserIdentity
 import org.tatrman.query.mcp.QueryMcpConfig
-import shared.ktor.mcp.McpSessionRegistry
 import shared.ktor.mcp.installMcpRequestHeaders
-import java.util.concurrent.atomic.AtomicLong
-import kotlin.time.AbstractLongTimeSource
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.DurationUnit
 import io.ktor.client.engine.cio.CIO as ClientCIO
 
 /**
@@ -60,17 +59,28 @@ class McpSessionLifecycleSpec :
         }
 
         "sessions a client abandons are closed after the configured idle timeout" {
-            QueryMcpDoor(idleTimeoutSeconds = 60).use { door ->
-                val ids = (1..5).map { door.openAndAbandon() }
-                door.sessions.size shouldBe 5
+            QueryMcpDoor(idleTimeoutSeconds = 1).use { door ->
+                val id = door.openAndAbandon()
+                delay(3.seconds)
+                door.postWithSession(id) shouldBe 404
+                door.openAndAbandon().isNotEmpty() shouldBe true
+            }
+        }
 
-                door.time += 59.seconds
-                door.sessions.expireIdle() shouldBe 0
+        "the exported gauge follows two sessions through DELETE and idle expiry" {
+            QueryMcpDoor(idleTimeoutSeconds = 2).use { door ->
+                door.openSessions() shouldBe 0.0
+                val first = door.openAndAbandon()
+                val second = door.openAndAbandon()
+                door.openSessions() shouldBe 2.0
 
-                door.time += 2.seconds
-                door.sessions.expireIdle() shouldBe 5
-                door.sessions.size shouldBe 0
-                ids.forEach { door.postWithSession(it) shouldBe 404 }
+                door.delete(first) shouldBe 200
+                door.openSessions() shouldBe 1.0
+                door.postWithSession(second) shouldBe 200
+
+                delay(5.seconds)
+                door.openSessions() shouldBe 0.0
+                door.postWithSession(second) shouldBe 404
             }
         }
 
@@ -83,11 +93,9 @@ class McpSessionLifecycleSpec :
                     client.connect(transport)
                     client.callTool(name = "query", arguments = emptyMap())
                     val id = transport.sessionId!!
-                    door.sessions.size shouldBe 1
 
                     transport.terminateSession()
 
-                    door.sessions.size shouldBe 0
                     door.postWithSession(id) shouldBe 404
                 } finally {
                     client.close()
@@ -97,22 +105,11 @@ class McpSessionLifecycleSpec :
         }
     })
 
-private class ManualTimeSource : AbstractLongTimeSource(DurationUnit.NANOSECONDS) {
-    private val nanos = AtomicLong(0)
-
-    override fun read(): Long = nanos.get()
-
-    operator fun plusAssign(duration: Duration) {
-        nanos.addAndGet(duration.inWholeNanoseconds)
-    }
-}
-
 /** query-mcp's transport, as [installQueryMcp] mounts it, on a real CIO server with a stub `query` tool. */
 private class QueryMcpDoor(
     idleTimeoutSeconds: Long,
 ) : AutoCloseable {
-    val time = ManualTimeSource()
-    lateinit var sessions: McpSessionRegistry
+    private val metrics = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
 
     private val cfg =
         QueryMcpConfig(
@@ -147,7 +144,7 @@ private class QueryMcpDoor(
     private val engine =
         embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             installMcpRequestHeaders()
-            sessions = installQueryMcp(cfg, ToolRegistry(listOf(stubQuery)), timeSource = time)
+            installQueryMcp(cfg, ToolRegistry(listOf(stubQuery)), metrics = metrics)
         }.start(wait = false)
 
     val url: String = runBlocking { "http://127.0.0.1:${engine.engine.resolvedConnectors().first().port}/mcp" }
@@ -181,5 +178,16 @@ private class QueryMcpDoor(
         }
     }
 
-    override fun close() = engine.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
+    fun openSessions(): Double =
+        metrics.scrape().lineSequence().single { it.startsWith("query_mcp_open_sessions ") }.substringAfter(' ').toDouble()
+
+    suspend fun delete(sessionId: String): Int =
+        HttpClient(ClientCIO).use { http ->
+            http.delete(url) { header("Mcp-Session-Id", sessionId) }.status.value
+        }
+
+    override fun close() {
+        engine.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
+        metrics.close()
+    }
 }

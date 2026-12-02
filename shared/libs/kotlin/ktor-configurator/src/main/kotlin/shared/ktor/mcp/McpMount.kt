@@ -8,11 +8,13 @@ import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
+internal const val DEFAULT_MCP_MAX_SESSIONS = 10_000
+
 /** Mounts stateful MCP with the SDK's default Host and Origin checks on local runs. */
 fun Application.mountMcpStreamableHttp(
     path: String = "/mcp",
     sessionIdleTimeout: Duration = 30.minutes,
-    maxSessions: Int = 10_000,
+    maxSessions: Int = DEFAULT_MCP_MAX_SESSIONS,
     block: RoutingContext.() -> Server,
 ) {
     val protection =
