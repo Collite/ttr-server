@@ -183,10 +183,11 @@ private class Door(
             )
         }
 
-    suspend fun open(): String = initialize().let { response ->
-        response.status shouldBe HttpStatusCode.OK
-        requireNotNull(response.headers["Mcp-Session-Id"])
-    }
+    suspend fun open(): String =
+        initialize().let { response ->
+            response.status shouldBe HttpStatusCode.OK
+            requireNotNull(response.headers["Mcp-Session-Id"])
+        }
 
     suspend fun list(id: String): HttpStatusCode =
         http

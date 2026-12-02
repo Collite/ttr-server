@@ -13,6 +13,11 @@ import io.kotest.matchers.shouldNotBe
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.mockk.coEvery
 import io.mockk.mockk
+import io.kotest.matchers.string.shouldContain
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.tatrman.metadata.client.MetadataGrpcClient
@@ -57,6 +62,36 @@ class ToolsTest :
         val grpc = mockk<MetadataGrpcClient>(relaxed = true)
         val tools = Tools(grpc)
         val request = mockk<CallToolRequest>(relaxed = true)
+
+        "overlapping table and entity requests keep their result shapes separate" {
+            val backend = mockk<MetadataGrpcClient>()
+            val concurrentTools = Tools(backend)
+            val arrived = Channel<Unit>(2)
+            val release = CompletableDeferred<Unit>()
+            coEvery { backend.listObjects(kind = any(), packageFilter = "") } coAnswers {
+                val kind = firstArg<String>()
+                arrived.send(Unit)
+                release.await()
+                objectsResponse(descriptor(SchemaCode.DB, "dbo", "${kind}_marker", kind))
+            }
+
+            withTimeout(5_000) {
+                val tables = async { concurrentTools.getTablesCallback(request) }
+                val entities = async { concurrentTools.getEntitiesCallback(request) }
+                repeat(2) { arrived.receive() }
+                release.complete(Unit)
+                tables
+                    .await()
+                    .structuredContent
+                    ?.get("tables")
+                    .toString() shouldContain "table_marker"
+                entities
+                    .await()
+                    .structuredContent
+                    ?.get("entities")
+                    .toString() shouldContain "entity_marker"
+            }
+        }
 
         "getTablesCallback builds structuredContent with a tables array" {
             coEvery { grpc.listObjects(kind = "table", packageFilter = "") } returns

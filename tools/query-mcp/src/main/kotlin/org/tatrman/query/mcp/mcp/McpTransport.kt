@@ -7,6 +7,8 @@ import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import org.tatrman.query.mcp.QueryMcpConfig
 import org.tatrman.mcp.identity.BearerVerifier
@@ -50,6 +52,7 @@ fun Application.installQueryMcp(
             serverInfo = Implementation(name = "query-mcp", version = "0.1.0"),
             options =
                 ServerOptions(
+                    handlerCoroutineContext = McpRequestHeaders.handlerCoroutineContext,
                     capabilities =
                         ServerCapabilities(
                             tools = ServerCapabilities.Tools(listChanged = false),
@@ -84,14 +87,16 @@ fun Application.installQueryMcp(
             // (incl. a service-account token with no user claim).
             when (
                 val decision =
-                    IdentityGate.decide(
-                        authHeader,
-                        userIdHeader,
-                        argUserId,
-                        cfg.security.requireIdentity,
-                        policy = policy,
-                        verifier = verifier,
-                    )
+                    withContext(Dispatchers.IO) {
+                        IdentityGate.decide(
+                            authHeader,
+                            userIdHeader,
+                            argUserId,
+                            cfg.security.requireIdentity,
+                            policy = policy,
+                            verifier = verifier,
+                        )
+                    }
             ) {
                 is IdentityGate.Decision.Reject -> {
                     logger.warn("Identity gate rejected tool '{}': {}", tool.name, decision.code)

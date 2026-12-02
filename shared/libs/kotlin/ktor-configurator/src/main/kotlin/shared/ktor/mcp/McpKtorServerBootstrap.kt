@@ -19,7 +19,8 @@ object McpKtorServerBootstrap {
             serverConfig {
                 module {
                     installMcpKtorBase(config, openTelemetry)
-                    mountMcpStreamableHttp { mcpServerFactory() }
+                    val server = mcpServerFactory()
+                    mountMcpStreamableHttp { server }
                 }
             }
 

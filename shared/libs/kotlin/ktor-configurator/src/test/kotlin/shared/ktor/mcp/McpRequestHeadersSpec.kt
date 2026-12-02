@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package shared.ktor.mcp
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
@@ -20,6 +21,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.opentelemetry.api.OpenTelemetry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -68,6 +70,30 @@ class McpRequestHeadersSpec :
             McpRequestHeaders("Bearer secret-token", "user-a").toString() shouldNotContain "secret-token"
         }
 
+        "duplicate tool names fail at server boot" {
+            val engine =
+                McpKtorServerBootstrap.createMcpServer(
+                    config = McpKtorConfig("duplicate-tool", serverPort = 0),
+                    openTelemetry = OpenTelemetry.noop(),
+                ) {
+                    Server(
+                        serverInfo = Implementation(name = "duplicate-tool", version = "0"),
+                        options = ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools())),
+                    ).apply {
+                        repeat(2) {
+                            addTool(name = "duplicate", description = "test") {
+                                CallToolResult(content = emptyList())
+                            }
+                        }
+                    }
+                }
+            try {
+                shouldThrow<IllegalArgumentException> { engine.start(wait = false) }
+            } finally {
+                engine.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
+            }
+        }
+
         "concurrent MCP tool calls each see their own caller's headers" {
             val server =
                 embeddedServer(CIO, port = 0, host = "127.0.0.1") {
@@ -82,6 +108,7 @@ class McpRequestHeadersSpec :
                             serverInfo = Implementation(name = "whoami", version = "0"),
                             options =
                                 ServerOptions(
+                                    handlerCoroutineContext = McpRequestHeaders.handlerCoroutineContext,
                                     capabilities =
                                         ServerCapabilities(
                                             tools = ServerCapabilities.Tools(listChanged = false),

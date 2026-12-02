@@ -6,6 +6,11 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.kotest.matchers.string.shouldContain
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -24,6 +29,48 @@ class ToolsTest :
             val request = mockk<CallToolRequest>()
             coEvery { request.arguments } returns buildJsonObject(build)
             return request
+        }
+
+        "overlapping analyze calls return the language from their own RPC" {
+            val client = mockk<NlpClient>()
+            val concurrentTools = Tools(client, mockk())
+            val arrived = Channel<Unit>(2)
+            val release = CompletableDeferred<Unit>()
+            coEvery { client.analyze(any(), any(), any(), any(), any()) } coAnswers {
+                val text = firstArg<String>()
+                arrived.send(Unit)
+                release.await()
+                NlpAnalyzeResult(
+                    language = text,
+                    languageConfidence = 1.0,
+                    engineUsed = "test",
+                    tokens = emptyList(),
+                    sentences = emptyList(),
+                    paragraphs = emptyList(),
+                    entities = emptyList(),
+                    traceId = "",
+                    elapsedMs = 0,
+                    messages = emptyList(),
+                )
+            }
+
+            withTimeout(5_000) {
+                val calls =
+                    listOf("cs", "en").map { language ->
+                        async {
+                            concurrentTools.analyzeCallback(
+                                analyzeRequest {
+                                    put("text", language)
+                                    put("ops", JsonArray(listOf(JsonPrimitive("LEMMATIZE"))))
+                                },
+                            )
+                        }
+                    }
+                repeat(2) { arrived.receive() }
+                release.complete(Unit)
+                (calls[0].await().content.single() as TextContent).text shouldContain "Language: cs"
+                (calls[1].await().content.single() as TextContent).text shouldContain "Language: en"
+            }
         }
 
         "analyzeCallback returns error when text is missing" {

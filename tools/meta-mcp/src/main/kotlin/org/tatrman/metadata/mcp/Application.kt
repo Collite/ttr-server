@@ -77,7 +77,7 @@ fun main(args: Array<String>): Unit =
                         }
                     }
 
-                    mountMcpStreamableHttp {
+                    fun createMcpServer(): Server {
                         val server =
                             Server(
                                 serverInfo = Implementation(name = "meta-mcp", version = "0.1.0"),
@@ -244,8 +244,11 @@ fun main(args: Array<String>): Unit =
                             }(request)
                         }
 
-                        server
+                        return server
                     }
+
+                    val server = createMcpServer()
+                    mountMcpStreamableHttp { server }
                 }
             }
 

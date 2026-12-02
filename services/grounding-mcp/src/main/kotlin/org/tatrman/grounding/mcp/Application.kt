@@ -70,7 +70,7 @@ fun main(): Unit =
                 serverConfig {
                     module {
                         installMcpKtorBase(mcpKtorConfig, telemetry.openTelemetry)
-                        mountMcpStreamableHttp {
+                        val mcpServer =
                             Server(
                                 serverInfo = Implementation(name = "grounding-mcp-server", version = "0.1.0"),
                                 options =
@@ -92,7 +92,7 @@ fun main(): Unit =
                                     safeMcpTool("scan_time", TOOL_TIMEOUT_MS) { tools.scanTimeCallback(it) }(req)
                                 }
                             }
-                        }
+                        mountMcpStreamableHttp { mcpServer }
                     }
                 }
 

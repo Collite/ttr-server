@@ -5,7 +5,20 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -15,12 +28,14 @@ import org.tatrman.mcp.identity.IdentityPolicy
 import org.tatrman.nlp.v1.AnalyzeResponse
 import org.tatrman.resolver.mcp.ResolveDoor
 import org.tatrman.resolver.mcp.ResolveDoorHandler
+import org.tatrman.resolver.mcp.installResolveDoor
 import org.tatrman.resolver.v1.AwaitingClarification
 import org.tatrman.resolver.v1.Capabilities
 import org.tatrman.resolver.v1.Option
 import org.tatrman.resolver.v1.ResolveRequest
 import org.tatrman.resolver.v1.ResolveResponse
 import org.tatrman.resolver.v1.Resolution
+import shared.ktor.mcp.installMcpRequestHeaders
 import java.util.Base64
 
 /**
@@ -88,6 +103,70 @@ class ResolveDoorTest :
         fun JsonObject.child(key: String): JsonObject = this[key]!!.jsonObject
 
         fun JsonObject.string(key: String): String = this[key]!!.jsonPrimitive.content
+
+        "concurrent HTTP calls on one session keep their caller subjects separate" {
+            val arrived = Channel<String>(2)
+            val release = CompletableDeferred<Unit>()
+            val door =
+                ResolveDoor { request ->
+                    arrived.send(request.callerSubject)
+                    release.await()
+                    ResolveResponse
+                        .newBuilder()
+                        .setResolution(Resolution.newBuilder().setRationale(request.callerSubject))
+                        .build()
+                }
+
+            testApplication {
+                application {
+                    installMcpRequestHeaders()
+                    installResolveDoor(door, ResolveDoorHandler(door, requireIdentity = true))
+                }
+
+                suspend fun postRpc(
+                    payload: String,
+                    session: String? = null,
+                    user: String? = null,
+                ) = client.post("/mcp") {
+                    contentType(ContentType.Application.Json)
+                    header("Host", "localhost")
+                    header("Accept", "application/json, text/event-stream")
+                    session?.let { header("Mcp-Session-Id", it) }
+                    user?.let { header("Authorization", "Bearer ${unsignedJwt(it)}") }
+                    setBody(payload)
+                }
+
+                val initialized =
+                    postRpc(
+                        """
+                        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                         "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}
+                        }}
+                        """.trimIndent(),
+                    )
+                initialized.status shouldBe HttpStatusCode.OK
+                val session = requireNotNull(initialized.headers["Mcp-Session-Id"])
+                val notification = """{"jsonrpc":"2.0","method":"notifications/initialized"}"""
+                postRpc(notification, session).status shouldBe HttpStatusCode.Accepted
+
+                fun callPayload(id: Int) =
+                    """
+                    {"jsonrpc":"2.0","id":$id,"method":"tools/call","params":{
+                     "name":"resolve.bind:v1","arguments":{"conversation_id":"c-$id","text":"fixture"}
+                    }}
+                    """.trimIndent()
+
+                withTimeout(5_000) {
+                    val alice = async { postRpc(callPayload(2), session, "alice").bodyAsText() }
+                    val bob = async { postRpc(callPayload(3), session, "bob").bodyAsText() }
+                    setOf(arrived.receive(), arrived.receive()) shouldBe setOf("alice", "bob")
+                    release.complete(Unit)
+                    alice.await() shouldContain "alice"
+                    bob.await() shouldContain "bob"
+                    postRpc(callPayload(4), session).bodyAsText() shouldContain "missing_user_identity"
+                }
+            }
+        }
 
         "fresh question → resolution with the parse passthrough (F-T1) and capabilities echo (F-T3)" {
             val core = FakeCore()

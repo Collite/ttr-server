@@ -40,8 +40,7 @@ class GrpcTracingTest :
                         .builder()
                         .addSpanProcessor(SimpleSpanProcessor.create(InMemorySpanExporter.create()))
                         .build(),
-                )
-                .setPropagators(ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
+                ).setPropagators(ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
                 .build()
 
         "a span's context survives the metadata round trip with its trace id intact" {

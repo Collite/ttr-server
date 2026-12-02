@@ -76,7 +76,7 @@ fun main(): Unit =
                 module {
                     installMcpKtorBase(mcpKtorConfig, telemetry.openTelemetry)
 
-                    mountMcpStreamableHttp {
+                    val mcpServer =
                         Server(
                             serverInfo = Implementation(name = "fuzzy-mcp", version = "0.1.0"),
                             options =
@@ -100,7 +100,7 @@ fun main(): Unit =
                                 }(request)
                             }
                         }
-                    }
+                    mountMcpStreamableHttp { mcpServer }
                 }
             }
 

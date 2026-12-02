@@ -5,12 +5,14 @@ import com.typesafe.config.ConfigFactory
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.request.delete
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.server.cio.CIO
@@ -24,8 +26,12 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import org.tatrman.mcp.identity.UserIdentity
 import org.tatrman.query.mcp.QueryMcpConfig
@@ -84,6 +90,28 @@ class McpSessionLifecycleSpec :
             }
         }
 
+        "overlapping tool calls on the same session keep their own identity and refuse an absent identity" {
+            val arrived = Channel<String>(2)
+            val release = CompletableDeferred<Unit>()
+            QueryMcpDoor(idleTimeoutSeconds = 60, requireIdentity = true) { identity ->
+                val user = requireNotNull(identity).id
+                arrived.send(user)
+                release.await()
+                user
+            }.use { door ->
+                val session = door.openAndAbandon()
+                withTimeout(5_000) {
+                    val alice = async { door.callWithIdentity(session, requestId = 2, user = "alice") }
+                    val bob = async { door.callWithIdentity(session, requestId = 3, user = "bob") }
+                    setOf(arrived.receive(), arrived.receive()) shouldBe setOf("alice", "bob")
+                    release.complete(Unit)
+                    alice.await() shouldContain "alice"
+                    bob.await() shouldContain "bob"
+                    door.callWithIdentity(session, requestId = 4, user = null) shouldContain "missing_user_identity"
+                }
+            }
+        }
+
         "a DELETE ends a session at once" {
             QueryMcpDoor(idleTimeoutSeconds = 60).use { door ->
                 val http = HttpClient(ClientCIO) { install(SSE) }
@@ -108,6 +136,8 @@ class McpSessionLifecycleSpec :
 /** query-mcp's transport, as [installQueryMcp] mounts it, on a real CIO server with a stub `query` tool. */
 private class QueryMcpDoor(
     idleTimeoutSeconds: Long,
+    requireIdentity: Boolean = false,
+    private val answer: suspend (UserIdentity?) -> String = { "ok" },
 ) : AutoCloseable {
     private val metrics = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
 
@@ -124,7 +154,7 @@ private class QueryMcpDoor(
                     metadata = QueryMcpConfig.GrpcEndpoint("h", 1, 30),
                 ),
             limits = QueryMcpConfig.Limits(500, 5000, 120, 32 * 1024 * 1024),
-            security = QueryMcpConfig.Security(requireIdentity = false),
+            security = QueryMcpConfig.Security(requireIdentity = requireIdentity),
             toolTimeoutsMs = mapOf("query" to 120_000L),
             sessionIdleTimeoutSeconds = idleTimeoutSeconds,
         )
@@ -138,7 +168,7 @@ private class QueryMcpDoor(
             override suspend fun execute(
                 request: CallToolRequest,
                 identity: UserIdentity?,
-            ): CallToolResult = CallToolResult(content = listOf(TextContent(text = "ok")))
+            ): CallToolResult = CallToolResult(content = listOf(TextContent(text = answer(identity))))
         }
 
     private val engine =
@@ -178,8 +208,31 @@ private class QueryMcpDoor(
         }
     }
 
-    fun openSessions(): Double =
-        metrics.scrape().lineSequence().single { it.startsWith("query_mcp_open_sessions ") }.substringAfter(' ').toDouble()
+    suspend fun callWithIdentity(
+        sessionId: String,
+        requestId: Int,
+        user: String?,
+    ): String =
+        HttpClient(ClientCIO).use { http ->
+            http
+                .post(url) {
+                    header("Mcp-Session-Id", sessionId)
+                    header("Accept", "application/json, text/event-stream")
+                    user?.let { header("X-User-Id", it) }
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        """
+                        {"jsonrpc":"2.0","id":$requestId,"method":"tools/call",
+                         "params":{"name":"query","arguments":{}}}
+                        """.trimIndent(),
+                    )
+                }.bodyAsText()
+        }
+
+    fun openSessions(): Double {
+        val sample = metrics.scrape().lineSequence().single { it.startsWith("query_mcp_open_sessions ") }
+        return sample.substringAfter(' ').toDouble()
+    }
 
     suspend fun delete(sessionId: String): Int =
         HttpClient(ClientCIO).use { http ->

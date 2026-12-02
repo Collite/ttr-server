@@ -27,6 +27,10 @@ import io.mockk.slot
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import com.google.protobuf.util.JsonFormat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.jsonArray
@@ -76,6 +80,41 @@ class ToolsTest :
 
         fun textOf(result: io.modelcontextprotocol.kotlin.sdk.types.CallToolResult): String =
             (result.content.first() as TextContent).text ?: ""
+
+        "overlapping grounding requests keep their span texts separate" {
+            val chrono = client("chrono")
+            val tools = Tools(chrono, client("geo"), client("money"))
+            val arrived = Channel<Unit>(2)
+            val release = CompletableDeferred<Unit>()
+            coEvery { chrono.ground(any()) } coAnswers {
+                val span = firstArg<GroundRequest>().spanText
+                arrived.send(Unit)
+                release.await()
+                okResponse().toBuilder().apply { resultBuilder.explanation = span }.build()
+            }
+
+            withTimeout(5_000) {
+                val calls =
+                    listOf("April span", "May span").map { span ->
+                        async {
+                            tools.groundTimeCallback(
+                                request(
+                                    buildJsonObject {
+                                        put("spanText", span)
+                                        putJsonObject("context") {
+                                            put("referenceDatetime", "2026-05-15T12:00:00+02:00")
+                                        }
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                repeat(2) { arrived.receive() }
+                release.complete(Unit)
+                textOf(calls[0].await()) shouldContain "April span"
+                textOf(calls[1].await()) shouldContain "May span"
+            }
+        }
 
         "ground_time maps camelCase args onto GroundRequest (spanText, kind, context)" {
             val slot = slot<GroundRequest>()

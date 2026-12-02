@@ -23,8 +23,10 @@ import kotlinx.serialization.json.putJsonArray
 private val RefreshJsonCharset =
     createRouteScopedPlugin("RefreshJsonCharset") {
         on(ResponseBodyReadyForSend) { call, body ->
-            if (body.contentType == ContentType.Application.Json && !call.response.headers.contains(HttpHeaders.ContentType)) {
-                call.response.header(HttpHeaders.ContentType, ContentType.Application.Json.withCharset(Charsets.UTF_8).toString())
+            val hasContentType = call.response.headers.contains(HttpHeaders.ContentType)
+            if (body.contentType == ContentType.Application.Json && !hasContentType) {
+                val jsonUtf8 = ContentType.Application.Json.withCharset(Charsets.UTF_8)
+                call.response.header(HttpHeaders.ContentType, jsonUtf8.toString())
             }
         }
     }

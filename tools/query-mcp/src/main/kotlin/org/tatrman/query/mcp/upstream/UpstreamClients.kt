@@ -22,7 +22,10 @@ import org.tatrman.worker.v1.ResultBatch
 import io.grpc.ConnectivityState
 import io.grpc.ManagedChannel
 import io.grpc.ManagedChannelBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 import shared.formatter.core.ColumnDecoration
 import shared.formatter.core.LocalizedString
@@ -202,37 +205,45 @@ internal class MetadataDecorationCache(
 ) {
     private val logger = LoggerFactory.getLogger(MetadataDecorationCache::class.java)
 
-    @Volatile
-    private var cachedEtag: String = ""
+    private data class Snapshot(
+        val etag: String,
+        val decorations: Map<String, ColumnDecoration>,
+        val readAt: Instant,
+    )
+
+    private val refresh = Mutex()
 
     @Volatile
-    private var cachedDecorations: Map<String, ColumnDecoration> = emptyMap()
+    private var cached = Snapshot("", emptyMap(), Instant.EPOCH)
 
-    @Volatile
-    private var cachedAt: Instant = Instant.EPOCH
+    suspend fun decorations(): Map<String, ColumnDecoration> =
+        fresh(cached) ?: refresh.withLock {
+            val previous = cached
+            fresh(previous)?.let { return@withLock it }
+            val response =
+                try {
+                    fetchSnapshot(previous.etag)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logger.debug("Metadata snapshot fetch failed: {}", e.message)
+                    return@withLock previous.decorations
+                }
 
-    suspend fun decorations(): Map<String, ColumnDecoration> {
-        if (cachedAt != Instant.EPOCH && !ttl.isZero) {
-            val age = Duration.between(cachedAt, clock())
-            if (!age.isNegative && age < ttl) return cachedDecorations
+            val current =
+                if (response.notModified) {
+                    previous.copy(readAt = clock())
+                } else {
+                    Snapshot(response.etag, buildDecorations(response.snapshot.objectsList), clock())
+                }
+            cached = current
+            current.decorations
         }
-        val resp =
-            try {
-                fetchSnapshot(cachedEtag)
-            } catch (t: Throwable) {
-                logger.debug("Metadata snapshot fetch failed: {}", t.message)
-                return cachedDecorations
-            }
-        return if (resp.notModified) {
-            cachedAt = clock()
-            cachedDecorations
-        } else {
-            val fresh = buildDecorations(resp.snapshot.objectsList)
-            cachedEtag = resp.etag
-            cachedDecorations = fresh
-            cachedAt = clock()
-            fresh
-        }
+
+    private fun fresh(snapshot: Snapshot): Map<String, ColumnDecoration>? {
+        if (snapshot.readAt == Instant.EPOCH || ttl.isZero) return null
+        val age = Duration.between(snapshot.readAt, clock())
+        return snapshot.decorations.takeIf { !age.isNegative && age < ttl }
     }
 
     private fun buildDecorations(entries: List<ObjectEntry>): Map<String, ColumnDecoration> {
