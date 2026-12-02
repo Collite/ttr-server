@@ -148,6 +148,7 @@ dependencies {
 
     testImplementation(libs.bundles.kotest)
     testImplementation(libs.mockk)
+    testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.grpc.inprocess)
     // LP-P0·S3 T4 — the hero verdict diff serves each hero estate from a REAL lex-matcher
     // (GrpcService + FuzzyMatcher, in-process) under fuzzy.match v1 and v2. Test scope only: the

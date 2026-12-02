@@ -2,6 +2,10 @@
 # environments (Olymp cluster values, or test-context values) override image, telemetry, and the
 # downstream wiring in extraEnv.
 
+# The SDK Host/Origin checks stay enabled when the door runs locally.
+mcp:
+  dnsRebindingProtection: false
+
 replicaCount: 1
 
 image:

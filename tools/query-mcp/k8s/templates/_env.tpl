@@ -1,5 +1,7 @@
 {{/* query-mcp container env — lifted verbatim from the pre-library chart (D1). */}}
 {{- define "query-mcp.env" -}}
+- name: MCP_DNS_REBINDING_PROTECTION
+  value: {{ .Values.mcp.dnsRebindingProtection | quote }}
 - name: QUERY_MCP_SERVER_PORT
   value: {{ .Values.ports.http | quote }}
 - name: QUERY_MCP_REQUIRE_IDENTITY

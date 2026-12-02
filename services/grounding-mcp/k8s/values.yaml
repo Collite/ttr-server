@@ -3,6 +3,10 @@
 # grounding services. Env-agnostic: deploying environments override image, telemetry, and the three
 # backend gRPC targets.
 
+# The SDK Host/Origin checks stay enabled when the door runs locally.
+mcp:
+  dnsRebindingProtection: false
+
 replicaCount: 1
 
 image:

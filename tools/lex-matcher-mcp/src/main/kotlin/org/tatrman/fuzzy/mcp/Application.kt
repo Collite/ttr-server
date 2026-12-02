@@ -11,7 +11,6 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.modelcontextprotocol.kotlin.sdk.server.Server
-import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import kotlinx.coroutines.runBlocking
@@ -24,6 +23,7 @@ import org.tatrman.fuzzy.mcp.client.FuzzyRestClient
 import org.tatrman.fuzzy.mcp.telemetry.FuzzyMcpTelemetry
 import shared.ktor.mcp.McpKtorConfig
 import shared.ktor.mcp.installMcpKtorBase
+import shared.ktor.mcp.mountMcpStreamableHttp
 import shared.ktor.mcp.safeMcpTool
 
 val logger = LoggerFactory.getLogger("fuzzy-mcp")
@@ -76,7 +76,7 @@ fun main(): Unit =
                 module {
                     installMcpKtorBase(mcpKtorConfig, telemetry.openTelemetry)
 
-                    mcpStreamableHttp {
+                    val mcpServer =
                         Server(
                             serverInfo = Implementation(name = "fuzzy-mcp", version = "0.1.0"),
                             options =
@@ -100,7 +100,7 @@ fun main(): Unit =
                                 }(request)
                             }
                         }
-                    }
+                    mountMcpStreamableHttp { mcpServer }
                 }
             }
 

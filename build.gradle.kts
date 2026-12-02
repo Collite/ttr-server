@@ -18,7 +18,32 @@ allprojects {
     version = providers.gradleProperty("tatrman-server.version").orNull ?: "0.0.0-SNAPSHOT"
 }
 
+// Ktor selects Netty 4.2. Align modules that only the Arrow/gRPC or Lettuce paths
+// request as well. Netty's separately versioned native TLS artifacts aren't part of 4.x.
+abstract class NettyAlignmentRule : ComponentMetadataRule {
+    override fun execute(context: ComponentMetadataContext) {
+        val details = context.details
+        val id = details.id
+        if (id.group == "io.netty" && id.version.startsWith("4.")) {
+            details.belongsTo("io.netty:netty-alignment:${id.version}")
+        }
+    }
+}
+
+val alignedNettyProjects =
+    setOf(
+        ":services:automation",
+        ":services:charon",
+        ":services:llm-gateway",
+        ":services:query",
+        ":tools:query-mcp",
+    )
+
 subprojects {
+    if (path in alignedNettyProjects) {
+        dependencies.components.all<NettyAlignmentRule>()
+    }
+
     plugins.withId("org.jetbrains.kotlin.jvm") {
         extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension> {
             jvmToolchain(21)

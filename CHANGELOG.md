@@ -16,6 +16,55 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **Kotlin, Ktor and MCP runtime upgrade (CR1).** The affected JVM modules build with Kotlin 2.4.21, Ktor 3.6.2 and OpenTelemetry
+  1.68.0. The MCP servers use Kotlin MCP SDK 0.16.0. Run the SDK and the
+  `server-libs` 0.14.0 web libraries together and rebuild JVM consumers of
+  `logging-config` and `ktor-configurator` against the new versions.
+
+  MCP runs use the SDK's default Host and Origin checks locally. The six Helm
+  charts disable those checks for cluster service names. The SDK manages idle
+  expiry and limits. A stale session ID returns HTTP 404 and requires a fresh
+  `initialize`. A GET without a session ID returns HTTP 400.
+
+<details>
+<summary>CR1 image and library versions</summary>
+
+| Image | Version | Changes |
+|---|---|---|
+| `automation` | 0.11.50 | Ktor and OpenTelemetry upgrade with Lettuce aligned to Netty 4.2. |
+| `charon` | 0.11.31 | Ktor and Netty alignment for the Arrow and Lettuce paths. |
+| `chrono` | 0.11.40 | Ktor and OpenTelemetry upgrade for the HTTP service. |
+| `dispatch` | 0.11.3 | Ktor and OpenTelemetry upgrade for the HTTP service. |
+| `geo` | 0.11.37 | Ktor and OpenTelemetry upgrade for the HTTP service. |
+| `grounding-mcp` | 0.11.33 | SDK 0.16, shared streamable HTTP mount and concurrent grounding calls. |
+| `health` | 0.11.31 | Ktor client and HTTP server upgrade. |
+| `identity` | 0.9.1 | Ktor HTTP server and Keycloak client upgrade. |
+| `lex-matcher` | 0.11.37 | Ktor and OpenTelemetry upgrade for the HTTP service. |
+| `lex-matcher-mcp` | 0.11.37 | SDK 0.16, shared mount and concurrent matching calls. |
+| `llm-gateway-internal` | 0.11.14 | Private image with the Ktor upgrade and Lettuce aligned to Netty 4.2. Streaming requests keep their explicit SSE Accept header. |
+| `meta-mcp` | 0.11.37 | SDK 0.16, shared mount and concurrent metadata calls. The standalone fat jar uses ZIP64. |
+| `metadata` | 0.12.11 | Ktor upgrade. The refresh endpoint retains UTF-8 in its negotiated JSON response header. |
+| `money` | 0.11.37 | Ktor and OpenTelemetry upgrade for the HTTP service. |
+| `nlp-mcp` | 0.9.2 | SDK 0.16, shared mount and concurrent analysis calls. |
+| `query` | 0.11.37 | Ktor upgrade with the Arrow Flight and unshaded gRPC paths aligned to Netty 4.2. |
+| `query-mcp` | 0.11.34 | SDK-managed session expiry and limits with the existing timeout key and open-session gauge. Concurrent calls retain their own caller identity. |
+| `resolver` | 0.11.41 | SDK 0.16, shared mount and caller identity preserved across concurrent tool calls. |
+| `translate` | 0.11.40 | Ktor and OpenTelemetry upgrade for the HTTP service. |
+| `validate` | 0.11.37 | Ktor server and HTTP client upgrade. |
+| `worker-mssql` | 0.11.3 | Ktor and OpenTelemetry upgrade for the worker HTTP service. |
+| `worker-postgres` | 0.11.6 | Ktor and OpenTelemetry upgrade for the worker HTTP service. |
+
+| Library | Version | Changes |
+|---|---|---|
+| `capabilities-client` | Internal | Ktor HTTP client and Kotlin logging upgrade. |
+| `keycloak-auth` | 0.14.0 | Ktor client upgrade for token requests. |
+| `ktor-configurator` | 0.14.0 | Shared mount and SDK-backed idle expiry. Rebuild callers of `mcpStreamableHttpWithSessionExpiry` and remove uses of its old registry return value or custom sweep arguments. |
+| `llm-client` | 0.14.0 | Aligns its Ktor dependencies and verifies W3C trace propagation with the upgraded SDK. |
+| `logging-config` | 0.14.0 | Its Ktor API dependencies now use 3.6.2. |
+| `otel-config` | 0.14.0 | OpenTelemetry SDK 1.68.0 and compatible logging instrumentation. |
+
+</details>
+
 - **NLP open/paid split (OL W4 S2).** The open wheel and NLP image keep
   annotation, gazetteers, morphology and the installed-stage interface. Use
   the paid `nlp-rules` image for the bundled rules provider. A pipeline using

@@ -6,12 +6,14 @@ import io.kotest.matchers.shouldBe
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -44,6 +46,38 @@ class PassthroughHandlerSpec :
         }
 
         fun bodyOf(req: HttpRequestData) = (req.body as TextContent).text
+
+        "streaming requests ask for SSE explicitly and deliver the upstream frames" {
+            val engine =
+                MockEngine { request ->
+                    request.headers.getAll(HttpHeaders.Accept) shouldBe listOf("text/event-stream")
+                    respond(
+                        "data: fixture-delta\n\ndata: [DONE]\n\n",
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentType, ContentType.Text.EventStream.toString()),
+                    )
+                }
+            val target =
+                UpstreamTarget(
+                    providerName = "openai",
+                    kind = "openai-wire",
+                    baseUrl = "https://upstream.test",
+                    upstream = "fixture",
+                    urlPattern = "/v1/{path}",
+                    apiVersion = null,
+                    authHeader = "Authorization",
+                    authScheme = "Bearer",
+                )
+            val request =
+                ChatRequest.parse(
+                    """{"model":"fixture","stream":true,"messages":[{"role":"user","content":"hi"}]}""",
+                )
+
+            HttpClient(engine) { install(HttpTimeout) }.use { client ->
+                val frames = PassthroughHandler(client).stream(request, target, Key("fixture-key")).toList()
+                frames.map { it.data } shouldBe listOf("fixture-delta", "[DONE]")
+            }
+        }
 
         "azure: deployment URL rewrite + api-key header; model→upstream, unknown param kept, model_tags stripped" {
             var url = ""

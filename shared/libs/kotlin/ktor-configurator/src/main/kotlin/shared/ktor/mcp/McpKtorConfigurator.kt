@@ -4,8 +4,10 @@ package shared.ktor.mcp
 import io.ktor.http.ContentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.plugins.statuspages.StatusPagesConfig
 import io.ktor.server.plugins.statuspages.exception
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -15,9 +17,11 @@ import io.ktor.server.request.path
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ConnectionClosedException
 import io.modelcontextprotocol.kotlin.sdk.types.McpJson
 import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.instrumentation.ktor.v3_0.KtorServerTelemetry
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
@@ -28,6 +32,14 @@ private fun jsonRpcErrorBody(cause: Throwable) =
         put("error", cause.message ?: "Internal server error")
         put("type", cause::class.simpleName ?: "Unknown")
     }
+
+internal fun StatusPagesConfig.onUnhandledMcpCall(handler: suspend (ApplicationCall, Throwable) -> Unit) {
+    exception<Throwable> { call, cause ->
+        // Let the engine finish a call cancelled by HttpRequestLifecycle on peer disconnect.
+        if (cause is CancellationException && cause.cause is ConnectionClosedException) throw cause
+        handler(call, cause)
+    }
+}
 
 fun Application.installMcpKtorBase(
     config: McpKtorConfig,
@@ -40,7 +52,7 @@ fun Application.installMcpKtorBase(
     }
 
     install(StatusPages) {
-        exception<Throwable> { call: io.ktor.server.application.ApplicationCall, cause: Throwable ->
+        onUnhandledMcpCall { call, cause ->
             logger.error("Unhandled exception in non-MCP route", cause)
             call.respondText(
                 contentType = ContentType.Application.Json,

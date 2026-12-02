@@ -4,6 +4,13 @@ package org.tatrman.fuzzy.mcp
 import io.kotest.core.spec.style.StringSpec
 import io.mockk.coEvery
 import io.mockk.mockk
+import io.kotest.matchers.string.shouldContain
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import org.fuzzy.common.FuzzyMatch
@@ -14,6 +21,34 @@ class ToolsTest :
     StringSpec({
         val mockClient = mockk<FuzzyClient>()
         val tools = Tools(mockClient, mockk())
+
+        "overlapping matches retain their own candidates" {
+            val client = mockk<FuzzyClient>()
+            val concurrentTools = Tools(client, mockk())
+            val arrived = Channel<Unit>(2)
+            val release = CompletableDeferred<Unit>()
+            coEvery { client.match(any(), any(), any(), any()) } coAnswers {
+                val name = secondArg<String>()
+                arrived.send(Unit)
+                release.await()
+                FuzzyMatchResponse(matches = listOf(FuzzyMatch(name, name, 0.95, "customer")), isError = false)
+            }
+
+            withTimeout(5_000) {
+                val calls =
+                    listOf("first-candidate", "second-candidate").map { name ->
+                        async {
+                            val request = mockk<CallToolRequest>()
+                            coEvery { request.arguments } returns buildJsonObject { put("name", JsonPrimitive(name)) }
+                            concurrentTools.matchCallback(request)
+                        }
+                    }
+                repeat(2) { arrived.receive() }
+                release.complete(Unit)
+                (calls[0].await().content.single() as TextContent).text shouldContain "first-candidate"
+                (calls[1].await().content.single() as TextContent).text shouldContain "second-candidate"
+            }
+        }
 
         "matchCallback returns error when name is missing" {
             val request = mockk<io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest>()

@@ -555,6 +555,8 @@ spec:
             - name: http
               containerPort: 7262
           env:
+            - name: MCP_DNS_REBINDING_PROTECTION
+              value: "false"
             - name: META_MCP_SERVER_PORT
               value: "7262"
             - name: OTEL_SERVICE_NAME
@@ -900,6 +902,8 @@ spec:
             - name: http
               containerPort: 7307
           env:
+            - name: MCP_DNS_REBINDING_PROTECTION
+              value: "false"
             - name: QUERY_MCP_SERVER_PORT
               value: "7307"
             - name: QUERY_MCP_REQUIRE_IDENTITY

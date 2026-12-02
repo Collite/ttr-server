@@ -10,6 +10,10 @@ import org.tatrman.meta.v1.ObjectEntry
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.maps.shouldContainKey
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import java.time.Duration
 import java.time.Instant
@@ -67,6 +71,31 @@ class MetadataDecorationCacheSpec :
             now = now.plusSeconds(29)
             runBlocking { cache.decorations() } shouldContainKey "status"
             calls.get() shouldBe 1
+        }
+
+        "two overlapping reads share the same refreshed snapshot" {
+            val calls = AtomicInteger()
+            val release = CompletableDeferred<Unit>()
+            val cache =
+                MetadataDecorationCache(
+                    ttl = Duration.ofSeconds(30),
+                    clock = { Instant.parse("2026-05-13T10:00:00Z") },
+                    fetchSnapshot = {
+                        calls.incrementAndGet()
+                        release.await()
+                        snapshot(entries = listOf(attrEntry("er.entity.status", mapOf("cs" to "Stav"))))
+                    },
+                )
+
+            coroutineScope {
+                val first = async(start = CoroutineStart.UNDISPATCHED) { cache.decorations() }
+                val second = async(start = CoroutineStart.UNDISPATCHED) { cache.decorations() }
+                calls.get() shouldBe 1
+                release.complete(Unit)
+                first.await() shouldContainKey "status"
+                second.await() shouldBe first.await()
+                calls.get() shouldBe 1
+            }
         }
 
         "after TTL elapses, fetcher is called again with the cached etag" {

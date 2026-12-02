@@ -6,6 +6,8 @@ binds loopback by default (RG-P6 review D) — a deploying env sets RESOLVER_MCP
 only behind an auth-terminating ingress.
 */}}
 {{- define "resolver.env" -}}
+- name: MCP_DNS_REBINDING_PROTECTION
+  value: {{ .Values.mcp.dnsRebindingProtection | quote }}
 - name: RESOLVER_SERVER_PORT
   value: {{ .Values.ports.http | quote }}
 {{- if .Values.ports.grpc }}

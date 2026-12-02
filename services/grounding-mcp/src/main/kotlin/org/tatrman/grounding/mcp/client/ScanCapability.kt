@@ -27,9 +27,12 @@ class ScanCapability(
     private val log = LoggerFactory.getLogger(ScanCapability::class.java)
     private val mutex = Mutex()
 
-    @Volatile private var known: Boolean? = null
+    private data class Observation(
+        val available: Boolean,
+        val readAt: Long,
+    )
 
-    @Volatile private var readAt: Long = 0L
+    @Volatile private var observation: Observation? = null
 
     suspend fun available(): Boolean {
         fresh()?.let { return it }
@@ -38,7 +41,7 @@ class ScanCapability(
         }
     }
 
-    private fun fresh(): Boolean? = known?.takeIf { nowNanos() - readAt < ttl.inWholeNanoseconds }
+    private fun fresh(): Boolean? = observation?.takeIf { nowNanos() - it.readAt < ttl.inWholeNanoseconds }?.available
 
     private suspend fun read(): Boolean {
         var cause: Exception? = null
@@ -52,15 +55,14 @@ class ScanCapability(
                 cause = e
                 false
             }
-        if (scan != known) {
+        if (scan != observation?.available) {
             if (cause == null) {
                 log.info("grounder scan capability: {} (GetStatus capabilities[\"{}\"])", label(scan), KEY)
             } else {
                 log.info("grounder scan capability: {} (GetStatus failed: {})", label(scan), cause.toString())
             }
         }
-        known = scan
-        readAt = nowNanos()
+        observation = Observation(scan, nowNanos())
         return scan
     }
 

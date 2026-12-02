@@ -15,7 +15,9 @@ import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator
 import io.opentelemetry.context.Context
 import io.opentelemetry.context.propagation.ContextPropagators
 import io.opentelemetry.sdk.OpenTelemetrySdk
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter
 import io.opentelemetry.sdk.trace.SdkTracerProvider
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
@@ -33,8 +35,12 @@ class GrpcTracingTest :
         fun sdk(): OpenTelemetrySdk =
             OpenTelemetrySdk
                 .builder()
-                .setTracerProvider(SdkTracerProvider.builder().build())
-                .setPropagators(ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
+                .setTracerProvider(
+                    SdkTracerProvider
+                        .builder()
+                        .addSpanProcessor(SimpleSpanProcessor.create(InMemorySpanExporter.create()))
+                        .build(),
+                ).setPropagators(ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
                 .build()
 
         "a span's context survives the metadata round trip with its trace id intact" {

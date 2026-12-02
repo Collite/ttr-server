@@ -13,7 +13,6 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
-import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import kotlinx.coroutines.runBlocking
@@ -21,6 +20,7 @@ import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
 import shared.ktor.mcp.McpKtorConfig
 import shared.ktor.mcp.installMcpKtorBase
+import shared.ktor.mcp.mountMcpStreamableHttp
 import shared.ktor.mcp.safeMcpTool
 import shared.ktor.mcp.McpTelemetry
 import org.tatrman.metadata.client.GrpcMetadataGrpcClient
@@ -77,7 +77,7 @@ fun main(args: Array<String>): Unit =
                         }
                     }
 
-                    mcpStreamableHttp {
+                    fun createMcpServer(): Server {
                         val server =
                             Server(
                                 serverInfo = Implementation(name = "meta-mcp", version = "0.1.0"),
@@ -244,8 +244,11 @@ fun main(args: Array<String>): Unit =
                             }(request)
                         }
 
-                        server
+                        return server
                     }
+
+                    val server = createMcpServer()
+                    mountMcpStreamableHttp { server }
                 }
             }
 

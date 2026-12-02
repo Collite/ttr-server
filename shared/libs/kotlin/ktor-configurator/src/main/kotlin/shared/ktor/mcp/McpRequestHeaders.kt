@@ -4,27 +4,21 @@ package shared.ktor.mcp
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.request.header
+import io.opentelemetry.context.Context
+import io.opentelemetry.context.Scope
+import kotlinx.coroutines.CopyableThreadContextElement
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
-/**
- * The identity-bearing headers of ONE inbound HTTP request — `Authorization` and `X-User-Id` —
- * carried on that request's coroutine, so an MCP tool handler reads the headers of the call it is
- * serving and of no other.
- *
- * **Why a coroutine context element and not a thread-local.** The MCP SDK runs a tool handler inline
- * on the request's coroutine (POST route → `handlePostRequest` → `Protocol.onRequest` → the handler),
- * but that coroutine suspends on the way: reading the body, a bearer check that hops to
- * `Dispatchers.IO`, the handler's own `withTimeout`. It may resume on any worker thread. A value
- * stashed on the thread the interceptor happened to run on is then either gone (the gate answers
- * `missing_user_identity` for a caller who sent a token) or — worse — the value another in-flight
- * request left on the thread this one resumed on, i.e. a tool call evaluated under someone else's
- * identity. A context element travels with the coroutine and its children, and nowhere else.
- *
- * Read it with [current] from inside the handler; [installMcpRequestHeaders] puts it there.
- */
+private val inboundHeaders = ThreadLocal<McpRequestHeaders>()
+
+/** The identity-bearing headers of one inbound HTTP request, available throughout its handler. */
 class McpRequestHeaders(
     val authorization: String?,
     val userId: String?,
@@ -32,11 +26,14 @@ class McpRequestHeaders(
     companion object Key : CoroutineContext.Key<McpRequestHeaders> {
         private val NONE = McpRequestHeaders(authorization = null, userId = null)
 
-        /**
-         * The headers of the request the calling coroutine serves. Outside one (none installed) both
-         * are null — which every door's identity gate reads as "no identity", so it fails closed.
-         */
-        suspend fun current(): McpRequestHeaders = currentCoroutineContext()[Key] ?: NONE
+        /** SDK handler context for HTTP tools that read the caller's headers. */
+        val handlerCoroutineContext: CoroutineContext = Dispatchers.Default + McpHandlerContext.capture
+
+        /** Outside an inbound request both headers are absent, allowing the identity gate to fail closed. */
+        suspend fun current(): McpRequestHeaders {
+            val context = currentCoroutineContext()
+            return context[Key] ?: context[McpHandlerContext]?.headers ?: NONE
+        }
     }
 
     /** Never prints a credential — this element ends up in coroutine debug dumps. */
@@ -47,11 +44,37 @@ class McpRequestHeaders(
 }
 
 /**
- * Runs the rest of every call's pipeline — the MCP transport and the tool handler it calls inline —
- * inside an [McpRequestHeaders] holding that call's `Authorization` and `X-User-Id`. Install it on
- * the application that mounts the MCP routes; its order among other `Plugins`-phase interceptors does
- * not matter, since the element rides the coroutine through any dispatcher hop they make.
+ * The SDK launches each post-handshake handler from its connection scope, using the HTTP
+ * request's thread to start the launch. Copy that call's immutable context at launch time.
+ * Handler code and its children then read the snapshot even after dispatcher switches.
  */
+@OptIn(DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)
+private class McpHandlerContext(
+    val headers: McpRequestHeaders?,
+    private val trace: Context?,
+    private val captureOnLaunch: Boolean = false,
+) : AbstractCoroutineContextElement(Key),
+    CopyableThreadContextElement<Scope?> {
+    companion object Key : CoroutineContext.Key<McpHandlerContext> {
+        val capture = McpHandlerContext(headers = null, trace = null, captureOnLaunch = true)
+    }
+
+    override fun copyForChild(): McpHandlerContext =
+        if (captureOnLaunch) McpHandlerContext(inboundHeaders.get(), Context.current()) else this
+
+    override fun mergeForChild(overwritingElement: CoroutineContext.Element): CoroutineContext = overwritingElement
+
+    override fun updateThreadContext(context: CoroutineContext): Scope? = trace?.makeCurrent()
+
+    override fun restoreThreadContext(
+        context: CoroutineContext,
+        oldState: Scope?,
+    ) {
+        oldState?.close()
+    }
+}
+
+/** Installs the call context before the MCP transport dispatches a tool. */
 fun Application.installMcpRequestHeaders() {
     intercept(ApplicationCallPipeline.Plugins) {
         val headers =
@@ -59,6 +82,6 @@ fun Application.installMcpRequestHeaders() {
                 authorization = context.request.header("Authorization"),
                 userId = context.request.header("X-User-Id"),
             )
-        withContext(headers) { proceed() }
+        withContext(headers + inboundHeaders.asContextElement(headers)) { proceed() }
     }
 }

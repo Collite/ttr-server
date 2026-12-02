@@ -24,6 +24,8 @@ ports:
 # TOKEN-ONLY (X-User-Id header / user_id arg / admin: role convention all ignored). NOT exposed
 # as a Service port — reach it via port-forward or an ingress the deploying env adds.
 mcp:
+  # The SDK Host/Origin checks stay enabled when the door runs locally.
+  dnsRebindingProtection: false
   port: 7277
   host: "127.0.0.1"
   requireIdentity: true
