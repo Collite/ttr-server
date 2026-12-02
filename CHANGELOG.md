@@ -42,7 +42,7 @@ outside this repo could notice is in.
 | `lex-matcher` | 0.11.37 | Ktor and OpenTelemetry upgrade for the HTTP service. |
 | `lex-matcher-mcp` | 0.11.37 | SDK 0.16, shared mount and concurrent matching calls. |
 | `llm-gateway-internal` | 0.11.14 | Private image with the Ktor upgrade and Lettuce aligned to Netty 4.2. Streaming requests keep their explicit SSE Accept header. |
-| `meta-mcp` | 0.11.37 | SDK 0.16, shared mount and concurrent metadata calls. |
+| `meta-mcp` | 0.11.37 | SDK 0.16, shared mount and concurrent metadata calls. The standalone fat jar uses ZIP64. |
 | `metadata` | 0.12.11 | Ktor upgrade. The refresh endpoint retains UTF-8 in its negotiated JSON response header. |
 | `money` | 0.11.37 | Ktor and OpenTelemetry upgrade for the HTTP service. |
 | `nlp-mcp` | 0.9.2 | SDK 0.16, shared mount and concurrent analysis calls. |

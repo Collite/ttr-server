@@ -13,6 +13,11 @@ application {
     mainClass.set("org.tatrman.metadata.mcp.ApplicationKt")
 }
 
+// The upgraded runtime dependencies put the fat jar over ZIP's entry limit.
+tasks.withType<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>().configureEach {
+    isZip64 = true
+}
+
 val osArch = System.getProperty("os.arch").lowercase()
 val isArm64 = osArch.contains("aarch64") || osArch.contains("arm64")
 val isCi = System.getenv("CI") != null
