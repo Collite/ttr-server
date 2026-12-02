@@ -24,6 +24,7 @@ class KeycloakTokenProvider private constructor(
     private val tokenUrl: String,
     private val clientId: String,
     private val clientSecret: String,
+    private val redactFailureDetails: Boolean,
 ) : TokenProvider {
     private val logger = LoggerFactory.getLogger(KeycloakTokenProvider::class.java)
 
@@ -47,10 +48,20 @@ class KeycloakTokenProvider private constructor(
             logger.debug("Successfully fetched token, expires in {} seconds", response.expiresIn)
             return response.accessToken
         } catch (e: Exception) {
-            logger.error("Error fetching token from Keycloak: {}", e.message)
+            val detail =
+                when {
+                    !redactFailureDetails -> e.message
+                    e is TokenEndpointStatusException -> "HTTP ${e.status}"
+                    else -> e.javaClass.simpleName
+                }
+            logger.error("Error fetching token from Keycloak: {}", detail)
             throw e
         }
     }
+
+    private class TokenEndpointStatusException(
+        val status: Int,
+    ) : IllegalStateException("Keycloak token endpoint returned HTTP $status")
 
     companion object {
         fun fromConfig(
@@ -73,13 +84,17 @@ class KeycloakTokenProvider private constructor(
             return create(tokenUrl, clientId, clientSecret, timeoutMillis)
         }
 
-        /** A strict endpoint must return a successful response directly from [tokenUrl]. */
+        /**
+         * A strict endpoint must return a successful response directly from [tokenUrl].
+         * [redactFailureDetails] omits exception text that can include the token response body.
+         */
         fun create(
             tokenUrl: String,
             clientId: String,
             clientSecret: String,
             timeoutMillis: Long = 30_000L,
             strictEndpoint: Boolean = false,
+            redactFailureDetails: Boolean = false,
         ): KeycloakTokenProvider {
             val httpClient =
                 HttpClient(Apache) {
@@ -90,8 +105,8 @@ class KeycloakTokenProvider private constructor(
                         }
                         HttpResponseValidator {
                             validateResponse { response ->
-                                check(response.status.isSuccess()) {
-                                    "Keycloak token endpoint returned HTTP ${response.status.value}"
+                                if (!response.status.isSuccess()) {
+                                    throw TokenEndpointStatusException(response.status.value)
                                 }
                             }
                         }
@@ -105,7 +120,7 @@ class KeycloakTokenProvider private constructor(
                         socketTimeoutMillis = timeoutMillis
                     }
                 }
-            return KeycloakTokenProvider(httpClient, tokenUrl, clientId, clientSecret)
+            return KeycloakTokenProvider(httpClient, tokenUrl, clientId, clientSecret, redactFailureDetails)
         }
     }
 }

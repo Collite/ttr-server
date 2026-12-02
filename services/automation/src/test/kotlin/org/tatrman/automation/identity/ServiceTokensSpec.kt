@@ -1,15 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.identity
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
+import com.sun.net.httpserver.HttpServer
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import org.slf4j.LoggerFactory
+import org.tatrman.keycloak.auth.KeycloakTokenProvider
 import org.tatrman.keycloak.auth.TokenProvider
+import java.net.InetSocketAddress
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -107,5 +116,42 @@ class ServiceTokensSpec :
                 )
             coroutineScope { (1..8).map { async { tokens.token("AUTOMATION") } }.awaitAll() }.toSet().size shouldBe 1
             fetched.get() shouldBe 1
+        }
+
+        "both Automation token modes log safe failure diagnostics" {
+            val marker = "synthetic-token-body-marker"
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/") { exchange ->
+                exchange.requestBody.use { it.readBytes() }
+                val body = """{"access_token":"$marker","expires_in":invalid}""".encodeToByteArray()
+                exchange.responseHeaders.set("Content-Type", "application/json")
+                val status = if (exchange.requestURI.path == "/unavailable") 503 else 200
+                exchange.sendResponseHeaders(status, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            val logger = LoggerFactory.getLogger(KeycloakTokenProvider::class.java) as Logger
+            val captured = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(captured)
+            server.start()
+            try {
+                val origin = "http://127.0.0.1:${server.address.port}"
+                val connections = mapOf("IDENTITY" to "fixture-client:synthetic")
+                val decodeFailures =
+                    listOf(false, true).map { strict ->
+                        val tokens = ServiceTokens.keycloak(connections, "$origin/malformed", strictEndpoint = strict)
+                        shouldThrow<Exception> { tokens.token("IDENTITY") }.javaClass.simpleName
+                    }
+                val unavailable = ServiceTokens.keycloak(connections, "$origin/unavailable", strictEndpoint = true)
+                shouldThrow<IllegalStateException> { unavailable.token("IDENTITY") }
+
+                val errors = captured.list.filter { it.level == Level.ERROR }
+                errors.map { it.formattedMessage } shouldBe
+                    (decodeFailures + "HTTP 503").map { "Error fetching token from Keycloak: $it" }
+                errors.any { it.throwableProxy != null } shouldBe false
+            } finally {
+                server.stop(0)
+                logger.detachAppender(captured)
+                captured.stop()
+            }
         }
     })
