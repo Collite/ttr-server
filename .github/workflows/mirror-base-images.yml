@@ -65,6 +65,7 @@ env:
     node:24-trixie-slim
     node:22-alpine
     nginx:alpine
+    nginx:1.31-alpine
 
 jobs:
   mirror:
