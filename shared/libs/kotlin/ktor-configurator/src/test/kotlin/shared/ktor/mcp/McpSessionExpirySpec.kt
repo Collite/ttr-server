@@ -36,6 +36,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.CopyOnWriteArrayList
@@ -115,7 +116,7 @@ class McpSessionExpirySpec :
             "$end closes an open GET stream without reaching application exception handling" {
                 val escaped = CopyOnWriteArrayList<Throwable>()
                 Door(idleTimeout = if (explicitDelete) 30.seconds else 1.seconds, configure = {
-                    install(StatusPages) { exception<Throwable> { _, cause -> escaped += cause } }
+                    install(StatusPages) { onUnhandledMcpCall { _, cause -> escaped += cause } }
                 }).use { door ->
                     val id = door.open()
                     coroutineScope {
@@ -124,9 +125,10 @@ class McpSessionExpirySpec :
                         if (explicitDelete) door.delete(id) shouldBe HttpStatusCode.OK
                         withTimeout(5.seconds) { stream.await() }
                     }
-                    door.openStreams.get() shouldBe 0
+                    // The client can observe EOF while the server is still unwinding the GET call.
+                    eventually(5.seconds) { door.openStreams.get() shouldBe 0 }
                     door.list(id) shouldBe HttpStatusCode.NotFound
-                    escaped.shouldBeEmpty()
+                    escaped.map { it.stackTraceToString() }.shouldBeEmpty()
                 }
             }
         }
@@ -146,12 +148,9 @@ private class Door(
         embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             configure()
             intercept(ApplicationCallPipeline.Plugins) {
-                val isGet = context.request.local.method == HttpMethod.Get
-                if (isGet) openStreams.incrementAndGet()
-                try {
-                    proceed()
-                } finally {
-                    if (isGet) openStreams.decrementAndGet()
+                if (context.request.local.method == HttpMethod.Get) {
+                    openStreams.incrementAndGet()
+                    context.coroutineContext.job.invokeOnCompletion { openStreams.decrementAndGet() }
                 }
             }
             val server =
