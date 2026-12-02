@@ -26,6 +26,17 @@ data class TechnologyConfig(
     val port: Int? = null,
     /** Where the service reports its content, and how to read it (`content` on the landing). */
     val status: StatusConfig? = null,
+    val strictHttps: StrictHttpsConfig? = null,
+) {
+    init {
+        require(strictHttps == null || type.equals("native", ignoreCase = true)) {
+            "strictHttps applies only to native health checks"
+        }
+    }
+}
+
+data class StrictHttpsConfig(
+    val caFile: String,
 )
 
 /**
@@ -131,6 +142,12 @@ object ConfigLoader {
                         host = tc.getStringOrNull("host"),
                         port = if (tc.hasPath("port")) tc.getInt("port") else null,
                         status = if (tc.hasPath("status")) parseStatus(tc.getConfig("status")) else null,
+                        strictHttps =
+                            if (tc.hasPathOrNull("strictHttps")) {
+                                StrictHttpsConfig(caFile = tc.getConfig("strictHttps").getString("caFile"))
+                            } else {
+                                null
+                            },
                     )
                 }
             } else {

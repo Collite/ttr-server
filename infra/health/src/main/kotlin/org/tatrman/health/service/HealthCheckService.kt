@@ -52,6 +52,7 @@ class HealthCheckService(
                     url = config.url ?: throw IllegalArgumentException("URL required for native check"),
                     healthEndpoint = config.healthEndpoint ?: "/health",
                     timeout = config.timeout,
+                    strictHttps = config.strictHttps,
                 )
             "prometheus" ->
                 PrometheusHealthChecker(
