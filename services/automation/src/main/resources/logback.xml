@@ -31,9 +31,8 @@
     <logger name="io.grpc.netty.shaded" level="INFO"/>
     <logger name="io.grpc.netty" level="INFO"/>
     <logger name="io.ktor" level="INFO"/>
-    <!-- Apache HTTP wire and header logs can contain credentials and access tokens. -->
-    <logger name="org.apache.http.wire" level="OFF"/>
-    <logger name="org.apache.http.headers" level="OFF"/>
+    <!-- Apache can log credentials and response text at multiple levels. The token provider logs safe diagnostics. -->
+    <logger name="org.apache.http" level="OFF"/>
     <!-- The ledger: Exposed logs every statement at DEBUG; Flyway and Hikari chatter at DEBUG too. -->
     <logger name="Exposed" level="INFO"/>
     <logger name="org.flywaydb" level="INFO"/>

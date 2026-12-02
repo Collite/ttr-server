@@ -13,7 +13,7 @@ import java.io.File
 
 class AutomationLogbackSpec :
     StringSpec({
-        "the packaged logging config suppresses Apache HTTP wire and header events" {
+        "the packaged logging config suppresses Apache HTTP diagnostics that can carry payloads" {
             val context = LoggerContext()
             try {
                 context.mdcAdapter = LogbackMDCAdapter()
@@ -27,6 +27,8 @@ class AutomationLogbackSpec :
 
                 context.getLogger("org.apache.http.wire").debug("synthetic-wire-marker")
                 context.getLogger("org.apache.http.headers").debug("synthetic-header-marker")
+                context.getLogger("org.apache.http.impl.nio.client.MainClientExec").debug("synthetic-status-marker")
+                context.getLogger("org.apache.http.impl.auth.HttpAuthenticator").warn("synthetic-challenge-marker")
                 context.getLogger("org.tatrman.automation").warn("synthetic-diagnostic-marker")
 
                 captured.list.map { it.formattedMessage } shouldBe listOf("synthetic-diagnostic-marker")

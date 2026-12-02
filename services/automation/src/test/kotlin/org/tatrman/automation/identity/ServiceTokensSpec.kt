@@ -4,6 +4,7 @@ package org.tatrman.automation.identity
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.AppenderBase
 import ch.qos.logback.core.read.ListAppender
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
@@ -11,17 +12,21 @@ import com.sun.net.httpserver.HttpServer
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import org.slf4j.LoggerFactory
+import java.net.InetAddress
 import org.tatrman.keycloak.auth.KeycloakTokenProvider
 import org.tatrman.keycloak.auth.TokenProvider
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 
 /** §7: a named identity's credential → its client-credentials token, fetched once and cached until its expiry. */
@@ -154,4 +159,63 @@ class ServiceTokensSpec :
                 captured.stop()
             }
         }
+
+        "both Automation token modes keep server status text out of logs" {
+            val marker = "synthetic-token-status-marker"
+            val root = LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) as Logger
+            val events = ConcurrentLinkedQueue<ILoggingEvent>()
+            val appender =
+                object : AppenderBase<ILoggingEvent>() {
+                    override fun append(event: ILoggingEvent) {
+                        events.add(event)
+                    }
+                }.apply { start() }
+            root.addAppender(appender)
+            try {
+                ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+                    server.soTimeout = 5_000
+                    coroutineScope {
+                        val responses = async(Dispatchers.IO) { repeat(2) { server.serveUnavailableToken(marker) } }
+                        val endpoint = "http://127.0.0.1:${server.localPort}/token"
+                        val connections = mapOf("IDENTITY" to "fixture-client:synthetic")
+                        val named = ServiceTokens.keycloak(connections, endpoint)
+                        val verifier = ServiceTokens.keycloak(connections, endpoint, strictEndpoint = true)
+                        shouldThrow<Exception> { named.token("IDENTITY") }
+                        shouldThrow<IllegalStateException> { verifier.token("IDENTITY") }
+                        responses.await()
+                    }
+                }
+
+                events.any { marker in it.formattedMessage } shouldBe false
+                val tokenErrors =
+                    events
+                        .filter { it.loggerName == KeycloakTokenProvider::class.java.name && it.level == Level.ERROR }
+                        .map { it.formattedMessage }
+                tokenErrors shouldBe
+                    listOf(
+                        "Error fetching token from Keycloak: JsonConvertException",
+                        "Error fetching token from Keycloak: HTTP 503",
+                    )
+            } finally {
+                root.detachAppender(appender)
+                appender.stop()
+            }
+        }
     })
+
+/** The JDK HTTP server does not expose a custom reason phrase. */
+private fun ServerSocket.serveUnavailableToken(reason: String) {
+    accept().use { socket ->
+        socket.soTimeout = 5_000
+        val request = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+        val headers = generateSequence(request::readLine).takeWhile { it.isNotEmpty() }.toList()
+        val contentLength = headers.first { it.startsWith("Content-Length:", ignoreCase = true) }
+        val length = contentLength.substringAfter(':').trim().toInt()
+        repeat(length) { check(request.read() >= 0) }
+        val body = """{"expires_in":invalid}"""
+        val response =
+            "HTTP/1.1 503 $reason\r\n" +
+                "Content-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+        socket.getOutputStream().write(response.toByteArray(Charsets.US_ASCII))
+    }
+}
