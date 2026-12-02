@@ -99,6 +99,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
 
     // Ktor — HTTP probes/status/metrics/refresh only (the real surface is the gRPC service).
+    implementation(platform(libs.ktor.bom))
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation)

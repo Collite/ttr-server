@@ -10,7 +10,6 @@ import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.WireMock.absent
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
 import com.github.tomakehurst.wiremock.client.WireMock.equalTo
-import com.github.tomakehurst.wiremock.client.WireMock.matching
 import com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath
 import com.github.tomakehurst.wiremock.client.WireMock.notContaining
 import com.github.tomakehurst.wiremock.client.WireMock.post
@@ -23,7 +22,9 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.opentelemetry.extension.kotlin.asContextElement
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter
 import io.opentelemetry.sdk.trace.SdkTracerProvider
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor
 import kotlinx.coroutines.withContext
 
 /**
@@ -260,9 +261,16 @@ class LlmGatewayClientSpec :
 
         // ── ⚑LC-5 — traceparent, opt-in ──────────────────────────────────────────────────────
 
+        fun tracerProvider(): SdkTracerProvider =
+            SdkTracerProvider
+                .builder()
+                .addSpanProcessor(SimpleSpanProcessor.create(InMemorySpanExporter.create()))
+                .build()
+
         "propagateTrace = true writes the caller's span onto the wire as traceparent" {
             stubCompletion()
-            val tracer = SdkTracerProvider.builder().build().get("llm-client-spec")
+            val provider = tracerProvider()
+            val tracer = provider.get("llm-client-spec")
             val span = tracer.spanBuilder("compose-plan").startSpan()
             val tracing = LlmGatewayClient(LlmGatewayEndpoint("localhost", wm.port(), 5_000), propagateTrace = true)
             try {
@@ -270,30 +278,27 @@ class LlmGatewayClientSpec :
             } finally {
                 span.end()
                 tracing.close()
+                provider.close()
             }
             // The trace id on the wire IS the caller's — a header that merely exists would pass a
             // plugin that opened a fresh trace (the otel-wiring lesson: test the wire, not the config).
-            val traceId = span.spanContext.traceId
-            val spanId = span.spanContext.spanId
+            val spanContext = span.spanContext
+            val traceparent = "00-${spanContext.traceId}-${spanContext.spanId}-${spanContext.traceFlags.asHex()}"
             wm.verify(
                 postRequestedFor(urlPathEqualTo("/v1/chat/completions"))
-                    .withHeader("traceparent", matching("00-$traceId-$spanId-0[01]")),
+                    .withHeader("traceparent", equalTo(traceparent)),
             )
         }
 
         "propagateTrace defaults to false — no traceparent even inside a span" {
             stubCompletion()
-            val span =
-                SdkTracerProvider
-                    .builder()
-                    .build()
-                    .get("llm-client-spec")
-                    .spanBuilder("x")
-                    .startSpan()
+            val provider = tracerProvider()
+            val span = provider.get("llm-client-spec").spanBuilder("x").startSpan()
             try {
                 withContext(span.asContextElement()) { client.completeWithMeta("hi") }.getOrThrow()
             } finally {
                 span.end()
+                provider.close()
             }
             wm.verify(postRequestedFor(urlPathEqualTo("/v1/chat/completions")).withHeader("traceparent", absent()))
         }

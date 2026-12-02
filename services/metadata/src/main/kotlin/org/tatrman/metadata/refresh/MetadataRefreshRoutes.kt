@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.metadata.refresh
 
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.withCharset
+import io.ktor.server.application.createRouteScopedPlugin
+import io.ktor.server.application.hooks.ResponseBodyReadyForSend
+import io.ktor.server.application.install
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
@@ -10,6 +17,17 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+
+// Ktor omits the charset for negotiated JSON. Keep the refresh endpoint's
+// existing header while leaving serialization to the application's converter.
+private val RefreshJsonCharset =
+    createRouteScopedPlugin("RefreshJsonCharset") {
+        on(ResponseBodyReadyForSend) { call, body ->
+            if (body.contentType == ContentType.Application.Json && !call.response.headers.contains(HttpHeaders.ContentType)) {
+                call.response.header(HttpHeaders.ContentType, ContentType.Application.Json.withCharset(Charsets.UTF_8).toString())
+            }
+        }
+    }
 
 /** Unauthenticated synchronous refresh (DF decision); HTTP and RPC share captured outcomes. */
 internal fun Route.metadataRefreshRoutes(refresher: GuardedRefresher) {
@@ -62,5 +80,5 @@ internal fun Route.metadataRefreshRoutes(refresher: GuardedRefresher) {
                 }
             }
         call.respond(HttpStatusCode.fromValue(outcome.httpStatus), body)
-    }
+    }.install(RefreshJsonCharset)
 }

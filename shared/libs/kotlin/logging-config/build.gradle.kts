@@ -49,4 +49,5 @@ dependencies {
     testImplementation(libs.protobuf.java)
     testImplementation(libs.opentelemetry.extension.kotlin)
     testImplementation(libs.opentelemetry.sdk)
+    testImplementation(libs.opentelemetry.sdk.testing)
 }

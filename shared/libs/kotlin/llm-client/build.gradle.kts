@@ -20,6 +20,7 @@ tasks.test {
 }
 
 dependencies {
+    implementation(platform(libs.ktor.bom))
     // Koog — the PromptExecutor bridge implements ai.koog.prompt.executor.model.PromptExecutor.
     api(libs.koog.agents)
     implementation(libs.ktor.client.core)
@@ -40,5 +41,6 @@ dependencies {
     // LC-P0·S0.1 — the client is specced on the wire, against an in-process gateway stand-in.
     testImplementation(libs.wiremock)
     testImplementation(libs.opentelemetry.sdk)
+    testImplementation(libs.opentelemetry.sdk.testing)
     testImplementation(libs.opentelemetry.extension.kotlin)
 }
