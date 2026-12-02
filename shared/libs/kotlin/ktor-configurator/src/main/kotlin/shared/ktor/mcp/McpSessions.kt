@@ -15,7 +15,6 @@ import io.ktor.server.routing.routing
 import io.ktor.util.AttributeKey
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.StreamableHttpServerTransport
-import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.types.JSONRPCError
 import io.modelcontextprotocol.kotlin.sdk.types.McpJson
 import io.modelcontextprotocol.kotlin.sdk.types.RPCError
@@ -87,7 +86,7 @@ fun Application.mcpStreamableHttpWithSessionExpiry(
     require(sweepInterval.isPositive()) { "sweepInterval must be positive: $sweepInterval" }
     val registry = McpSessionRegistry(idleTimeout, timeSource)
 
-    mcpStreamableHttp(path = path) {
+    mountMcpStreamableHttp(path = path, sessionIdleTimeout = Duration.INFINITE) {
         block().also { call.attributes.put(CreatedServer, it) }
     }
     // The same route node the SDK just mounted, so this wraps its GET, POST and DELETE handlers — and

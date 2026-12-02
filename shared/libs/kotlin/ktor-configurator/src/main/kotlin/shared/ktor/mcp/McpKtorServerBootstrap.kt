@@ -7,7 +7,6 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.EngineConnectorBuilder
 import io.ktor.server.engine.embeddedServer
 import io.modelcontextprotocol.kotlin.sdk.server.Server
-import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
 import io.opentelemetry.api.OpenTelemetry
 
 object McpKtorServerBootstrap {
@@ -20,7 +19,7 @@ object McpKtorServerBootstrap {
             serverConfig {
                 module {
                     installMcpKtorBase(config, openTelemetry)
-                    mcpStreamableHttp { mcpServerFactory() }
+                    mountMcpStreamableHttp { mcpServerFactory() }
                 }
             }
 

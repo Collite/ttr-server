@@ -11,7 +11,6 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
-import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import kotlinx.coroutines.runBlocking
@@ -21,6 +20,7 @@ import org.tatrman.grounding.mcp.client.ScanCapability
 import org.tatrman.grounding.mcp.telemetry.GroundingMcpTelemetry
 import shared.ktor.mcp.McpKtorConfig
 import shared.ktor.mcp.installMcpKtorBase
+import shared.ktor.mcp.mountMcpStreamableHttp
 import shared.ktor.mcp.safeMcpTool
 import kotlin.time.Duration.Companion.seconds
 
@@ -70,7 +70,7 @@ fun main(): Unit =
                 serverConfig {
                     module {
                         installMcpKtorBase(mcpKtorConfig, telemetry.openTelemetry)
-                        mcpStreamableHttp {
+                        mountMcpStreamableHttp {
                             Server(
                                 serverInfo = Implementation(name = "grounding-mcp-server", version = "0.1.0"),
                                 options =

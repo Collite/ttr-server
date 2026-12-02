@@ -1,5 +1,7 @@
 {{/* grounding-mcp container env — the MCP HTTP port + the three backend gRPC targets. */}}
 {{- define "grounding-mcp.env" -}}
+- name: MCP_DNS_REBINDING_PROTECTION
+  value: {{ .Values.mcp.dnsRebindingProtection | quote }}
 - name: MCP_GROUNDING_SERVER_PORT
   value: {{ .Values.ports.http | quote }}
 - name: CHRONO_HOST

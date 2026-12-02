@@ -4,11 +4,11 @@ package org.tatrman.resolver.mcp
 import io.ktor.server.application.Application
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
-import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import org.slf4j.LoggerFactory
 import shared.ktor.mcp.McpRequestHeaders
+import shared.ktor.mcp.mountMcpStreamableHttp
 import shared.ktor.mcp.safeMcpTool
 
 /**
@@ -28,7 +28,7 @@ fun Application.installResolveDoor(
     concepts: ConceptDoorHandler? = null,
 ) {
     val logger = LoggerFactory.getLogger("resolver.door")
-    mcpStreamableHttp {
+    mountMcpStreamableHttp {
         Server(
             serverInfo = Implementation(name = "resolver", version = "0.1.0"),
             options =

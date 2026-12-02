@@ -1,5 +1,7 @@
 {{/* nlp-mcp container env — lifted from the kustomize base (D2). */}}
 {{- define "nlp-mcp.env" -}}
+- name: MCP_DNS_REBINDING_PROTECTION
+  value: {{ .Values.mcp.dnsRebindingProtection | quote }}
 - name: MCP_NLP_SERVER_PORT
   value: {{ .Values.ports.http | quote }}
 - name: OTEL_SERVICE_NAME
