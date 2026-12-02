@@ -80,7 +80,13 @@ class ServiceTokens(
             provider: (
                 ClientCredential,
             ) -> TokenProvider = {
-                KeycloakTokenProvider.create(tokenUrl, it.clientId, it.secret, strictEndpoint = strictEndpoint)
+                KeycloakTokenProvider.create(
+                    tokenUrl,
+                    it.clientId,
+                    it.secret,
+                    strictEndpoint = strictEndpoint,
+                    redactFailureDetails = true,
+                )
             },
         ): ServiceTokens {
             val providers = ConcurrentHashMap<ClientCredential, TokenProvider>()
