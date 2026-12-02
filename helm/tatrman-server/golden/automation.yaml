@@ -1021,6 +1021,8 @@ spec:
             - name: http
               containerPort: 7267
           env:
+            - name: MCP_DNS_REBINDING_PROTECTION
+              value: "false"
             - name: MCP_FUZZY_SERVER_PORT
               value: "7267"
             - name: OTEL_SERVICE_NAME
@@ -1234,6 +1236,8 @@ spec:
             - name: http
               containerPort: 7153
           env:
+            - name: MCP_DNS_REBINDING_PROTECTION
+              value: "false"
             - name: MCP_GROUNDING_SERVER_PORT
               value: "7153"
             - name: CHRONO_HOST
@@ -1446,6 +1450,8 @@ spec:
             - name: http
               containerPort: 7262
           env:
+            - name: MCP_DNS_REBINDING_PROTECTION
+              value: "false"
             - name: META_MCP_SERVER_PORT
               value: "7262"
             - name: OTEL_SERVICE_NAME
@@ -1736,6 +1742,8 @@ spec:
             - name: http
               containerPort: 7272
           env:
+            - name: MCP_DNS_REBINDING_PROTECTION
+              value: "false"
             - name: MCP_NLP_SERVER_PORT
               value: "7272"
             - name: OTEL_SERVICE_NAME
@@ -2082,6 +2090,8 @@ spec:
             - name: http
               containerPort: 7307
           env:
+            - name: MCP_DNS_REBINDING_PROTECTION
+              value: "false"
             - name: QUERY_MCP_SERVER_PORT
               value: "7307"
             - name: QUERY_MCP_REQUIRE_IDENTITY
@@ -2222,6 +2232,8 @@ spec:
             - name: grpc
               containerPort: 7276
           env:
+            - name: MCP_DNS_REBINDING_PROTECTION
+              value: "false"
             - name: RESOLVER_SERVER_PORT
               value: "7275"
             - name: RESOLVER_SERVER_GRPC_PORT
