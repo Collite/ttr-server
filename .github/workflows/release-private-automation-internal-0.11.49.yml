@@ -1,0 +1,149 @@
+name: Publish private Automation 0.11.49
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: publish-private-automation-internal-0.11.49
+  cancel-in-progress: false
+
+env:
+  AUTOMATION_REVISION: a9694d6befaec5abe51cfd1b77bdbfd32069375f
+  AUTOMATION_IMAGE: ghcr.io/collite/automation-internal:0.11.49
+
+jobs:
+  publish:
+    if: github.repository == 'Collite/ttr-server' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Require the exact publishing ref
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'Collite/ttr-server'
+          test "$GITHUB_REF" = 'refs/heads/master'
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.AUTOMATION_REVISION }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Verify the destination, publish and read back Automation
+        env:
+          CI: 'true'
+          GH_TOKEN: ${{ secrets.TATRMAN_PKG_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$AUTOMATION_REVISION"
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo 'The approved package publisher secret TATRMAN_PKG_TOKEN is unavailable.' >&2
+            exit 1
+          fi
+
+          work=$(mktemp -d "$RUNNER_TEMP/automation-0.11.49.XXXXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          mkdir "$work/auth" "$work/anonymous"
+          export DOCKER_CONFIG="$work/auth"
+
+          gh api --include user > "$work/publisher"
+          scopes=$(awk 'tolower($1) == "x-oauth-scopes:" {print}' "$work/publisher" | tr -d '\r')
+          if ! grep -Eq '(^|[ ,])write:packages([ ,]|$)' <<< "$scopes"; then
+            echo 'The Actions publisher credential lacks write:packages.' >&2
+            exit 1
+          fi
+          publisher=$(gh api user --jq '.login')
+          test -n "$publisher"
+
+          package=orgs/Collite/packages/container/automation-internal
+          tag=${AUTOMATION_IMAGE##*:}
+          image_repo=${AUTOMATION_IMAGE%:*}
+          exists=true
+          private_package() {
+            jq -e '.name == "automation-internal" and .visibility == "private"' >/dev/null
+          }
+          if gh api "$package" > "$work/package" 2> "$work/package-error"; then
+            if ! private_package < "$work/package"; then
+              echo 'Existing destination is not the expected private package.' >&2
+              exit 1
+            fi
+            gh api --paginate --slurp "$package/versions?per_page=100" > "$work/versions"
+            matching_tags=$(jq -r --arg tag "$tag" '.[][] | .metadata.container.tags[]? | select(. == $tag)' \
+              "$work/versions")
+            if [[ -n "$matching_tags" ]]; then
+              echo 'The private release tag already exists.' >&2
+              exit 1
+            fi
+          elif grep -Fq '(HTTP 404)' "$work/package-error"; then
+            exists=false
+            matching_packages=$(gh api --paginate 'orgs/Collite/packages?package_type=container&per_page=100' \
+              --jq '.[] | select(.name == "automation-internal") | .name')
+            test -z "$matching_packages" || { echo 'Package lookup and listing disagree.' >&2; exit 1; }
+          else
+            echo 'Publisher could not establish destination package visibility.' >&2
+            exit 1
+          fi
+
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$publisher" --password-stdin >/dev/null
+          if docker manifest inspect "$AUTOMATION_IMAGE" > /dev/null 2> "$work/manifest-error"; then
+            echo 'The target tag already exists. Publication stopped.' >&2
+            exit 1
+          fi
+          if ! grep -Eiq 'manifest unknown|no such manifest|name unknown' "$work/manifest-error"; then
+            # A registry may deny pull on a name that the publisher's package GET and listing both show absent.
+            if [[ "$exists" == true ]] || ! grep -Eiq 'denied|403 Forbidden|authentication required|unauthorized' "$work/manifest-error"; then
+              echo 'Publisher could not verify the target manifest is absent.' >&2
+              exit 1
+            fi
+          fi
+
+          # A first Container registry publication using a CLI and package PAT is private by default.
+          # Do not use the public repository's GITHUB_TOKEN or attach repository access at creation.
+          GPR_USER="$publisher" GPR_TOKEN="$GH_TOKEN" \
+            ./gradlew :services:automation:jib --no-configuration-cache \
+              -Djib.to.image="$AUTOMATION_IMAGE" \
+              -Djib.container.labels="org.opencontainers.image.revision=$AUTOMATION_REVISION"
+
+          for attempt in 1 2 3 4 5; do
+            if gh api "$package" > "$work/package" 2> "$work/package-error"; then
+              break
+            fi
+            sleep 2
+          done
+          if ! private_package < "$work/package"; then
+            echo 'Could not verify private visibility after publication.' >&2
+            exit 1
+          fi
+
+          report=$(docker buildx imagetools inspect "$AUTOMATION_IMAGE")
+          index_digest=$(awk '/^Digest:/ { print $2 }' <<< "$report")
+          [[ "$index_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "$AUTOMATION_IMAGE" --raw > "$work/index-by-tag"
+          docker buildx imagetools inspect "$image_repo@$index_digest" --raw > "$work/index-by-digest"
+          cmp "$work/index-by-tag" "$work/index-by-digest"
+          jq -e '.manifests | length == 2' "$work/index-by-digest" >/dev/null
+          if docker --config "$work/anonymous" manifest inspect "$AUTOMATION_IMAGE" >/dev/null 2>&1; then
+            echo 'The published image allowed unauthenticated manifest access.' >&2
+            exit 1
+          fi
+
+          {
+            printf 'Private image %s\nIndex %s\n' "$AUTOMATION_IMAGE" "$index_digest"
+            for platform in amd64 arm64; do
+              digest=$(jq -er --arg arch "$platform" '
+                [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest]
+                | if length == 1 then .[0] else error("expected one Linux manifest for " + $arch) end
+              ' "$work/index-by-digest")
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+              docker buildx imagetools inspect "$image_repo@$digest" --format '{{json .Image}}' |
+                jq -e --arg arch "$platform" --arg rev "$AUTOMATION_REVISION" '
+                  .os == "linux" and .architecture == $arch and
+                    .config.Labels["org.opencontainers.image.revision"] == $rev
+                ' >/dev/null
+              printf 'linux/%s %s %s\n' "$platform" "$digest" "$AUTOMATION_REVISION"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
