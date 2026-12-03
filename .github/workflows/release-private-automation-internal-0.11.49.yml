@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: read
     steps:
       - name: Require the exact publishing ref
         run: |
@@ -36,6 +37,7 @@ jobs:
       - name: Verify the destination, publish and read back Automation
         env:
           CI: 'true'
+          GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ secrets.TATRMAN_PKG_TOKEN }}
         run: |
           set -euo pipefail
@@ -101,12 +103,11 @@ jobs:
             fi
           fi
 
-          # A first Container registry publication using a CLI and package PAT is private by default.
-          # Do not use the public repository's GITHUB_TOKEN or attach repository access at creation.
-          GPR_USER="$publisher" GPR_TOKEN="$GH_TOKEN" \
-            ./gradlew :services:automation:jib --no-configuration-cache \
-              -Djib.to.image="$AUTOMATION_IMAGE" \
-              -Djib.container.labels="org.opencontainers.image.revision=$AUTOMATION_REVISION"
+          # Gradle reads GITHUB_ACTOR and the read-only GITHUB_TOKEN for Maven.
+          # Jib uses the package PAT through the isolated Docker configuration for private publication.
+          env -u GH_TOKEN ./gradlew :services:automation:jib --no-configuration-cache \
+            -Djib.to.image="$AUTOMATION_IMAGE" \
+            -Djib.container.labels="org.opencontainers.image.revision=$AUTOMATION_REVISION"
 
           for attempt in 1 2 3 4 5; do
             if gh api "$package" > "$work/package" 2> "$work/package-error"; then
