@@ -97,6 +97,26 @@ The library mounts it, hands it to the JVM (`-Dconfig.file`, with the bundled co
 the pod when it changes. A `roster` without a `technologies` block stops the service rather than
 serving the bundled estate's tiles as if they were this one's.
 
+### Strict HTTPS native probe
+
+Set `strictHttps.caFile` on an individual `type = native` target to use strict HTTPS.
+The file must be readable by the Health process and contain one valid PEM-encoded
+X.509 CA certificate. The target's client uses that CA as its sole trust anchor
+and verifies the hostname in the HTTPS URL. The check refuses redirects and
+requires HTTP 200 with the exact body bytes `OK`.
+
+```hocon
+health-check-service.roster.technologies.example {
+  type = native
+  url = "https://health.example.test"
+  healthEndpoint = "/ready"
+  strictHttps.caFile = "/etc/health/example-ca.pem"
+}
+```
+
+An invalid strict setting, CA file or URL stops Health during startup.
+Leave the setting absent to use the normal native probe.
+
 ## Run
 
 ```

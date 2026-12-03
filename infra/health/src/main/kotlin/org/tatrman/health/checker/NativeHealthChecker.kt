@@ -3,6 +3,7 @@ package org.tatrman.health.checker
 
 import org.tatrman.health.service.HealthCheckResult
 import io.ktor.client.HttpClient
+import io.ktor.client.call.body
 import io.ktor.client.engine.apache.Apache
 import io.ktor.client.request.get
 import io.ktor.client.statement.HttpResponse
@@ -15,19 +16,30 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import org.tatrman.health.config.StrictHttpsConfig
 
 class NativeHealthChecker(
     override val technology: String,
-    private val url: String,
-    private val healthEndpoint: String,
+    url: String,
+    healthEndpoint: String,
     private val timeout: Long = 5000,
     private val expectedStatus: ExpectedStatus = ExpectedStatus.AnySuccess,
+    strictHttps: StrictHttpsConfig? = null,
 ) : HealthChecker {
+    private val fullUrl = "$url$healthEndpoint"
+    private val strictTrust = strictHttps?.let { strictHttpsTrust(technology, url, fullUrl, it.caFile) }
+
     private var client: HttpClient =
         HttpClient(Apache) {
+            if (strictTrust != null) followRedirects = false
             engine {
                 connectTimeout = timeout.toInt()
                 socketTimeout = timeout.toInt()
+                if (strictTrust != null) {
+                    // The Apache engine uses its standard hostname verifier with this context.
+                    sslContext = strictTrust
+                    followRedirects = false
+                }
             }
         }
 
@@ -42,15 +54,19 @@ class NativeHealthChecker(
         TextResponse,
     }
 
-    override suspend fun check(): HealthCheckResult {
-        val fullUrl = "$url$healthEndpoint"
-        return try {
+    override suspend fun check(): HealthCheckResult =
+        try {
             val response: HttpResponse = client.get(fullUrl)
             val isHealthy =
-                when (expectedStatus) {
-                    ExpectedStatus.AnySuccess -> response.status.value in 200..299
-                    ExpectedStatus.StatusField -> parseStatusField(response.bodyAsText())
-                    ExpectedStatus.TextResponse -> response.status == HttpStatusCode.OK
+                if (strictTrust != null) {
+                    response.status == HttpStatusCode.OK &&
+                        response.body<ByteArray>().contentEquals("OK".encodeToByteArray())
+                } else {
+                    when (expectedStatus) {
+                        ExpectedStatus.AnySuccess -> response.status.value in 200..299
+                        ExpectedStatus.StatusField -> parseStatusField(response.bodyAsText())
+                        ExpectedStatus.TextResponse -> response.status == HttpStatusCode.OK
+                    }
                 }
             if (isHealthy) {
                 HealthCheckResult.healthy(
@@ -62,7 +78,12 @@ class NativeHealthChecker(
                 HealthCheckResult.unhealthy(
                     technology = technology,
                     source = "native",
-                    error = "Unhealthy status code: ${response.status.value}",
+                    error =
+                        if (strictTrust != null && response.status == HttpStatusCode.OK) {
+                            "Strict HTTPS health response body must be OK"
+                        } else {
+                            "Unhealthy status code: ${response.status.value}"
+                        },
                     details = mapOf("url" to fullUrl, "statusCode" to response.status.value.toString()),
                 )
             }
@@ -74,7 +95,6 @@ class NativeHealthChecker(
                 details = mapOf("url" to fullUrl),
             )
         }
-    }
 
     private fun parseStatusField(text: String): Boolean =
         try {
