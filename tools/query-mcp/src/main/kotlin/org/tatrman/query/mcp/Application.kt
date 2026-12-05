@@ -68,6 +68,7 @@ fun main(): Unit =
                 cfg = cfg.upstream.metadata,
                 maxMessageBytes = cfg.limits.maxMessageBytes,
                 cacheTtl = java.time.Duration.ofSeconds(cfg.metadataDecorationCacheTtlSeconds),
+                openTelemetry = telemetry.openTelemetrySdk,
             )
         Runtime.getRuntime().addShutdownHook(
             Thread {

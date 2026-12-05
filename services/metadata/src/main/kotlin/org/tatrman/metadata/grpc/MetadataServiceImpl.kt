@@ -125,7 +125,9 @@ import java.security.MessageDigest
 import java.time.Instant
 import org.tatrman.metadata.parse.QueryParseState
 import org.tatrman.ttr.metadata.search.SearchQuery
+import io.opentelemetry.api.trace.SpanKind
 import io.opentelemetry.api.trace.Tracer
+import shared.otel.withSpan
 import org.tatrman.ttr.metadata.registry.MetadataRegistry
 import org.tatrman.ttr.semantics.semanticsblock.ResolvedAttributeSemantics
 import org.tatrman.ttr.semantics.semanticsblock.ResolvedEntitySemantics
@@ -478,7 +480,11 @@ class MetadataServiceImpl(
         return builder.build()
     }
 
-    override suspend fun getSnapshot(request: GetSnapshotRequest): GetSnapshotResponse {
+    override suspend fun getSnapshot(request: GetSnapshotRequest): GetSnapshotResponse =
+        tracer?.withSpan("metadata.get_snapshot", SpanKind.SERVER) { snapshotResponse(request) }
+            ?: snapshotResponse(request)
+
+    private fun snapshotResponse(request: GetSnapshotRequest): GetSnapshotResponse {
         val snap =
             registry.read()
                 ?: return GetSnapshotResponse.newBuilder().addMessages(notReadyMessage()).build()

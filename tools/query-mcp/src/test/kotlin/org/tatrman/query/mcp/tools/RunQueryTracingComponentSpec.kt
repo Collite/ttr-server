@@ -2,6 +2,45 @@
 package org.tatrman.query.mcp.tools
 
 import com.google.protobuf.kotlin.toByteString
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO as ClientCIO
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.opentelemetry.api.trace.SpanKind
+import io.opentelemetry.api.trace.StatusCode
+import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator
+import io.opentelemetry.context.propagation.ContextPropagators
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.tatrman.metadata.grpc.MetadataServiceImpl
+import org.tatrman.metadata.grpc.PackageIndex
+import org.tatrman.query.mcp.mcp.ToolRegistry
+import org.tatrman.query.mcp.mcp.installQueryMcp
+import org.tatrman.query.mcp.upstream.GrpcMetadataClient
+import org.tatrman.ttr.metadata.graph.ModelGraph
+import org.tatrman.ttr.metadata.model.Model
+import org.tatrman.ttr.metadata.model.ModelDescriptor
+import org.tatrman.ttr.metadata.model.ModelVersion
+import org.tatrman.ttr.metadata.registry.MetadataRegistry
+import shared.ktor.mcp.McpKtorConfig
+import shared.ktor.mcp.installMcpKtorBase
+import shared.ktor.mcp.installMcpRequestHeaders
+import shared.logging.OtelContextServerInterceptor
+import java.net.InetSocketAddress
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.TimeUnit
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.shouldBe
@@ -251,6 +290,138 @@ class RunQueryTracingComponentSpec :
             spans.keys shouldContainAll stages
             stages.forEach { name ->
                 spans.getValue(name).parentSpanId shouldBe queryRun.spanId
+            }
+        }
+        "HTTP tool calls parent successful Metadata GetSnapshot spans on distinct traces" {
+            val exporter = InMemorySpanExporter.create()
+            val provider = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build()
+            val sdk =
+                OpenTelemetrySdk
+                    .builder()
+                    .setTracerProvider(provider)
+                    .setPropagators(ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
+                    .build()
+            val model =
+                Model(
+                    descriptor = ModelDescriptor(id = "trace-fixture", name = "Trace fixture"),
+                    version = ModelVersion(value = "v1", swappedAt = Instant.EPOCH),
+                    schemas = emptyMap(),
+                    mappings = emptyList(),
+                    queries = emptyMap(),
+                )
+            val registry = MetadataRegistry().apply { swap(model, ModelGraph.build(model)) }
+            val metadataServer =
+                NettyServerBuilder
+                    .forAddress(InetSocketAddress("127.0.0.1", 0))
+                    .addService(
+                        MetadataServiceImpl(
+                            registry,
+                            tracer = sdk.getTracer("metadata-fixture"),
+                            packageIndex = PackageIndex(),
+                        ),
+                    ).intercept(OtelContextServerInterceptor(sdk))
+                    .build()
+                    .start()
+            val endpoint = QueryMcpConfig.GrpcEndpoint("127.0.0.1", metadataServer.port, 10)
+            val requestConfig = cfg.copy(security = QueryMcpConfig.Security(requireIdentity = false))
+            val traceIds = listOf("1".repeat(32), "2".repeat(32))
+            val parentId = "3".repeat(16)
+            val metrics = SimpleMeterRegistry()
+            try {
+                GrpcMetadataClient(
+                    endpoint,
+                    cfg.limits.maxMessageBytes,
+                    cacheTtl = Duration.ZERO,
+                    openTelemetry = sdk,
+                ).use { metadata ->
+                    val tool =
+                        InstrumentedTool(
+                            QueryTool(requestConfig, runnerOver(query(sdk)), metadata),
+                            AtomicInteger(0),
+                            metrics,
+                            sdk,
+                        )
+                    val mcpServer =
+                        embeddedServer(CIO, host = "127.0.0.1", port = 0) {
+                            installMcpRequestHeaders()
+                            installMcpKtorBase(McpKtorConfig(serviceName = "query-mcp-fixture", serverPort = 0), sdk)
+                            installQueryMcp(requestConfig, ToolRegistry(listOf(tool)))
+                        }.start(wait = false)
+                    try {
+                        val port =
+                            mcpServer.engine
+                                .resolvedConnectors()
+                                .single()
+                                .port
+                        val url = "http://127.0.0.1:$port/mcp"
+                        HttpClient(ClientCIO).use { client ->
+                            val initialized =
+                                client.post(url) {
+                                    header("Accept", "application/json, text/event-stream")
+                                    contentType(ContentType.Application.Json)
+                                    setBody(
+                                        """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"0"}}}""",
+                                    )
+                                }
+                            initialized.status shouldBe HttpStatusCode.OK
+                            val sessionId = requireNotNull(initialized.headers["Mcp-Session-Id"])
+                            coroutineScope {
+                                traceIds
+                                    .mapIndexed { index, traceId ->
+                                        async {
+                                            val response =
+                                                client.post(url) {
+                                                    header("Accept", "application/json, text/event-stream")
+                                                    header("Mcp-Session-Id", sessionId)
+                                                    header("traceparent", "00-$traceId-$parentId-01")
+                                                    contentType(ContentType.Application.Json)
+                                                    setBody(
+                                                        """
+                                                        {"jsonrpc":"2.0","id":${index + 2},"method":"tools/call",
+                                                         "params":{"name":"query","arguments":{"source":"SELECT id FROM customers","source_language":"sql"}}}
+                                                        """.trimIndent(),
+                                                    )
+                                                }
+                                            response.status shouldBe HttpStatusCode.OK
+                                            val result =
+                                                Json
+                                                    .parseToJsonElement(
+                                                        response.bodyAsText(),
+                                                    ).jsonObject
+                                                    .getValue("result")
+                                                    .jsonObject
+                                            result
+                                                .getValue(
+                                                    "structuredContent",
+                                                ).jsonObject
+                                                .getValue("rowCount")
+                                                .jsonPrimitive.content shouldBe
+                                                "2"
+                                        }
+                                    }.forEach { it.await() }
+                            }
+                        }
+                    } finally {
+                        mcpServer.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
+                    }
+                }
+                val allSpans = exporter.finishedSpanItems
+                val snapshots = allSpans.filter { it.name == "metadata.get_snapshot" && it.kind == SpanKind.SERVER }
+                snapshots.map { it.traceId }.toSet() shouldBe traceIds.toSet()
+                for (traceId in traceIds) {
+                    val spans = allSpans.filter { it.traceId == traceId }
+                    val snapshot = snapshots.single { it.traceId == traceId }
+                    val tool = spans.single { it.name == "mcp.tool.query" }
+                    val http = spans.single { it.spanId == tool.parentSpanId }
+                    http.kind shouldBe SpanKind.SERVER
+                    http.parentSpanId shouldBe parentId
+                    snapshot.parentSpanId shouldBe tool.spanId
+                    snapshot.status.statusCode shouldBe StatusCode.UNSET
+                }
+            } finally {
+                metadataServer.shutdownNow().awaitTermination(5, TimeUnit.SECONDS)
+                metrics.close()
+                sdk.close()
             }
         }
     })

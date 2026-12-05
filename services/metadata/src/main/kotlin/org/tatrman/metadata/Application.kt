@@ -54,6 +54,7 @@ import org.tatrman.metadata.health.redactCredentials
 import org.tatrman.metadata.read.metadataReadRoutes
 import org.tatrman.metadata.read.vocabularyRoutes
 // YamlImportSource was removed in Phase 2.1 — kantheon is TTR-only (see buildSourceFromConfig).
+import io.grpc.ServerInterceptors
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import java.util.concurrent.TimeUnit
 import io.grpc.protobuf.services.ProtoReflectionServiceV1
@@ -70,6 +71,7 @@ import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import io.opentelemetry.api.OpenTelemetry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import shared.logging.OtelContextServerInterceptor
 import shared.otel.OtelEndpointConfig
 import shared.otel.createOpenTelemetrySdk
 import kotlinx.coroutines.launch
@@ -260,7 +262,7 @@ fun Application.module(config: Config) {
             .permitKeepAliveTime(20, TimeUnit.SECONDS)
             .permitKeepAliveWithoutCalls(true)
             .maxInboundMessageSize(maxMessageSize)
-            .addService(service)
+            .addService(ServerInterceptors.intercept(service, OtelContextServerInterceptor(otel)))
             .apply { if (reflectionEnabled) addService(ProtoReflectionServiceV1.newInstance()) }
             .build()
     launch {

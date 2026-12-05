@@ -140,6 +140,8 @@ dependencies {
     // Stage 3.5 T6 — the full-chain component test wires run_query through a real
     // in-process Query (QueryServiceImpl with mocked Translate/Validate/Dispatch/worker).
     testImplementation(project(":services:query"))
+    testImplementation(project(":services:metadata"))
+    testImplementation(libs.tatrman.ttr.metadata)
     // Stage 4.1 T3 — in-memory span exporter for the run_query trace-nesting test.
     testImplementation(libs.opentelemetry.sdk.testing)
 
