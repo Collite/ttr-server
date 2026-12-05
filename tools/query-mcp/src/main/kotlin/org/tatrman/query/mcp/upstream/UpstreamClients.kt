@@ -22,6 +22,7 @@ import org.tatrman.worker.v1.ResultBatch
 import io.grpc.ConnectivityState
 import io.grpc.ManagedChannel
 import io.grpc.ManagedChannelBuilder
+import io.opentelemetry.api.OpenTelemetry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
@@ -29,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 import shared.formatter.core.ColumnDecoration
 import shared.formatter.core.LocalizedString
+import shared.logging.OtelPropagatingClientInterceptor
 import org.tatrman.query.mcp.QueryMcpConfig
 import java.time.Duration
 import java.time.Instant
@@ -150,10 +152,14 @@ class GrpcMetadataClient(
     private val maxMessageBytes: Int,
     cacheTtl: Duration = Duration.ofSeconds(30),
     clock: () -> Instant = Instant::now,
+    openTelemetry: OpenTelemetry = OpenTelemetry.noop(),
 ) : MetadataServiceClient,
     AutoCloseable {
     private val channel: ManagedChannel = openChannel(cfg.host, cfg.port, maxMessageBytes)
-    private val stub = MetadataServiceGrpcKt.MetadataServiceCoroutineStub(channel)
+    private val stub =
+        MetadataServiceGrpcKt
+            .MetadataServiceCoroutineStub(channel)
+            .withInterceptors(OtelPropagatingClientInterceptor(openTelemetry))
 
     private val cache: MetadataDecorationCache =
         MetadataDecorationCache(
