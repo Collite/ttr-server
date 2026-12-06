@@ -83,6 +83,13 @@ bundle:
       name: ""
       key: token
 
+# Optional PEM roots from a public CA ConfigMap. Each key scopes trust to its named HTTPS client.
+# Leave the corresponding key unset to retain the client's default trust. Both keys may name the same CA.
+previewAuthorityCa:
+  configMapName: ""
+  authorityKey: ""
+  tokenKey: ""
+
 # Named identities' and connectors' credentials — each becomes TTR_CONN_<NAME> from a Secret
 # (D-36: by name, never a value in the chart). A named identity's value is `<client id>:<secret>`.
 #   - { name: AUTOMATION, secretName: automation-identities, secretKey: automation }

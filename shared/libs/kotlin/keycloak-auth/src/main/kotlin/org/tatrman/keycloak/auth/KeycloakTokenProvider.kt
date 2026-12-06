@@ -18,6 +18,7 @@ import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
+import javax.net.ssl.SSLContext
 
 class KeycloakTokenProvider private constructor(
     private val httpClient: HttpClient,
@@ -95,9 +96,30 @@ class KeycloakTokenProvider private constructor(
             timeoutMillis: Long = 30_000L,
             strictEndpoint: Boolean = false,
             redactFailureDetails: Boolean = false,
+        ): KeycloakTokenProvider =
+            create(
+                tokenUrl,
+                clientId,
+                clientSecret,
+                timeoutMillis,
+                strictEndpoint,
+                redactFailureDetails,
+                tlsContext = null,
+            )
+
+        /** [tlsContext] applies only to this provider and retains the engine's default hostname verification. */
+        fun create(
+            tokenUrl: String,
+            clientId: String,
+            clientSecret: String,
+            timeoutMillis: Long = 30_000L,
+            strictEndpoint: Boolean = false,
+            redactFailureDetails: Boolean = false,
+            tlsContext: SSLContext?,
         ): KeycloakTokenProvider {
             val httpClient =
                 HttpClient(Apache) {
+                    tlsContext?.let { engine { sslContext = it } }
                     if (strictEndpoint) {
                         followRedirects = false
                         engine {

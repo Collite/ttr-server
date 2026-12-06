@@ -237,9 +237,14 @@ first element is always `lexiconPath`.
 {{- define "tatrman-service.lexiconCount" -}}
 {{- len (include "tatrman-service.lexiconConfigMaps" . | fromJsonArray) -}}
 {{- end -}}
+{{/* Compose Automation's optional CA projection here because named volume hooks are global in umbrella renders. */}}
+{{- define "tatrman-service.previewAuthorityCaEnabled" -}}
+{{- if and .Values.previewAuthorityCa .Values.previewAuthorityCa.configMapName }}true{{- end -}}
+{{- end -}}
+{{- define "tatrman-service.previewAuthorityCaDir" -}}/etc/tatrman/preview-ca{{- end -}}
 {{- define "tatrman-service.volumeMounts" -}}
 {{- $extra := include "tatrman-service.extraVolumeMounts" . }}
-{{- $any := or (include "tatrman-service.lexiconEnabled" .) (include "tatrman-service.packsEnabled" .) (include "tatrman-service.listsEnabled" .) (include "tatrman-service.configFragmentEnabled" .) (include "tatrman-service.packEnabled" .) }}
+{{- $any := or (include "tatrman-service.lexiconEnabled" .) (include "tatrman-service.packsEnabled" .) (include "tatrman-service.listsEnabled" .) (include "tatrman-service.configFragmentEnabled" .) (include "tatrman-service.packEnabled" .) (include "tatrman-service.previewAuthorityCaEnabled" .) }}
 {{- if or $any (trim $extra) }}
           volumeMounts:
 {{- $lexRoot := . }}
@@ -268,12 +273,17 @@ first element is always `lexiconPath`.
               mountPath: {{ .Values.pack.path | default "/pack" }}
               readOnly: true
 {{- end }}
+{{- if include "tatrman-service.previewAuthorityCaEnabled" . }}
+            - name: preview-authority-ca
+              mountPath: {{ include "tatrman-service.previewAuthorityCaDir" . }}
+              readOnly: true
+{{- end }}
 {{- with $extra }}{{ . }}{{- end }}
 {{- end }}
 {{- end -}}
 {{- define "tatrman-service.volumes" -}}
 {{- $extra := include "tatrman-service.extraVolumes" . }}
-{{- $any := or (include "tatrman-service.lexiconEnabled" .) (include "tatrman-service.packsEnabled" .) (include "tatrman-service.listsEnabled" .) (include "tatrman-service.configFragmentEnabled" .) (include "tatrman-service.packEnabled" .) }}
+{{- $any := or (include "tatrman-service.lexiconEnabled" .) (include "tatrman-service.packsEnabled" .) (include "tatrman-service.listsEnabled" .) (include "tatrman-service.configFragmentEnabled" .) (include "tatrman-service.packEnabled" .) (include "tatrman-service.previewAuthorityCaEnabled" .) }}
 {{- if or $any (trim $extra) }}
       volumes:
 {{- range $i, $name := (include "tatrman-service.lexiconConfigMaps" . | fromJsonArray) }}
@@ -300,6 +310,20 @@ first element is always `lexiconPath`.
         - name: pack
           emptyDir:
             sizeLimit: 64Mi
+{{- end }}
+{{- if include "tatrman-service.previewAuthorityCaEnabled" . }}
+        - name: preview-authority-ca
+          configMap:
+            name: {{ .Values.previewAuthorityCa.configMapName | quote }}
+            items:
+{{- with .Values.previewAuthorityCa.authorityKey }}
+              - key: {{ . | quote }}
+                path: authority.pem
+{{- end }}
+{{- with .Values.previewAuthorityCa.tokenKey }}
+              - key: {{ . | quote }}
+                path: token.pem
+{{- end }}
 {{- end }}
 {{- with $extra }}{{ . }}{{- end }}
 {{- end }}

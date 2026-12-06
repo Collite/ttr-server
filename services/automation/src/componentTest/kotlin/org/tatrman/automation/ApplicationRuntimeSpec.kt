@@ -8,9 +8,12 @@ import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
 import com.typesafe.config.ConfigFactory
 import io.grpc.ServerBuilder
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
@@ -30,6 +33,7 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.bundle.*
 import org.tatrman.automation.identity.AuthorMap
+import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.ledger.*
 import org.tatrman.automation.runner.*
@@ -50,6 +54,7 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import kotlin.io.path.readText
@@ -152,6 +157,101 @@ class ApplicationRuntimeSpec :
                         listOf("text")
                 }
             } finally {
+                f.close()
+                db.getDataSource().connection.use { connection ->
+                    connection.autoCommit = true
+                    connection.createStatement().use { it.execute("DROP SCHEMA IF EXISTS cz CASCADE") }
+                }
+            }
+        }
+
+        "preview HTTPS clients trust only their configured CAs and verify peer names" {
+            val f = fixture()
+            val operator = realm.person(roles = listOf("ops"))
+            val verifier = realm.service(clientId = "change-verifier")
+            val branch = "model/maya/1"
+            val tokenServer = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            val authorityServer = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            val tls = tempdir(prefix = "scoped-preview-tls-").toPath()
+            val tokenCa = tls.resolve("token.pem")
+            val authorityCa = tls.resolve("authority.pem")
+            val tokenUrl = "https://localhost:${tokenServer.address.port}/token"
+            val origin = "https://localhost:${authorityServer.address.port}"
+            val tokenRequests = AtomicInteger()
+            val authorityRequests = AtomicInteger()
+
+            suspend fun refresh(
+                authorityFile: Path = authorityCa,
+                tokenFile: Path = tokenCa,
+                authorityOrigin: String = origin,
+                verifierUrl: String = tokenUrl,
+                status: HttpStatusCode = HttpStatusCode.ServiceUnavailable,
+            ) {
+                f.api(
+                    previewAuthorityOrigin = authorityOrigin,
+                    previewTokenUrl = verifierUrl,
+                    previewAuthorityCa = authorityFile,
+                    previewTokenCa = tokenFile,
+                ) { _ ->
+                    val response = client.post("/automation/refresh?branch=$branch") { bearerAuth(operator) }
+                    response.status shouldBe status
+                    if (status == HttpStatusCode.ServiceUnavailable) {
+                        errorCode(response.bodyAsText()) shouldBe "change-authority-unavailable"
+                    }
+                }
+            }
+
+            try {
+                val head = f.previewColumn(branch)
+                val proof =
+                    ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", "refs/heads/$branch", head, 1)
+                tokenServer.httpsConfigurator = HttpsConfigurator(loopbackTls(tls.resolve("token.p12"), tokenCa))
+                tokenServer.createContext("/token") { call ->
+                    tokenRequests.incrementAndGet()
+                    call.json(200, tokenResponse(verifier))
+                }
+                authorityServer.httpsConfigurator =
+                    HttpsConfigurator(loopbackTls(tls.resolve("authority.p12"), authorityCa))
+                authorityServer.createContext("/internal/change-preview/authorize") { call ->
+                    authorityRequests.incrementAndGet()
+                    if (call.requestHeaders.getFirst("Authorization") == "Bearer $verifier") {
+                        call.json(200, Json.encodeToString(proof))
+                    } else {
+                        call.json(403, "{}")
+                    }
+                }
+                tokenServer.start()
+                authorityServer.start()
+
+                val malformed = tls.resolve("malformed.pem").apply { writeText("not a certificate") }
+                shouldThrow<IllegalArgumentException> {
+                    refresh(authorityFile = malformed)
+                }.message shouldContain "caFile"
+                shouldThrow<IllegalArgumentException> {
+                    refresh(tokenFile = tls.resolve("missing.pem"))
+                }.message shouldContain "tokenCaFile"
+
+                refresh(tokenFile = authorityCa)
+                refresh(verifierUrl = tokenUrl.replace("localhost", "127.0.0.1"))
+                tokenRequests.get() shouldBe 0
+                authorityRequests.get() shouldBe 0
+
+                refresh(authorityFile = tokenCa)
+                refresh(authorityOrigin = origin.replace("localhost", "127.0.0.1"))
+                tokenRequests.get() shouldBe 2
+                authorityRequests.get() shouldBe 0
+
+                refresh(status = HttpStatusCode.OK)
+                tokenRequests.get() shouldBe 3
+                // Refresh checks the authority again against the resolved Change proof.
+                authorityRequests.get() shouldBe 2
+
+                val namedTokens = ServiceTokens.keycloak(mapOf("named" to "named:synthetic"), tokenUrl)
+                shouldThrowAny { namedTokens.token("named") }
+                tokenRequests.get() shouldBe 3
+            } finally {
+                tokenServer.stop(0)
+                authorityServer.stop(0)
                 f.close()
                 db.getDataSource().connection.use { connection ->
                     connection.autoCommit = true
@@ -679,22 +779,15 @@ private fun tokenResponse(token: String): String =
 
 private const val LOOPBACK_STORE_PASSWORD = "loopback-fixture"
 
-private fun loopbackTls(store: Path): SSLContext {
+private fun keytool(
+    store: Path,
+    vararg args: String,
+) {
     val keytool = Path.of(System.getProperty("java.home"), "bin", "keytool")
     val generated =
         ProcessBuilder(
             keytool.toString(),
-            "-genkeypair",
-            "-alias",
-            "loopback",
-            "-keyalg",
-            "RSA",
-            "-dname",
-            "CN=localhost",
-            "-ext",
-            "SAN=dns:localhost",
-            "-validity",
-            "1",
+            *args,
             "-keystore",
             store.toString(),
             "-storetype",
@@ -704,7 +797,64 @@ private fun loopbackTls(store: Path): SSLContext {
         ).redirectErrorStream(true).start()
     check(generated.waitFor(15, TimeUnit.SECONDS) && generated.exitValue() == 0) {
         generated.destroyForcibly()
-        "Failed to make the loopback TLS certificate"
+        "Failed to make the loopback TLS certificate: ${generated.inputStream.bufferedReader().use { it.readText() }}"
+    }
+}
+
+private fun loopbackTls(
+    store: Path,
+    caFile: Path? = null,
+): SSLContext {
+    keytool(
+        store,
+        "-genkeypair",
+        "-alias",
+        "loopback",
+        "-keyalg",
+        "RSA",
+        "-dname",
+        "CN=localhost",
+        "-ext",
+        "SAN=dns:localhost",
+        "-validity",
+        "1",
+    )
+    if (caFile != null) {
+        val caStore = caFile.resolveSibling("${caFile.fileName}.p12")
+        val request = store.resolveSibling("${store.fileName}.csr").toString()
+        val signed = store.resolveSibling("${store.fileName}.crt").toString()
+        keytool(
+            caStore,
+            "-genkeypair",
+            "-alias",
+            "ca",
+            "-keyalg",
+            "RSA",
+            "-dname",
+            "CN=${caFile.fileName}",
+            "-ext",
+            "bc=ca:true",
+            "-validity",
+            "2",
+        )
+        keytool(caStore, "-exportcert", "-alias", "ca", "-rfc", "-file", caFile.toString())
+        keytool(store, "-certreq", "-alias", "loopback", "-file", request)
+        keytool(
+            caStore,
+            "-gencert",
+            "-alias",
+            "ca",
+            "-infile",
+            request,
+            "-outfile",
+            signed,
+            "-ext",
+            "SAN=dns:localhost",
+            "-validity",
+            "1",
+        )
+        keytool(store, "-importcert", "-noprompt", "-alias", "ca", "-file", caFile.toString())
+        keytool(store, "-importcert", "-noprompt", "-alias", "loopback", "-file", signed)
     }
     val keys = KeyStore.getInstance(store.toFile(), LOOPBACK_STORE_PASSWORD.toCharArray())
     val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
@@ -946,6 +1096,8 @@ private class ApplicationRuntimeFixture(
         graceHours: Long = 1,
         previewAuthorityOrigin: String? = null,
         previewTokenUrl: String? = null,
+        previewAuthorityCa: Path? = null,
+        previewTokenCa: Path? = null,
         block: suspend ApplicationTestBuilder.(Application) -> Unit,
     ) {
         val db = LedgerTestDb.db
@@ -980,6 +1132,12 @@ private class ApplicationRuntimeFixture(
                                     put("automation.bundle.previews.authority.url", origin)
                                     put("automation.bundle.previews.authority.repositoryId", "17")
                                     put("automation.bundle.previews.authority.credential", "change-verifier:synthetic")
+                                    previewAuthorityCa?.let {
+                                        put("automation.bundle.previews.authority.caFile", it.toString())
+                                    }
+                                    previewTokenCa?.let {
+                                        put("automation.bundle.previews.authority.tokenCaFile", it.toString())
+                                    }
                                     put(
                                         "automation.bundle.previews.authority.tokenUrl",
                                         requireNotNull(previewTokenUrl),

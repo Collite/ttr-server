@@ -79,6 +79,19 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
 {{- end }}
 - name: AUTOMATION_PAUSED
   value: {{ .Values.paused | quote }}
+{{- $ca := .Values.previewAuthorityCa | default dict }}
+{{- if ne (empty $ca.configMapName) (empty (or $ca.authorityKey $ca.tokenKey)) }}
+{{- fail "automation: previewAuthorityCa requires a configMapName and at least one of authorityKey and tokenKey" }}
+{{- end }}
+{{- $caDir := include "tatrman-service.previewAuthorityCaDir" . }}
+{{- if $ca.authorityKey }}
+- name: AUTOMATION_CHANGE_PREVIEW_AUTHORITY_CA_FILE
+  value: {{ printf "%s/authority.pem" $caDir | quote }}
+{{- end }}
+{{- if $ca.tokenKey }}
+- name: AUTOMATION_CHANGE_PREVIEW_TOKEN_CA_FILE
+  value: {{ printf "%s/token.pem" $caDir | quote }}
+{{- end }}
 {{- range .Values.credentials }}
 - name: {{ printf "TTR_CONN_%s" .name }}
   valueFrom:

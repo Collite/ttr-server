@@ -73,6 +73,8 @@ data class ChangePreviewAuthorityConfig(
     val repositoryId: String,
     val credential: ClientCredential,
     val tokenUrl: String,
+    val caFile: String? = null,
+    val tokenCaFile: String? = null,
 ) {
     companion object {
         fun load(
@@ -80,8 +82,19 @@ data class ChangePreviewAuthorityConfig(
             repositoryId: String?,
             credential: String?,
             tokenUrl: String?,
+            caFile: String? = null,
+            tokenCaFile: String? = null,
         ): ChangePreviewAuthorityConfig? {
-            if (origin == null && repositoryId == null && credential == null && tokenUrl == null) return null
+            if (
+                origin == null &&
+                repositoryId == null &&
+                credential == null &&
+                tokenUrl == null &&
+                caFile == null &&
+                tokenCaFile == null
+            ) {
+                return null
+            }
             val url = requireNotNull(origin?.let { URI.create(it) }) { "preview authority URL is required" }
             require(
                 url.scheme in setOf("http", "https") &&
@@ -91,6 +104,12 @@ data class ChangePreviewAuthorityConfig(
                     url.fragment == null &&
                     url.path in setOf("", "/"),
             ) { "preview authority URL must be a service origin" }
+            require(caFile == null || (caFile.isNotBlank() && url.scheme == "https")) {
+                "preview authority caFile requires a nonblank path and an HTTPS origin"
+            }
+            require(tokenCaFile == null || tokenCaFile.isNotBlank()) {
+                "preview authority tokenCaFile requires a nonblank path"
+            }
             require(repositoryId != null && repositoryId.matches(Regex("[1-9][0-9]*"))) {
                 "preview authority repositoryId must be a positive decimal repository ID"
             }
@@ -116,6 +135,8 @@ data class ChangePreviewAuthorityConfig(
                 repositoryId,
                 client,
                 tokenEndpoint.toString(),
+                caFile,
+                tokenCaFile,
             )
         }
     }
@@ -329,6 +350,8 @@ data class AutomationConfig(
                                 c.optString("bundle.previews.authority.repositoryId"),
                                 c.optString("bundle.previews.authority.credential"),
                                 c.optString("bundle.previews.authority.tokenUrl"),
+                                c.stringOrNull("bundle.previews.authority.caFile"),
+                                c.stringOrNull("bundle.previews.authority.tokenCaFile"),
                             ),
                     ),
                 staging =
@@ -523,8 +546,9 @@ data class AutomationConfig(
             return fromHocon + fromEnv
         }
 
-        private fun Config.optString(path: String): String? =
-            if (hasPath(path)) getString(path).ifBlank { null } else null
+        private fun Config.optString(path: String): String? = stringOrNull(path)?.ifBlank { null }
+
+        private fun Config.stringOrNull(path: String): String? = if (hasPath(path)) getString(path) else null
     }
 
     /** Never prints [connections]' values or the bundle token. */
