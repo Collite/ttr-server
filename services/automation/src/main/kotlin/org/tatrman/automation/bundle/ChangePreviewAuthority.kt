@@ -17,6 +17,7 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
 
 @Serializable
 data class PreviewPerson(
@@ -72,7 +73,13 @@ class StudioChangePreviewAuthority(
     private val repositoryId: String,
     private val serviceToken: suspend () -> String,
     private val timeout: Duration = Duration.ofSeconds(7),
-    private val http: HttpClient = HttpClient.newBuilder().connectTimeout(timeout).build(),
+    tlsContext: SSLContext? = null,
+    private val http: HttpClient =
+        HttpClient
+            .newBuilder()
+            .connectTimeout(timeout)
+            .apply { tlsContext?.let { sslContext(it) } }
+            .build(),
 ) : ChangePreviewAuthority {
     override fun authorize(
         person: PreviewPerson,

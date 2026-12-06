@@ -10,6 +10,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLContext
 
 /** A named identity's client credentials: `TTR_CONN_<NAME>` = `<client id>:<client secret>`. */
 data class ClientCredential(
@@ -77,6 +78,7 @@ class ServiceTokens(
             connections: Map<String, String>,
             tokenUrl: String,
             strictEndpoint: Boolean = false,
+            tlsContext: SSLContext? = null,
             provider: (
                 ClientCredential,
             ) -> TokenProvider = {
@@ -86,6 +88,7 @@ class ServiceTokens(
                     it.secret,
                     strictEndpoint = strictEndpoint,
                     redactFailureDetails = true,
+                    tlsContext = tlsContext,
                 )
             },
         ): ServiceTokens {

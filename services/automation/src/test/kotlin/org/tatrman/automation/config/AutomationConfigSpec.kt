@@ -178,6 +178,31 @@ class AutomationConfigSpec :
             c.auth.tokenUrl shouldBe "http://keycloak/token"
         }
 
+        "preview CA paths are independent and an authority CA requires HTTPS" {
+            val base =
+                "$required\n$previewAuthority\n" +
+                    "AUTOMATION_CHANGE_PREVIEW_TOKEN_URL = \"https://verifier.example/token\""
+            val defaults = load(base).previews.authority
+            defaults?.caFile shouldBe null
+            defaults?.tokenCaFile shouldBe null
+            val configured =
+                load(
+                    "$base\nAUTOMATION_CHANGE_PREVIEW_AUTHORITY_CA_FILE = \"/fixture/authority.pem\"\n" +
+                        "AUTOMATION_CHANGE_PREVIEW_TOKEN_CA_FILE = \"/fixture/token.pem\"",
+                ).previews.authority
+            configured?.caFile shouldBe "/fixture/authority.pem"
+            configured?.tokenCaFile shouldBe "/fixture/token.pem"
+            shouldThrow<IllegalArgumentException> {
+                load(
+                    base.replace("https://studio.example", "http://studio.example") +
+                        "\nAUTOMATION_CHANGE_PREVIEW_AUTHORITY_CA_FILE = \"/fixture/ca.pem\"",
+                )
+            }.message shouldContain "caFile"
+            shouldThrow<IllegalArgumentException> {
+                load("$base\nAUTOMATION_CHANGE_PREVIEW_TOKEN_CA_FILE = \" \"")
+            }.message shouldContain "tokenCaFile"
+        }
+
         "the verifier token URL requires an HTTPS endpoint and a configured authority" {
             shouldThrow<IllegalArgumentException> { load("$required\n$previewAuthority") }
                 .message shouldContain "automation.bundle.previews.authority.tokenUrl"

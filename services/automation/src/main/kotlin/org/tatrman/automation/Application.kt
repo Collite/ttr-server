@@ -29,6 +29,7 @@ import org.tatrman.automation.bundle.GrpcMetadataStatus
 import org.tatrman.automation.bundle.Registry
 import org.tatrman.automation.bundle.MetadataHandshake
 import org.tatrman.automation.bundle.StudioChangePreviewAuthority
+import org.tatrman.automation.bundle.previewCaContext
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.engine.DeploymentDefinitions
 import org.tatrman.automation.identity.AUTOMATION_AUTH
@@ -82,6 +83,26 @@ fun main() {
  */
 fun Application.module(config: Config) {
     val automation = AutomationConfig.load(config)
+    val previewAuthority =
+        automation.previews.authority?.let { authority ->
+            val tokenTls = authority.tokenCaFile?.let { previewCaContext(it, "preview authority tokenCaFile") }
+            val authorityTls = authority.caFile?.let { previewCaContext(it, "preview authority caFile") }
+            val credential = authority.credential
+            val tokenName = "change-preview-authority"
+            val serviceTokens =
+                ServiceTokens.keycloak(
+                    mapOf(tokenName to "${credential.clientId}:${credential.secret}"),
+                    authority.tokenUrl,
+                    strictEndpoint = true,
+                    tlsContext = tokenTls,
+                )
+            StudioChangePreviewAuthority(
+                authority.endpoint,
+                authority.repositoryId,
+                { serviceTokens.token(tokenName) },
+                tlsContext = authorityTls,
+            )
+        }
     log.info("automation: {}", automation)
     installKtorServerBase(KtorConfigFactory.fromConfig(config, SERVICE, DEFAULT_PORT))
 
@@ -121,18 +142,6 @@ fun Application.module(config: Config) {
             automation.pgSchemas,
             automation.pgDoorRole,
         )
-    val previewAuthority =
-        automation.previews.authority?.let { authority ->
-            val credential = authority.credential
-            val tokenName = "change-preview-authority"
-            val serviceTokens =
-                ServiceTokens.keycloak(
-                    mapOf(tokenName to "${credential.clientId}:${credential.secret}"),
-                    authority.tokenUrl,
-                    strictEndpoint = true,
-                )
-            StudioChangePreviewAuthority(authority.endpoint, authority.repositoryId, { serviceTokens.token(tokenName) })
-        }
     val bundles =
         Bundles(
             servedBranch = automation.bundleGit.branch,
