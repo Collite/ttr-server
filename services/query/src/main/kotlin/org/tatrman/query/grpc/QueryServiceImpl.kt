@@ -93,6 +93,7 @@ class QueryServiceImpl(
     /** BI (C-9) — `QUERY_WORLDS`: the connection each `RunRequest.world` runs on. */
     private val worlds: Worlds = Worlds.NONE,
     private val rowWritesPrincipals: Set<String> = emptySet(),
+    private val scopedReadAccess: ScopedReadAccess? = null,
 ) : QueryServiceGrpcKt.QueryServiceCoroutineImplBase() {
     private val tracer = openTelemetry.getTracer("query")
 
@@ -129,6 +130,8 @@ class QueryServiceImpl(
         val context = ensureCorrelationId(request.context)
         val key = cacheKeyFor(request)
         val window = request.rowWindow
+        val bearer = QueryBearer.current()
+        val signedReadContext by lazy { scopedReadAccess?.identity(bearer, context) }
 
         // The orchestration body is unchanged; we collect it inside a `query.run`
         // span so the per-stage decorator spans nest under it (Stage 4.1 T3).
@@ -146,6 +149,40 @@ class QueryServiceImpl(
                         return@flow
                     }
                     val connectionId = worlds.connectionOf(request.world).orEmpty()
+
+                    suspend fun scopedContext(plan: PlanNode): PipelineContext? {
+                        val allowed =
+                            when (scopedReadAccess?.classify(plan) ?: ScopedAccess.UNRELATED) {
+                                ScopedAccess.UNRELATED -> context
+                                ScopedAccess.DENIED -> null
+                                ScopedAccess.READ ->
+                                    if (request.world == scopedReadAccess?.world &&
+                                        connectionId == scopedReadAccess.connection
+                                    ) {
+                                        signedReadContext
+                                    } else {
+                                        null
+                                    }
+                            }
+                        if (allowed ==
+                            null
+                        ) {
+                            emit(
+                                errorBatch(
+                                    "access_denied",
+                                    "The protected relation is unavailable to this request",
+                                    context,
+                                ),
+                            )
+                        }
+                        return allowed
+                    }
+
+                    suspend fun validatePhysical(plan: PlanNode): ValidateResponse? {
+                        val trustedContext = scopedContext(plan) ?: return null
+                        return validateDbPlanCompile(plan, trustedContext, window)
+                    }
+
                     // The validator's `top_n_applied` warnings, from whichever pass raised one.
                     val capNotices = mutableListOf<ResponseMessage>()
                     // ES-P0·S0.3 — the receipt's plan half. `security_applied` accumulates across
@@ -181,7 +218,7 @@ class QueryServiceImpl(
                                         return@flow
                                     }
                                     val dbValidated =
-                                        validateDbPlanCompile(windowed(physicalPlan, window), context, window)
+                                        validatePhysical(windowed(physicalPlan, window))
                                             ?: run { return@flow }
                                     capNotices += dbValidated.capNotices()
                                     securityApplied += dbValidated.securityAppliedList
@@ -197,7 +234,7 @@ class QueryServiceImpl(
                                     val dbParsed =
                                         translateToDbChecked(erValidated.plan, context) ?: run { return@flow }
                                     val dbValidated =
-                                        validateDbPlanCompile(dbParsed.plan, context, window) ?: run { return@flow }
+                                        validatePhysical(dbParsed.plan) ?: run { return@flow }
                                     capNotices += erValidated.capNotices() + dbValidated.capNotices()
                                     securityApplied += erValidated.securityAppliedList
                                     securityWarnings += erValidated.predicateWarnings()
@@ -244,7 +281,7 @@ class QueryServiceImpl(
                                     }
                                     // The extension has already emitted the failure or the refusal.
                                     val dbValidated =
-                                        validateDbPlanCompile(windowed(dbParsed.plan, window), context, window)
+                                        validatePhysical(windowed(dbParsed.plan, window))
                                             ?: run { return@flow }
                                     capNotices += dbValidated.capNotices()
                                     securityApplied += dbValidated.securityAppliedList
@@ -281,7 +318,7 @@ class QueryServiceImpl(
                                     val dbParsed =
                                         translateToDbChecked(erValidated.plan, context) ?: run { return@flow }
                                     val dbValidated =
-                                        validateDbPlanCompile(dbParsed.plan, context, window) ?: run { return@flow }
+                                        validatePhysical(dbParsed.plan) ?: run { return@flow }
                                     capNotices += erValidated.capNotices() + dbValidated.capNotices()
                                     securityApplied += erValidated.securityAppliedList
                                     securityWarnings += erValidated.predicateWarnings()
@@ -353,11 +390,12 @@ class QueryServiceImpl(
                             compileMs = compileMs,
                         )
 
+                    val dispatchContext = scopedContext(dbPlan) ?: return@flow
                     val dispatchReq =
                         DispatchRequest
                             .newBuilder()
                             .setPlan(dbPlan)
-                            .setContext(context)
+                            .setContext(dispatchContext)
                             .setOptions(request.executionOptions)
                             .setConnectionId(connectionId)
                             .build()
@@ -1541,6 +1579,9 @@ class QueryServiceImpl(
                     ?: return refuse("translator_unavailable", "row_writes translation unavailable")
             response.addAllMessages(parsed.messagesList)
             if (parsed.messagesList.any { it.severity == Severity.ERROR }) return response.build()
+            if ((scopedReadAccess?.classify(parsed.plan) ?: ScopedAccess.UNRELATED) != ScopedAccess.UNRELATED) {
+                return refuse("access_denied", "The protected relation cannot participate in ordered writes")
+            }
             workingContext = parsed.context
             val validated =
                 when (
@@ -1570,6 +1611,9 @@ class QueryServiceImpl(
                 return response.build()
             }
             check(validated.plan.nodeCase == PlanNode.NodeCase.ROW_WRITES) { "validator changed row_writes root" }
+            if ((scopedReadAccess?.classify(validated.plan) ?: ScopedAccess.UNRELATED) != ScopedAccess.UNRELATED) {
+                return refuse("access_denied", "The protected relation cannot participate in ordered writes")
+            }
             workingContext = validated.context
             planSource = validated.plan.toByteArray().toString(Charsets.ISO_8859_1)
             response.setContext(workingContext)

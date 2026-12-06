@@ -118,6 +118,7 @@ dependencies {
     implementation(libs.grpc.netty)
     // BI-P1 (C-2) — the edge verifies bearers exactly as query-mcp does (RS256 over the realm's JWKS).
     implementation(project(":shared:libs:kotlin:mcp-identity"))
+    implementation(libs.auth0.java.jwt)
     // BI-P1 (C-6) — the receipt sink: plain JDBC over a small Hikari pool, Flyway for `bi_receipts`.
     implementation(libs.hikaricp)
     implementation(libs.postgresql)
@@ -128,8 +129,7 @@ dependencies {
     testImplementation(libs.mockk)
     // The stock Flight SQL JDBC driver (shaded) — the round-trip test makes DBeaver's metadata calls with it.
     testImplementation(libs.arrow.flight.sql.jdbc.driver)
-    // Realm-signed test tokens for the edge's authenticator specs; the receipts route in a test host.
-    testImplementation(libs.auth0.java.jwt)
+    // The receipts route in a test host.
     testImplementation(libs.ktor.server.test.host)
     // BI (C-10) — the row-ask spec runs validate's real RuleEnforcer behind the validate stub, so the edge's ask and
     // the validator's arithmetic are proven together. Validate's classes only: its resources (application.conf)
