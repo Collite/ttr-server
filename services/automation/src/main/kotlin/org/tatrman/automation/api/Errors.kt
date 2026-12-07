@@ -2,13 +2,17 @@
 package org.tatrman.automation.api
 
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.ContentType
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.ContentTransformationException
 import io.ktor.server.plugins.statuspages.StatusPagesConfig
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.request.path
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
 
 /**
@@ -149,7 +153,7 @@ private val log = LoggerFactory.getLogger("org.tatrman.automation.api.Errors")
  * 500, which a client would retry.
  */
 fun StatusPagesConfig.installAutomationErrors() {
-    exception<AutomationException> { call, e -> call.respond(e.code.status, e.envelope()) }
+    exception<AutomationException> { call, e -> call.respondAutomationError(e) }
     exception<BadRequestException> { call, e ->
         val refusal = AutomationException(ErrorCode.BAD_REQUEST, e.message ?: "the request could not be read")
         call.respond(refusal.code.status, refusal.envelope())
@@ -160,6 +164,15 @@ fun StatusPagesConfig.installAutomationErrors() {
         log.error("unhandled failure on {} {}", call.request.local.method.value, call.request.local.uri, e)
         val internal = AutomationException(ErrorCode.INTERNAL, "the automation service failed; see its log")
         call.respond(internal.code.status, internal.envelope())
+    }
+}
+
+internal suspend fun ApplicationCall.respondAutomationError(error: AutomationException) {
+    if (request.path() == OPS_PACKAGE_PATH) {
+        // Metadata requests an archive on success; refusals still use the Automation JSON envelope.
+        respondText(Json.encodeToString(error.envelope()), ContentType.Application.Json, error.code.status)
+    } else {
+        respond(error.code.status, error.envelope())
     }
 }
 

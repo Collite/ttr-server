@@ -201,6 +201,16 @@ object RunProtocol : Table("automation.run_protocol") {
     override val primaryKey = PrimaryKey(run, section, seq)
 }
 
+internal object RunImportKeys : Table("automation.run_import_keys") {
+    val uploaderSubject = text("uploader_subject")
+    val deploymentIdentity = text("deployment_identity")
+    val externalId = text("external_id")
+    val payloadDigest = text("payload_digest")
+    val run = javaUUID("run")
+
+    override val primaryKey = PrimaryKey(uploaderSubject, deploymentIdentity, externalId)
+}
+
 object RunRouteRows : Table("automation.run_route_rows") {
     val run = javaUUID("run")
     val route = text("route")
@@ -223,4 +233,5 @@ val LEDGER_TABLES: List<Table> =
         BatchRows,
         RunProtocol,
         RunRouteRows,
+        RunImportKeys,
     )

@@ -125,6 +125,7 @@ dependencies {
     implementation(libs.tatrman.ttr.metadata)
     implementation(libs.tatrman.ttr.metadata.git)
     implementation(libs.tatrman.ttr.parser)
+    implementation(libs.apache.commons.compress)
     // Runtime preview predicates use the compiler's parser, type checker and plan lowering.
     // The emitter rides the existing grammar pin; no private SQL-expression parser lives here.
     implementation(libs.tatrman.ttrp.emit)
