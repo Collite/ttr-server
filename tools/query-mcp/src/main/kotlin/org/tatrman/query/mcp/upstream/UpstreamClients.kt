@@ -22,6 +22,8 @@ import org.tatrman.worker.v1.ResultBatch
 import io.grpc.ConnectivityState
 import io.grpc.ManagedChannel
 import io.grpc.ManagedChannelBuilder
+import io.grpc.Metadata
+import io.grpc.stub.MetadataUtils
 import io.opentelemetry.api.OpenTelemetry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -45,6 +47,11 @@ import java.util.concurrent.TimeUnit
 interface QueryRunnerClient {
     /** Server-streaming Run; cancellation propagates via the calling coroutine. */
     fun run(request: RunRequest): Flow<ResultBatch>
+
+    fun runAuthorized(
+        request: RunRequest,
+        authorization: String,
+    ): Flow<ResultBatch> = error("This Query client does not support signed caller forwarding")
 
     suspend fun compile(request: RunRequest): CompileResponse
 }
@@ -94,6 +101,17 @@ class GrpcQueryRunnerClient(
      * scans; cancellation is via the Flow collector's coroutine cancel.
      */
     override fun run(request: RunRequest): Flow<ResultBatch> = stub.run(request)
+
+    override fun runAuthorized(
+        request: RunRequest,
+        authorization: String,
+    ): Flow<ResultBatch> {
+        val headers =
+            Metadata().apply {
+                put(Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER), authorization)
+            }
+        return stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers)).run(request)
+    }
 
     override suspend fun compile(request: RunRequest): CompileResponse =
         stub.withDeadlineAfter(cfg.deadlineSeconds, TimeUnit.SECONDS).compile(request)

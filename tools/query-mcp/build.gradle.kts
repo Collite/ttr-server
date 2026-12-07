@@ -95,6 +95,7 @@ dependencies {
     implementation(project(":shared:libs:kotlin:logging-config"))
     implementation(project(":shared:libs:kotlin:ktor-configurator"))
     implementation(project(":shared:libs:kotlin:mcp-identity"))
+    implementation(libs.auth0.java.jwt)
 
     implementation(libs.grpc.kotlin.stub)
     implementation(libs.grpc.netty.shaded)
@@ -130,7 +131,6 @@ dependencies {
     testImplementation(libs.mockk)
     // LR G2b — BearerAuthSpec drives the 401 interceptor in a test host, with RS256 tokens it signs.
     testImplementation(libs.ktor.server.test.host)
-    testImplementation(libs.auth0.java.jwt)
     // ttr-server#201 — the session-lifecycle specs drive the real transport over HTTP with the SDK
     // client, the way a caller that opens a session per call does.
     testImplementation(libs.ktor.client.cio)

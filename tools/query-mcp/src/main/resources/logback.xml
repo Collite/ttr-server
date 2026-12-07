@@ -28,4 +28,6 @@
     <logger name="org.tatrman.query.mcp" level="DEBUG" />
     <logger name="io.modelcontextprotocol" level="INFO" />
     <logger name="io.ktor.server" level="WARN" />
+    <!-- Shaded gRPC's DEBUG frame logs include Authorization metadata. -->
+    <logger name="io.grpc.netty.shaded" level="INFO" />
 </configuration>

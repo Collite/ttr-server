@@ -19,6 +19,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import io.grpc.Status
 import io.grpc.StatusException
 import io.grpc.StatusRuntimeException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.serialization.json.JsonObject
@@ -36,6 +37,7 @@ import org.tatrman.mcp.identity.UserIdentity
 import org.tatrman.query.mcp.mcp.MessageEntry
 import org.tatrman.query.mcp.mcp.McpTool
 import org.tatrman.query.mcp.mcp.PipelineWarnings
+import org.tatrman.query.mcp.mcp.QueryRunAuthorization
 import org.tatrman.query.mcp.mcp.boolFieldOr
 import org.tatrman.query.mcp.mcp.buildErrorResult
 import org.tatrman.query.mcp.mcp.intFieldOr
@@ -176,6 +178,11 @@ class QueryTool(
         identity: UserIdentity?,
     ): CallToolResult {
         val args = (request.params.arguments ?: JsonObject(emptyMap()))
+        val scopedWorld = cfg.security.scopedQueryWorld
+        val scopedAuthorization = currentCoroutineContext()[QueryRunAuthorization]
+        if (scopedWorld.isNotEmpty() && scopedAuthorization == null) {
+            return buildErrorResult(name, "missing_user_identity", "A signed caller token is required.")
+        }
         val source = args.stringFieldOrNull("source")
         val sourceLanguageStr = args.stringFieldOrNull("source_language")
 
@@ -256,8 +263,12 @@ class QueryTool(
                 .setSource(source)
                 .setSourceLanguage(sourceLanguage)
                 .setSourceSchema(sourceSchema)
-                .apply { args.stringFieldOrNull("world")?.takeIf { it.isNotBlank() }?.let { setWorld(it) } }
-                .setContext(context)
+                .apply {
+                    scopedWorld
+                        .ifEmpty { args.stringFieldOrNull("world").orEmpty() }
+                        .takeIf { it.isNotBlank() }
+                        ?.let { setWorld(it) }
+                }.setContext(context)
                 .setExecutionOptions(
                     ExecutionOptions
                         .newBuilder()
@@ -271,7 +282,13 @@ class QueryTool(
         // turn and concatenates rows up to the cap. `moreBatchesAvailable` is true when the
         // worker stream had additional batches we didn't read because the cap was hit OR the
         // collection was bounded.
-        val collected = collectAllBatches(runner.run(request0), rowLimitArg)
+        val stream =
+            if (scopedAuthorization == null) {
+                runner.run(request0)
+            } else {
+                runner.runAuthorized(request0, scopedAuthorization.value)
+            }
+        val collected = collectAllBatches(stream, rowLimitArg)
 
         if (collected.errorCode != null) {
             return buildErrorResult(name, collected.errorCode, collected.errorText ?: collected.errorCode)
