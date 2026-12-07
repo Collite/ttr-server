@@ -45,6 +45,8 @@ import org.tatrman.query.flight.ReceiptSink
 import org.tatrman.query.flight.ReceiptStore
 import org.tatrman.query.flight.StatementListener
 import org.tatrman.query.flight.receiptRoutes
+import org.tatrman.query.grpc.ScopedReadAccess
+import org.tatrman.query.grpc.QueryBearer
 import org.tatrman.query.grpc.QueryServiceImpl
 import org.tatrman.query.retry.RetryPolicy
 import org.tatrman.query.world.Worlds
@@ -131,6 +133,7 @@ fun Application.module(config: Config) {
             openTelemetry = openTelemetry,
             rawSavedQueries = savedQueryClient,
             worlds = worlds,
+            scopedReadAccess = ScopedReadAccess.fromConfig(config),
             rowWritesPrincipals =
                 config
                     .getString(
@@ -156,6 +159,7 @@ fun Application.module(config: Config) {
             // already do this; query-runner (pre-fork) was missing it, so its in-band errors
             // — e.g. the translator_rejected ResultBatch — were invisible).
             .intercept(IncomingCallLoggingInterceptor())
+            .intercept(QueryBearer)
             .addService(service)
             .apply { if (reflectionEnabled) addService(ProtoReflectionServiceV1.newInstance()) }
             .build()
