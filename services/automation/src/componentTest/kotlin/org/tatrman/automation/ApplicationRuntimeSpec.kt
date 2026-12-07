@@ -36,6 +36,7 @@ import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.ledger.*
+import org.tatrman.automation.protocol.ProtocolDocument
 import org.tatrman.automation.runner.*
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.ValuesNode
@@ -136,12 +137,13 @@ class ApplicationRuntimeSpec :
             val item =
                 """
                 {
-                  "externalId":"local-1", "asOf":"2026-10-19T12:00:00Z",
-                  "keys":[{"order_number":"4711"}],
-                  "verdicts":[{"key":{"order_number":"4711"},"route":"release","verdict_reason":"fixture"}],
-                  "actions":[{"key":{"order_number":"4711"},"action":"notify","status":"skipped"}]
+                  "externalId":" local-1 ", "asOf":"2026-10-19T12:00:00Z",
+                  "keys":[{"order-number":"4711"}],
+                  "verdicts":[{"key":{"order-number":"4711"},"route":"release","verdict_reason":"fixture"}],
+                  "actions":[{"key":{"order-number":"4711"},"action":"notify","status":"skipped"}]
                 }
                 """.trimIndent()
+            val originalEvidence = Json.parseToJsonElement(item).jsonObject
             try {
                 suspend fun ApplicationTestBuilder.submit(
                     itemJson: String = item,
@@ -168,13 +170,7 @@ class ApplicationRuntimeSpec :
                 }
                 f.api(extraConfig = config) { _ ->
                     val reordered =
-                        JsonObject(
-                            Json
-                                .parseToJsonElement(item)
-                                .jsonObject.entries
-                                .reversed()
-                                .associate { it.toPair() },
-                        )
+                        JsonObject(originalEvidence.entries.reversed().associate { it.toPair() })
                     Json.parseToJsonElement(submit(reordered.toString()).bodyAsText()) shouldBe
                         Json.parseToJsonElement("""{"imported":1,"rejected":0}""")
                     val conflict = submit(item.replace("4711", "4712"))
@@ -202,7 +198,17 @@ class ApplicationRuntimeSpec :
                     client.get("/automation/runs/$runId") { bearerAuth(uploader) }.status shouldBe HttpStatusCode.OK
                     val protocol = client.get("/automation/runs/$runId/protocol") { bearerAuth(uploader) }
                     protocol.status shouldBe HttpStatusCode.OK
-                    protocol.bodyAsText().contains("ungoverned") shouldBe true
+                    val retained =
+                        Json
+                            .decodeFromString<ProtocolDocument>(protocol.bodyAsText())
+                            .sections
+                            .getValue("automation")
+                            .first()
+                            .payload.jsonObject
+                    retained["governance"] shouldBe JsonPrimitive("ungoverned")
+                    for ((name, value) in originalEvidence) {
+                        retained[name] shouldBe value
+                    }
                     client.post("/automation/runs/$runId/evaluate") { bearerAuth(uploader) }.status shouldBe
                         HttpStatusCode.Conflict
                     transaction {

@@ -124,9 +124,7 @@ private data class ImportEvidence(
 private fun importEvidence(value: JsonElement): ImportEvidence? {
     val row = value as? JsonObject ?: return null
     if (row.keys != setOf("externalId", "asOf", "keys", "verdicts", "actions")) return null
-    val externalId =
-        row.text("externalId")?.takeIf { it.length <= 256 && it == it.trim() && it.none(Char::isISOControl) }
-            ?: return null
+    val externalId = row.text("externalId")?.takeIf { it.length <= 256 } ?: return null
     val asOf =
         try {
             Instant.parse(row.text("asOf") ?: return null)
@@ -160,10 +158,7 @@ private fun validKey(value: JsonElement): Boolean {
     val key = value as? JsonObject ?: return false
     return key.size in 1..MAX_KEY_COLUMNS &&
         key.all { (name, field) ->
-            name.length in 1..128 &&
-                name.all { it.isLetterOrDigit() || it == '_' } &&
-                field is JsonPrimitive &&
-                field.isEvidenceScalar()
+            name.isDatabaseText() && field is JsonPrimitive && field.isEvidenceScalar()
         }
 }
 
