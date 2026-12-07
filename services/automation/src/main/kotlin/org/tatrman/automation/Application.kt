@@ -38,6 +38,8 @@ import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.ledger.Ledger
+import org.tatrman.automation.api.opsRoutes
+import org.tatrman.automation.api.runImportRoutes
 import org.tatrman.automation.runner.GrpcQueryRun
 import org.tatrman.automation.runner.RunRuntime
 import org.tatrman.automation.staging.StagingStores
@@ -222,6 +224,8 @@ fun Application.module(config: Config) {
         healthRoutes(sources)
         authenticate(AUTOMATION_AUTH) {
             runRoutes(runtime)
+            opsRoutes(automation.ops)
+            runImportRoutes(automation.ops, bundles, ledger)
             descriptorRoutes(
                 DescriptorSources(
                     bundles = bundles,

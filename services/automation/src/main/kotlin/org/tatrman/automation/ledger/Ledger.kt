@@ -28,6 +28,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.notInList
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -135,6 +136,21 @@ const val RUN_KIND_PERFORM = "perform"
  * at Open and is closed there; it evaluates nothing and has no batch of its own.
  */
 const val RUN_KIND_ANSWER = "answer"
+const val RUN_KIND_IMPORT = "import"
+
+internal data class OfflineRunImport(
+    val recipe: String,
+    val program: String,
+    val deployment: String,
+    val deploymentIdentity: String,
+    val bundle: String,
+    val uploaderSubject: String,
+    val uploaderPrincipal: String,
+    val externalId: String,
+    val asOf: Instant,
+    val digest: String,
+    val evidence: JsonObject,
+)
 
 /** S3.5 (contract 4): `evaluate`, a part read or `close` of an answer run — `409 close-not-ready · answer-run`. */
 fun answerRun(runId: UUID): org.tatrman.automation.api.AutomationException =
@@ -2031,6 +2047,55 @@ class Ledger(
         }
     }
 
+    /** One uniqueness decision, terminal run and sealed protocol in the same transaction. */
+    internal fun importOfflineRun(imported: OfflineRunImport): Boolean {
+        outermost("importOfflineRun")
+        return transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
+            val id = UUID.randomUUID()
+            val claimed =
+                RunImportKeys.insertIgnore {
+                    it[uploaderSubject] = imported.uploaderSubject
+                    it[deploymentIdentity] = imported.deploymentIdentity
+                    it[externalId] = imported.externalId
+                    it[payloadDigest] = imported.digest
+                    it[run] = id
+                }
+            if (claimed.insertedCount == 0) {
+                // A concurrent INSERT winner is visible to this next statement at READ COMMITTED.
+                return@transaction RunImportKeys
+                    .select(RunImportKeys.payloadDigest)
+                    .where {
+                        (RunImportKeys.uploaderSubject eq imported.uploaderSubject) and
+                            (RunImportKeys.deploymentIdentity eq imported.deploymentIdentity) and
+                            (RunImportKeys.externalId eq imported.externalId)
+                    }.single()[RunImportKeys.payloadDigest] == imported.digest
+            }
+            val now = clock.instant()
+            insertRun(
+                RunOpen(
+                    recipe = imported.recipe,
+                    program = imported.program,
+                    deployment = imported.deployment,
+                    bundle = imported.bundle,
+                    asOf = imported.asOf,
+                    caller = imported.uploaderPrincipal,
+                    governed = false,
+                    kind = RUN_KIND_IMPORT,
+                    callerSubject = imported.uploaderSubject,
+                ),
+                now,
+                id,
+            )
+            insertProtocol(id, ProtocolSection.AUTOMATION, imported.evidence, now.utc())
+            insertProtocol(id, ProtocolSection.AUTOMATION, SEALED, now.utc())
+            Runs.update({ Runs.id eq id }) {
+                it[status] = RunStatus.CLOSED.wire
+                it[endedAt] = now.utc()
+            }
+            true
+        }
+    }
+
     /**
      * S3.1 T4 `GET /automation/runs`: [subject]'s runs, newest first (`started_at`, then id), after the [before]
      * cursor and strictly after [since]; [status] null = every status.
@@ -2523,8 +2588,8 @@ class Ledger(
     private fun insertRun(
         open: RunOpen,
         now: Instant,
+        runId: UUID = UUID.randomUUID(),
     ): UUID {
-        val runId = UUID.randomUUID()
         Runs.insert {
             it[id] = runId
             it[recipe] = open.recipe

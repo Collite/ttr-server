@@ -11,10 +11,10 @@ import io.ktor.server.auth.AuthenticationFailedCause
 import io.ktor.server.auth.AuthenticationProvider
 import io.ktor.server.auth.principal
 import io.ktor.server.response.header
-import io.ktor.server.response.respond
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.respondAutomationError
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.mcp.identity.BearerVerifier
 import org.tatrman.mcp.identity.IdentityResolver
@@ -155,7 +155,7 @@ class AutomationBearerProvider private constructor(
                 ) { challenge, call ->
                     val refusal = unauthenticated(check.reason)
                     call.response.header(HttpHeaders.WWWAuthenticate, "Bearer")
-                    call.respond(refusal.code.status, refusal.envelope())
+                    call.respondAutomationError(refusal)
                     challenge.complete()
                 }
         }

@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.api
+
+import com.typesafe.config.ConfigFactory
+import com.typesafe.config.ConfigRenderOptions
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.parseHeaderValue
+import io.ktor.http.withCharset
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.tatrman.automation.config.OpsConfig
+import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.identity.caller
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import java.util.Date
+import java.util.zip.GZIPOutputStream
+
+private val archiveType = ContentType.parse("application/x-tar+gzip")
+internal const val OPS_PACKAGE_PATH = "/automation/ops/package.ttrm"
+
+private class OpsArtefact(
+    val bytes: ByteArray,
+    val contentType: ContentType,
+) {
+    val etag = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("", "\"", "\"") { "%02x".format(it) }
+}
+
+fun Route.opsRoutes(config: OpsConfig) {
+    val model = OpsArtefact(opsModel(), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
+    val archive = OpsArtefact(opsArchive(model.bytes), archiveType)
+    val policies =
+        OpsArtefact(opsPolicies(config.roles).encodeToByteArray(), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
+    get(OPS_PACKAGE_PATH) {
+        call.requireOpsReader(config)
+        call.response.header(HttpHeaders.Vary, HttpHeaders.Accept)
+        val accept = call.request.headers[HttpHeaders.Accept]
+        val wantsArchive =
+            parseHeaderValue(accept).any {
+                it.value.equals(archiveType.toString(), ignoreCase = true) && it.quality > 0
+            }
+        call.respondArtefact(if (wantsArchive) archive else model)
+    }
+    get("/automation/ops/policies.conf") {
+        call.requireOpsReader(config)
+        call.respondArtefact(policies)
+    }
+}
+
+private fun ApplicationCall.requireOpsReader(config: OpsConfig) {
+    val caller = caller()
+    if (caller.roles.none(config.roles::contains) &&
+        !(caller.kind == TokenKind.SERVICE && caller.sub in config.readerSubjects)
+    ) {
+        throw AutomationException(ErrorCode.IDENTITY, "ops artefacts are not available to this caller")
+    }
+}
+
+private suspend fun ApplicationCall.respondArtefact(artefact: OpsArtefact) {
+    response.header(HttpHeaders.ETag, artefact.etag)
+    response.header(HttpHeaders.CacheControl, "private, no-cache")
+    val requestedTags =
+        request.headers
+            .getAll(HttpHeaders.IfNoneMatch)
+            .orEmpty()
+            .flatMap { it.split(',') }
+    if (requestedTags.any { it.trim().let { tag -> tag == "*" || tag.removePrefix("W/") == artefact.etag } }) {
+        respond(HttpStatusCode.NotModified)
+    } else {
+        respondBytes(artefact.bytes, artefact.contentType)
+    }
+}
+
+internal fun opsModel(): ByteArray =
+    checkNotNull(OpsArtefact::class.java.getResourceAsStream("/ops/automation-ops.ttrm")).use { it.readBytes() }
+
+internal fun opsArchive(model: ByteArray): ByteArray =
+    ByteArrayOutputStream()
+        .apply {
+            TarArchiveOutputStream(GZIPOutputStream(this)).use { tar ->
+                val entry = TarArchiveEntry("automation/ops/automation-ops.ttrm")
+                entry.size = model.size.toLong()
+                entry.modTime = Date(0)
+                tar.putArchiveEntry(entry)
+                tar.write(model)
+                tar.closeArchiveEntry()
+            }
+        }.toByteArray()
+
+internal fun opsPolicies(roles: Set<String>): String {
+    val substitutions =
+        if (roles.isEmpty()) {
+            ConfigFactory.empty()
+        } else {
+            ConfigFactory.parseMap(mapOf("automationOpsRoles" to roles.sorted()))
+        }
+    val resolved =
+        ConfigFactory
+            .parseResources("ops/policies.conf")
+            .resolveWith(
+                substitutions,
+                com.typesafe.config.ConfigResolveOptions
+                    .noSystem(),
+            )
+    return resolved.root().render(ConfigRenderOptions.concise())
+}

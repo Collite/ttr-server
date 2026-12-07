@@ -1,0 +1,37 @@
+package automation.ops
+model er
+
+def entity run {
+    description: { en: "Automation run", cs: "Běh automatizace" }
+    attributes: [
+        def attribute id                   { type: text, isKey: true },
+        def attribute recipe               { type: text },
+        def attribute program              { type: text, optional: true },
+        def attribute deployment           { type: text, optional: true },
+        def attribute kind                 { type: text },
+        def attribute status               { type: text },
+        def attribute governance           { type: text },
+        def attribute dry_run              { type: bool },
+        def attribute as_of                { type: timestamp, optional: true },
+        def attribute started_at           { type: timestamp },
+        def attribute ended_at             { type: timestamp, optional: true },
+        def attribute engine_instance_id   { type: text, optional: true },
+        def attribute business_key         { type: text, optional: true },
+        def attribute engine_task_id       { type: text, optional: true },
+        def attribute engine_deployment_id { type: text, optional: true },
+        def attribute asserted_person     { type: text, optional: true },
+        def attribute person_verified      { type: bool, optional: true }
+    ]
+}
+
+def entity deployment {
+    description: { en: "Served deployment", cs: "Nasazená automatizace" }
+    attributes: [
+        def attribute name    { type: text, isKey: true },
+        def attribute program { type: text },
+        def attribute executor_target { type: text },
+        def attribute run_as  { type: text },
+        def attribute enabled { type: bool },
+        def attribute world   { type: text }
+    ]
+}

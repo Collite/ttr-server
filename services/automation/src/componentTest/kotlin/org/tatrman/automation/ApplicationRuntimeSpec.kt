@@ -70,13 +70,163 @@ class ApplicationRuntimeSpec :
 
         fun fixture(
             namedIdentity: Boolean = false,
+            offlineDeployment: Boolean = false,
             beforeRead: suspend () -> Unit = {},
         ) = ApplicationRuntimeFixture(
             tempdir(prefix = "application-runtime-").toPath(),
             realm,
             namedIdentity,
+            offlineDeployment,
             beforeRead,
         )
+
+        "ops artefacts require entitlement even for conditional reads" {
+            val f = fixture()
+            val operator = realm.person(roles = listOf("ops"))
+            val reader = realm.service("metadata-fixture")
+            try {
+                f.api(
+                    extraConfig = """
+                        automation.ops.roles = ["ops"]
+                        automation.ops.readerSubjects = ["sub-metadata-fixture"]
+                    """,
+                ) { _ ->
+                    val path = "/automation/ops/package.ttrm"
+                    val metadataAccept = "application/x-tar+gzip, application/gzip, application/octet-stream"
+                    val text = client.get(path) { bearerAuth(operator) }
+                    text.status shouldBe HttpStatusCode.OK
+                    text.bodyAsText().contains("def entity deployment") shouldBe true
+                    val archive =
+                        client.get(path) {
+                            bearerAuth(reader)
+                            header(HttpHeaders.Accept, metadataAccept)
+                        }
+                    archive.status shouldBe HttpStatusCode.OK
+                    archive.contentType() shouldBe ContentType.parse("application/x-tar+gzip")
+                    val tag = requireNotNull(archive.headers[HttpHeaders.ETag])
+                    (tag == text.headers[HttpHeaders.ETag]) shouldBe false
+                    client.get(path) { header(HttpHeaders.Accept, metadataAccept) }.status shouldBe
+                        HttpStatusCode.Unauthorized
+                    for ((bearer, status) in listOf(
+                        reader to HttpStatusCode.NotModified,
+                        f.token to HttpStatusCode.Forbidden,
+                    )) {
+                        client
+                            .get(path) {
+                                bearerAuth(bearer)
+                                header(HttpHeaders.Accept, metadataAccept)
+                                header(HttpHeaders.IfNoneMatch, tag)
+                            }.status shouldBe status
+                    }
+                    client.get("/automation/ops/policies.conf") { bearerAuth(operator) }.status shouldBe
+                        HttpStatusCode.OK
+                    client.get("/automation/ops/policies.conf") { bearerAuth(f.token) }.status shouldBe
+                        HttpStatusCode.Forbidden
+                }
+            } finally {
+                f.close()
+            }
+        }
+
+        "offline imports are sealed owner evidence and replay stays inert across restart" {
+            val f = fixture(offlineDeployment = true)
+            val uploader = realm.service("offline-fixture")
+            val peer = realm.service("offline-peer")
+            val config = """automation.ops.importDeployments { "sub-offline-fixture" = ["release_offline"] }"""
+            val item =
+                """
+                {
+                  "externalId":"local-1", "asOf":"2026-10-19T12:00:00Z",
+                  "keys":[{"order_number":"4711"}],
+                  "verdicts":[{"key":{"order_number":"4711"},"route":"release","verdict_reason":"fixture"}],
+                  "actions":[{"key":{"order_number":"4711"},"action":"notify","status":"skipped"}]
+                }
+                """.trimIndent()
+            try {
+                suspend fun ApplicationTestBuilder.submit(
+                    itemJson: String = item,
+                    bearer: String = uploader,
+                ) = client.post("/automation/runs/import") {
+                    bearerAuth(bearer)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"deployment":"release_offline","engine":"python-offline","runs":[$itemJson]}""")
+                }
+                lateinit var runId: String
+                f.api(extraConfig = config) { _ ->
+                    submit(bearer = peer).status shouldBe HttpStatusCode.Forbidden
+                    coroutineScope {
+                        repeat(3) {
+                            launch {
+                                val accepted = submit()
+                                accepted.status shouldBe HttpStatusCode.Accepted
+                                Json.parseToJsonElement(accepted.bodyAsText()) shouldBe
+                                    Json.parseToJsonElement("""{"imported":1,"rejected":0}""")
+                            }
+                        }
+                    }
+                    runId = transaction { Runs.selectAll().single()[Runs.id].toString() }
+                }
+                f.api(extraConfig = config) { _ ->
+                    val reordered =
+                        JsonObject(
+                            Json
+                                .parseToJsonElement(item)
+                                .jsonObject.entries
+                                .reversed()
+                                .associate { it.toPair() },
+                        )
+                    Json.parseToJsonElement(submit(reordered.toString()).bodyAsText()) shouldBe
+                        Json.parseToJsonElement("""{"imported":1,"rejected":0}""")
+                    val conflict = submit(item.replace("4711", "4712"))
+                    Json.parseToJsonElement(conflict.bodyAsText()) shouldBe
+                        Json.parseToJsonElement("""{"imported":0,"rejected":1}""")
+                    val modelTarget = item.dropLast(1) + ""","entity":"order"}"""
+                    val nullInText = item.replace("fixture", """offline\u0000fixture""")
+                    val outOfRangeNumber = item.replace("\"4711\"", "1e150000")
+                    val mixed = submit(listOf(modelTarget, nullInText, outOfRangeNumber, item).joinToString(","))
+                    mixed.status shouldBe HttpStatusCode.Accepted
+                    Json.parseToJsonElement(mixed.bodyAsText()) shouldBe
+                        Json.parseToJsonElement("""{"imported":1,"rejected":3}""")
+                    submit(List(65) { item }.joinToString(",")).status shouldBe HttpStatusCode.BadRequest
+                    submit(" ".repeat(1_048_576) + item).status shouldBe HttpStatusCode.BadRequest
+                    client
+                        .get(
+                            "/automation/runs?kind=import",
+                        ) { bearerAuth(uploader) }
+                        .bodyAsText()
+                        .contains(runId) shouldBe
+                        true
+                    client.get("/automation/runs/$runId/protocol") { bearerAuth(peer) }.status shouldBe
+                        HttpStatusCode.Forbidden
+                    client.get("/automation/runs/$runId") { bearerAuth(peer) }.status shouldBe HttpStatusCode.Forbidden
+                    client.get("/automation/runs/$runId") { bearerAuth(uploader) }.status shouldBe HttpStatusCode.OK
+                    val protocol = client.get("/automation/runs/$runId/protocol") { bearerAuth(uploader) }
+                    protocol.status shouldBe HttpStatusCode.OK
+                    protocol.bodyAsText().contains("ungoverned") shouldBe true
+                    client.post("/automation/runs/$runId/evaluate") { bearerAuth(uploader) }.status shouldBe
+                        HttpStatusCode.Conflict
+                    transaction {
+                        Runs.selectAll().single()[Runs.governance] shouldBe "ungoverned"
+                        Batches.selectAll().count() shouldBe 0
+                        RunEvaluations.selectAll().count() shouldBe 0
+                        ProgramWindows.selectAll().count() shouldBe 0
+                        RunOutputs.selectAll().count() shouldBe 0
+                        RunProtocol.selectAll().count() shouldBe 2
+                        exec("SELECT count(*) FROM cz.release_order_verdict") { rows ->
+                            rows.next()
+                            rows.getLong(1)
+                        } shouldBe
+                            0L
+                    }
+                    f.requests.size shouldBe 0
+                }
+                f.api { _ ->
+                    submit().status shouldBe HttpStatusCode.Forbidden
+                }
+            } finally {
+                f.close()
+            }
+        }
 
         "production refresh maps demo to cz and a refused type change keeps the served bundle" {
             val f = fixture()
@@ -873,6 +1023,7 @@ private class ApplicationRuntimeFixture(
     private val root: Path,
     private val realm: TestRealm,
     private val namedIdentity: Boolean,
+    offlineDeployment: Boolean,
     private val beforeRead: suspend () -> Unit,
 ) : AutoCloseable {
     val token = realm.person()
@@ -931,9 +1082,19 @@ private class ApplicationRuntimeFixture(
             .start()
 
     init {
+        val world = source.resolve("model/worlds/demo.ttrm")
         if (!namedIdentity) {
-            val world = source.resolve("model/worlds/demo.ttrm")
             world.writeText(world.readText().replace("run_as: identity.automation_decider", "run_as: caller"))
+        }
+        if (offlineDeployment) {
+            world.writeText(
+                world.readText().replace(
+                    "def executor native",
+                    "def executor offline { extends: python_offline }\n" +
+                        "    def deployment release_offline { program: release_on_placement, target: offline, " +
+                        "run_as: caller, ungoverned: true }\n    def executor native",
+                ),
+            )
         }
         // ⚑AU-S31-4: an on-event run lives by its sync budget. These specs drive the async (202) path with a 50 ms
         // sync wait and a batch deadline, so their keyed program runs in batch mode.
@@ -1098,6 +1259,7 @@ private class ApplicationRuntimeFixture(
         previewTokenUrl: String? = null,
         previewAuthorityCa: Path? = null,
         previewTokenCa: Path? = null,
+        extraConfig: String = "",
         block: suspend ApplicationTestBuilder.(Application) -> Unit,
     ) {
         val db = LedgerTestDb.db
@@ -1152,7 +1314,12 @@ private class ApplicationRuntimeFixture(
                                 },
                             )
                         } ?: ConfigFactory.empty()
-                    preview.withFallback(base).withFallback(ConfigFactory.parseResources("application.conf")).resolve()
+                    ConfigFactory
+                        .parseString(extraConfig)
+                        .withFallback(preview)
+                        .withFallback(base)
+                        .withFallback(ConfigFactory.parseResources("application.conf"))
+                        .resolve()
                 }
         try {
             testApplication {

@@ -182,4 +182,5 @@ private val RUN_KINDS =
         org.tatrman.automation.ledger.RUN_KIND_QUERY,
         org.tatrman.automation.ledger.RUN_KIND_PERFORM,
         org.tatrman.automation.ledger.RUN_KIND_ANSWER,
+        org.tatrman.automation.ledger.RUN_KIND_IMPORT,
     )

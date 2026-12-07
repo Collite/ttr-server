@@ -243,6 +243,45 @@ data class BudgetsConfig(
     val detailLimit: Int,
 )
 
+data class OpsConfig(
+    val roles: Set<String> = emptySet(),
+    val readerSubjects: Set<String> = emptySet(),
+    val importDeployments: Map<String, Set<String>> = emptyMap(),
+) {
+    init {
+        require((roles + readerSubjects + importDeployments.keys).all { it.isNotBlank() && it == it.trim() }) {
+            "automation.ops roles and subjects must be nonblank and trimmed"
+        }
+        require(
+            importDeployments.values.all { names ->
+                names.isNotEmpty() &&
+                    names.all { it.isNotBlank() && it == it.trim() }
+            },
+        ) {
+            "automation.ops.importDeployments must map each subject to nonblank deployment names"
+        }
+    }
+
+    internal companion object {
+        fun load(c: Config): OpsConfig {
+            if (!c.hasPath("ops")) return OpsConfig()
+            val ops = c.getConfig("ops")
+            val imports = ops.getConfig("importDeployments")
+            return OpsConfig(
+                ops.getStringList("roles").toSet(),
+                ops.getStringList("readerSubjects").toSet(),
+                imports.root().keys.associateWith {
+                    imports
+                        .getStringList(
+                            com.typesafe.config.ConfigUtil
+                                .joinPath(it),
+                        ).toSet()
+                },
+            )
+        }
+    }
+}
+
 /**
  * The service's configuration (AU contracts §8), typed from `automation.*` of HOCON. [load] fails on the first
  * read when a required key is missing — `db.host`, `door.queryUrl`, `door.metadataUrl`, `auth.jwksUrl`,
@@ -282,7 +321,12 @@ data class AutomationConfig(
     val devRoutes: Boolean = false,
     val query: QueryConfig = QueryConfig(),
     val engine: EngineConfig = EngineConfig(),
+    val ops: OpsConfig = OpsConfig(),
 ) {
+    init {
+        require(auth.audience != null || ops == OpsConfig()) { "automation.ops requires automation.auth.audience" }
+    }
+
     companion object {
         const val ROOT = "automation"
         val REQUIRED = listOf("db.host", "door.queryUrl", "door.metadataUrl", "auth.jwksUrl", "auth.issuer")
@@ -417,6 +461,7 @@ data class AutomationConfig(
                             !it.timeout.isNegative && !it.timeout.isZero,
                         ) { "automation config: invalid engine.timeout" }
                     },
+                ops = OpsConfig.load(c),
             )
         }
 

@@ -16,6 +16,7 @@ application {
 
 tasks.test {
     useJUnitPlatform()
+    inputs.file(rootProject.file("services/automation/src/main/resources/ops/policies.conf"))
 }
 
 val osArch = System.getProperty("os.arch").lowercase()
