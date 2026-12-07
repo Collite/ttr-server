@@ -57,7 +57,10 @@ class ScopedReadAccess(
             .build()
     }
 
-    internal fun classify(plan: PlanNode): ScopedAccess {
+    internal fun classify(
+        plan: PlanNode,
+        selectedConnection: String,
+    ): ScopedAccess {
         // Includes scans inside expression subqueries and nested writes. Compare structured physical names.
         val nodes = plan.nestedMessages().filterIsInstance<PlanNode>().toList()
         val targets =
@@ -76,10 +79,14 @@ class ScopedReadAccess(
                     else -> null
                 }
             }
-        // Search-path dialects can emit an unqualified table name. A same-name reference in
-        // another namespace must not bypass the scope by resolving to the protected physical table.
-        if (targets.any { it.isRelation(relation) } ||
-            (targets + scans).any { it.isRelation(forbiddenRelation) || it.mayAlias(relation) }
+        val relations = targets + scans
+        if (targets.any { it.isRelation(relation) } || relations.any { it.isRelation(forbiddenRelation) }) {
+            return ScopedAccess.DENIED
+        }
+        // SQL emission can drop the namespace. If no connection was selected, Dispatch still
+        // derives the route, so the protected search path cannot be ruled out here.
+        if ((selectedConnection.isEmpty() || selectedConnection == connection) &&
+            relations.any { it.mayAlias(relation) }
         ) {
             return ScopedAccess.DENIED
         }

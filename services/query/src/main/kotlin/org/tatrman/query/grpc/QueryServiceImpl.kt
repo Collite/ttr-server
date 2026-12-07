@@ -152,7 +152,7 @@ class QueryServiceImpl(
 
                     suspend fun scopedContext(plan: PlanNode): PipelineContext? {
                         val allowed =
-                            when (scopedReadAccess?.classify(plan) ?: ScopedAccess.UNRELATED) {
+                            when (scopedReadAccess?.classify(plan, connectionId) ?: ScopedAccess.UNRELATED) {
                                 ScopedAccess.UNRELATED -> context
                                 ScopedAccess.DENIED -> null
                                 ScopedAccess.READ ->
@@ -1564,6 +1564,7 @@ class QueryServiceImpl(
             detail: String,
         ): CompileResponse = response.addMessages(errorMessage(code, detail)).build()
         worlds.refusal(request.world)?.let { return refuse(it.first, it.second) }
+        val connectionId = worlds.connectionOf(request.world).orEmpty()
         if (request.hasAllowedErReads()) return refuse("out-of-scope-read", "row_writes")
         if (context.userId.isBlank()) return refuse("identity", "row_writes requires user_id")
         if (context.userId !in
@@ -1579,7 +1580,9 @@ class QueryServiceImpl(
                     ?: return refuse("translator_unavailable", "row_writes translation unavailable")
             response.addAllMessages(parsed.messagesList)
             if (parsed.messagesList.any { it.severity == Severity.ERROR }) return response.build()
-            if ((scopedReadAccess?.classify(parsed.plan) ?: ScopedAccess.UNRELATED) != ScopedAccess.UNRELATED) {
+            if ((scopedReadAccess?.classify(parsed.plan, connectionId) ?: ScopedAccess.UNRELATED) !=
+                ScopedAccess.UNRELATED
+            ) {
                 return refuse("access_denied", "The protected relation cannot participate in ordered writes")
             }
             workingContext = parsed.context
@@ -1611,7 +1614,9 @@ class QueryServiceImpl(
                 return response.build()
             }
             check(validated.plan.nodeCase == PlanNode.NodeCase.ROW_WRITES) { "validator changed row_writes root" }
-            if ((scopedReadAccess?.classify(validated.plan) ?: ScopedAccess.UNRELATED) != ScopedAccess.UNRELATED) {
+            if ((scopedReadAccess?.classify(validated.plan, connectionId) ?: ScopedAccess.UNRELATED) !=
+                ScopedAccess.UNRELATED
+            ) {
                 return refuse("access_denied", "The protected relation cannot participate in ordered writes")
             }
             workingContext = validated.context
