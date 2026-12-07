@@ -5,6 +5,7 @@ import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import com.sun.net.httpserver.HttpServer
 import com.typesafe.config.ConfigFactory
+import io.kotest.assertions.throwables.shouldThrow
 import io.grpc.Metadata
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.kotest.core.spec.style.StringSpec
@@ -61,6 +62,20 @@ private const val DISPLAY = "reader-display"
 
 class ScopedQueryOboSpec :
     StringSpec({
+        "the scoped profile defaults off and requires a verifying issuer and fixed audience" {
+            val security = QueryMcpConfig.load().security
+            security.scopedQueryWorld shouldBe ""
+            val verifying = security.copy(verifySignature = true, issuer = ISSUER, audience = AUDIENCE)
+            for (invalid in listOf(
+                verifying.copy(verifySignature = false),
+                verifying.copy(issuer = ""),
+                verifying.copy(audience = ""),
+            )) {
+                shouldThrow<IllegalArgumentException> { invalid.copy(scopedQueryWorld = SCOPED_WORLD) }
+            }
+            shouldThrow<IllegalArgumentException> { verifying.copy(scopedQueryWorld = " ") }
+        }
+
         "the signed HTTP caller reaches only the individual Run as opaque subject and original bearer" {
             withDoor { door ->
                 val token = door.token("first")
@@ -84,8 +99,8 @@ class ScopedQueryOboSpec :
         "missing or wrong world and conflicting asserted identity fail before any Run" {
             withDoor { door ->
                 val token = door.token("first")
-                door.call(2, token, world = null) shouldContain "world"
-                door.call(3, token, world = "other-world") shouldContain "world"
+                door.call(2, token, world = null) shouldContain "scoped_world_required"
+                door.call(3, token, world = "other-world") shouldContain "scoped_world_required"
                 door.call(4, token, assertedId = DISPLAY) shouldContain "identity_conflict"
                 door.call(5, token, assertedHeader = DISPLAY) shouldContain "identity_conflict"
                 door.arrived.tryReceive().isFailure shouldBe true
@@ -129,11 +144,19 @@ class ScopedQueryOboSpec :
         }
     })
 
-private data class RunObservation(val world: String, val subject: String, val bearerLabel: String?, val roles: List<String>)
+private data class RunObservation(
+    val world: String,
+    val subject: String,
+    val bearerLabel: String?,
+    val roles: List<String>,
+)
 
 private fun newKeyPair(): KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
 
-private class DoorProbe(val keyPair: KeyPair, val client: HttpClient) {
+private class DoorProbe(
+    val keyPair: KeyPair,
+    val client: HttpClient,
+) {
     val arrived = Channel<RunObservation>(Channel.UNLIMITED)
     val release = CompletableDeferred<Unit>()
     private val tokens = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -147,7 +170,8 @@ private class DoorProbe(val keyPair: KeyPair, val client: HttpClient) {
         issuer: String = ISSUER,
         subject: String? = SUBJECT,
     ): String =
-        JWT.create()
+        JWT
+            .create()
             .withKeyId("fixture-key")
             .withIssuer(issuer)
             .withAudience(audience)
@@ -159,9 +183,17 @@ private class DoorProbe(val keyPair: KeyPair, val client: HttpClient) {
             .sign(Algorithm.RSA256(signer.public as RSAPublicKey, signer.private as RSAPrivateKey))
             .also { tokens["Bearer $it"] = label }
 
-    fun observe(request: RunRequest, bearer: String?) {
+    fun observe(
+        request: RunRequest,
+        bearer: String?,
+    ) {
         val label = bearer?.let { tokens[it] ?: "unexpected bearer" }
-        check(arrived.trySend(RunObservation(request.world, request.context.userId, label, request.context.authRolesList)).isSuccess)
+        check(
+            arrived
+                .trySend(
+                    RunObservation(request.world, request.context.userId, label, request.context.authRolesList),
+                ).isSuccess,
+        )
     }
 
     suspend fun call(
@@ -187,29 +219,42 @@ private class DoorProbe(val keyPair: KeyPair, val client: HttpClient) {
                     assertedHeader?.let { append("X-User-Id", it) }
                 }
                 contentType(ContentType.Application.Json)
-                setBody("""{"jsonrpc":"2.0","id":$id,"method":"tools/call","params":{"name":"query","arguments":$args}}""")
+                setBody(
+                    """{"jsonrpc":"2.0","id":$id,"method":"tools/call","params":{"name":"query","arguments":$args}}""",
+                )
             }.bodyAsText()
     }
 }
 
-private suspend fun withDoor(scoped: Boolean = true, hold: Boolean = false, test: suspend (DoorProbe) -> Unit) {
-        val pair = newKeyPair()
-        val key = pair.public as RSAPublicKey
-        val jwks = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val encoder = Base64.getUrlEncoder().withoutPadding()
-        val modulus = encoder.encodeToString(key.modulus.toByteArray().dropWhile { it == 0.toByte() }.toByteArray())
-        val exponent = encoder.encodeToString(key.publicExponent.toByteArray())
-        jwks.createContext("/jwks") { exchange ->
-            val json = """{"keys":[{"kty":"RSA","kid":"fixture-key","n":"$modulus","e":"$exponent"}]}""".toByteArray()
-            exchange.sendResponseHeaders(200, json.size.toLong())
-            exchange.responseBody.use { it.write(json) }
-        }
-        jwks.start()
-        val client = HttpClient(ClientCIO)
-        val probe = DoorProbe(pair, client)
-        val metadataKey = Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER)
-        val authContext = Context.key<String>("fixture-run-bearer")
-        val inbound = object : ServerInterceptor {
+private suspend fun withDoor(
+    scoped: Boolean = true,
+    hold: Boolean = false,
+    test: suspend (DoorProbe) -> Unit,
+) {
+    val pair = newKeyPair()
+    val key = pair.public as RSAPublicKey
+    val jwks = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val encoder = Base64.getUrlEncoder().withoutPadding()
+    val modulus =
+        encoder.encodeToString(
+            key.modulus
+                .toByteArray()
+                .dropWhile { it == 0.toByte() }
+                .toByteArray(),
+        )
+    val exponent = encoder.encodeToString(key.publicExponent.toByteArray())
+    jwks.createContext("/jwks") { exchange ->
+        val json = """{"keys":[{"kty":"RSA","kid":"fixture-key","n":"$modulus","e":"$exponent"}]}""".toByteArray()
+        exchange.sendResponseHeaders(200, json.size.toLong())
+        exchange.responseBody.use { it.write(json) }
+    }
+    jwks.start()
+    val client = HttpClient(ClientCIO)
+    val probe = DoorProbe(pair, client)
+    val metadataKey = Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER)
+    val authContext = Context.key<String>("fixture-run-bearer")
+    val inbound =
+        object : ServerInterceptor {
             override fun <ReqT, RespT> interceptCall(
                 call: ServerCall<ReqT, RespT>,
                 headers: Metadata,
@@ -219,19 +264,30 @@ private suspend fun withDoor(scoped: Boolean = true, hold: Boolean = false, test
                 return Contexts.interceptCall(Context.current().withValue(authContext, value), call, headers, next)
             }
         }
-        val grpc =
-            NettyServerBuilder
-                .forAddress(InetSocketAddress("127.0.0.1", 0))
-                .intercept(inbound)
-                .addService(object : QueryServiceGrpcKt.QueryServiceCoroutineImplBase() {
-                    override fun run(request: RunRequest) = flow {
-                        probe.observe(request, authContext.get())
-                        if (hold) probe.release.await()
-                        emit(ResultBatch.newBuilder().setIsFirst(true).setIsLast(true).build())
-                    }
-                }).build().start()
-        val settings =
-            ConfigFactory.parseString(
+    val grpc =
+        NettyServerBuilder
+            .forAddress(InetSocketAddress("127.0.0.1", 0))
+            .intercept(inbound)
+            .addService(
+                object : QueryServiceGrpcKt.QueryServiceCoroutineImplBase() {
+                    override fun run(request: RunRequest) =
+                        flow {
+                            probe.observe(request, authContext.get())
+                            if (hold) probe.release.await()
+                            emit(
+                                ResultBatch
+                                    .newBuilder()
+                                    .setIsFirst(true)
+                                    .setIsLast(true)
+                                    .build(),
+                            )
+                        }
+                },
+            ).build()
+            .start()
+    val settings =
+        ConfigFactory
+            .parseString(
                 """
                 query-mcp.security {
                     verify-signature = true
@@ -242,23 +298,26 @@ private suspend fun withDoor(scoped: Boolean = true, hold: Boolean = false, test
                 }
                 """.trimIndent(),
             ).withFallback(ConfigFactory.load())
-        val cfg = QueryMcpConfig.load(settings)
-        val address = QueryMcpConfig.GrpcEndpoint("127.0.0.1", grpc.port, 10)
-        try {
-            GrpcQueryRunnerClient(address, cfg.limits.maxMessageBytes).use { runner ->
-                val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
+    val cfg = QueryMcpConfig.load(settings)
+    val address = QueryMcpConfig.GrpcEndpoint("127.0.0.1", grpc.port, 10)
+    try {
+        GrpcQueryRunnerClient(address, cfg.limits.maxMessageBytes).use { runner ->
+            val server =
+                embeddedServer(CIO, host = "127.0.0.1", port = 0) {
                     val verifier = checkNotNull(bearerVerifierOf(cfg.security))
                     installMcpRequestHeaders()
                     installBearerVerification(verifier)
-                    val metadata = object : MetadataServiceClient {
-                        override suspend fun attributeDecorationsByLocalName(): Map<String, ColumnDecoration> = emptyMap()
-                    }
+                    val metadata =
+                        object : MetadataServiceClient {
+                            override suspend fun attributeDecorationsByLocalName(): Map<String, ColumnDecoration> =
+                                emptyMap()
+                        }
                     installQueryMcp(cfg, ToolRegistry(listOf(QueryTool(cfg, runner, metadata))), verifier)
                 }.start(wait = false)
-                try {
-                    probe.url = "http://127.0.0.1:${server.engine.resolvedConnectors().single().port}/mcp"
-                    val response =
-                        client.post(probe.url) {
+            try {
+                probe.url = "http://127.0.0.1:${server.engine.resolvedConnectors().single().port}/mcp"
+                val response =
+                    client.post(probe.url) {
                         headers { append("Accept", "application/json, text/event-stream") }
                         contentType(ContentType.Application.Json)
                         setBody(
@@ -267,14 +326,14 @@ private suspend fun withDoor(scoped: Boolean = true, hold: Boolean = false, test
                     }
                 response.status.value shouldBe 200
                 probe.session = checkNotNull(response.headers["Mcp-Session-Id"])
-                    test(probe)
-                } finally {
-                    server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
-                }
+                test(probe)
+            } finally {
+                server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
             }
-        } finally {
-            client.close()
-            grpc.shutdownNow().awaitTermination(5, TimeUnit.SECONDS)
-            jwks.stop(0)
         }
+    } finally {
+        client.close()
+        grpc.shutdownNow().awaitTermination(5, TimeUnit.SECONDS)
+        jwks.stop(0)
     }
+}

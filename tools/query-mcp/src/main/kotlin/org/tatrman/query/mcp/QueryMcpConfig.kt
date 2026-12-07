@@ -56,7 +56,19 @@ data class QueryMcpConfig(
         val jwksUri: String = "",
         /** Blank = `aud` is not checked. */
         val audience: String = "",
-    )
+        /** Nonempty opts this instance into signed caller forwarding for this exact Query world. */
+        val scopedQueryWorld: String = "",
+    ) {
+        init {
+            if (scopedQueryWorld.isNotEmpty()) {
+                require(
+                    scopedQueryWorld.isNotBlank() && verifySignature && issuer.isNotBlank() && audience.isNotBlank(),
+                ) {
+                    "query-mcp.security.scoped-query-world requires a world, signature verification, issuer and audience"
+                }
+            }
+        }
+    }
 
     companion object {
         const val DEFAULT_SESSION_IDLE_TIMEOUT_SECONDS: Long = 600L
@@ -88,6 +100,15 @@ data class QueryMcpConfig(
                         issuer = root.getString("security.issuer"),
                         jwksUri = root.getString("security.jwks-uri"),
                         audience = root.getString("security.audience"),
+                        scopedQueryWorld =
+                            if (root.hasPath(
+                                    "security.scoped-query-world",
+                                )
+                            ) {
+                                root.getString("security.scoped-query-world")
+                            } else {
+                                ""
+                            },
                     ),
                 toolTimeoutsMs =
                     root
