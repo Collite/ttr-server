@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.query.mcp
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.AppenderBase
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import com.sun.net.httpserver.HttpServer
@@ -38,6 +41,7 @@ import shared.formatter.core.ColumnDecoration
 import org.tatrman.query.v1.QueryServiceGrpcKt
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.worker.v1.ResultBatch
+import org.slf4j.LoggerFactory
 import shared.ktor.mcp.installMcpRequestHeaders
 import java.net.InetSocketAddress
 import java.security.KeyPair
@@ -48,6 +52,7 @@ import java.time.Instant
 import java.util.Base64
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import io.grpc.Context
 import io.grpc.Contexts
 import io.grpc.ServerCall
@@ -82,6 +87,32 @@ class ScopedQueryOboSpec :
                 door.call(2, token, assertedId = SUBJECT) shouldContain "\"isError\":false"
                 withTimeout(5_000) { door.arrived.receive() } shouldBe
                     RunObservation(SCOPED_WORLD, SUBJECT, "first", listOf("reports-reader"))
+            }
+        }
+
+        "the shipped logging path keeps the forwarded bearer out of log events" {
+            withDoor { door ->
+                val token = door.token("log-probe")
+                val root = LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger
+                check(root.getAppender("STDOUT") != null && root.getAppender("OTEL") != null)
+                val leaked = AtomicBoolean(false)
+                val probe =
+                    object : AppenderBase<ILoggingEvent>() {
+                        override fun append(event: ILoggingEvent) {
+                            if (token in event.formattedMessage) leaked.set(true)
+                        }
+                    }
+                probe.context = root.loggerContext
+                probe.start()
+                root.addAppender(probe)
+                try {
+                    door.call(2, token) shouldContain "\"isError\":false"
+                    withTimeout(5_000) { door.arrived.receive() }.bearerLabel shouldBe "log-probe"
+                    leaked.get() shouldBe false
+                } finally {
+                    root.detachAppender(probe)
+                    probe.stop()
+                }
             }
         }
 
