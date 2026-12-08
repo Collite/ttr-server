@@ -3,7 +3,9 @@ package org.tatrman.query
 
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
+import io.grpc.ServerServiceDefinition
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
+import java.net.InetSocketAddress
 import java.util.concurrent.TimeUnit
 import io.grpc.protobuf.services.ProtoReflectionServiceV1
 import io.ktor.server.application.Application
@@ -49,6 +51,7 @@ import org.tatrman.query.grpc.ScopedReadAccess
 import org.tatrman.query.grpc.QueryBearer
 import org.tatrman.query.grpc.QueryServiceImpl
 import org.tatrman.query.retry.RetryPolicy
+import org.tatrman.query.v1.QueryServiceGrpc
 import org.tatrman.query.world.Worlds
 import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
@@ -68,6 +71,14 @@ fun main() {
 
 fun Application.module(config: Config) {
     installKtorServerBase(KtorConfigFactory.fromConfig(config, "query", 7305))
+
+    val grpcPort = config.getInt("grpc.port")
+    val bindAddress = if (config.hasPath("grpc.bind-address")) config.getString("grpc.bind-address") else ""
+    val protectedIngress = config.hasPath("grpc.protected-ingress") && config.getBoolean("grpc.protected-ingress")
+    val reflectionEnabled = config.hasPath("grpc.reflection-enabled") && config.getBoolean("grpc.reflection-enabled")
+    require(!protectedIngress || bindAddress == "127.0.0.1" && !reflectionEnabled) {
+        "grpc.protected-ingress requires grpc.bind-address=127.0.0.1 and disables reflection"
+    }
 
     // OTel SDK init: configures OTLP trace/metric/log exporters AND installs the bridge
     // into the Logback OpenTelemetryAppender so all SLF4J logs are forwarded to OTLP → Alloy → Loki.
@@ -121,6 +132,18 @@ fun Application.module(config: Config) {
         if (worlds.connections.isEmpty()) "none (one world, the default connection)" else worlds.toString(),
     )
 
+    val scopedReadAccess = ScopedReadAccess.fromConfig(config)
+    val flightConfig = FlightConfig.fromConfig(config)
+    require(scopedReadAccess == null || protectedIngress) { "query.scoped-read requires grpc.protected-ingress" }
+    require(
+        !protectedIngress ||
+            scopedReadAccess != null &&
+            !flightConfig.enabled &&
+            config.getString("dispatch.host") == "127.0.0.1",
+    ) {
+        "Protected Query requires scoped-read, Flight disabled and a loopback Dispatch proxy"
+    }
+
     val service =
         QueryServiceImpl(
             rawTranslator = translatorClient,
@@ -133,7 +156,8 @@ fun Application.module(config: Config) {
             openTelemetry = openTelemetry,
             rawSavedQueries = savedQueryClient,
             worlds = worlds,
-            scopedReadAccess = ScopedReadAccess.fromConfig(config),
+            scopedReadAccess = scopedReadAccess,
+            protectedIngress = protectedIngress,
             rowWritesPrincipals =
                 config
                     .getString(
@@ -144,13 +168,15 @@ fun Application.module(config: Config) {
                     .toSet(),
         )
 
-    val grpcPort = config.getInt("grpc.port")
     val maxMessageSize = config.getInt("grpc.max-message-size-bytes")
-    val reflectionEnabled =
-        config.hasPath("grpc.reflection-enabled") && config.getBoolean("grpc.reflection-enabled")
+    val grpcBuilder =
+        if (bindAddress.isBlank()) {
+            NettyServerBuilder.forPort(grpcPort)
+        } else {
+            NettyServerBuilder.forAddress(InetSocketAddress(bindAddress, grpcPort))
+        }
     val grpcServer =
-        NettyServerBuilder
-            .forPort(grpcPort)
+        grpcBuilder
             // Tolerate clients' keepalive (30s pings, incl. idle) instead of GOAWAY too_many_pings.
             .permitKeepAliveTime(20, TimeUnit.SECONDS)
             .permitKeepAliveWithoutCalls(true)
@@ -160,15 +186,23 @@ fun Application.module(config: Config) {
             // — e.g. the translator_rejected ResultBatch — were invisible).
             .intercept(IncomingCallLoggingInterceptor())
             .intercept(QueryBearer)
-            .addService(service)
-            .apply { if (reflectionEnabled) addService(ProtoReflectionServiceV1.newInstance()) }
+            .apply {
+                if (protectedIngress) {
+                    val definition = service.bindService()
+                    val run = definition.getMethod(QueryServiceGrpc.getRunMethod().fullMethodName)
+                    addService(
+                        ServerServiceDefinition.builder(definition.serviceDescriptor.name).addMethod(run).build(),
+                    )
+                } else {
+                    addService(service)
+                }
+            }.apply { if (reflectionEnabled) addService(ProtoReflectionServiceV1.newInstance()) }
             .build()
 
     // BI (contracts C-1…C-6) — the Flight SQL edge, a client of this door over loopback. Never in fixture mode: it
     // reads its catalog from Metadata, which the fixture clients do not stand in for. Every caller is verified (C-2) —
     // an enabled edge without an issuer to verify against does not start — and every statement leaves a receipt
     // when the receipts database is configured (C-6).
-    val flightConfig = FlightConfig.fromConfig(config)
     if (flightConfig.enabled && useFixture) log.warn("Flight edge enabled but query.use-fixture = true — not started.")
     val flight =
         if (flightConfig.enabled && !useFixture) {
@@ -291,6 +325,7 @@ fun Application.module(config: Config) {
                 },
             )
         }
+        if (protectedIngress) return@routing
         // C-6 — the Flight edge's receipts, query-platform-admin only (verified like the edge's callers).
         flight?.receipts?.let { store -> receiptRoutes(store, flight.verifier) }
         // Unauthenticated, cluster-internal (see DF decision: /refresh has no auth). Drops every

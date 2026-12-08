@@ -5,6 +5,7 @@ import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import org.tatrman.dispatch.v1.WorkerHealthStatus
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
+import java.net.InetSocketAddress
 import java.util.concurrent.TimeUnit
 import io.grpc.protobuf.services.ProtoReflectionServiceV1
 import shared.logging.IncomingCallLoggingInterceptor
@@ -50,6 +51,14 @@ fun main() {
 fun Application.module(config: Config) {
     installKtorServerBase(KtorConfigFactory.fromConfig(config, "dispatch", 7290))
 
+    val grpcPort = config.getInt("grpc.port")
+    val bindAddress = if (config.hasPath("grpc.bind-address")) config.getString("grpc.bind-address") else ""
+    val protectedIngress = config.hasPath("grpc.protected-ingress") && config.getBoolean("grpc.protected-ingress")
+    val reflectionEnabled = config.hasPath("grpc.reflection-enabled") && config.getBoolean("grpc.reflection-enabled")
+    require(!protectedIngress || bindAddress == "127.0.0.1" && !reflectionEnabled) {
+        "grpc.protected-ingress requires grpc.bind-address=127.0.0.1 and disables reflection"
+    }
+
     // OTel SDK init: configures OTLP trace/metric/log exporters AND installs the bridge
     // into the Logback OpenTelemetryAppender so all SLF4J logs are forwarded to OTLP → Alloy → Loki.
     createOpenTelemetrySdk(
@@ -75,6 +84,21 @@ fun Application.module(config: Config) {
     val pollerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val slots = WorkerConfigLoader.load(config)
+    val protectedConnection =
+        if (protectedIngress) {
+            val connection = config.getString("dispatch.protected-connection-id")
+            require(
+                connection.isNotBlank() &&
+                    connection != world.defaultConnection &&
+                    slots.size == 1 &&
+                    slots.single().endpoint.startsWith("127.0.0.1:"),
+            ) {
+                "Protected Dispatch requires one loopback worker proxy and a non-default dispatch.protected-connection-id"
+            }
+            connection
+        } else {
+            null
+        }
     val workerClients: Map<String, WorkerClient> =
         slots.associate { slot -> slot.endpoint to (GrpcWorkerClient(endpoint = slot.endpoint) as WorkerClient) }
     val seed =
@@ -123,15 +147,18 @@ fun Application.module(config: Config) {
             sticky = sticky,
             world = world,
             allowStickyFailover = allowStickyFailover,
+            protectedConnection = protectedConnection,
         )
 
-    val grpcPort = config.getInt("grpc.port")
     val maxMessageSize = config.getInt("grpc.max-message-size-bytes")
-    val reflectionEnabled =
-        config.hasPath("grpc.reflection-enabled") && config.getBoolean("grpc.reflection-enabled")
+    val grpcBuilder =
+        if (bindAddress.isBlank()) {
+            NettyServerBuilder.forPort(grpcPort)
+        } else {
+            NettyServerBuilder.forAddress(InetSocketAddress(bindAddress, grpcPort))
+        }
     val grpcServer =
-        NettyServerBuilder
-            .forPort(grpcPort)
+        grpcBuilder
             // Tolerate clients' keepalive (30s pings, incl. idle) instead of GOAWAY too_many_pings.
             .permitKeepAliveTime(20, TimeUnit.SECONDS)
             .permitKeepAliveWithoutCalls(true)

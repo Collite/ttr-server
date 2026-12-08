@@ -4,6 +4,7 @@ package org.tatrman.worker.postgres
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import io.grpc.ServerBuilder
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.grpc.protobuf.services.ProtoReflectionServiceV1
 import shared.logging.IncomingCallLoggingInterceptor
 import io.ktor.server.application.Application
@@ -30,6 +31,7 @@ import shared.ktor.KtorServerBootstrap
 import shared.ktor.installKtorServerBase
 import shared.otel.OtelEndpointConfig
 import shared.otel.createOpenTelemetrySdk
+import java.net.InetSocketAddress
 
 private val log = LoggerFactory.getLogger("org.tatrman.worker.postgres.Application")
 
@@ -41,6 +43,14 @@ fun main() {
 
 fun Application.module(config: Config) {
     installKtorServerBase(KtorConfigFactory.fromConfig(config, "postgres", 7302))
+
+    val grpcPort = config.getInt("grpc.port")
+    val bindAddress = if (config.hasPath("grpc.bind-address")) config.getString("grpc.bind-address") else ""
+    val protectedIngress = config.hasPath("grpc.protected-ingress") && config.getBoolean("grpc.protected-ingress")
+    val reflectionEnabled = config.hasPath("grpc.reflection-enabled") && config.getBoolean("grpc.reflection-enabled")
+    require(!protectedIngress || bindAddress == "127.0.0.1" && !reflectionEnabled) {
+        "grpc.protected-ingress requires grpc.bind-address=127.0.0.1 and disables reflection"
+    }
 
     // OTel SDK init: configures OTLP trace/metric/log exporters AND installs the bridge
     // into the Logback OpenTelemetryAppender so all SLF4J logs are forwarded to OTLP → Alloy → Loki.
@@ -55,6 +65,12 @@ fun Application.module(config: Config) {
     val useFixture = config.hasPath("worker.use-fixture") && config.getBoolean("worker.use-fixture")
 
     val pool = ConnectionPoolManager.fromConfig(config)
+    if (protectedIngress) {
+        val connection = pool.connectionDetails().singleOrNull()
+        require(
+            connection != null && connection.readOnly,
+        ) { "Protected Postgres worker requires exactly one read-only pool" }
+    }
     val translatorRaw = pickTranslator(config, useFixture)
     val translatorHealth = TranslatorHealth()
     val translator = TranslatorHealth.Wrapping(translatorRaw, translatorHealth)
@@ -87,13 +103,15 @@ fun Application.module(config: Config) {
                 ),
         )
 
-    val grpcPort = config.getInt("grpc.port")
     val maxMessageSize = config.getInt("grpc.max-message-size-bytes")
-    val reflectionEnabled =
-        config.hasPath("grpc.reflection-enabled") && config.getBoolean("grpc.reflection-enabled")
+    val grpcBuilder =
+        if (bindAddress.isBlank()) {
+            ServerBuilder.forPort(grpcPort)
+        } else {
+            NettyServerBuilder.forAddress(InetSocketAddress(bindAddress, grpcPort))
+        }
     val grpcServer =
-        ServerBuilder
-            .forPort(grpcPort)
+        grpcBuilder
             .maxInboundMessageSize(maxMessageSize)
             .intercept(IncomingCallLoggingInterceptor())
             .addService(service)

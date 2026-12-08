@@ -116,13 +116,27 @@ class ScopedReadAccessSpec :
                 rig.dispatches shouldBe emptyList()
             }
         }
+
+        "protected ingress refuses ordinary plans before validation or dispatch" {
+            ScopedReadRig(protectedIngress = true).use { rig ->
+                rig.run(source = UNRELATED_READ).errors() shouldBe listOf("access_denied")
+                rig.run(source = PUBLIC_READ, world = WEST, bearer = null).errors() shouldBe listOf("access_denied")
+                rig.validations shouldBe 0
+                rig.dispatches shouldBe emptyList()
+                rig.run().errors() shouldBe emptyList()
+                rig.dispatches.single().connectionId shouldBe RESTRICTED_CONNECTION
+            }
+        }
     })
 
 private class ScopedReadRig(
     validatedPlan: PlanNode? = null,
     ordinaryConnection: String = ORDINARY_CONNECTION,
+    protectedIngress: Boolean = false,
 ) : AutoCloseable {
     val dispatches = mutableListOf<DispatchRequest>()
+    var validations = 0
+        private set
 
     private val service =
         QueryServiceImpl(
@@ -146,6 +160,7 @@ private class ScopedReadRig(
             rawTranslatorTranslate = TranslatorTranslateClient { error("Test requests take the DB path") },
             rawValidator =
                 ValidatorClient { request ->
+                    validations++
                     ValidateResponse
                         .newBuilder()
                         .setPlan(validatedPlan ?: request.plan)
@@ -166,6 +181,7 @@ private class ScopedReadRig(
             cache = CompiledPlanCache(maxEntries = 100, expireAfterWrite = Duration.ofMinutes(1)),
             retry = RetryPolicy(maxAttempts = 1),
             worlds = Worlds(mapOf(RESTRICTED_WORLD to ordinaryConnection, WEST to WEST_CONNECTION)),
+            protectedIngress = protectedIngress,
             scopedReadAccess =
                 ScopedReadAccess(
                     world = RESTRICTED_WORLD,
