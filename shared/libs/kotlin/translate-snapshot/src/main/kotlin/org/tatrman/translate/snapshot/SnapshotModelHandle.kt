@@ -200,6 +200,9 @@ class SnapshotModelHandle(
                                 qn,
                                 entry.table.columnsList.map { it.toModelColumn() },
                                 entry.table.primaryKeyList,
+                                // SB-C4/C6 (SB P2 S2.1): the schema its source binds the handle to; proto3's "" —
+                                // unbound, or a metadata without the field — is null, the handle as before (SB-C7).
+                                physicalSchema = entry.table.dbSchema.ifBlank { null },
                             )
                     ObjectEntry.ContentCase.VIEW ->
                         tables[qn] = ModelTable(qn, entry.view.columnsList.map { it.toModelColumn() })
