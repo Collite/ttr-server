@@ -148,38 +148,43 @@ class QueryServiceImpl(
                         emit(errorBatch("invalid_row_window", reason, context))
                         return@flow
                     }
-                    val connectionId = worlds.connectionOf(request.world).orEmpty()
+                    val ordinaryConnection = worlds.connectionOf(request.world).orEmpty()
+                    var protectedContext: PipelineContext? = null
 
-                    suspend fun scopedContext(plan: PlanNode): PipelineContext? {
-                        val allowed =
-                            when (scopedReadAccess?.classify(plan, connectionId) ?: ScopedAccess.UNRELATED) {
-                                ScopedAccess.UNRELATED -> context
+                    suspend fun refuseScopedRead() {
+                        emit(
+                            errorBatch(
+                                "access_denied",
+                                "The protected relation is unavailable to this request",
+                                context,
+                            ),
+                        )
+                    }
+
+                    suspend fun validatePhysical(plan: PlanNode): ValidateResponse? {
+                        val scope = scopedReadAccess?.classify(plan, ordinaryConnection) ?: ScopedAccess.UNRELATED
+                        val trustedContext =
+                            when (scope) {
+                                ScopedAccess.UNRELATED ->
+                                    context.takeUnless {
+                                        ordinaryConnection ==
+                                            scopedReadAccess?.connection
+                                    }
                                 ScopedAccess.DENIED -> null
                                 ScopedAccess.READ ->
-                                    if (request.world == scopedReadAccess?.world &&
-                                        connectionId == scopedReadAccess.connection
+                                    if (request.world ==
+                                        scopedReadAccess?.world
                                     ) {
                                         signedReadContext
                                     } else {
                                         null
                                     }
                             }
-                        if (allowed ==
-                            null
-                        ) {
-                            emit(
-                                errorBatch(
-                                    "access_denied",
-                                    "The protected relation is unavailable to this request",
-                                    context,
-                                ),
-                            )
+                        if (trustedContext == null) {
+                            refuseScopedRead()
+                            return null
                         }
-                        return allowed
-                    }
-
-                    suspend fun validatePhysical(plan: PlanNode): ValidateResponse? {
-                        val trustedContext = scopedContext(plan) ?: return null
+                        if (scope == ScopedAccess.READ) protectedContext = trustedContext
                         return validateDbPlanCompile(plan, trustedContext, window)
                     }
 
@@ -390,14 +395,29 @@ class QueryServiceImpl(
                             compileMs = compileMs,
                         )
 
-                    val dispatchContext = scopedContext(dbPlan) ?: return@flow
+                    val authorized = protectedContext
+                    val dispatchConnection =
+                        if (authorized ==
+                            null
+                        ) {
+                            ordinaryConnection
+                        } else {
+                            checkNotNull(scopedReadAccess).connection
+                        }
+                    val expectedScope = if (authorized == null) ScopedAccess.UNRELATED else ScopedAccess.READ
+                    val finalScope = scopedReadAccess?.classify(dbPlan, dispatchConnection) ?: ScopedAccess.UNRELATED
+                    // Validation may change the plan. It cannot change which route the caller was authorized to use.
+                    if (finalScope != expectedScope) {
+                        refuseScopedRead()
+                        return@flow
+                    }
                     val dispatchReq =
                         DispatchRequest
                             .newBuilder()
                             .setPlan(dbPlan)
-                            .setContext(dispatchContext)
+                            .setContext(authorized ?: context)
                             .setOptions(request.executionOptions)
-                            .setConnectionId(connectionId)
+                            .setConnectionId(dispatchConnection)
                             .build()
 
                     // The row cap's warning is a statement about the PLAN — validate cannot see the

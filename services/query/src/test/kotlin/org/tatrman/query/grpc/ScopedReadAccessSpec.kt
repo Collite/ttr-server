@@ -56,6 +56,9 @@ class ScopedReadAccessSpec :
                 rig.dispatches
                     .single()
                     .context.authRolesList shouldBe listOf(READER_ROLE)
+                // The same parsed plan can come from cache; the caller must authorize again.
+                rig.run(bearer = null).errors() shouldBe listOf("access_denied")
+                rig.dispatches.size shouldBe 1
             }
         }
 
@@ -73,28 +76,43 @@ class ScopedReadAccessSpec :
             }
         }
 
-        "a namesake reaches a different selected connection but never the protected search path" {
+        "qualified ordinary namesakes keep explicit routing and an omitted unrelated read keeps default routing" {
             ScopedReadRig().use { rig ->
-                rig.run(source = PUBLIC_READ).errors() shouldBe listOf("access_denied")
+                rig.run(source = PUBLIC_READ, bearer = null).errors() shouldBe emptyList()
+                rig.dispatches.single().connectionId shouldBe ORDINARY_CONNECTION
                 rig.run(source = PUBLIC_READ, world = "", bearer = null).errors() shouldBe listOf("access_denied")
                 rig.run(source = PUBLIC_READ, world = WEST, bearer = null).errors() shouldBe emptyList()
-                rig.dispatches.single().connectionId shouldBe WEST_CONNECTION
+                rig.dispatches.last().connectionId shouldBe WEST_CONNECTION
                 rig.run(source = UNRELATED_READ, world = "", bearer = null).errors() shouldBe emptyList()
                 rig.dispatches.last().connectionId shouldBe ""
             }
         }
 
-        "the protected path rejects the base relation and joins to outside relations" {
+        "the protected path rejects the base relation, unresolved name and joins to outside relations" {
             ScopedReadRig().use { rig ->
                 rig.run(source = BASE_READ, world = WEST).errors() shouldBe listOf("access_denied")
+                rig.run(source = BARE_READ).errors() shouldBe listOf("access_denied")
                 rig.run(source = JOIN_READ).errors() shouldBe listOf("access_denied")
                 rig.dispatches shouldBe emptyList()
             }
         }
 
-        "the final validated plan cannot introduce a protected search path alias" {
-            ScopedReadRig(validatedPlan = plans.getValue(PUBLIC_READ)).use { rig ->
-                rig.run().errors() shouldBe listOf("access_denied")
+        "the final validated plan cannot change which route was authorized" {
+            for (postValidate in listOf(PUBLIC_READ, UNRELATED_READ, JOIN_READ)) {
+                ScopedReadRig(validatedPlan = plans.getValue(postValidate)).use { rig ->
+                    rig.run().errors() shouldBe listOf("access_denied")
+                    rig.dispatches shouldBe emptyList()
+                }
+            }
+            ScopedReadRig(validatedPlan = plans.getValue(PROTECTED_READ)).use { rig ->
+                rig.run(source = UNRELATED_READ).errors() shouldBe listOf("access_denied")
+                rig.dispatches shouldBe emptyList()
+            }
+        }
+
+        "an ordinary world mapping cannot route an unrelated query to the dedicated reader" {
+            ScopedReadRig(ordinaryConnection = RESTRICTED_CONNECTION).use { rig ->
+                rig.run(source = UNRELATED_READ).errors() shouldBe listOf("access_denied")
                 rig.dispatches shouldBe emptyList()
             }
         }
@@ -102,6 +120,7 @@ class ScopedReadAccessSpec :
 
 private class ScopedReadRig(
     validatedPlan: PlanNode? = null,
+    ordinaryConnection: String = ORDINARY_CONNECTION,
 ) : AutoCloseable {
     val dispatches = mutableListOf<DispatchRequest>()
 
@@ -146,7 +165,7 @@ private class ScopedReadRig(
                 },
             cache = CompiledPlanCache(maxEntries = 100, expireAfterWrite = Duration.ofMinutes(1)),
             retry = RetryPolicy(maxAttempts = 1),
-            worlds = Worlds(mapOf(RESTRICTED_WORLD to RESTRICTED_CONNECTION, WEST to WEST_CONNECTION)),
+            worlds = Worlds(mapOf(RESTRICTED_WORLD to ordinaryConnection, WEST to WEST_CONNECTION)),
             scopedReadAccess =
                 ScopedReadAccess(
                     world = RESTRICTED_WORLD,
@@ -217,6 +236,7 @@ private fun List<ResultBatch>.errors(): List<String> =
 
 private const val RESTRICTED_WORLD = "archive"
 private const val RESTRICTED_CONNECTION = "archive-read"
+private const val ORDINARY_CONNECTION = "archive-ordinary"
 private const val WEST = "west"
 private const val WEST_CONNECTION = "west-read"
 private const val READER = "reader-subject-17"
@@ -226,6 +246,7 @@ private const val AUDIENCE = "query-test"
 private const val KEY_ID = "test-key"
 private const val PROTECTED_READ = "SELECT id FROM reporting.documents"
 private const val PUBLIC_READ = "SELECT id FROM public.documents"
+private const val BARE_READ = "SELECT id FROM documents"
 private const val BASE_READ = "SELECT id FROM storage.documents"
 private const val UNRELATED_READ = "SELECT id FROM public.labels"
 private const val JOIN_READ = "SELECT d.id FROM reporting.documents d JOIN public.labels l ON d.id = l.id"
@@ -251,6 +272,7 @@ private val plans =
     mapOf(
         PROTECTED_READ to scan("reporting", "documents"),
         PUBLIC_READ to scan("public", "documents"),
+        BARE_READ to scan("", "documents"),
         BASE_READ to scan("storage", "documents"),
         UNRELATED_READ to scan("public", "labels"),
         JOIN_READ to
