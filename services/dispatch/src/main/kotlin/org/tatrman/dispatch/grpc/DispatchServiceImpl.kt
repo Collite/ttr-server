@@ -57,6 +57,7 @@ class DispatchServiceImpl(
     private val world: WorldConfig,
     private val allowStickyFailover: Boolean = false,
     internal val loadTracker: LoadTracker = LoadTracker(),
+    private val protectedConnection: String? = null,
 ) : DispatchServiceGrpcKt.DispatchServiceCoroutineImplBase() {
     private val activeDispatches = AtomicInteger(0)
 
@@ -180,6 +181,15 @@ class DispatchServiceImpl(
     }
 
     private fun resolveRouting(request: DispatchRequest): Routing {
+        if (protectedConnection != null &&
+            (
+                request.connectionId != protectedConnection ||
+                    request.plan.nodeCase == PlanNode.NodeCase.ROW_WRITES ||
+                    WorkspaceRefDetector.hasWorkspaceRef(request.plan)
+            )
+        ) {
+            throw RoutingError("access_denied", "This dispatcher requires its explicit protected read connection.")
+        }
         val tables = PlanScanCollector.collect(request.plan)
         val derived =
             if (request.plan.nodeCase == PlanNode.NodeCase.ROW_WRITES) {

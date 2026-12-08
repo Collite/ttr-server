@@ -94,6 +94,7 @@ class QueryServiceImpl(
     private val worlds: Worlds = Worlds.NONE,
     private val rowWritesPrincipals: Set<String> = emptySet(),
     private val scopedReadAccess: ScopedReadAccess? = null,
+    private val protectedIngress: Boolean = false,
 ) : QueryServiceGrpcKt.QueryServiceCoroutineImplBase() {
     private val tracer = openTelemetry.getTracer("query")
 
@@ -126,7 +127,10 @@ class QueryServiceImpl(
         get() = activeRuns.get()
 
     override fun run(request: RunRequest): Flow<ResultBatch> {
-        if (isRowWrites(request)) return runRowWrites(request)
+        if (isRowWrites(request)) {
+            if (protectedIngress) return single(scopedReadRefusal(ensureCorrelationId(request.context)))
+            return runRowWrites(request)
+        }
         val context = ensureCorrelationId(request.context)
         val key = cacheKeyFor(request)
         val window = request.rowWindow
@@ -152,13 +156,7 @@ class QueryServiceImpl(
                     var protectedContext: PipelineContext? = null
 
                     suspend fun refuseScopedRead() {
-                        emit(
-                            errorBatch(
-                                "access_denied",
-                                "The protected relation is unavailable to this request",
-                                context,
-                            ),
-                        )
+                        emit(scopedReadRefusal(context))
                     }
 
                     suspend fun validatePhysical(plan: PlanNode): ValidateResponse? {
@@ -167,7 +165,8 @@ class QueryServiceImpl(
                             when (scope) {
                                 ScopedAccess.UNRELATED ->
                                     context.takeUnless {
-                                        ordinaryConnection ==
+                                        protectedIngress ||
+                                            ordinaryConnection ==
                                             scopedReadAccess?.connection
                                     }
                                 ScopedAccess.DENIED -> null
@@ -1519,6 +1518,9 @@ class QueryServiceImpl(
     /** Convenience flowOf to keep imports tidy. */
     @Suppress("unused")
     private fun <T> single(value: T): Flow<T> = flowOf(value)
+
+    private fun scopedReadRefusal(context: PipelineContext): ResultBatch =
+        errorBatch("access_denied", "The protected relation is unavailable to this request", context)
 
     /** Ordered writes bypass the read cache and read-result limits. */
     private fun isRowWrites(request: RunRequest): Boolean =
