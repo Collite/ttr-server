@@ -493,6 +493,13 @@ message DbTableDetail {
   // merge here: the semantics block is the only source.
   string name_attribute = 9;
   string code_attribute = 10;
+  // SB-C6 (schema bindings, SB P2 S2.1; AR D-103/D-104) — the table's physical address: `database`
+  // and `db-schema` of the `[schemas.<handle>]` binding of its namespace, in the `modeler.toml` at the
+  // checkout root of the source it was loaded from (SB-C2/C3). Empty = unbound — no binding, or a
+  // metadata older than these fields — and the translator keeps the handle (SB-C4/C7). translate-snapshot
+  // reads `db_schema` into ModelTable.physicalSchema; `database` is carried, not yet used in the SQL.
+  string database = 11;
+  string db_schema = 12;
 }
 
 message DbViewDetail {
