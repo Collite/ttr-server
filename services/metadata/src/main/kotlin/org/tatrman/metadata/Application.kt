@@ -554,7 +554,16 @@ private fun buildSourceFromConfig(
                             YamlKindSource(id, priority, storage, profile, maxInputCodePoints = yamlInputBudget)
                                 .also { created -> yaml = created }
                         } else {
-                            FileBasedSource(sourceId = id, priority = priority, storage = storage, layouts = true)
+                            // SB P2 S2.1 (SB-C3): the checkout root's `modeler.toml` binds the tables' handles.
+                            sourceManifest(sub, storage)?.let { manifest ->
+                                org.tatrman.metadata.read.SchemaBoundSource(
+                                    id,
+                                    priority,
+                                    storage,
+                                    manifest,
+                                    layouts = true,
+                                )
+                            } ?: FileBasedSource(sourceId = id, priority = priority, storage = storage, layouts = true)
                         },
                     )
                 if (storage is BranchStorage) {
@@ -608,6 +617,21 @@ private fun sourceProfile(sub: Config): String? {
 
 /** A filesystem source's tree root, as [buildStorage] resolves it. */
 private fun filesystemRoot(sub: Config): Path = Path.of(sub.getString("path")).resolve(sourceSubdirectory(sub))
+
+/**
+ * SB-C3 — the `modeler.toml` whose `[schemas.<handle>]` bind a `.ttr` source's tables: at the checkout root, above the
+ * `subdirectory` the storage lists — a git source's checkout directory ([gitCheckoutDir]), a filesystem source's
+ * `path`. Null for a source with no root on disk (`http`, `resources`), which stays unbound as before.
+ */
+private fun sourceManifest(
+    sub: Config,
+    storage: ModelStorage,
+): Path? =
+    when (storage) {
+        is BranchStorage -> storage.checkout.resolve("modeler.toml")
+        is LocalFsStorage -> Path.of(sub.getString("path")).resolve("modeler.toml")
+        else -> null
+    }
 
 /**
  * CN-P5 S5.3 (A-CN-93) — the promotion source: the `metadata.sources` block named [sourceId], read through a storage

@@ -16,12 +16,25 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **metadata 0.12.14 and translate 0.11.42 — a db table's physical schema on the wire (SB P2 S2.1).** At every load,
+  Metadata reads the `[schemas.<handle>]` bindings of the `modeler.toml` at each `.ttr` source's checkout root: a git
+  source's repository root above its `subdirectory`, or a filesystem source's `path`. `DbTableDetail` now carries the
+  table's address as `database` and `db_schema` (`server-proto`, additive; empty = unbound). Translate writes a bound
+  table under its physical schema for SQL Server and MySQL (`[Virtualni_Univerzita].[Studium]`). Postgres and DuckDB
+  SQL is unchanged, bound or not. An unbound table keeps its handle (`[dbo].[X]`), and so does every table of a
+  snapshot from an older Metadata. A malformed binding is a load error, so the strict swap keeps the source's last
+  good version, as `ttr-metadata load --strict` fails it. Views, and `http` and `resources` sources, stay unbound.
+
 - **Pin: `tatrman-grammar` / `tatrman-ttr-metadata` 0.22.14 → 0.22.20; translator/plan-proto 0.14.4 → 0.14.5
   (SB P2 S2.0).** Core 0.22.20 reads a source's `modeler.toml` `[schemas.<handle>]` bindings into each `DbTable`'s
   `database` / `dbSchema`, and translator 0.14.5 adds `ModelTable.physicalSchema` for the SQL Server and MySQL schema
   spelling. Nothing here passes a binding yet, so loads and translated SQL are unchanged. Translator 0.14.5 changes
   `ModelTable`'s binary signature, and the grammar modules that build one (`ttrp-emit`, `ttr-concept`) work with it only
-  from grammar 0.22.19, so both lines move in one pin. Rebuild JVM consumers of these libraries together.
+  from grammar 0.22.19, so both lines move in one pin. Rebuild JVM consumers of these libraries together. The next
+  releases of `server-proto` and `grounding-lexicon` carry the move in their POMs: the first names `ttr-plan-proto`
+  0.14.5 (`plan.v1` is unchanged), and the second brings `ttr-lexicon`, `ttr-snapshot` and `ttr-metadata` 0.22.20. A
+  consumer taking either moves its grammar-bundle pins to 0.22.20 and its translator to 0.14.5 in the same move (SB-C9),
+  and rebuilds its callers of `DbTable.copy`.
 
 - **Kotlin, Ktor and MCP runtime upgrade (CR1).** The affected JVM modules build with Kotlin 2.4.21, Ktor 3.6.2 and OpenTelemetry
   1.68.0. The MCP servers use Kotlin MCP SDK 0.16.0. Run the SDK and the

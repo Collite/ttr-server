@@ -1755,6 +1755,9 @@ private fun DbTable.toDbTableDetail(): DbTableDetail =
         .newBuilder()
         .addAllColumns(columns.map { it.toColumnSummary(mentionSemantics) })
         .addAllPrimaryKey(primaryKey)
+        // SB-C6 (SB P2 S2.1) — the address its own source's `[schemas.<handle>]` binds; empty = unbound.
+        .setDatabase(database.orEmpty())
+        .setDbSchema(dbSchema.orEmpty())
         .also { b -> objectSemanticsProto(semanticsKind, mentionSemantics)?.let { b.semantics = it } }
         // MS (review-083 F1) — the db twin of EntityDetail.name_attribute/code_attribute.
         // Read straight off the resolved block: unlike the er side there is no legacy
