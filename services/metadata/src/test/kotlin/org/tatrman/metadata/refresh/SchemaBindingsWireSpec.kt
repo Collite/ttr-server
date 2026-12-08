@@ -4,6 +4,8 @@ package org.tatrman.metadata.refresh
 import com.typesafe.config.ConfigFactory
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import org.eclipse.jgit.api.Git
 import org.tatrman.meta.v1.DbTableDetail
 import org.tatrman.meta.v1.GetSnapshotRequest
@@ -88,6 +90,24 @@ class SchemaBindingsWireSpec :
                     it.dbSchema shouldBe "Studijni_Agenda"
                     it.database shouldBe "Univerzita"
                 }
+            }
+        }
+
+        // T3: the manifest's issues join the source's load issues, as `ttr-metadata load` reports them.
+        "a malformed binding is a load error the strict swap refuses, and dialect mssql is a warning" {
+            val malformed = UNIVERSITY.replace("db-schema = \"Virtualni_Univerzita\"", "db-schema = 5")
+            ModelRepo(malformed, "db.ttrm" to STUDIUM).use { repo ->
+                val outcome = Served(listOf(repo.entry("uni"))).outcome()
+                outcome.status shouldNotBe "ok"
+                outcome.lastAttempt!!.errors.joinToString() shouldContain
+                    "ttr/manifest-invalid: [schemas.dbo].db-schema is not a string"
+            }
+            ModelRepo(UNIVERSITY.replace("\"tsql\"", "\"mssql\""), "db.ttrm" to STUDIUM).use { repo ->
+                val served = Served(listOf(repo.entry("uni")))
+                val outcome = served.outcome()
+                outcome.status shouldBe "ok"
+                outcome.lastAttempt!!.warnings.joinToString() shouldContain "ttr/manifest-schema-dialect"
+                served.table("Studium").dbSchema shouldBe "Virtualni_Univerzita"
             }
         }
     }) {
@@ -209,8 +229,10 @@ private class Served(
         )
     private val service = MetadataServiceImpl(registry, packageIndex = index)
 
+    suspend fun outcome() = refresher.refreshOutcome("", true)
+
     suspend fun refresh() {
-        refresher.refreshOutcome("", true).status shouldBe "ok"
+        outcome().status shouldBe "ok"
     }
 
     suspend fun table(name: String): DbTableDetail =
