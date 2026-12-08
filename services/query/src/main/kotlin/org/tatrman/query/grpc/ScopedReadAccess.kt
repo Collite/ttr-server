@@ -83,10 +83,12 @@ class ScopedReadAccess(
         if (targets.any { it.isRelation(relation) } || relations.any { it.isRelation(forbiddenRelation) }) {
             return ScopedAccess.DENIED
         }
-        // SQL emission can drop the namespace. If no connection was selected, Dispatch still
-        // derives the route, so the protected search path cannot be ruled out here.
-        if ((selectedConnection.isEmpty() || selectedConnection == connection) &&
-            relations.any { it.mayAlias(relation) }
+        // A bare namesake lacks a resolved physical namespace. Qualified namesakes can also
+        // alias the protected table if SQL emission drops the namespace on its search path.
+        if (relations.any {
+                it.mayAlias(relation) &&
+                    (it.namespace.isBlank() || selectedConnection.isEmpty() || selectedConnection == connection)
+            }
         ) {
             return ScopedAccess.DENIED
         }
