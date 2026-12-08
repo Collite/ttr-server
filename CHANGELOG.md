@@ -16,6 +16,13 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **Pin: `tatrman-grammar` / `tatrman-ttr-metadata` 0.22.14 → 0.22.20; translator/plan-proto 0.14.4 → 0.14.5
+  (SB P2 S2.0).** Core 0.22.20 reads a source's `modeler.toml` `[schemas.<handle>]` bindings into each `DbTable`'s
+  `database` / `dbSchema`, and translator 0.14.5 adds `ModelTable.physicalSchema` for the SQL Server and MySQL schema
+  spelling. Nothing here passes a binding yet, so loads and translated SQL are unchanged. Translator 0.14.5 changes
+  `ModelTable`'s binary signature, and the grammar modules that build one (`ttrp-emit`, `ttr-concept`) work with it only
+  from grammar 0.22.19, so both lines move in one pin. Rebuild JVM consumers of these libraries together.
+
 - **Kotlin, Ktor and MCP runtime upgrade (CR1).** The affected JVM modules build with Kotlin 2.4.21, Ktor 3.6.2 and OpenTelemetry
   1.68.0. The MCP servers use Kotlin MCP SDK 0.16.0. Run the SDK and the
   `server-libs` 0.14.0 web libraries together and rebuild JVM consumers of

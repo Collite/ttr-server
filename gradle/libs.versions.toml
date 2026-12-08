@@ -4,11 +4,12 @@
 
 [versions]
 # MW S4.4p: adopt the YAML procedure and filter binding ingestion repair (Core #444).
-tatrman-grammar           = "0.22.14"
+# SB P2 S2.0: 0.22.20 carries `[schemas]` bindings (SB S1.1) and is cut against translator 0.14.5 (SB-C9).
+tatrman-grammar           = "0.22.20"
 # Moves WITH the grammar ref, always: they are one `api` closure (ttr-snapshot api's
 # ttr-metadata, ttr-lexicon-compile's POM names it exactly), and the `bundle grammar` lane
 # publishes them at one version. Two versions here is the 0.10.3/0.10.4 failure.
-tatrman-ttr-metadata      = "0.22.14"
+tatrman-ttr-metadata      = "0.22.20"
 # Lockstep pair (`translator/v*` cuts both). DQ: 0.11.4 carries MJ's ModelJoinRewriter — a bare
 # ER `JOIN` with no `ON` (the form the Golem's LLM lane and its query door write) is conditioned
 # from the model's relations; on 0.10.3 Calcite refused it ("join requires a condition").
@@ -20,8 +21,10 @@ tatrman-ttr-metadata      = "0.22.14"
 # Keep the translator/plan-proto pair aligned with the grammar's emitter: grammar 0.22.9 was cut after
 # translator/v0.14.4, so its ttrp-emit / ttr-concept POMs name 0.14.4 — one translator line across every module
 # (MW S4.2b moved both with the grammar, ✅D-MW-99; 0.22.3 still named 0.14.1).
-tatrman-ttr-translator    = "0.14.4"
-tatrman-ttr-plan-proto    = "0.14.4"
+# SB P2 S2.0: 0.14.5 adds `ModelTable.physicalSchema` and breaks `ModelTable`'s binary signature, so the grammar
+# modules that build one work with it only from grammar 0.22.19. Never 0.14.5 with a grammar below that (SB-C9).
+tatrman-ttr-translator    = "0.14.5"
+tatrman-ttr-plan-proto    = "0.14.5"
 # SV-P1 S4 — Maven Central publishing via the Central Portal.
 vanniktech-publish        = "0.36.0"
 
