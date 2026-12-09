@@ -102,7 +102,8 @@ object ConceptOrder {
 
     private fun ref(c: Binder.ClassedMatch): String = c.match.targetRef
 
-    private fun objects(band: List<Binder.ClassedMatch>) = band.filter { it.match.source != SourceTag.MEMBER }
+    private fun objects(band: List<Binder.ClassedMatch>) =
+        band.filter { it.match.source != SourceTag.MEMBER && DeclaredMembers.of(it.match) == null }
 
     /** Removes the object readings [dropIf] names — unless that would remove them all. */
     private fun drop(

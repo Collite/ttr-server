@@ -4,7 +4,9 @@ package org.tatrman.resolver
 import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
 import org.tatrman.fuzzy.api.GrpcService
 import org.tatrman.fuzzy.config.AppConfig
@@ -25,20 +27,28 @@ import org.tatrman.fuzzy.loader.LoaderSource
 import org.tatrman.fuzzy.loader.SnapshotVocabularySource
 import org.tatrman.fuzzy.v1.BatchMatchRequest
 import org.tatrman.fuzzy.v1.BatchMatchResponse
+import org.tatrman.fuzzy.v1.FuzzyMatch
+import org.tatrman.fuzzy.v1.FuzzyMatchResponse
 import org.tatrman.fuzzy.v1.FuzzyServiceGrpcKt
 import org.tatrman.fuzzy.v1.FuzzyStatusResponse
 import org.tatrman.fuzzy.v1.LookupRequest
 import org.tatrman.fuzzy.v1.LookupResponse
+import org.tatrman.fuzzy.v1.SourceTag as ProtoSourceTag
+import org.tatrman.fuzzy.v1.TargetClass as ProtoTargetClass
 import org.tatrman.nlp.v1.AnalyzeResponse
 import org.tatrman.nlp.v1.NerEntity
 import org.tatrman.nlp.v1.Token
 import org.tatrman.resolver.client.FuzzyClient
 import org.tatrman.resolver.model.ResolverThresholds
+import org.tatrman.resolver.pipeline.DomainSpanCandidate
+import org.tatrman.resolver.pipeline.EvidenceClasses
+import org.tatrman.resolver.pipeline.LemmaLookup
 import org.tatrman.resolver.pipeline.NamedCategorySource
 import org.tatrman.resolver.pipeline.ResolverPipeline
 import org.tatrman.resolver.registry.SnapshotRegistry
 import org.tatrman.resolver.registry.StubRegistrySource
 import org.tatrman.resolver.token.ResumeTokenCodec
+import org.tatrman.resolver.v1.EvidenceClass
 import org.tatrman.resolver.v1.FreshQuestion
 import org.tatrman.resolver.v1.Registry
 import org.tatrman.resolver.v1.ResolveRequest
@@ -91,6 +101,8 @@ class ErMemberAliasesTest :
             question: String,
             parse: AnalyzeResponse,
             withAnchorOnUtil: Boolean = false,
+            extraMembers: List<String> = emptyList(),
+            extraDeclaredValues: List<DeclaredValue> = emptyList(),
         ) = runBlocking {
             val memberLoader =
                 object : LoaderSource {
@@ -99,15 +111,17 @@ class ErMemberAliasesTest :
                             // Include Jan Novák alongside several Jana/Nováková colleagues that
                             // otherwise crowd out top-10 lookup on Czech genitive "Jana Nováka".
                             empName to
-                                listOf(
-                                    "Jan Novák",
-                                    "Jana Malá",
-                                    "Jana Veselá",
-                                    "Jana Dvořáková",
-                                    "Petra Malá",
-                                    "Petra Veselá",
-                                    "Petra Dvořáková",
-                                    "Petr Malý",
+                                (
+                                    listOf(
+                                        "Jan Novák",
+                                        "Jana Malá",
+                                        "Jana Veselá",
+                                        "Jana Dvořáková",
+                                        "Petra Malá",
+                                        "Petra Veselá",
+                                        "Petra Dvořáková",
+                                        "Petr Malý",
+                                    ) + extraMembers
                                 ).map { name ->
                                     val toks = Candidate.tokenize(name)
                                     Candidate
@@ -162,7 +176,7 @@ class ErMemberAliasesTest :
                                                 targetClass = TargetClass.MEMBER,
                                                 matchProfile = profile,
                                             ),
-                                        ),
+                                        ) + extraDeclaredValues,
                                 ),
                             ),
                         )
@@ -370,5 +384,189 @@ class ErMemberAliasesTest :
             val resp = resolveThroughRealMatcher(q, parse, withAnchorOnUtil = true)
             val person = resp.resolutionState.valuesList.single { it.span.text == "Honzy Nováka" }
             person.attributionsList.map { it.binding.ref } shouldContainExactly listOf("$empName#Jan Novák")
+        }
+
+        "verbatim „Jana Nováková“ beats lemma „Jan Novák“ without a tie or clarification" {
+            // Regression test: when the user writes „Jana Nováková“ verbatim and the lemmatizer
+            // produces „Jan Novák“, the lemma hit must be penalized and stamped (never EXACT at 1.0)
+            // so it does not tie with the verbatim written hit.
+            val q = "Jaká je utilizace Jana Nováková?"
+            val parse =
+                AnalyzeResponse
+                    .newBuilder()
+                    .setLanguage("cs")
+                    .addTokens(token("Jaká", 0, "jaký", "DET", "root", depHead = 0))
+                    .addTokens(token("je", 5, "být", "AUX", "cop", depHead = 1))
+                    .addTokens(token("utilizace", 8, "utilizace", "NOUN", "nsubj", depHead = 1))
+                    .addTokens(token("Jana", 18, "Jan", "PROPN", "nmod", depHead = 3))
+                    .addTokens(token("Nováková", 23, "Novák", "PROPN", "flat", depHead = 4))
+                    .addEntities(personEntity("Jana Nováková", 18))
+                    .build()
+
+            val resp =
+                resolveThroughRealMatcher(
+                    q,
+                    parse,
+                    withAnchorOnUtil = true,
+                    extraMembers = listOf("Jana Nováková"),
+                )
+            val person = resp.resolutionState.valuesList.single { it.span.text == "Jana Nováková" }
+            person.attributionsList.map { it.binding.ref } shouldContainExactly listOf("$empName#Jana Nováková")
+            resp.hasAwaiting() shouldBe false
+            resp.resolutionState.gapsList.shouldBeEmpty()
+        }
+
+        "data member and its own canonical value label collapse to one identity without ambiguity" {
+            // Regression test: when `lexicon/values` also lists the canonical form „Jan Novák“
+            // alongside the DB member row `Jan Novák`, both share one `Binder.identityKey` and bind
+            // directly instead of competing as two contenders.
+            val q = "Jaká je utilizace Jan Novák?"
+            val parse =
+                AnalyzeResponse
+                    .newBuilder()
+                    .setLanguage("cs")
+                    .addTokens(token("Jaká", 0, "jaký", "DET", "root", depHead = 0))
+                    .addTokens(token("je", 5, "být", "AUX", "cop", depHead = 1))
+                    .addTokens(token("utilizace", 8, "utilizace", "NOUN", "nsubj", depHead = 1))
+                    .addTokens(token("Jan", 18, "Jan", "PROPN", "nmod", depHead = 3))
+                    .addTokens(token("Novák", 22, "Novák", "PROPN", "flat", depHead = 4))
+                    .addEntities(personEntity("Jan Novák", 18))
+                    .build()
+
+            val canonicalLabel =
+                DeclaredValue(
+                    id = "lex:$empName.Jan Novák:cs:jan novák",
+                    value = "Jan Novák",
+                    source = SourceTag.DECLARED,
+                    matchMethod = "EXACT",
+                    targetClass = TargetClass.MEMBER,
+                )
+            val resp =
+                resolveThroughRealMatcher(
+                    q,
+                    parse,
+                    withAnchorOnUtil = true,
+                    extraDeclaredValues = listOf(canonicalLabel),
+                )
+            val person = resp.resolutionState.valuesList.single { it.span.text == "Jan Novák" }
+            person.attributionsList.map { it.binding.ref } shouldContainExactly listOf("$empName#Jan Novák")
+            resp.hasAwaiting() shouldBe false
+            resp.resolutionState.gapsList.shouldBeEmpty()
+        }
+
+        "anchor-phrase LemmaLookup rejects ER value labels in parent attribute categories" {
+            // Regression test: `LemmaLookup.admissible` must reject declared ER value labels
+            // (`DeclaredMembers.of(match) != null`) so they cannot leak into `ANCHOR_PHRASE` slots.
+            val anchor =
+                DomainSpanCandidate(
+                    text = "Česku",
+                    start = 0,
+                    end = 5,
+                    gatedEntityRefs = listOf("er.entity.customer.country"),
+                    categories = listOf("er.entity.customer.country"),
+                    anchored = true,
+                    origin = DomainSpanCandidate.Origin.ANCHOR_PHRASE,
+                    headToken = 0,
+                )
+            val parse =
+                AnalyzeResponse
+                    .newBuilder()
+                    .setLanguage("cs")
+                    .addTokens(token("Česku", 0, "Česko", "PROPN", "root"))
+                    .build()
+            val plan = LemmaLookup.plan(listOf(anchor), parse)
+            plan.size shouldBe 1
+            plan.single().forNamedMember shouldBe false
+
+            val valueLabelMatch =
+                FuzzyMatch
+                    .newBuilder()
+                    .setCandidateId("lex:er.entity.customer.country.CZ:cs:cesko")
+                    .setCandidate("Česko")
+                    .setCategory("er.entity.customer.country")
+                    .setScore(1.0)
+                    .setSource(ProtoSourceTag.DECLARED)
+                    .setTargetRef("er.entity.customer.country.CZ")
+                    .setTargetClass(ProtoTargetClass.TARGET_CLASS_MEMBER)
+                    .setMatchMethod("EXACT")
+                    .build()
+
+            val response =
+                BatchMatchResponse
+                    .newBuilder()
+                    .addResults(FuzzyMatchResponse.getDefaultInstance())
+                    .addResults(FuzzyMatchResponse.newBuilder().addMatches(valueLabelMatch).build())
+                    .build()
+
+            val merged = LemmaLookup.merge(response, plan, offset = 1)
+            merged.resultsList
+                .single()
+                .matchesList
+                .shouldBeEmpty()
+        }
+
+        "replacing dual-reading lemma hit carries NORM_LEMMA, PENALTY, and never grades EXACT" {
+            val dual =
+                DomainSpanCandidate(
+                    text = "Jana Nováka",
+                    start = 0,
+                    end = 11,
+                    gatedEntityRefs = listOf(empEntity),
+                    categories = listOf(empName),
+                    anchored = true,
+                    origin = DomainSpanCandidate.Origin.GOVERNED_VALUE,
+                    headToken = 0,
+                    dualReadingOf = 0 to 11,
+                )
+            val parse =
+                AnalyzeResponse
+                    .newBuilder()
+                    .setLanguage("cs")
+                    .addTokens(token("Jana", 0, "Jan", "PROPN", "nmod"))
+                    .addTokens(token("Nováka", 5, "Novák", "PROPN", "flat"))
+                    .build()
+            val plan = LemmaLookup.plan(listOf(dual), parse)
+            plan.size shouldBe 1
+            plan.single().forNamedMember shouldBe true
+
+            val writtenWeak =
+                FuzzyMatch
+                    .newBuilder()
+                    .setCandidateId("Jan Novák")
+                    .setCandidate("Jan Novák")
+                    .setCategory(empName)
+                    .setScore(0.75)
+                    .setSource(ProtoSourceTag.MEMBER)
+                    .setMatchMethod("TOKENS")
+                    .build()
+            val lemmaStrong =
+                FuzzyMatch
+                    .newBuilder()
+                    .setCandidateId("Jan Novák")
+                    .setCandidate("Jan Novák")
+                    .setCategory(empName)
+                    .setScore(1.0)
+                    .setSource(ProtoSourceTag.MEMBER)
+                    .setMatchMethod("TOKENS")
+                    .apply { provenanceBuilder.setMethod("TATRMAN") }
+                    .build()
+
+            val response =
+                BatchMatchResponse
+                    .newBuilder()
+                    .addResults(FuzzyMatchResponse.newBuilder().addMatches(writtenWeak).build())
+                    .addResults(FuzzyMatchResponse.newBuilder().addMatches(lemmaStrong).build())
+                    .build()
+
+            val merged = LemmaLookup.merge(response, plan, offset = 1)
+            val surviving =
+                merged.resultsList
+                    .single()
+                    .matchesList
+                    .single()
+            surviving.score shouldBe (1.0 - LemmaLookup.PENALTY)
+            LemmaLookup.isLemmaHit(surviving) shouldBe true
+            EvidenceClasses.of(surviving, anchored = true, thresholds = ResolverThresholds.LIVE) shouldBe
+                EvidenceClass.EVIDENCE_CLASS_ANCHORED_FUZZY_STRONG
         }
     })

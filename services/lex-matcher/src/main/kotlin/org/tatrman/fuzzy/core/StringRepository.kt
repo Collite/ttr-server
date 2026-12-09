@@ -294,11 +294,16 @@ class StringRepository(
         declaredCache.forEach { (key, vocab) ->
             nextCache.merge(key, vocab) { member, declared -> member + declared }
             // ER declared members (`er.entity.<entity>.<attribute>.<code>` from valueLabels /
-            // lexicon/values) stay under their archive-spelling key for ReGate callers and are
-            // also merged into their parent 4-segment attribute category so attribute-scoped
-            // BatchMatch queries from resolver can match declared member aliases alongside DB rows.
+            // lexicon/values) stay under their archive-spelling key for ReGate callers and only
+            // their TargetClass.MEMBER rows are also merged into their parent 4-segment attribute
+            // category so attribute-scoped BatchMatch queries from resolver can match declared
+            // member aliases alongside DB rows (without pulling in non-MEMBER rows or duplicating
+            // them into the global index).
             erMemberParentCategory(key, vocab)?.let { parentAttr ->
-                nextCache.merge(parentAttr, vocab) { existing, declared -> existing + declared }
+                val memberRows = vocab.filter { it.targetClass == TargetClass.MEMBER }
+                if (memberRows.isNotEmpty()) {
+                    nextCache.merge(parentAttr, memberRows) { existing, declared -> existing + declared }
+                }
             }
         }
         // Merged into the SAME index as the other two layers, which is the whole point of loading
@@ -307,7 +312,28 @@ class StringRepository(
         // fuzzily — the estate learns `tržba` and the matcher serves it for `trzba`.
         overlayCache.forEach { (key, learned) ->
             nextCache.merge(key, learned) { existing, overlay -> existing + overlay }
+            erMemberParentCategory(key, learned)?.let { parentAttr ->
+                val memberRows = learned.filter { it.targetClass == TargetClass.MEMBER }
+                if (memberRows.isNotEmpty()) {
+                    nextCache.merge(parentAttr, memberRows) { existing, overlay -> existing + overlay }
+                }
+            }
         }
+
+        // Build the global candidate list from the three primary layers (before parent-category
+        // copies), so each ER value label or learned member alias is indexed once in the global
+        // index — keeping DF/IDF accurate and preventing duplicate top-N slots on uncategorized
+        // lookups.
+        val globalCandidates =
+            ArrayList<Candidate>(
+                nextMembers.values.sumOf { it.size } +
+                    declaredCache.values.sumOf { it.size } +
+                    overlayCache.values.sumOf { it.size },
+            ).apply {
+                nextMembers.values.forEach(::addAll)
+                declaredCache.values.forEach(::addAll)
+                overlayCache.values.forEach(::addAll)
+            }
 
         cache.clear()
         cache.putAll(nextCache)
@@ -321,7 +347,7 @@ class StringRepository(
         narrowingCategories = nextNarrowing
         version = computeVersion(nextCache, declaredHash, loadedAtMs)
         isCatalogReady.set(true)
-        rebuildIndices()
+        rebuildIndices(globalCandidates)
     }
 
     private suspend fun refreshDeclaredIfChanged() {
@@ -620,7 +646,7 @@ class StringRepository(
         }
     }
 
-    private fun rebuildIndices() {
+    private fun rebuildIndices(globalCandidates: List<Candidate>) {
         logger.info("Rebuilding indices for all categories...")
 
         cache.forEach { (category, candidates) ->
@@ -638,11 +664,10 @@ class StringRepository(
         categoryVocabularies.keys.removeIf { !cache.containsKey(it) }
         categoryDistanceCaches.keys.removeIf { !cache.containsKey(it) }
 
-        val flattened = cache.values.flatten()
-        allCandidates = flattened
-        logger.info("Rebuilding global token index for ${flattened.size} candidates...")
-        globalTokenIndex = TokenIndex(flattened)
-        globalVocabulary = TokenVocabulary(flattened)
+        allCandidates = globalCandidates
+        logger.info("Rebuilding global token index for ${globalCandidates.size} candidates...")
+        globalTokenIndex = TokenIndex(globalCandidates)
+        globalVocabulary = TokenVocabulary(globalCandidates)
         globalDistanceCache = DistanceCache()
         logger.info(
             "Indices rebuilt for ${cache.size} categories and global index with ${globalTokenIndex.getAllCandidateIds().size} candidates",

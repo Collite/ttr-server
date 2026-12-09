@@ -28,38 +28,37 @@ import org.tatrman.text.Normalization.fold
  * reads the response, and drops the trailing slots, so every positional reader downstream sees the
  * batch shape it always did.
  *
- * **What is asked — one content word, never a phrase.**
- *  - Only [DomainSpanCandidate.Origin.ANCHOR_PHRASE] spans: the mention layer is where an object's
- *    name is matched. Values are matched against member data, where the matcher already lemmatises
- *    the query itself.
- *  - The span's tokens minus its determiners (`det*`). An anchor phrase keeps an article, a
- *    demonstrative or a possessive inside it on purpose (it says WHICH one), but no estate authors
- *    *našich klientů* as a term: `klient` is the term.
- *  - Exactly ONE content token left ⇒ its lemma is the form asked. Several ⇒ nothing is asked. A
- *    Czech multi-word term's citation form is not the token-wise lemma of what was written: an
- *    adjective agrees with its head's gender (*nulové zásoby* → *nulová zásoba*, while the lemma of
- *    *nulové* is *nulový*), and a governed dependent keeps its case (*hodnota objednávky*, never
- *    *hodnota objednávka*). Lemmatising the head alone breaks the agreement just the same. A phrase
- *    is matched as written (CsGrainPhraseTest), and an estate declares the phrase it means.
+ * **What is asked:**
+ *  - [DomainSpanCandidate.Origin.ANCHOR_PHRASE] spans (one content word, never a phrase): the
+ *    span's tokens minus its determiners (`det*`); if exactly one content token remains, its lemma
+ *    is asked. Multi-word Czech phrases are not lemmatised token-wise (gender agreement / governed
+ *    case).
+ *  - Dual-reading spans ([DomainSpanCandidate.dualReading] — `NAMED_MEMBER`, `GOVERNED_VALUE`,
+ *    `OPEN_VALUE`): the span's [DomainSpanCandidate.nameLemma] (populated by `SpanProposal` /
+ *    `NamedMembers`), falling back to token-wise [NamedMembers.lemmaSurface], so inflected person
+ *    and place names (e.g. Czech genitive *„Jana Nováka“* → *„Jan Novák“*, *„v Brně“* → *„Brno“*)
+ *    are also looked up in their dictionary form.
  *  - Nothing when the form folds to the text already asked, or when the parse has no lemma.
  *
  * **What a dictionary-form row may do — less than the same row met as written.**
- *  - Only DECLARED and LEARNED rows (never MEMBER — see above), only rows whose authored method is
- *    `EXACT` or `TYPOS(n)` (the TOKENS path already scored the written query on its own lemma axis,
- *    and asking again would count it twice), and only rows with NO declared matching profile
- *    (RV-44): an estate that wrote a profile has said which normalized forms count for its term,
- *    `lemma` among them if it wants it, and the matcher honours that already.
- *  - A row the written form already reached is dropped (one identity, [Binder.identityKey]); the
- *    written reading speaks.
+ *  - For `ANCHOR_PHRASE`: only DECLARED and LEARNED model-object rows (never `SourceTag.MEMBER` and
+ *    never ER value labels — `DeclaredMembers.of(match) != null`), only rows whose authored method
+ *    is `EXACT` or `TYPOS(n)`, and only rows with NO declared matching profile (RV-44). A row the
+ *    written form already reached is dropped.
+ *  - For dual readings (`forNamedMember`): only `SourceTag.MEMBER` rows and declared ER value
+ *    labels (`DeclaredMembers.of(match) != null`). Every row is passed through [stamp] (so its
+ *    score drops by [PENALTY] and it carries [NORM_LEMMA] / `+lemma`, never claiming the `EXACT`
+ *    evidence class of a verbatim written hit). A stamped lemma row replaces a written row of the
+ *    same [Binder.identityKey] only when its penalized score still beats the best written score.
  *  - Its score drops by [PENALTY], wider than the tie band, so a row the written form reached with
  *    an EQUAL score wins outright instead of tying; a weaker written row still loses, which is the
- *    point (*product category* 0.71 against `produkt` 1.0).
+ *    point (*product category* 0.71 against `produkt` 1.0, or written *Jana Nováková* 1.0 against
+ *    lemma *Jan Novák* 0.9).
  *  - It is stamped [NORM_LEMMA] on `provenance.norm` with no `provenance.algorithm` — the shape no
- *    matcher row has (norm and algorithm travel together on a profile row) — and
- *    `EvidenceClasses` reads that as at most `DECLARED_ALIAS`: the estate's term met through
- *    morphology, as a `TYPOS(1)` hit on a profile-less declared row already is. Never `EXACT`, which
- *    is a claim about the written form. `provenance.method` gains [ALGORITHM_SUFFIX], so the
- *    binding's producer says how it was reached.
+ *    matcher row has (norm and algorithm travel together on a profile row) — so `EvidenceClasses`
+ *    never grades it `EXACT`, and downstream readers know its provenance reflects the lemma query.
+ *    `provenance.method` gains [ALGORITHM_SUFFIX], so the binding's producer says how it was
+ *    reached.
  *
  * English is unaffected in practice: the lemma of a plural is usually declared beside it (an entity
  * carries `labelPlural`), so the dictionary form either folds to what was written or meets a row the
@@ -141,9 +140,10 @@ object LemmaLookup {
                         .getOrNull(offset + k)
                         ?.matchesList
                         .orEmpty()
+                        .filter { it.source == SourceTag.MEMBER || DeclaredMembers.of(it) != null }
+                        .map(::stamp)
                         .filter {
-                            (it.source == SourceTag.MEMBER || DeclaredMembers.of(it) != null) &&
-                                it.score > (bestWrittenScore[Binder.identityKey(it)] ?: Double.NEGATIVE_INFINITY)
+                            it.score > (bestWrittenScore[Binder.identityKey(it)] ?: Double.NEGATIVE_INFINITY)
                         }.distinctBy { Binder.identityKey(it) }
                 } else {
                     val reached = bestWrittenScore.keys
@@ -216,13 +216,14 @@ object LemmaLookup {
             tokens.indices.filter { i ->
                 tokens[i].charStart >= candidate.start && tokens[i].charEnd <= candidate.end
             }
-        if (indices.size < 2) return null
+        if (indices.isEmpty()) return null
         val lemma = NamedMembers.lemmaSurface(indices, tokens).trim()
         return lemma.takeIf { it.isNotEmpty() && fold(it) != fold(candidate.text) }
     }
 
     private fun admissible(match: FuzzyMatch): Boolean {
         if (match.source == SourceTag.MEMBER || match.source == SourceTag.UNRECOGNIZED) return false
+        if (DeclaredMembers.of(match) != null) return false
         if (match.hasProvenance() && (match.provenance.hasNorm() || match.provenance.hasAlgorithm())) return false
         val method = if (match.hasMatchMethod()) match.matchMethod.trim() else return false
         return method.equals("EXACT", ignoreCase = true) || TYPOS.matches(method)
