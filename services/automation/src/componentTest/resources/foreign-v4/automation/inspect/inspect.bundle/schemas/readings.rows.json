@@ -1,0 +1,1 @@
+[{"name":"reading_id","nullable":false,"physical":"int64","required":true,"type":"integer"},{"name":"sampled","nullable":true,"physical":"int64","required":true,"type":"integer"},{"name":"expected","nullable":true,"physical":"int64","required":true,"type":"integer"}]

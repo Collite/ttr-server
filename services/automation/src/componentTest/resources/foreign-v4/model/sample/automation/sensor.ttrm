@@ -1,0 +1,19 @@
+package sample.automation
+model automation
+def schema ratio_result { columns: [
+    def column reading_id { type: measurement.reading_id },
+    def column ratio { type: double }
+] }
+def program inspect_readings { recipe: inspect, port: none, mode: batch }
+def role inspector { resolve: keycloak_group "sample-inspection" }
+def action record_result {
+    columns: [
+        def column reading { type: measurement.reading_id },
+        def column sampled { type: measurement.sampled },
+        def column expected { type: measurement.expected },
+        def column result { type: measurement.status, optional: true }
+    ]
+    sinks: { native: writer }
+    writer_defaults: { result: { expression: "'unclassified'" } }
+    approval: none
+}

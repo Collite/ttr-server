@@ -1,0 +1,11 @@
+package sample.worlds
+model world
+def world local {
+    def engine measurements { type: postgres }
+    def storage readings_db { type: postgres, via: measurements, hosts: [sample], writable: [measurement.status, "*_verdict"] }
+    def storage stage { type: local_dir, staging: true }
+    def executor automated { extends: python_client }
+    def identity reader { principal: "sample-reader", credential: TTR_CONN_SAMPLE_READER }
+    def grant { who: role.inspector, program: inspect_readings, as: identity.reader }
+    def deployment inspection { program: inspect_readings, target: automated, run_as: identity.reader }
+}

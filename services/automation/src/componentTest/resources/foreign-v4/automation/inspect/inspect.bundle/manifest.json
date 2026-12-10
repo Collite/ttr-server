@@ -1,0 +1,997 @@
+{
+  "schemaVersion": 4,
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.0.1-LOCAL",
+  "program": "inspect.ttrp",
+  "world": {
+    "qname": "sample.worlds.local",
+    "fingerprint": "sha256:2ee38170bb615d980c127ce9098d46f5a4ee98074d44e838a8fdc831e1a903b5"
+  },
+  "islands": [
+    {
+      "name": "readings",
+      "engine": "measurements",
+      "executor": "native",
+      "invocation": "sql-text",
+      "file": "islands/readings.rows.sql",
+      "sha256": "sha256:d04eef6f576d0f38c52e1a047a1df1ac0d3eb47965102ef884a3ee60b4b05c52",
+      "connections": [
+        "TTR_CONN_MEASUREMENTS"
+      ],
+      "outputs": [
+        {
+          "port": "rows",
+          "file": "islands/readings.rows.sql",
+          "sha256": "sha256:d04eef6f576d0f38c52e1a047a1df1ac0d3eb47965102ef884a3ee60b4b05c52",
+          "columns": [
+            {
+              "name": "reading_id",
+              "type": "integer"
+            },
+            {
+              "name": "sampled",
+              "type": "integer"
+            },
+            {
+              "name": "expected",
+              "type": "integer"
+            }
+          ],
+          "keyed": true,
+          "storage": "readings_db"
+        }
+      ],
+      "schema": "er"
+    },
+    {
+      "name": "outcome",
+      "engine": "duckdb",
+      "executor": "native",
+      "invocation": "materialized-sql",
+      "file": "islands/outcome.investigate.sql",
+      "sha256": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",
+      "connections": [],
+      "outputs": [
+        {
+          "port": "investigate",
+          "file": "islands/outcome.investigate.sql",
+          "sha256": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",
+          "columns": [
+            {
+              "name": "reading_id",
+              "type": "integer"
+            },
+            {
+              "name": "sampled",
+              "type": "integer"
+            },
+            {
+              "name": "expected",
+              "type": "integer"
+            },
+            {
+              "name": "ratio",
+              "type": "double"
+            },
+            {
+              "name": "route",
+              "type": "text"
+            }
+          ],
+          "keyed": true
+        },
+        {
+          "port": "accept",
+          "file": "islands/outcome.accept.sql",
+          "sha256": "sha256:08e24474190607453ef6684ea79600fa3f1b0ae3a329b59b1c97c61f91dcbb36",
+          "columns": [
+            {
+              "name": "reading_id",
+              "type": "integer"
+            },
+            {
+              "name": "sampled",
+              "type": "integer"
+            },
+            {
+              "name": "expected",
+              "type": "integer"
+            },
+            {
+              "name": "ratio",
+              "type": "double"
+            },
+            {
+              "name": "route",
+              "type": "text"
+            }
+          ],
+          "keyed": true
+        }
+      ],
+      "schema": "db"
+    },
+    {
+      "name": "score",
+      "engine": "python",
+      "executor": "foreign",
+      "invocation": "polars-frame-map/1",
+      "file": "islands/score.results.py",
+      "sha256": "sha256:57595604b44f64e06e5a5194c852f1556c31bccfc7c273ebfbac423ad07ecf46",
+      "connections": [],
+      "schema": "frame"
+    }
+  ],
+  "transfers": [],
+  "waves": [
+    [
+      "readings"
+    ],
+    [
+      "score"
+    ],
+    [
+      "outcome"
+    ]
+  ],
+  "connections": [
+    "TTR_CONN_MEASUREMENTS"
+  ],
+  "displays": [],
+  "rejectSites": [],
+  "recipe": {
+    "name": "inspect",
+    "key": [
+      "measurement.reading_id"
+    ],
+    "asOf": "now",
+    "parameters": [],
+    "bindings": [
+      {
+        "name": "as_of",
+        "type": "datetime",
+        "source": "run"
+      }
+    ],
+    "roles": {
+      "candidates": "readings",
+      "contexts": [
+        {
+          "name": "score",
+          "class": "per-candidate",
+          "kind": "foreign:python"
+        }
+      ],
+      "decision": "outcome",
+      "routes": [
+        {
+          "name": "investigate",
+          "because": "ratio {ratio} exceeds limit",
+          "detail": [],
+          "turnFed": false
+        },
+        {
+          "name": "accept",
+          "because": "within limit",
+          "detail": [],
+          "turnFed": false
+        }
+      ],
+      "switchMode": "exclusive",
+      "elseRoute": "accept"
+    },
+    "wiring": [
+      {
+        "routes": [
+          "outcome.investigate"
+        ],
+        "action": "record_result",
+        "columns": {
+          "reading": "reading_id",
+          "sampled": "sampled",
+          "expected": "expected"
+        }
+      },
+      {
+        "routes": [
+          "outcome.accept"
+        ],
+        "action": "record_result",
+        "columns": {
+          "reading": "reading_id",
+          "sampled": "sampled",
+          "expected": "expected"
+        }
+      }
+    ],
+    "kinds": [
+      "foreign",
+      "sql"
+    ],
+    "mode": "per-candidate",
+    "windows": [],
+    "verdictSchema": {
+      "entity": "inspect_verdict",
+      "columns": [
+        {
+          "name": "run",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
+        },
+        {
+          "name": "reading_id",
+          "type": "int"
+        },
+        {
+          "name": "route",
+          "type": "text"
+        },
+        {
+          "name": "verdict_reason",
+          "type": "text"
+        },
+        {
+          "name": "parameters_fp",
+          "type": "text"
+        },
+        {
+          "name": "run_as",
+          "type": "text"
+        },
+        {
+          "name": "written_at",
+          "type": "timestamp"
+        }
+      ],
+      "detail": "inspect_verdict_detail",
+      "current": "inspect_verdict_current"
+    },
+    "objectsRead": [
+      "er.entity.measurement"
+    ],
+    "fingerprints": {
+      "text": "sha256:1fb4e53b2eb2d59e40a44f435cb6d384d5c042caef1b315e0376afb440729ad0",
+      "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+      "labels": "sha256:3c607034dc6d410a4bd0d188b58eb6828aac262c1f02af1ffdd0dc30d0cbb5eb"
+    },
+    "protocol": "always",
+    "foreignEvidence": {
+      "version": 1,
+      "innerLogic": {
+        "graph": "nodes:\n  rows#1 = Project(col(left.reading_id),col(left.sampled),col(left.expected))\n  v#1 = Join(type=LEFT, on=op.eq(col(left.reading_id),col(right.reading_id)), allCols=false)\n  ~2 = Load(source=er.entity.measurement, schemaRef=null)\n  ~7~accept = Project(lit(Str(value={})))\n  ~7~accept~filter = Filter(op.eq(col(route),lit(Str(value=accept))))\n  ~7~investigate = Project(lit(Str(value={})))\n  ~7~investigate~filter = Filter(op.eq(col(route),lit(Str(value=investigate))))\n  ~7~route = Project(case(op.gt(col(ratio),lit(Num(raw=0.60)))=>lit(Str(value=investigate)),else=>lit(Str(value=accept))))\ncontainers:\n  outcome target=measurements members=[v#1,~7~accept,~7~accept~filter,~7~investigate,~7~investigate~filter,~7~route] ports={accept->~7~accept.out,investigate->~7~investigate.out}\n  readings target=measurements members=[rows#1,~2] ports={rows->rows#1.out}\n  score target=foreign members=[] ports={}\nedges:\n  outcome.rows -DATA-> v#1.left\n  outcome.score -DATA-> v#1.right\n  readings.rows -DATA-> outcome.rows\n  readings.rows -DATA-> score.rows\n  score.results -DATA-> outcome.score\n  v#1.out -DATA-> ~7~route.in\n  ~2.out -DATA-> rows#1.in\n  ~7~accept~filter.out -DATA-> ~7~accept.in\n  ~7~investigate~filter.out -DATA-> ~7~investigate.in\n  ~7~route.out -DATA-> ~7~accept~filter.in\n  ~7~route.out -DATA-> ~7~investigate~filter.in\n",
+        "key": [
+          "measurement.reading_id"
+        ],
+        "mode": "per-candidate",
+        "asOf": "now",
+        "protocol": "always",
+        "wiring": [
+          {
+            "routes": [
+              "outcome.investigate"
+            ],
+            "action": "record_result",
+            "columns": {
+              "expected": "expected",
+              "reading": "reading_id",
+              "sampled": "sampled"
+            },
+            "when": null
+          },
+          {
+            "routes": [
+              "outcome.accept"
+            ],
+            "action": "record_result",
+            "columns": {
+              "expected": "expected",
+              "reading": "reading_id",
+              "sampled": "sampled"
+            },
+            "when": null
+          }
+        ],
+        "execution": {
+          "version": 1,
+          "abi": "polars-frame-map/1",
+          "grain": "per-candidate",
+          "key": [
+            "reading_id"
+          ],
+          "steps": [
+            {
+              "name": "readings",
+              "kind": "sql",
+              "engine": "measurements",
+              "invocation": "sql-text",
+              "schema": "er",
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "rows",
+                  "relation": "_ttrp_mat_readings_rows",
+                  "file": "islands/readings.rows.sql",
+                  "sha256": "sha256:d04eef6f576d0f38c52e1a047a1df1ac0d3eb47965102ef884a3ee60b4b05c52",
+                  "schema": "schemas/readings.rows.json",
+                  "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+                }
+              ]
+            },
+            {
+              "name": "score",
+              "kind": "python",
+              "engine": "python",
+              "invocation": "polars-frame-map/1",
+              "schema": "frame",
+              "inputs": [
+                {
+                  "name": "rows",
+                  "source": {
+                    "island": "readings",
+                    "port": "rows"
+                  },
+                  "relation": "_ttrp_mat_readings_rows",
+                  "schema": "schemas/readings.rows.json",
+                  "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "results",
+                  "relation": "_ttrp_mat_score_results",
+                  "file": "islands/score.results.py",
+                  "sha256": "sha256:57595604b44f64e06e5a5194c852f1556c31bccfc7c273ebfbac423ad07ecf46",
+                  "schema": "schemas/score.results.json",
+                  "schemaSha256": "sha256:96233abeca8ba6200c3993fe9b7742eb0c7fd7fbed64374f5db598ed42c39de8"
+                }
+              ]
+            },
+            {
+              "name": "outcome",
+              "kind": "sql",
+              "engine": "duckdb",
+              "invocation": "materialized-sql",
+              "schema": "db",
+              "inputs": [
+                {
+                  "name": "rows",
+                  "source": {
+                    "island": "readings",
+                    "port": "rows"
+                  },
+                  "relation": "_ttrp_mat_readings_rows",
+                  "schema": "schemas/readings.rows.json",
+                  "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+                },
+                {
+                  "name": "score",
+                  "source": {
+                    "island": "score",
+                    "port": "results"
+                  },
+                  "relation": "_ttrp_mat_score_results",
+                  "schema": "schemas/score.results.json",
+                  "schemaSha256": "sha256:96233abeca8ba6200c3993fe9b7742eb0c7fd7fbed64374f5db598ed42c39de8"
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "investigate",
+                  "relation": "_ttrp_mat_outcome_investigate",
+                  "file": "islands/outcome.investigate.sql",
+                  "sha256": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",
+                  "schema": "schemas/outcome.investigate.json",
+                  "schemaSha256": "sha256:0dc9c793948fcaa086ea827d7f01e7778660a602386778019d5db009a0f79342"
+                },
+                {
+                  "name": "accept",
+                  "relation": "_ttrp_mat_outcome_accept",
+                  "file": "islands/outcome.accept.sql",
+                  "sha256": "sha256:08e24474190607453ef6684ea79600fa3f1b0ae3a329b59b1c97c61f91dcbb36",
+                  "schema": "schemas/outcome.accept.json",
+                  "schemaSha256": "sha256:0dc9c793948fcaa086ea827d7f01e7778660a602386778019d5db009a0f79342"
+                }
+              ]
+            }
+          ]
+        },
+        "manifestSemantics": {
+          "schemaVersion": 4,
+          "ttrpVersion": 2,
+          "toolchain": "org.tatrman:ttrp:0.0.1-LOCAL",
+          "program": "inspect.ttrp",
+          "world": {
+            "qname": "sample.worlds.local",
+            "fingerprint": "sha256:2ee38170bb615d980c127ce9098d46f5a4ee98074d44e838a8fdc831e1a903b5"
+          },
+          "islands": [
+            {
+              "name": "readings",
+              "engine": "measurements",
+              "executor": "native",
+              "invocation": "sql-text",
+              "file": "islands/readings.rows.sql",
+              "sha256": "sha256:d04eef6f576d0f38c52e1a047a1df1ac0d3eb47965102ef884a3ee60b4b05c52",
+              "connections": [
+                "TTR_CONN_MEASUREMENTS"
+              ],
+              "outputs": [
+                {
+                  "port": "rows",
+                  "file": "islands/readings.rows.sql",
+                  "sha256": "sha256:d04eef6f576d0f38c52e1a047a1df1ac0d3eb47965102ef884a3ee60b4b05c52",
+                  "columns": [
+                    {
+                      "name": "reading_id",
+                      "type": "integer"
+                    },
+                    {
+                      "name": "sampled",
+                      "type": "integer"
+                    },
+                    {
+                      "name": "expected",
+                      "type": "integer"
+                    }
+                  ],
+                  "keyed": true,
+                  "storage": "readings_db"
+                }
+              ],
+              "schema": "er"
+            },
+            {
+              "name": "outcome",
+              "engine": "duckdb",
+              "executor": "native",
+              "invocation": "materialized-sql",
+              "file": "islands/outcome.investigate.sql",
+              "sha256": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",
+              "connections": [],
+              "outputs": [
+                {
+                  "port": "investigate",
+                  "file": "islands/outcome.investigate.sql",
+                  "sha256": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",
+                  "columns": [
+                    {
+                      "name": "reading_id",
+                      "type": "integer"
+                    },
+                    {
+                      "name": "sampled",
+                      "type": "integer"
+                    },
+                    {
+                      "name": "expected",
+                      "type": "integer"
+                    },
+                    {
+                      "name": "ratio",
+                      "type": "double"
+                    },
+                    {
+                      "name": "route",
+                      "type": "text"
+                    }
+                  ],
+                  "keyed": true
+                },
+                {
+                  "port": "accept",
+                  "file": "islands/outcome.accept.sql",
+                  "sha256": "sha256:08e24474190607453ef6684ea79600fa3f1b0ae3a329b59b1c97c61f91dcbb36",
+                  "columns": [
+                    {
+                      "name": "reading_id",
+                      "type": "integer"
+                    },
+                    {
+                      "name": "sampled",
+                      "type": "integer"
+                    },
+                    {
+                      "name": "expected",
+                      "type": "integer"
+                    },
+                    {
+                      "name": "ratio",
+                      "type": "double"
+                    },
+                    {
+                      "name": "route",
+                      "type": "text"
+                    }
+                  ],
+                  "keyed": true
+                }
+              ],
+              "schema": "db"
+            },
+            {
+              "name": "score",
+              "engine": "python",
+              "executor": "foreign",
+              "invocation": "polars-frame-map/1",
+              "file": "islands/score.results.py",
+              "sha256": "sha256:57595604b44f64e06e5a5194c852f1556c31bccfc7c273ebfbac423ad07ecf46",
+              "connections": [],
+              "schema": "frame"
+            }
+          ],
+          "transfers": [],
+          "waves": [
+            [
+              "readings"
+            ],
+            [
+              "score"
+            ],
+            [
+              "outcome"
+            ]
+          ],
+          "connections": [
+            "TTR_CONN_MEASUREMENTS"
+          ],
+          "displays": [],
+          "rejectSites": [],
+          "recipe": {
+            "name": "inspect",
+            "key": [
+              "measurement.reading_id"
+            ],
+            "asOf": "now",
+            "parameters": [],
+            "bindings": [
+              {
+                "name": "as_of",
+                "type": "datetime",
+                "source": "run"
+              }
+            ],
+            "roles": {
+              "candidates": "readings",
+              "contexts": [
+                {
+                  "name": "score",
+                  "class": "per-candidate",
+                  "kind": "foreign:python"
+                }
+              ],
+              "decision": "outcome",
+              "routes": [
+                {
+                  "name": "investigate",
+                  "detail": [],
+                  "turnFed": false
+                },
+                {
+                  "name": "accept",
+                  "detail": [],
+                  "turnFed": false
+                }
+              ],
+              "switchMode": "exclusive",
+              "elseRoute": "accept"
+            },
+            "wiring": [
+              {
+                "routes": [
+                  "outcome.investigate"
+                ],
+                "action": "record_result",
+                "columns": {
+                  "reading": "reading_id",
+                  "sampled": "sampled",
+                  "expected": "expected"
+                }
+              },
+              {
+                "routes": [
+                  "outcome.accept"
+                ],
+                "action": "record_result",
+                "columns": {
+                  "reading": "reading_id",
+                  "sampled": "sampled",
+                  "expected": "expected"
+                }
+              }
+            ],
+            "kinds": [
+              "foreign",
+              "sql"
+            ],
+            "mode": "per-candidate",
+            "windows": [],
+            "verdictSchema": {
+              "entity": "inspect_verdict",
+              "columns": [
+                {
+                  "name": "run",
+                  "type": "text"
+                },
+                {
+                  "name": "as_of",
+                  "type": "timestamp"
+                },
+                {
+                  "name": "reading_id",
+                  "type": "int"
+                },
+                {
+                  "name": "route",
+                  "type": "text"
+                },
+                {
+                  "name": "verdict_reason",
+                  "type": "text"
+                },
+                {
+                  "name": "parameters_fp",
+                  "type": "text"
+                },
+                {
+                  "name": "run_as",
+                  "type": "text"
+                },
+                {
+                  "name": "written_at",
+                  "type": "timestamp"
+                }
+              ],
+              "detail": "inspect_verdict_detail",
+              "current": "inspect_verdict_current"
+            },
+            "objectsRead": [
+              "er.entity.measurement"
+            ],
+            "protocol": "always"
+          },
+          "execution": {
+            "version": 1,
+            "abi": "polars-frame-map/1",
+            "grain": "per-candidate",
+            "key": [
+              "reading_id"
+            ],
+            "steps": [
+              {
+                "name": "readings",
+                "kind": "sql",
+                "engine": "measurements",
+                "invocation": "sql-text",
+                "schema": "er",
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "rows",
+                    "relation": "_ttrp_mat_readings_rows",
+                    "file": "islands/readings.rows.sql",
+                    "sha256": "sha256:d04eef6f576d0f38c52e1a047a1df1ac0d3eb47965102ef884a3ee60b4b05c52",
+                    "schema": "schemas/readings.rows.json",
+                    "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+                  }
+                ]
+              },
+              {
+                "name": "score",
+                "kind": "python",
+                "engine": "python",
+                "invocation": "polars-frame-map/1",
+                "schema": "frame",
+                "inputs": [
+                  {
+                    "name": "rows",
+                    "source": {
+                      "island": "readings",
+                      "port": "rows"
+                    },
+                    "relation": "_ttrp_mat_readings_rows",
+                    "schema": "schemas/readings.rows.json",
+                    "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "results",
+                    "relation": "_ttrp_mat_score_results",
+                    "file": "islands/score.results.py",
+                    "sha256": "sha256:57595604b44f64e06e5a5194c852f1556c31bccfc7c273ebfbac423ad07ecf46",
+                    "schema": "schemas/score.results.json",
+                    "schemaSha256": "sha256:96233abeca8ba6200c3993fe9b7742eb0c7fd7fbed64374f5db598ed42c39de8"
+                  }
+                ]
+              },
+              {
+                "name": "outcome",
+                "kind": "sql",
+                "engine": "duckdb",
+                "invocation": "materialized-sql",
+                "schema": "db",
+                "inputs": [
+                  {
+                    "name": "rows",
+                    "source": {
+                      "island": "readings",
+                      "port": "rows"
+                    },
+                    "relation": "_ttrp_mat_readings_rows",
+                    "schema": "schemas/readings.rows.json",
+                    "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+                  },
+                  {
+                    "name": "score",
+                    "source": {
+                      "island": "score",
+                      "port": "results"
+                    },
+                    "relation": "_ttrp_mat_score_results",
+                    "schema": "schemas/score.results.json",
+                    "schemaSha256": "sha256:96233abeca8ba6200c3993fe9b7742eb0c7fd7fbed64374f5db598ed42c39de8"
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "investigate",
+                    "relation": "_ttrp_mat_outcome_investigate",
+                    "file": "islands/outcome.investigate.sql",
+                    "sha256": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",
+                    "schema": "schemas/outcome.investigate.json",
+                    "schemaSha256": "sha256:0dc9c793948fcaa086ea827d7f01e7778660a602386778019d5db009a0f79342"
+                  },
+                  {
+                    "name": "accept",
+                    "relation": "_ttrp_mat_outcome_accept",
+                    "file": "islands/outcome.accept.sql",
+                    "sha256": "sha256:08e24474190607453ef6684ea79600fa3f1b0ae3a329b59b1c97c61f91dcbb36",
+                    "schema": "schemas/outcome.accept.json",
+                    "schemaSha256": "sha256:0dc9c793948fcaa086ea827d7f01e7778660a602386778019d5db009a0f79342"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "innerBase": "sha256:393a893e0f1d148ec769ef8f940f00fe1ec94832915b3be49b76c1cd248217ed",
+      "writer": {
+        "version": 2,
+        "imports": [
+          "sample",
+          "sample.automation"
+        ],
+        "textBase": "sha256:393a893e0f1d148ec769ef8f940f00fe1ec94832915b3be49b76c1cd248217ed",
+        "actions": {
+          "record_result": "sha256:624ed6256172b04177f916dad2e04c52da6b820ffd7fb8f23d467547c5ab7eda"
+        }
+      },
+      "coveredInner": "sha256:eede5d1adc694a0c1ccfc40879632c9770c5bef9b88eb6a6567c643d9a740e6f",
+      "execution": {
+        "version": 1,
+        "abi": "polars-frame-map/1",
+        "grain": "per-candidate",
+        "key": [
+          "reading_id"
+        ],
+        "steps": [
+          {
+            "name": "readings",
+            "kind": "sql",
+            "engine": "measurements",
+            "invocation": "sql-text",
+            "schema": "er",
+            "inputs": [],
+            "outputs": [
+              {
+                "name": "rows",
+                "relation": "_ttrp_mat_readings_rows",
+                "file": "islands/readings.rows.sql",
+                "sha256": "sha256:d04eef6f576d0f38c52e1a047a1df1ac0d3eb47965102ef884a3ee60b4b05c52",
+                "schema": "schemas/readings.rows.json",
+                "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+              }
+            ]
+          },
+          {
+            "name": "score",
+            "kind": "python",
+            "engine": "python",
+            "invocation": "polars-frame-map/1",
+            "schema": "frame",
+            "inputs": [
+              {
+                "name": "rows",
+                "source": {
+                  "island": "readings",
+                  "port": "rows"
+                },
+                "relation": "_ttrp_mat_readings_rows",
+                "schema": "schemas/readings.rows.json",
+                "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+              }
+            ],
+            "outputs": [
+              {
+                "name": "results",
+                "relation": "_ttrp_mat_score_results",
+                "file": "islands/score.results.py",
+                "sha256": "sha256:57595604b44f64e06e5a5194c852f1556c31bccfc7c273ebfbac423ad07ecf46",
+                "schema": "schemas/score.results.json",
+                "schemaSha256": "sha256:96233abeca8ba6200c3993fe9b7742eb0c7fd7fbed64374f5db598ed42c39de8"
+              }
+            ]
+          },
+          {
+            "name": "outcome",
+            "kind": "sql",
+            "engine": "duckdb",
+            "invocation": "materialized-sql",
+            "schema": "db",
+            "inputs": [
+              {
+                "name": "rows",
+                "source": {
+                  "island": "readings",
+                  "port": "rows"
+                },
+                "relation": "_ttrp_mat_readings_rows",
+                "schema": "schemas/readings.rows.json",
+                "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+              },
+              {
+                "name": "score",
+                "source": {
+                  "island": "score",
+                  "port": "results"
+                },
+                "relation": "_ttrp_mat_score_results",
+                "schema": "schemas/score.results.json",
+                "schemaSha256": "sha256:96233abeca8ba6200c3993fe9b7742eb0c7fd7fbed64374f5db598ed42c39de8"
+              }
+            ],
+            "outputs": [
+              {
+                "name": "investigate",
+                "relation": "_ttrp_mat_outcome_investigate",
+                "file": "islands/outcome.investigate.sql",
+                "sha256": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",
+                "schema": "schemas/outcome.investigate.json",
+                "schemaSha256": "sha256:0dc9c793948fcaa086ea827d7f01e7778660a602386778019d5db009a0f79342"
+              },
+              {
+                "name": "accept",
+                "relation": "_ttrp_mat_outcome_accept",
+                "file": "islands/outcome.accept.sql",
+                "sha256": "sha256:08e24474190607453ef6684ea79600fa3f1b0ae3a329b59b1c97c61f91dcbb36",
+                "schema": "schemas/outcome.accept.json",
+                "schemaSha256": "sha256:0dc9c793948fcaa086ea827d7f01e7778660a602386778019d5db009a0f79342"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "files": {
+    "README.md": "sha256:3681c939d2eeb8c7c50243c05ca14ac79b5ee569214bd55eb4be5627dde40028",
+    "catalog/inspect.ttrm": "sha256:08525885269fee0369ab154435aa86223981a3b216ff3770aa594371ce3e1940",
+    "catalog/inspect_verdict.ttrm": "sha256:fc0b446a20432e622a0205bd1d30d1b85fc62f7acc26208e34107a6e394dd2e1",
+    "islands/outcome.accept.sql": "sha256:08e24474190607453ef6684ea79600fa3f1b0ae3a329b59b1c97c61f91dcbb36",
+    "islands/outcome.investigate.sql": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",
+    "islands/readings.rows.sql": "sha256:d04eef6f576d0f38c52e1a047a1df1ac0d3eb47965102ef884a3ee60b4b05c52",
+    "islands/score.results.py": "sha256:57595604b44f64e06e5a5194c852f1556c31bccfc7c273ebfbac423ad07ecf46",
+    "schemas/outcome.accept.json": "sha256:0dc9c793948fcaa086ea827d7f01e7778660a602386778019d5db009a0f79342",
+    "schemas/outcome.investigate.json": "sha256:0dc9c793948fcaa086ea827d7f01e7778660a602386778019d5db009a0f79342",
+    "schemas/readings.rows.json": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96",
+    "schemas/score.results.json": "sha256:96233abeca8ba6200c3993fe9b7742eb0c7fd7fbed64374f5db598ed42c39de8"
+  },
+  "execution": {
+    "version": 1,
+    "abi": "polars-frame-map/1",
+    "grain": "per-candidate",
+    "key": [
+      "reading_id"
+    ],
+    "steps": [
+      {
+        "name": "readings",
+        "kind": "sql",
+        "engine": "measurements",
+        "invocation": "sql-text",
+        "schema": "er",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "rows",
+            "relation": "_ttrp_mat_readings_rows",
+            "file": "islands/readings.rows.sql",
+            "sha256": "sha256:d04eef6f576d0f38c52e1a047a1df1ac0d3eb47965102ef884a3ee60b4b05c52",
+            "schema": "schemas/readings.rows.json",
+            "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+          }
+        ]
+      },
+      {
+        "name": "score",
+        "kind": "python",
+        "engine": "python",
+        "invocation": "polars-frame-map/1",
+        "schema": "frame",
+        "inputs": [
+          {
+            "name": "rows",
+            "source": {
+              "island": "readings",
+              "port": "rows"
+            },
+            "relation": "_ttrp_mat_readings_rows",
+            "schema": "schemas/readings.rows.json",
+            "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+          }
+        ],
+        "outputs": [
+          {
+            "name": "results",
+            "relation": "_ttrp_mat_score_results",
+            "file": "islands/score.results.py",
+            "sha256": "sha256:57595604b44f64e06e5a5194c852f1556c31bccfc7c273ebfbac423ad07ecf46",
+            "schema": "schemas/score.results.json",
+            "schemaSha256": "sha256:96233abeca8ba6200c3993fe9b7742eb0c7fd7fbed64374f5db598ed42c39de8"
+          }
+        ]
+      },
+      {
+        "name": "outcome",
+        "kind": "sql",
+        "engine": "duckdb",
+        "invocation": "materialized-sql",
+        "schema": "db",
+        "inputs": [
+          {
+            "name": "rows",
+            "source": {
+              "island": "readings",
+              "port": "rows"
+            },
+            "relation": "_ttrp_mat_readings_rows",
+            "schema": "schemas/readings.rows.json",
+            "schemaSha256": "sha256:82bb9600b40c340bf3829079fdc2a4c16c1c05fa894328fc0dda15a221264a96"
+          },
+          {
+            "name": "score",
+            "source": {
+              "island": "score",
+              "port": "results"
+            },
+            "relation": "_ttrp_mat_score_results",
+            "schema": "schemas/score.results.json",
+            "schemaSha256": "sha256:96233abeca8ba6200c3993fe9b7742eb0c7fd7fbed64374f5db598ed42c39de8"
+          }
+        ],
+        "outputs": [
+          {
+            "name": "investigate",
+            "relation": "_ttrp_mat_outcome_investigate",
+            "file": "islands/outcome.investigate.sql",
+            "sha256": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",
+            "schema": "schemas/outcome.investigate.json",
+            "schemaSha256": "sha256:0dc9c793948fcaa086ea827d7f01e7778660a602386778019d5db009a0f79342"
+          },
+          {
+            "name": "accept",
+            "relation": "_ttrp_mat_outcome_accept",
+            "file": "islands/outcome.accept.sql",
+            "sha256": "sha256:08e24474190607453ef6684ea79600fa3f1b0ae3a329b59b1c97c61f91dcbb36",
+            "schema": "schemas/outcome.accept.json",
+            "schemaSha256": "sha256:0dc9c793948fcaa086ea827d7f01e7778660a602386778019d5db009a0f79342"
+          }
+        ]
+      }
+    ]
+  }
+}

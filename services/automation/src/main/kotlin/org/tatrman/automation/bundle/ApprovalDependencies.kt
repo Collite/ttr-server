@@ -65,7 +65,22 @@ object ApprovalDependencies {
                         .toList(),
                 recipes =
                     bundle.recipes.mapValues { (_, recipe) ->
-                        recipe.copy(coverage = resolver.check(recipe.recipe))
+                        val coverage =
+                            recipe.foreignDry?.let { plan ->
+                                try {
+                                    plan.verify(
+                                        bundle,
+                                        recipe.recipe,
+                                    ) { writer -> resolver.check(recipe.recipe, writer) }
+                                } catch (_: Exception) {
+                                    throw BundleInvalidException(
+                                        listOf(
+                                            "bundle ${recipe.name}: v4 dry execution integrity could not be verified",
+                                        ),
+                                    )
+                                }
+                            } ?: resolver.check(recipe.recipe)
+                        recipe.copy(coverage = coverage)
                     },
             ).also { prepared ->
                 if (prepared.recipes.values.any { recipe ->
@@ -105,27 +120,31 @@ object ApprovalDependencies {
             (bundle.model.schemas["automation"] as? AutomationSchema)?.actions.orEmpty().groupBy { it.qname.name }
         }
 
-        fun check(recipe: ManifestRecipe): Checked {
+        fun check(
+            recipe: ManifestRecipe,
+            foreignWriter: JsonObject? = null,
+        ): Checked {
             fun refuse(
                 kind: CoverageKind,
                 reason: String,
             ) = Checked(refusal = reason, coverage = kind)
             val raw =
-                when (val value = recipe.approvalDependencies) {
+                when (val value = foreignWriter ?: recipe.approvalDependencies) {
                     null, JsonNull -> null
                     is JsonObject -> value
                     else -> return refuse(CoverageKind.UNSUPPORTED, "approval evidence is not an object")
                 }
             var evidence: RecipeApprovalDependencies? = null
             if (raw != null) {
+                val expectedVersion = if (foreignWriter == null) 1 else 2
                 val version = raw["version"] as? JsonPrimitive
                 if (version == null || version.isString || version.intOrNull == null) {
                     return refuse(
                         CoverageKind.UNSUPPORTED,
-                        "unsupported approval evidence version: version must be the integer 1",
+                        "unsupported approval evidence version: version must be the integer $expectedVersion",
                     )
                 }
-                if (version.intOrNull != 1) {
+                if (version.intOrNull != expectedVersion) {
                     return refuse(CoverageKind.UNSUPPORTED, "unsupported approval evidence version ${version.content}")
                 }
                 (raw.keys - setOf("version", "imports", "textBase", "actions")).sorted().firstOrNull()?.let {
@@ -151,7 +170,7 @@ object ApprovalDependencies {
                 }
                 val decoded = evidenceJson.decodeFromJsonElement<ManifestApprovalDependencies>(raw)
                 evidence =
-                    RecipeApprovalDependencies(decoded.version, decoded.imports, decoded.textBase, decoded.actions)
+                    RecipeApprovalDependencies(1, decoded.imports, decoded.textBase, decoded.actions)
                 RecipeActionDependencies.validate(evidence)?.let { return refuse(CoverageKind.MALFORMED, it.reason) }
             }
             val scope =
@@ -206,8 +225,16 @@ object ApprovalDependencies {
                 }
             }
             val resolved = linkedMapOf<String, TargetResolution>()
+            val metadataText =
+                if (foreignWriter ==
+                    null
+                ) {
+                    recipe.fingerprints.text
+                } else {
+                    RecipeActionDependencies.text(evidence)
+                }
             val result =
-                RecipeActionDependencies.verify(evidence, recipe.fingerprints.text, actions) { ref ->
+                RecipeActionDependencies.verify(evidence, metadataText, actions) { ref ->
                     resolved.getOrPut(ref) { requireNotNull(scope).target(ref) }
                 }
             val refusal =

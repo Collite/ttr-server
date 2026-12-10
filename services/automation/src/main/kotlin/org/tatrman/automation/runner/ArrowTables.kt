@@ -105,12 +105,16 @@ object ArrowTables {
         return Table(columns, rows)
     }
 
-    fun encode(table: Table): ByteArray {
+    fun encode(
+        table: Table,
+        nonNullable: Set<String> = emptySet(),
+    ): ByteArray {
         val fields =
             table.columns.mapIndexed { i, c ->
                 Field(
                     c.name,
-                    FieldType.nullable(
+                    FieldType(
+                        c.name !in nonNullable,
                         when (c.type.lowercase()) {
                             "int", "integer", "bigint" -> ArrowType.Int(64, true)
                             "decimal", "numeric" -> {
@@ -128,6 +132,7 @@ object ArrowTables {
                             "timestamptz" -> ArrowType.Timestamp(TimeUnit.MICROSECOND, "UTC")
                             else -> ArrowType.Utf8.INSTANCE
                         },
+                        null,
                     ),
                     null,
                 )

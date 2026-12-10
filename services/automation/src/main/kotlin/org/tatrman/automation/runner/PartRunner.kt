@@ -11,7 +11,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.api.scalar
+import org.tatrman.automation.apply.PreviewWiringValues
+import org.tatrman.automation.bundle.ForeignDryBundle
+import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.LoadedRecipe
 import org.tatrman.automation.apply.PreviewMetadata
 import org.tatrman.automation.apply.PreviewPlan
@@ -21,6 +31,7 @@ import org.tatrman.automation.protocol.IslandExecution
 import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.staging.StagedOutput
 import org.tatrman.automation.staging.Staging
+import java.time.Clock
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -104,6 +115,8 @@ class PartRunner(
     private val recordRead: (UUID, IslandExecution) -> Unit = { _, _ -> },
     private val preview: (suspend (PartRunner) -> PreviewPlan)? = null,
     private val recordPreview: ((UUID, EvaluationResult, PreviewPlan, Map<String, List<JsonObject>>) -> Unit)? = null,
+    private val foreignWorker: ForeignDryWorker? = null,
+    private val clock: Clock = Clock.systemUTC(),
 ) : AutoCloseable {
     private val islands =
         context.recipe.manifest.islands
@@ -123,7 +136,8 @@ class PartRunner(
 
     @Volatile internal var evaluationRecorded = false
         private set
-    private val combine = lazy { DuckDbCombiner() }
+    private val foreign = context.recipe.foreignDry
+    private val combine = lazy { DuckDbCombiner(localOnly = foreign != null) }
     private val checks = Guards(context)
     val guards: List<GuardResult> get() = checks.results
     private val observedWarnings = ConcurrentHashMap<String, Set<String>>()
@@ -426,31 +440,42 @@ class PartRunner(
                         val started = System.nanoTime()
                         var readWarnings: Set<String> = emptySet()
                         val table =
-                            if (output.combine != null) {
-                                val plan = output.combine
-                                require(
-                                    plan.engine == "duckdb" && plan.dialect == "duckdb",
-                                ) { "unsupported combine engine" }
-                                kotlinx.coroutines.coroutineScope { plan.parts.map { async { part(it) } }.awaitAll() }
-                                readWarnings = plan.parts.flatMap { observedWarnings["parts/$it"].orEmpty() }.toSet()
-                                slots.withPermit {
-                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        val scoped = candidateStatement(island, output, statement(plan.file))
-                                        combine.value.query(scoped.sql, bindings(plan.params) + scoped.bindings)
+                            when {
+                                foreign != null && island == foreign.island -> runForeign(foreign)
+                                foreign != null && island == foreign.decision -> foreignDecision(foreign, output)
+                                output.combine != null -> {
+                                    val plan = output.combine
+                                    require(
+                                        plan.engine == "duckdb" && plan.dialect == "duckdb",
+                                    ) { "unsupported combine engine" }
+                                    kotlinx.coroutines.coroutineScope {
+                                        val reads = plan.parts.map { name -> async { part(name) } }
+                                        reads.awaitAll()
+                                    }
+                                    readWarnings =
+                                        plan.parts.flatMap { observedWarnings["parts/$it"].orEmpty() }.toSet()
+                                    slots.withPermit {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            val scoped = candidateStatement(island, output, statement(plan.file))
+                                            combine.value.query(scoped.sql, bindings(plan.params) + scoped.bindings)
+                                        }
                                     }
                                 }
-                            } else {
-                                require(
-                                    islands.getValue(island).schema == "er",
-                                ) { "direct outputs must be SQL over E-R" }
-                                read(
-                                    island,
-                                    requireNotNull(output.storage) { "direct output has no storage" },
-                                    output.file,
-                                    output.params,
-                                    output.columns,
-                                    candidateStatement(island, output, statement(output.file)),
-                                ).also { readWarnings = it.warnings }.table
+                                else -> {
+                                    require(
+                                        islands.getValue(island).schema == "er",
+                                    ) { "direct outputs must be SQL over E-R" }
+                                    read(
+                                        island,
+                                        requireNotNull(output.storage) { "direct output has no storage" },
+                                        output.file,
+                                        output.params,
+                                        output.columns,
+                                        candidateStatement(island, output, statement(output.file)),
+                                        requireComplete = foreign?.source == island,
+                                        completeMessage = "foreign execution requires a complete candidate frame",
+                                    ).also { readWarnings = it.warnings }.table
+                                }
                             }
                         // A combine may expand several individually short sources to the ceiling.
                         checks.ceiling(island, table)
@@ -477,7 +502,11 @@ class PartRunner(
                                 "output",
                                 island,
                                 file,
-                                if (plan != null) "duckdb" else "query",
+                                when {
+                                    island == foreign?.island -> "sidecar"
+                                    island == foreign?.decision || plan != null -> "duckdb"
+                                    else -> "query"
+                                },
                                 ProtocolRecorder.parameters(params),
                                 published.rows.size.toLong(),
                                 elapsedMs(started),
@@ -490,6 +519,62 @@ class PartRunner(
                 }
             }
         return work.await().also { checks.ensureAllowed() }
+    }
+
+    private suspend fun runForeign(plan: ForeignDryBundle): Table {
+        check(context.dryRun)
+        val worker = checkNotNull(foreignWorker)
+        val input = readStaged(output(plan.source, plan.sourcePort))
+        val remaining = Duration.between(clock.instant(), context.startedAt.plus(context.timeout)).toMillis()
+        if (remaining <= 0) throw AutomationException(ErrorCode.BUDGET, "foreign evaluation exceeded its run budget")
+        return try {
+            withTimeoutOrNull(remaining) {
+                val request = withContext(Dispatchers.IO) { plan.inputFrame.encode(input) }
+                val bytes = worker.evaluate(plan.inputName, plan.output.port, statement(plan.output.file), request)
+                withContext(Dispatchers.IO) {
+                    val result = plan.outputFrame.decode(bytes)
+                    val keys = plan.outputFrame.keys
+                    require(input.keyValues(keys).toSet() == result.keyValues(keys).toSet()) {
+                        "foreign output keys must match the candidate frame"
+                    }
+                    combine.value.load(plan.inputRelation, input)
+                    combine.value.load(plan.outputRelation, result)
+                    result
+                }
+            } ?: throw AutomationException(ErrorCode.BUDGET, "foreign evaluation exceeded its run budget")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AutomationException) {
+            throw e
+        } catch (_: Exception) {
+            throw AutomationException(ErrorCode.DOOR_REFUSED, "foreign execution or Arrow output was refused")
+        }
+    }
+
+    private suspend fun foreignDecision(
+        plan: ForeignDryBundle,
+        output: ManifestOutput,
+    ): Table {
+        output(plan.island, plan.output)
+        val table = withContext(Dispatchers.IO) { combine.value.query(statement(output.file), bindings(output.params)) }
+        require(
+            table.columns.map { it.name } == output.columns.map { it.name },
+        ) { "foreign decision output columns differ" }
+        val template = requireNotNull(context.recipe.recipe.roles).routes.single { it.name == output.port }.because
+        val columns = table.columns.mapIndexed { index, column -> column.name to index }.toMap()
+        val rows =
+            table.rows.map { row ->
+                val reason =
+                    template?.let {
+                        ForeignDryBundle.FILL.replace(it) { fill ->
+                            checkNotNull(
+                                PreviewWiringValues.display(scalar(row[columns.getValue(fill.groupValues[1])])),
+                            )
+                        }
+                    }
+                row + reason
+            }
+        return Table(table.columns + ManifestColumn("verdict_reason", "text"), rows)
     }
 
     private fun elapsedMs(started: Long): Long = ((System.nanoTime() - started) / 1_000_000).coerceAtLeast(0)
@@ -593,6 +678,10 @@ class PartRunner(
                             context.timeout,
                             context.recipe.recipe.objectsRead
                                 .toSet(),
+                            foreignArrow =
+                                foreign?.takeIf { it.source == island }?.inputFrame?.let { frame ->
+                                    frame::decodeSource
+                                },
                         ),
                     ).also {
                         observedWarnings.merge(island, it.warnings.toSet()) { earlier, later -> earlier + later }
