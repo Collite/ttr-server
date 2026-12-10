@@ -526,12 +526,29 @@ class PartRunner(
         check(context.dryRun)
         val worker = checkNotNull(foreignWorker)
         val input = readStaged(output(plan.source, plan.sourcePort))
-        val remaining = Duration.between(clock.instant(), context.startedAt.plus(context.timeout)).toMillis()
-        if (remaining <= 0) throw AutomationException(ErrorCode.BUDGET, "foreign evaluation exceeded its run budget")
+        val deadline = context.startedAt.plus(context.timeout)
+
+        fun remaining(): Long =
+            Duration.between(clock.instant(), deadline).toMillis().also {
+                if (it <= 0) throw AutomationException(ErrorCode.BUDGET, "foreign evaluation exceeded its run budget")
+            }
         return try {
-            withTimeoutOrNull(remaining) {
-                val request = withContext(Dispatchers.IO) { plan.inputFrame.encode(input) }
-                val bytes = worker.evaluate(plan.inputName, plan.output.port, statement(plan.output.file), request)
+            withTimeoutOrNull(remaining()) {
+                val ipc = withContext(Dispatchers.IO) { plan.inputFrame.encode(input) }
+                val bytes =
+                    worker.evaluate(
+                        ForeignDryCall(
+                            plan.inputName,
+                            plan.output.port,
+                            statement(plan.output.file),
+                            plan.output.sha256,
+                            plan.inputFrame.fields,
+                            plan.outputFrame.fields,
+                            plan.outputFrame.keys,
+                            ipc,
+                            remaining(),
+                        ),
+                    )
                 withContext(Dispatchers.IO) {
                     val result = plan.outputFrame.decode(bytes)
                     val keys = plan.outputFrame.keys

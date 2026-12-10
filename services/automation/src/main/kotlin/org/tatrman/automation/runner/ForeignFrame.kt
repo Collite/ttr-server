@@ -12,7 +12,7 @@ import java.io.ByteArrayInputStream
 internal const val FOREIGN_FRAME_BYTES = 1_048_576
 
 @Serializable
-internal data class ForeignField(
+data class ForeignField(
     val name: String,
     val nullable: Boolean,
     val physical: String,
