@@ -3,6 +3,8 @@ package org.tatrman.query.grpc
 
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
+import com.sun.net.httpserver.HttpServer
+import com.typesafe.config.ConfigFactory
 import io.grpc.ManagedChannelBuilder
 import io.grpc.Metadata
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
@@ -42,7 +44,10 @@ import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 class ScopedReadAccessSpec :
     StringSpec({
@@ -117,6 +122,66 @@ class ScopedReadAccessSpec :
             }
         }
 
+        "the signed protected Run expires a known key during outage and refuses a retired key after recovery" {
+            val clock = AtomicLong()
+            val active = """{"keys":[${queryJwk()}]}"""
+            val response = AtomicReference(200 to active)
+            val jwks =
+                HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                    createContext("/jwks") { exchange ->
+                        val (status, body) = response.get()
+                        val bytes = body.toByteArray()
+                        exchange.sendResponseHeaders(status, bytes.size.toLong())
+                        exchange.responseBody.use { it.write(bytes) }
+                    }
+                    start()
+                }
+            try {
+                val config =
+                    ConfigFactory.parseString(
+                        """
+                        query.scoped-read {
+                            relation = "reporting.documents"
+                            forbidden-relation = "storage.documents"
+                            world = "$RESTRICTED_WORLD"
+                            connection = "$RESTRICTED_CONNECTION"
+                            reader-subject = "$READER"
+                            reader-role = "$READER_ROLE"
+                            issuer = "$ISSUER"
+                            audience = "$AUDIENCE"
+                            jwks-uri = "http://127.0.0.1:${jwks.address.port}/jwks"
+                        }
+                        """.trimIndent(),
+                    )
+                val access = checkNotNull(ScopedReadAccess.fromConfig(config, clock::get))
+                ScopedReadRig(protectedIngress = true, scopedReadAccess = access).use { rig ->
+                    val signed = token()
+                    rig.run(bearer = signed).errors() shouldBe emptyList()
+                    val initialValidations = rig.validations
+
+                    response.set(503 to "{}")
+                    clock.set(Duration.ofMinutes(1).toNanos())
+                    rig.run(bearer = signed).errors() shouldBe listOf("access_denied")
+                    rig.dispatches.size shouldBe 1
+                    rig.validations shouldBe initialValidations
+
+                    response.set(200 to active)
+                    clock.addAndGet(Duration.ofSeconds(30).toNanos())
+                    rig.run(bearer = signed).errors() shouldBe emptyList()
+                    rig.dispatches.size shouldBe 2
+                    val recoveredValidations = rig.validations
+
+                    response.set(200 to """{"keys":[]}""")
+                    clock.addAndGet(Duration.ofMinutes(1).toNanos())
+                    rig.run(bearer = signed).errors() shouldBe listOf("access_denied")
+                    rig.dispatches.size shouldBe 2
+                    rig.validations shouldBe recoveredValidations
+                }
+            } finally {
+                jwks.stop(0)
+            }
+        }
+
         "protected ingress refuses ordinary plans before validation or dispatch" {
             ScopedReadRig(protectedIngress = true).use { rig ->
                 rig.run(source = UNRELATED_READ).errors() shouldBe listOf("access_denied")
@@ -133,6 +198,7 @@ private class ScopedReadRig(
     validatedPlan: PlanNode? = null,
     ordinaryConnection: String = ORDINARY_CONNECTION,
     protectedIngress: Boolean = false,
+    scopedReadAccess: ScopedReadAccess? = null,
 ) : AutoCloseable {
     val dispatches = mutableListOf<DispatchRequest>()
     var validations = 0
@@ -183,7 +249,7 @@ private class ScopedReadRig(
             worlds = Worlds(mapOf(RESTRICTED_WORLD to ordinaryConnection, WEST to WEST_CONNECTION)),
             protectedIngress = protectedIngress,
             scopedReadAccess =
-                ScopedReadAccess(
+                scopedReadAccess ?: ScopedReadAccess(
                     world = RESTRICTED_WORLD,
                     connection = RESTRICTED_CONNECTION,
                     relation = "reporting.documents",
@@ -305,6 +371,14 @@ private val untrustedSigner =
     KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().let {
         Algorithm.RSA256(it.public as RSAPublicKey, it.private as RSAPrivateKey)
     }
+
+private fun queryJwk(): String {
+    val pub = keys.public as RSAPublicKey
+    val encoder = Base64.getUrlEncoder().withoutPadding()
+    val modulus = encoder.encodeToString(pub.modulus.toByteArray())
+    val exponent = encoder.encodeToString(pub.publicExponent.toByteArray())
+    return """{"kty":"RSA","kid":"$KEY_ID","n":"$modulus","e":"$exponent"}"""
+}
 
 private fun token(
     subject: String = READER,

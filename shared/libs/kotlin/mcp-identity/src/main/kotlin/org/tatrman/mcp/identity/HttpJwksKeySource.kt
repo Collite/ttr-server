@@ -25,29 +25,48 @@ import java.util.Base64
  * at most once per [minRefreshInterval]: every forged token can carry a fresh random `kid`, and without the
  * floor each one would cost a blocking round trip to the issuer.
  *
- * Only RSA signing keys are kept: Keycloak also publishes an `RSA-OAEP` key with `use = enc`, which signs
- * nothing. A failed fetch keeps the keys already held (and logs); construction does no I/O.
+ * Only RSA signing keys are kept. Scoped callers also refresh known keys at their maximum
+ * age and refuse expired snapshots during an outage. A failed fetch never advances the snapshot.
+ * Construction does no I/O.
  */
 class HttpJwksKeySource(
     private val jwksUri: String,
-    private val minRefreshInterval: Duration = Duration.ofSeconds(30),
+    minRefreshInterval: Duration = Duration.ofSeconds(30),
     private val http: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
-    private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val nowNanos: () -> Long = System::nanoTime,
+    maxKeyAge: Duration? = null,
 ) : RsaKeySource {
     private val log = LoggerFactory.getLogger(HttpJwksKeySource::class.java)
     private val json = Json { ignoreUnknownKeys = true }
+    private val minRefreshNanos = minRefreshInterval.toNanos()
+    private val maxKeyAgeNanos = maxKeyAge?.toNanos()
+
+    private data class Snapshot(
+        val keys: Map<String, RSAPublicKey>,
+        val refreshStartedAt: Long,
+    )
 
     @Volatile
-    private var keys: Map<String, RSAPublicKey> = emptyMap()
+    private var snapshot: Snapshot? = null
 
     private var lastAttempt: Long? = null
 
-    override fun key(kid: String): RSAPublicKey? = keys[kid] ?: refreshIfDue()[kid]
+    override fun key(kid: String): RSAPublicKey? {
+        cachedKey(kid)?.let { return it }
+        refreshIfDue()
+        return cachedKey(kid)
+    }
+
+    private fun cachedKey(kid: String): RSAPublicKey? {
+        val current = snapshot ?: return null
+        if (maxKeyAgeNanos != null && nowNanos() - current.refreshStartedAt >= maxKeyAgeNanos) return null
+        return current.keys[kid]
+    }
 
     @Synchronized
-    private fun refreshIfDue(): Map<String, RSAPublicKey> {
-        val now = nowMillis()
-        lastAttempt?.let { if (now - it < minRefreshInterval.toMillis()) return keys }
+    private fun refreshIfDue() {
+        val now = nowNanos()
+        lastAttempt?.let { if (now - it < minRefreshNanos) return }
         lastAttempt = now
         runCatching {
             val request =
@@ -59,16 +78,23 @@ class HttpJwksKeySource(
             val response = http.send(request, HttpResponse.BodyHandlers.ofString())
             check(response.statusCode() in 200..299) { "HTTP ${response.statusCode()}" }
             parse(response.body())
-        }.onSuccess { keys = it }
+        }.onSuccess { snapshot = Snapshot(it, now) }
             .onFailure {
                 log.warn(
                     "JWKS fetch from {} failed ({}) — keeping {} key(s)",
                     jwksUri,
                     it.message,
-                    keys.size,
+                    snapshot?.keys?.size ?: 0,
                 )
             }
-        return keys
+    }
+
+    companion object {
+        // Keep the 30-second request floor, with a hard one-minute age limit for scoped callers.
+        fun scoped(
+            jwksUri: String,
+            nowNanos: () -> Long = System::nanoTime,
+        ): HttpJwksKeySource = HttpJwksKeySource(jwksUri, nowNanos = nowNanos, maxKeyAge = Duration.ofMinutes(1))
     }
 
     internal fun parse(body: String): Map<String, RSAPublicKey> =

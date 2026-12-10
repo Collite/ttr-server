@@ -6,6 +6,7 @@ import io.grpc.ConnectivityState
 import io.ktor.http.ContentType
 import io.ktor.server.application.Application
 import io.ktor.server.application.serverConfig
+import io.ktor.server.application.ServerConfig
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EngineConnectorBuilder
 import io.ktor.server.engine.embeddedServer
@@ -190,17 +191,22 @@ fun main(): Unit =
                 }
             }
 
-        embeddedServer(
-            factory = CIO,
-            rootConfig = appConfig,
-            configure = {
-                connectionIdleTimeoutSeconds = 120
-                connectors.add(
-                    EngineConnectorBuilder().apply {
-                        this.port = cfg.serverPort
-                        this.host = "0.0.0.0"
-                    },
-                )
-            },
-        ).start(wait = true)
+        queryMcpServer(cfg, appConfig).start(wait = true)
     }
+
+internal fun queryMcpServer(
+    cfg: QueryMcpConfig,
+    appConfig: ServerConfig,
+) = embeddedServer(
+    factory = CIO,
+    rootConfig = appConfig,
+    configure = {
+        connectionIdleTimeoutSeconds = 120
+        connectors.add(
+            EngineConnectorBuilder().apply {
+                port = cfg.serverPort
+                host = cfg.serverBindAddress
+            },
+        )
+    },
+)
