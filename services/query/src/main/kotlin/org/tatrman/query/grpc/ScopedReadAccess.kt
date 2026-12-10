@@ -103,7 +103,10 @@ class ScopedReadAccess(
     }
 
     companion object {
-        internal fun fromConfig(config: Config): ScopedReadAccess? {
+        internal fun fromConfig(
+            config: Config,
+            nowNanos: () -> Long = System::nanoTime,
+        ): ScopedReadAccess? {
             if (!config.hasPath("query.scoped-read")) return null
             val settings = config.getConfig("query.scoped-read")
             val relation = settings.getString("relation")
@@ -136,7 +139,7 @@ class ScopedReadAccess(
                 forbidden,
                 subject,
                 role,
-                JwksBearerVerifier(HttpJwksKeySource(jwksUri), issuer, audience),
+                JwksBearerVerifier(HttpJwksKeySource.scoped(jwksUri, nowNanos), issuer, audience),
             )
         }
     }

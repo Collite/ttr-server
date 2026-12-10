@@ -21,8 +21,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
-import io.ktor.server.cio.CIO
-import io.ktor.server.engine.embeddedServer
+import io.ktor.server.application.serverConfig
 import io.ktor.client.engine.cio.CIO as ClientCIO
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -44,15 +43,23 @@ import org.tatrman.worker.v1.ResultBatch
 import org.slf4j.LoggerFactory
 import shared.ktor.mcp.installMcpRequestHeaders
 import java.net.InetSocketAddress
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.Socket
+import java.io.IOException
+import java.net.URI
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import io.grpc.Context
 import io.grpc.Contexts
 import io.grpc.ServerCall
@@ -79,6 +86,63 @@ class ScopedQueryOboSpec :
                 shouldThrow<IllegalArgumentException> { invalid.copy(scopedQueryWorld = SCOPED_WORLD) }
             }
             shouldThrow<IllegalArgumentException> { verifying.copy(scopedQueryWorld = " ") }
+        }
+
+        "scoped startup rejects wildcard and hostname bind values" {
+            val base = QueryMcpConfig.load()
+            base.serverBindAddress shouldBe "0.0.0.0"
+            val security =
+                base.security.copy(
+                    scopedQueryWorld = SCOPED_WORLD,
+                    verifySignature = true,
+                    issuer = ISSUER,
+                    audience = AUDIENCE,
+                )
+            for (bind in listOf("0.0.0.0", "localhost", "::", "::1")) {
+                shouldThrow<IllegalArgumentException> { base.copy(serverBindAddress = bind, security = security) }
+            }
+        }
+
+        "a scoped native connector accepts loopback and refuses the host interface" {
+            withDoor { door ->
+                door.bindAddress shouldBe "127.0.0.1"
+                val address =
+                    NetworkInterface
+                        .getNetworkInterfaces()
+                        .toList()
+                        .filter { it.isUp && !it.isLoopback }
+                        .flatMap { it.inetAddresses.toList() }
+                        .firstOrNull { it is Inet4Address }
+                if (address != null) {
+                    shouldThrow<IOException> {
+                        Socket().use { it.connect(InetSocketAddress(address, URI(door.url).port), 1_000) }
+                    }
+                }
+                door.call(2, door.token("loopback")) shouldContain "\"isError\":false"
+                withTimeout(5_000) { door.arrived.receive() }.bearerLabel shouldBe "loopback"
+            }
+        }
+
+        "scoped HTTP refuses a known bearer from expiry through outage and recovers after refresh" {
+            val now = AtomicLong()
+            withDoor(nowNanos = now::get) { door ->
+                val token = door.token("warm")
+                door.call(2, token) shouldContain "\"isError\":false"
+                door.arrived.receive().bearerLabel shouldBe "warm"
+                door.jwksStatus.set(503)
+
+                now.set(Duration.ofMinutes(1).toNanos() - 1)
+                door.call(3, token) shouldContain "\"isError\":false"
+                door.arrived.receive().bearerLabel shouldBe "warm"
+                now.incrementAndGet()
+                door.call(4, token) shouldContain "invalid_token"
+                door.arrived.tryReceive().isFailure shouldBe true
+
+                door.jwksStatus.set(200)
+                now.addAndGet(Duration.ofSeconds(30).toNanos())
+                door.call(5, token) shouldContain "\"isError\":false"
+                door.arrived.receive().bearerLabel shouldBe "warm"
+            }
         }
 
         "the signed HTTP caller reaches only the individual Run as opaque subject and original bearer" {
@@ -166,6 +230,7 @@ class ScopedQueryOboSpec :
 
         "legacy calls keep explicit and default worlds and do not forward bearer metadata" {
             withDoor(scoped = false) { door ->
+                door.bindAddress shouldBe "0.0.0.0"
                 val token = door.token("legacy")
                 door.call(2, token, world = "other-world") shouldContain "\"isError\":false"
                 door.call(3, token, world = null) shouldContain "\"isError\":false"
@@ -187,12 +252,14 @@ private fun newKeyPair(): KeyPair = KeyPairGenerator.getInstance("RSA").apply { 
 private class DoorProbe(
     val keyPair: KeyPair,
     val client: HttpClient,
+    val jwksStatus: AtomicInteger,
 ) {
     val arrived = Channel<RunObservation>(Channel.UNLIMITED)
     val release = CompletableDeferred<Unit>()
     private val tokens = java.util.concurrent.ConcurrentHashMap<String, String>()
     lateinit var session: String
     lateinit var url: String
+    lateinit var bindAddress: String
 
     fun token(
         label: String,
@@ -260,6 +327,7 @@ private class DoorProbe(
 private suspend fun withDoor(
     scoped: Boolean = true,
     hold: Boolean = false,
+    nowNanos: () -> Long = System::nanoTime,
     test: suspend (DoorProbe) -> Unit,
 ) {
     val pair = newKeyPair()
@@ -274,14 +342,15 @@ private suspend fun withDoor(
                 .toByteArray(),
         )
     val exponent = encoder.encodeToString(key.publicExponent.toByteArray())
+    val jwksStatus = AtomicInteger(200)
     jwks.createContext("/jwks") { exchange ->
         val json = """{"keys":[{"kty":"RSA","kid":"fixture-key","n":"$modulus","e":"$exponent"}]}""".toByteArray()
-        exchange.sendResponseHeaders(200, json.size.toLong())
+        exchange.sendResponseHeaders(jwksStatus.get(), json.size.toLong())
         exchange.responseBody.use { it.write(json) }
     }
     jwks.start()
     val client = HttpClient(ClientCIO)
-    val probe = DoorProbe(pair, client)
+    val probe = DoorProbe(pair, client, jwksStatus)
     val metadataKey = Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER)
     val authContext = Context.key<String>("fixture-run-bearer")
     val inbound =
@@ -320,6 +389,10 @@ private suspend fun withDoor(
         ConfigFactory
             .parseString(
                 """
+                server {
+                    port = 0
+                    bind-address = "${if (scoped) "127.0.0.1" else "0.0.0.0"}"
+                }
                 query-mcp.security {
                     verify-signature = true
                     issuer = "$ISSUER"
@@ -333,20 +406,25 @@ private suspend fun withDoor(
     val address = QueryMcpConfig.GrpcEndpoint("127.0.0.1", grpc.port, 10)
     try {
         GrpcQueryRunnerClient(address, cfg.limits.maxMessageBytes).use { runner ->
-            val server =
-                embeddedServer(CIO, host = "127.0.0.1", port = 0) {
-                    val verifier = checkNotNull(bearerVerifierOf(cfg.security))
-                    installMcpRequestHeaders()
-                    installBearerVerification(verifier)
-                    val metadata =
-                        object : MetadataServiceClient {
-                            override suspend fun attributeDecorationsByLocalName(): Map<String, ColumnDecoration> =
-                                emptyMap()
-                        }
-                    installQueryMcp(cfg, ToolRegistry(listOf(QueryTool(cfg, runner, metadata))), verifier)
-                }.start(wait = false)
+            val appConfig =
+                serverConfig {
+                    module {
+                        val verifier = checkNotNull(bearerVerifierOf(cfg.security, nowNanos))
+                        installMcpRequestHeaders()
+                        installBearerVerification(verifier)
+                        val metadata =
+                            object : MetadataServiceClient {
+                                override suspend fun attributeDecorationsByLocalName(): Map<String, ColumnDecoration> =
+                                    emptyMap()
+                            }
+                        installQueryMcp(cfg, ToolRegistry(listOf(QueryTool(cfg, runner, metadata))), verifier)
+                    }
+                }
+            val server = queryMcpServer(cfg, appConfig).start(wait = false)
             try {
-                probe.url = "http://127.0.0.1:${server.engine.resolvedConnectors().single().port}/mcp"
+                val connector = server.engine.resolvedConnectors().single()
+                probe.bindAddress = connector.host
+                probe.url = "http://127.0.0.1:${connector.port}/mcp"
                 val response =
                     client.post(probe.url) {
                         headers { append("Accept", "application/json, text/event-stream") }

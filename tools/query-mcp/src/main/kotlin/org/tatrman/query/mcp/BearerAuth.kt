@@ -29,7 +29,10 @@ private val log = LoggerFactory.getLogger("query-mcp.auth")
  * verifies must not boot into one that cannot. The JWKS URI defaults to Keycloak's
  * `<issuer>/protocol/openid-connect/certs`.
  */
-fun bearerVerifierOf(security: QueryMcpConfig.Security): BearerVerifier? {
+fun bearerVerifierOf(
+    security: QueryMcpConfig.Security,
+    nowNanos: () -> Long = System::nanoTime,
+): BearerVerifier? {
     if (!security.verifySignature) return null
     val issuer =
         security.issuer.trim().ifBlank {
@@ -37,8 +40,14 @@ fun bearerVerifierOf(security: QueryMcpConfig.Security): BearerVerifier? {
         }
     val jwks = security.jwksUri.trim().ifBlank { "${issuer.trimEnd('/')}/protocol/openid-connect/certs" }
     log.info("bearer signature verification ON (issuer={}, jwks={})", issuer, jwks)
+    val keys =
+        if (security.scopedQueryWorld.isEmpty()) {
+            HttpJwksKeySource(jwks, nowNanos = nowNanos)
+        } else {
+            HttpJwksKeySource.scoped(jwks, nowNanos)
+        }
     return JwksBearerVerifier(
-        HttpJwksKeySource(jwks),
+        keys,
         issuer = issuer,
         audience =
             security.audience.trim().ifBlank {

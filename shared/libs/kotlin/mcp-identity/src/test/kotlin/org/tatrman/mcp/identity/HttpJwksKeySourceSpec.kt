@@ -29,6 +29,8 @@ private fun jwk(
 
 /** A JWKS endpoint that serves whatever [body] says now and counts how often it was asked. */
 private class FakeRealm : AutoCloseable {
+    @Volatile var status: Int = 200
+
     @Volatile var body: String = """{"keys":[]}"""
     val hits = AtomicInteger()
     private val server =
@@ -36,7 +38,7 @@ private class FakeRealm : AutoCloseable {
             createContext("/certs") { ex ->
                 hits.incrementAndGet()
                 val bytes = body.toByteArray()
-                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.sendResponseHeaders(status, bytes.size.toLong())
                 ex.responseBody.use { it.write(bytes) }
             }
             start()
@@ -76,7 +78,12 @@ class HttpJwksKeySourceSpec :
             FakeRealm().use { realm ->
                 realm.body = """{"keys":[${jwk("k1", k1)}]}"""
                 var now = 0L
-                val source = HttpJwksKeySource(realm.uri, Duration.ofSeconds(30), nowMillis = { now })
+                val source =
+                    HttpJwksKeySource(
+                        realm.uri,
+                        Duration.ofSeconds(30),
+                        nowNanos = { Duration.ofMillis(now).toNanos() },
+                    )
                 repeat(50) { source.key("forged-$it").shouldBeNull() }
                 realm.hits.get() shouldBe 1
                 now += 31_000
@@ -89,7 +96,12 @@ class HttpJwksKeySourceSpec :
             FakeRealm().use { realm ->
                 realm.body = """{"keys":[${jwk("k1", k1)}]}"""
                 var now = 0L
-                val source = HttpJwksKeySource(realm.uri, Duration.ofSeconds(30), nowMillis = { now })
+                val source =
+                    HttpJwksKeySource(
+                        realm.uri,
+                        Duration.ofSeconds(30),
+                        nowNanos = { Duration.ofMillis(now).toNanos() },
+                    )
                 source.key("k1").shouldNotBeNull()
                 realm.body = """{"keys":[${jwk("k1", k1)},${jwk("k2", k2)}]}"""
                 now += 31_000
@@ -102,12 +114,60 @@ class HttpJwksKeySourceSpec :
             val realm = FakeRealm()
             realm.body = """{"keys":[${jwk("k1", k1)}]}"""
             var now = 0L
-            val source = HttpJwksKeySource(realm.uri, Duration.ofSeconds(30), nowMillis = { now })
+            val source =
+                HttpJwksKeySource(realm.uri, Duration.ofSeconds(30), nowNanos = { Duration.ofMillis(now).toNanos() })
             source.key("k1").shouldNotBeNull()
             realm.close()
             now += 31_000
             source.key("k2").shouldBeNull()
+            now += 300_000
             source.key("k1").shouldNotBeNull()
+        }
+
+        "a known scoped key refreshes at the age bound and an omitted retired key is refused" {
+            FakeRealm().use { realm ->
+                var now = 0L
+                val source = HttpJwksKeySource.scoped(realm.uri) { now }
+                realm.body = """{"keys":[${jwk("k1", k1)}]}"""
+                source.key("k1").shouldNotBeNull()
+                realm.body = """{"keys":[${jwk("k2", k2)}]}"""
+
+                now = Duration.ofMinutes(1).toNanos() - 1
+                source.key("k1").shouldNotBeNull()
+                realm.hits.get() shouldBe 1
+                now++
+                source.key("k1").shouldBeNull()
+                source.key("k2").shouldNotBeNull()
+                realm.hits.get() shouldBe 2
+            }
+        }
+
+        "a failed miss refresh neither extends a scoped snapshot nor lets a known key bypass the rate floor" {
+            FakeRealm().use { realm ->
+                var now = 0L
+                val source = HttpJwksKeySource.scoped(realm.uri) { now }
+                realm.body = """{"keys":[${jwk("k1", k1)}]}"""
+                source.key("k1").shouldNotBeNull()
+                realm.status = 503
+                now = Duration.ofSeconds(50).toNanos()
+                source.key("untrusted").shouldBeNull()
+                source.key("k1").shouldNotBeNull()
+                realm.hits.get() shouldBe 2
+
+                now = Duration.ofSeconds(60).toNanos()
+                source.key("k1").shouldBeNull()
+                realm.hits.get() shouldBe 2
+                now = Duration.ofSeconds(80).toNanos()
+                source.key("k1").shouldBeNull()
+                realm.hits.get() shouldBe 3
+
+                realm.status = 200
+                realm.body = """{"keys":[${jwk("k2", k2)}]}"""
+                now = Duration.ofSeconds(110).toNanos()
+                source.key("k2").shouldNotBeNull()
+                source.key("k1").shouldBeNull()
+                realm.hits.get() shouldBe 4
+            }
         }
 
         "verified end to end: the verifier over the fetched keys accepts the realm's token" {

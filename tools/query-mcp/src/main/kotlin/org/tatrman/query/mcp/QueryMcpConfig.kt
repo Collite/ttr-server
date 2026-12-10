@@ -20,8 +20,13 @@ data class QueryMcpConfig(
      * client does. A request in flight is never cut; the clock restarts when it ends.
      */
     val sessionIdleTimeoutSeconds: Long = DEFAULT_SESSION_IDLE_TIMEOUT_SECONDS,
+    val serverBindAddress: String = DEFAULT_BIND_ADDRESS,
 ) {
     init {
+        require(serverBindAddress.isNotBlank()) { "server.bind-address must not be blank" }
+        require(security.scopedQueryWorld.isEmpty() || serverBindAddress == "127.0.0.1") {
+            "scoped Query MCP requires server.bind-address=127.0.0.1"
+        }
         require(sessionIdleTimeoutSeconds > 0) {
             "query-mcp.mcp.session-idle-timeout-seconds must be positive: $sessionIdleTimeoutSeconds"
         }
@@ -71,12 +76,23 @@ data class QueryMcpConfig(
     }
 
     companion object {
+        private const val DEFAULT_BIND_ADDRESS = "0.0.0.0"
+
         const val DEFAULT_SESSION_IDLE_TIMEOUT_SECONDS: Long = 600L
 
         fun load(config: Config = ConfigFactory.load()): QueryMcpConfig {
             val root = config.getConfig("query-mcp")
             return QueryMcpConfig(
                 serverPort = config.getString("server.port").toInt(),
+                serverBindAddress =
+                    if (config.hasPath(
+                            "server.bind-address",
+                        )
+                    ) {
+                        config.getString("server.bind-address")
+                    } else {
+                        DEFAULT_BIND_ADDRESS
+                    },
                 mcpTransport = root.getString("mcp.transport"),
                 mcpPath = root.getString("mcp.path"),
                 upstream =
