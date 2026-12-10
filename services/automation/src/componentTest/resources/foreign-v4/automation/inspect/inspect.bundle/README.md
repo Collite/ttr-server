@@ -3,7 +3,7 @@
 ## What this recipe decides
 
 - `investigate`: ratio {ratio} exceeds limit
-- `accept`: within limit
+- `accept`: within limit (ratio: {ratio})
 
 ## What it reads
 

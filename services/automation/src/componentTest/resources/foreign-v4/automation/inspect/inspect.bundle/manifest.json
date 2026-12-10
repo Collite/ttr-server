@@ -172,7 +172,7 @@
         },
         {
           "name": "accept",
-          "because": "within limit",
+          "because": "within limit (ratio: {ratio})",
           "detail": [],
           "turnFed": false
         }
@@ -255,7 +255,7 @@
     "fingerprints": {
       "text": "sha256:1fb4e53b2eb2d59e40a44f435cb6d384d5c042caef1b315e0376afb440729ad0",
       "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
-      "labels": "sha256:3c607034dc6d410a4bd0d188b58eb6828aac262c1f02af1ffdd0dc30d0cbb5eb"
+      "labels": "sha256:728e5c008a170eb03d3d635ee6628663de2f61eebd5143485a33b9ca39956b7e"
     },
     "protocol": "always",
     "foreignEvidence": {
@@ -878,8 +878,8 @@
     }
   },
   "files": {
-    "README.md": "sha256:3681c939d2eeb8c7c50243c05ca14ac79b5ee569214bd55eb4be5627dde40028",
-    "catalog/inspect.ttrm": "sha256:08525885269fee0369ab154435aa86223981a3b216ff3770aa594371ce3e1940",
+    "README.md": "sha256:b66342bd31f59140d367362e23bfc6ad519cdeaf53e9c47985d7ae010f86a78a",
+    "catalog/inspect.ttrm": "sha256:6d549e775d68496bb60edc2a7c8bfaf8313305a47e1d824967493a0a27a6e3e4",
     "catalog/inspect_verdict.ttrm": "sha256:fc0b446a20432e622a0205bd1d30d1b85fc62f7acc26208e34107a6e394dd2e1",
     "islands/outcome.accept.sql": "sha256:08e24474190607453ef6684ea79600fa3f1b0ae3a329b59b1c97c61f91dcbb36",
     "islands/outcome.investigate.sql": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",

@@ -60,7 +60,7 @@ private val bundlePath = Path.of("automation/inspect/inspect.bundle")
 private val readingColumns = listOf("reading_id", "sampled", "expected").map { ManifestColumn(it, "int") }
 private val readingRows = listOf(listOf(101L, 3L, 4L), listOf(202L, 1L, 4L))
 private val scoreColumns = listOf(ManifestColumn("reading_id", "int"), ManifestColumn("ratio", "float"))
-private val scoreRows = listOf(listOf(101L, 0.75), listOf(202L, 0.25))
+private val scoreRows = listOf(listOf(101L, 0.75), listOf(202L, null))
 
 class ForeignDryRuntimeSpec :
     StringSpec({
@@ -114,11 +114,11 @@ class ForeignDryRuntimeSpec :
                     val accept = client.get("$path/routes/accept") { bearerAuth(token) }.bodyAsText()
                     Json.parseToJsonElement(investigate).jsonObject.getValue("rows").jsonArray.single().jsonObject.let {
                         it["reading_id"] shouldBe JsonPrimitive(101)
-                        it["verdict_reason"] shouldBe JsonPrimitive("ratio 0.75 exceeds limit")
+                        it["verdict_reason"] shouldBe JsonPrimitive("ratio 0.7500 exceeds limit")
                     }
                     Json.parseToJsonElement(accept).jsonObject.getValue("rows").jsonArray.single().jsonObject.let {
                         it["reading_id"] shouldBe JsonPrimitive(202)
-                        it["verdict_reason"] shouldBe JsonPrimitive("within limit")
+                        it["verdict_reason"] shouldBe JsonPrimitive("within limit (ratio: )")
                     }
                     val (close, result) = postForeign("$path/close", token)
                     withClue(result) { close shouldBe HttpStatusCode.OK }

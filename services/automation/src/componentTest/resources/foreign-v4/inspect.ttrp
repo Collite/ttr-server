@@ -15,7 +15,7 @@ outputs = {"results": inputs["rows"].select("reading_id", (pl.col("sampled") / p
         v -> switch {
             mode: exclusive
             investigate: ratio > 0.60 because: "ratio {ratio} exceeds limit"
-            else: accept because: "within limit"
+            else: accept because: "within limit (ratio: {ratio})"
         }
     }
     actions {

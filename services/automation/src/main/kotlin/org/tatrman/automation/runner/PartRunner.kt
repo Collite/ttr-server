@@ -18,8 +18,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
-import org.tatrman.automation.api.scalar
-import org.tatrman.automation.apply.PreviewWiringValues
 import org.tatrman.automation.bundle.ForeignDryBundle
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.LoadedRecipe
@@ -31,6 +29,9 @@ import org.tatrman.automation.protocol.IslandExecution
 import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.staging.StagedOutput
 import org.tatrman.automation.staging.Staging
+import org.tatrman.ttrp.expr.TtrpType
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
@@ -561,20 +562,41 @@ class PartRunner(
             table.columns.map { it.name } == output.columns.map { it.name },
         ) { "foreign decision output columns differ" }
         val template = requireNotNull(context.recipe.recipe.roles).routes.single { it.name == output.port }.because
-        val columns = table.columns.mapIndexed { index, column -> column.name to index }.toMap()
+        val fills =
+            output.columns
+                .mapIndexed {
+                    index,
+                    column,
+                    ->
+                    column.name to (index to TtrpType.parse(column.type))
+                }.toMap()
         val rows =
             table.rows.map { row ->
                 val reason =
                     template?.let {
                         ForeignDryBundle.FILL.replace(it) { fill ->
-                            checkNotNull(
-                                PreviewWiringValues.display(scalar(row[columns.getValue(fill.groupValues[1])])),
-                            )
+                            val (index, type) = fills.getValue(fill.groupValues[1])
+                            foreignFill(row[index], type)
                         }
                     }
                 row + reason
             }
         return Table(table.columns + ManifestColumn("verdict_reason", "text"), rows)
+    }
+
+    // D-137 formats display fills independently of the SQL that routed the row.
+    private fun foreignFill(
+        value: Any?,
+        type: TtrpType,
+    ): String {
+        if (value == null) return ""
+        val scale =
+            when (type) {
+                is TtrpType.Decimal -> type.scale ?: 4
+                TtrpType.Float, TtrpType.Double, TtrpType.Number -> 4
+                else -> return value.toString()
+            }
+        return BigDecimal(value.toString()).setScale(scale, RoundingMode.HALF_UP).toPlainString()
     }
 
     private fun elapsedMs(started: Long): Long = ((System.nanoTime() - started) / 1_000_000).coerceAtLeast(0)
