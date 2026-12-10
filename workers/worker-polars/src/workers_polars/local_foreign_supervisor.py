@@ -4,6 +4,7 @@
 import argparse
 import asyncio
 import json
+import logging
 import os
 import re
 import secrets
@@ -22,6 +23,7 @@ from workers_polars.local_foreign import MAX_FRAME, MAX_REQUEST, validate_reques
 
 OWNER_LABEL = "org.tatrman.au.local-foreign"
 ARROW = "application/vnd.apache.arrow.stream"
+LOGGER = logging.getLogger(__name__)
 
 
 class ConfinedChild:
@@ -103,6 +105,41 @@ class ConfinedChild:
         if image.decode().strip().removeprefix("sha256:") != self.image.removeprefix("sha256:"):
             raise RuntimeError("local worker image is unavailable")
 
+    async def dispose(self, create: asyncio.Task[bytes], name: str) -> None:
+        async def remove() -> None:
+            await asyncio.gather(create, return_exceptions=True)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 5
+            for attempt in range(3):
+                try:
+                    # The exact per-call name makes removal safe to retry after an ambiguous failure.
+                    await self.command(
+                        "rm", "--force", "--ignore", "--time=0", name,
+                        deadline=min(deadline, loop.time() + 2), limit=1024,
+                    )
+                    return
+                except Exception:
+                    if attempt == 2 or loop.time() >= deadline:
+                        raise
+                    await asyncio.sleep(0.1)
+
+        removal = asyncio.create_task(remove())
+        cancelled = None
+        while not removal.done():
+            try:
+                # Waiting this way keeps cleanup alive if the caller disconnects during removal.
+                await asyncio.wait((removal,))
+            except asyncio.CancelledError as error:
+                cancelled = error
+        try:
+            removal.result()
+        except (Exception, asyncio.CancelledError):
+            LOGGER.error("Could not remove local worker %s", name)
+            if cancelled is None:
+                raise
+        if cancelled is not None:
+            raise cancelled
+
     async def run(self, payload: bytes, deadline: float, *, probe: bool = False) -> bytes:
         await self.require_isolation(deadline)
         loop = asyncio.get_running_loop()
@@ -123,12 +160,15 @@ class ConfinedChild:
         try:
             async with asyncio.timeout_at(deadline):
                 await asyncio.shield(create)
-            return await self.command(
+            result = await self.command(
                 "start", "--attach", "--interactive", name, deadline=deadline, limit=MAX_FRAME, payload=payload,
             )
-        finally:
-            await asyncio.gather(create, return_exceptions=True)
-            await self.command("rm", "--force", "--ignore", "--time=0", name, deadline=loop.time() + 5, limit=1024)
+        except BaseException:
+            with suppress(Exception, asyncio.CancelledError):
+                await self.dispose(create, name)
+            raise
+        await self.dispose(create, name)
+        return result
 
 
 async def wait_disconnect(request: Request):
