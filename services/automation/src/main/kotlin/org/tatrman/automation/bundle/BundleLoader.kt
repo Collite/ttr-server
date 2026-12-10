@@ -38,7 +38,7 @@ import org.tatrman.automation.identity.RunAsRef as GrantRunAs
  * into memory and checked against the manifest's sha256 → the [Bundle] value. Any refusal collects every finding
  * before it throws [BundleInvalidException] (`422 bundle-invalid { diagnostics }`), so one refresh names them all.
  *
- * **What refuses a commit:** a manifest that is not `schemaVersion` 3, carries no `recipe`, names another recipe
+ * **What refuses a commit:** an unsupported schema version (3 by default), a missing `recipe`, another recipe name
  * than its directory, or lists an island whose file is missing or whose sha256 differs; a deployment naming an
  * unknown program, a program
  * without a recipe bundle, or a target that is not a declared executor of its world; two worlds
@@ -53,6 +53,7 @@ import org.tatrman.automation.identity.RunAsRef as GrantRunAs
 class BundleLoader(
     private val authorMap: AuthorMap,
     private val clock: Clock = Clock.systemUTC(),
+    private val foreignDryEnabled: Boolean = false,
 ) {
     fun load(
         checkout: Checkout,
@@ -92,7 +93,7 @@ class BundleLoader(
         val automation = model.schemas["automation"] as? AutomationSchema ?: AutomationSchema()
         val worlds = (model.schemas["world"] as? WorldSchema)?.worlds?.values.orEmpty()
         val programs = automation.programs.associateBy { it.qname.name }
-        val recipes = loadRecipes(automationRoot, findings)
+        val recipes = loadRecipes(automationRoot, findings, foreignDryEnabled && kind == BundleKind.SERVED)
 
         val deployments = linkedMapOf<String, org.tatrman.ttr.metadata.model.WorldDeployment>()
         val deploymentWorlds = linkedMapOf<String, String>()
@@ -210,6 +211,7 @@ class BundleLoader(
     private fun loadRecipes(
         automationRoot: Path,
         findings: MutableList<String>,
+        allowForeign: Boolean,
     ): Map<String, LoadedRecipe> {
         if (!automationRoot.isDirectory()) return emptyMap()
         val out = sortedMapOf<String, LoadedRecipe>()
@@ -217,7 +219,7 @@ class BundleLoader(
             for (dir in dirs.sorted().toList()) {
                 val bundleDir = dir.resolve("${dir.name}.bundle")
                 if (!dir.isDirectory() || !bundleDir.isDirectory()) continue
-                loadRecipe(dir.name, bundleDir, findings)?.let { out[it.name] = it }
+                loadRecipe(dir.name, bundleDir, findings, allowForeign)?.let { out[it.name] = it }
             }
         }
         return out
@@ -227,6 +229,7 @@ class BundleLoader(
         name: String,
         bundleDir: Path,
         findings: MutableList<String>,
+        allowForeign: Boolean,
     ): LoadedRecipe? {
         val where = "bundle $name"
         val manifestFile = bundleDir.resolve("manifest.json")
@@ -246,7 +249,8 @@ class BundleLoader(
                 findings += "$where: manifest.json is not a manifest (${e.message?.lineSequence()?.first()})"
                 return null
             }
-        if (manifest.schemaVersion != RecipeManifest.SCHEMA_VERSION) {
+        val foreign = allowForeign && manifest.schemaVersion == ForeignDryBundle.VERSION
+        if (manifest.schemaVersion != RecipeManifest.SCHEMA_VERSION && !foreign) {
             findings +=
                 "$where: manifest schemaVersion ${manifest.schemaVersion}, this Server reads ${RecipeManifest.SCHEMA_VERSION}"
             return null
@@ -257,6 +261,39 @@ class BundleLoader(
             return null
         }
         if (recipe.name != name) findings += "$where: the manifest's recipe is ${recipe.name}"
+        if (foreign) {
+            return try {
+                require(!Files.isSymbolicLink(manifestFile))
+                val plan =
+                    ForeignDryBundle.load(
+                        bundleDir,
+                        manifestBytes.decodeToString(throwOnInvalidSequence = true),
+                        manifest,
+                    )
+                val islands =
+                    manifest.islands.map {
+                        if (it.name ==
+                            plan.island
+                        ) {
+                            it.copy(outputs = listOf(plan.output))
+                        } else {
+                            it
+                        }
+                    }
+                val statements = islands.flatMap { it.outputs }.associate { it.file to plan.artifact(it.file) }
+                LoadedRecipe(
+                    name,
+                    manifest.copy(islands = islands),
+                    recipe,
+                    statements,
+                    manifestFile = ManifestFile(manifestBytes),
+                    foreignDry = plan,
+                )
+            } catch (_: Exception) {
+                findings += "$where: invalid or unsupported v4 dry execution"
+                null
+            }
+        }
         val statements = linkedMapOf<String, String>()
         val files = mutableListOf<Triple<String, String, String>>()
         for (island in manifest.islands) {

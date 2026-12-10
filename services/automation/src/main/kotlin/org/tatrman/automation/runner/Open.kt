@@ -79,6 +79,7 @@ class Open(
     /** `automation.engine.clientId` — required, so no construction site can silently enforce a literal (N6). */
     private val engineClient: String,
     private val previewBundle: ((String, Caller) -> PreviewAccess)? = null,
+    private val foreignWorkerAvailable: Boolean = false,
 ) {
     fun open(
         recipeName: String,
@@ -141,6 +142,16 @@ class Open(
                 "the process engine cannot run a deployment as its caller",
                 buildJsonObject { put("reason", IdentityRefusal.TOKEN_EXCHANGE.wire) },
             )
+        }
+        (recipe.foreignDry ?: executionRecipe.foreignDry)?.let { plan ->
+            if (!foreignWorkerAvailable ||
+                preview != null ||
+                request.dryRun != true ||
+                engine != null ||
+                world.name != plan.world.qname.substringAfterLast('.')
+            ) {
+                throw AutomationException(ErrorCode.BUNDLE, "v4 execution requires a served dry run and a worker")
+            }
         }
         val coverage = recipe.coverage
         coverage.refusal?.let { reason ->

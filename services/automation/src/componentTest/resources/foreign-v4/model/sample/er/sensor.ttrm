@@ -1,0 +1,10 @@
+package sample
+model er
+def entity measurement {
+    attributes: [
+        def attribute reading_id { type: int, isKey: true },
+        def attribute sampled { type: int },
+        def attribute expected { type: int },
+        def attribute status { type: text }
+    ]
+}

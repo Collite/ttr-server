@@ -536,7 +536,7 @@ private suspend fun openRun(
 
 private fun allOrders(f: DurableRuntimeFixture) = f.request.copy(port = buildJsonObject { put("none", true) })
 
-private fun routeApi(
+internal fun routeApi(
     runtime: RunRuntime,
     realm: TestRealm,
     block: suspend ApplicationTestBuilder.() -> Unit,

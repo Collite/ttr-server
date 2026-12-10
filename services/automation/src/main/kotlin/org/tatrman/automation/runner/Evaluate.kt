@@ -38,7 +38,7 @@ data class EvaluationWarning(
  * Route names are ports of the decision island in manifest v3, not separate Query statements. Execute the
  * scheduled inputs before reading those ports; reuse every staged output when evaluate overlaps a part read.
  * Count unmatched candidates by key-set difference: overlapping routes must not subtract one candidate twice.
- * SQL supplies verdict_reason. Never re-render the manifest's because template in the server.
+ * The runner stages verdict_reason from v3 SQL or from the independently verified v4 route template.
  */
 internal suspend fun summarizeEvaluation(runner: PartRunner): EvaluationResult {
     val recipe = runner.context.recipe.recipe

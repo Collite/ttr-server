@@ -53,6 +53,7 @@ class RunRuntime(
     /** S3.2 (D-159): the engine's task history for answer runs; none configured = answer opens refuse (503). */
     engineHistory: org.tatrman.automation.engine.EngineHistory = org.tatrman.automation.engine.NoEngine,
     previewBundle: ((String, Caller) -> PreviewAccess)? = null,
+    foreignWorker: ForeignDryWorker? = null,
 ) {
     private val shutdownLock = Mutex()
     private var shutdownComplete = false
@@ -180,6 +181,7 @@ class RunRuntime(
                 org.tatrman.automation.ledger.Watermark::lastTo,
                 config.engine.clientId,
                 previewBundle,
+                foreignWorkerAvailable = foreignWorker != null,
             )
         // The registry exists before a consumer or its maintenance job can start. The dispatcher is only
         // called by a session created after construction returns, when workers has been assigned.
@@ -198,6 +200,8 @@ class RunRuntime(
                         protocol::part,
                         { runner -> planner.plan(planner.preview(runner)) },
                         ledger::completeEvaluation,
+                        foreignWorker,
+                        clock,
                     )
                 },
                 { ledger.findRun(it)?.status },

@@ -44,6 +44,7 @@ data class LoadedRecipe(
     val statements: Map<String, String>,
     val coverage: ApprovalDependencies.Checked = ApprovalDependencies.unprepared(),
     val manifestFile: ManifestFile? = null,
+    val foreignDry: ForeignDryBundle? = null,
 )
 
 /**

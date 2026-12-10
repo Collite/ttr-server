@@ -50,6 +50,7 @@ data class DoorRead(
     val columns: List<ManifestColumn>,
     val timeout: Duration,
     val objectsRead: Set<String> = emptySet(),
+    val foreignArrow: ((List<ByteArray>) -> Table)? = null,
 )
 
 data class ReadResult(
@@ -214,6 +215,7 @@ class QueryDoor(
                     .setAllowedErReads(ErReadScope.newBuilder().addAllObjects(read.objectsRead.sorted()))
                     .build()
             val streams = mutableListOf<ByteArray>()
+            var foreignBytes = 0L
             val warnings = linkedSetOf<String>()
             var rows = 0L
             kotlinx.coroutines.withTimeout(read.timeout.toMillis()) {
@@ -239,10 +241,23 @@ class QueryDoor(
                     warnings += batch.noticesList.map { it.code }
                     rows += batch.batchRowCount
                     if (rows > read.readCeiling) refuse("read-ceiling", "door exceeded the requested read ceiling")
-                    if (!batch.arrowIpc.isEmpty) streams += batch.arrowIpc.toByteArray()
+                    if (!batch.arrowIpc.isEmpty) {
+                        if (read.foreignArrow != null) {
+                            foreignBytes += batch.arrowIpc.size()
+                            if (foreignBytes >
+                                FOREIGN_FRAME_BYTES
+                            ) {
+                                refuse("invalid-result", "foreign Arrow source exceeds its byte limit")
+                            }
+                        }
+                        streams += batch.arrowIpc.toByteArray()
+                    }
                 }
             }
-            val table = withContext(Dispatchers.IO) { ArrowTables.decode(streams, read.columns) }
+            val table =
+                withContext(Dispatchers.IO) {
+                    read.foreignArrow?.invoke(streams) ?: ArrowTables.decode(streams, read.columns)
+                }
             if (table.rows.size > read.readCeiling) refuse("read-ceiling", "door exceeded the requested read ceiling")
             return ReadResult(table, warnings)
         } catch (e: AutomationException) {

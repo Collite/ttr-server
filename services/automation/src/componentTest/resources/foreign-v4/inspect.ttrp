@@ -1,0 +1,29 @@
+uses world "sample.worlds.local"
+import sample.*
+import sample.automation.*
+recipe {
+    key: measurement.reading_id
+    // The typed NULLs give Core a logical integer result while preserving PostgreSQL bigint.
+    candidates readings(out rows) target measurements """sql
+        SELECT COALESCE(CAST(NULL AS INTEGER), m.reading_id) AS reading_id,
+               COALESCE(CAST(NULL AS INTEGER), m.sampled) AS sampled,
+               COALESCE(CAST(NULL AS INTEGER), m.expected) AS expected
+        FROM er.entity.measurement m
+    """
+    context score(in rows, out results) foreign python per candidate schema ratio_result """python
+# SPDX-License-Identifier: Apache-2.0
+outputs = {"results": inputs["rows"].select("reading_id", (pl.col("sampled") / pl.col("expected")).alias("ratio"))}
+"""
+    decision outcome(in rows, in score) {
+        v = rows -> join(right: score, kind: left, on: left.reading_id = right.reading_id)
+        v -> switch {
+            mode: exclusive
+            investigate: ratio > 0.60 because: "ratio {ratio} exceeds limit"
+            else: accept because: "within limit (ratio: {ratio})"
+        }
+    }
+    actions {
+        outcome.investigate -> record_result { reading: reading_id, sampled: sampled, expected: expected }
+        outcome.accept -> record_result { reading: reading_id, sampled: sampled, expected: expected }
+    }
+}
