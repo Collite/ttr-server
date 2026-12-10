@@ -253,7 +253,7 @@
       "er.entity.measurement"
     ],
     "fingerprints": {
-      "text": "sha256:1fb4e53b2eb2d59e40a44f435cb6d384d5c042caef1b315e0376afb440729ad0",
+      "text": "sha256:1874212283ca18c645214e94b5f870d9443b89387aaa704001f50870863d8e48",
       "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
       "labels": "sha256:728e5c008a170eb03d3d635ee6628663de2f61eebd5143485a33b9ca39956b7e"
     },
@@ -261,7 +261,7 @@
     "foreignEvidence": {
       "version": 1,
       "innerLogic": {
-        "graph": "nodes:\n  rows#1 = Project(col(left.reading_id),col(left.sampled),col(left.expected))\n  v#1 = Join(type=LEFT, on=op.eq(col(left.reading_id),col(right.reading_id)), allCols=false)\n  ~2 = Load(source=er.entity.measurement, schemaRef=null)\n  ~7~accept = Project(lit(Str(value={})))\n  ~7~accept~filter = Filter(op.eq(col(route),lit(Str(value=accept))))\n  ~7~investigate = Project(lit(Str(value={})))\n  ~7~investigate~filter = Filter(op.eq(col(route),lit(Str(value=investigate))))\n  ~7~route = Project(case(op.gt(col(ratio),lit(Num(raw=0.60)))=>lit(Str(value=investigate)),else=>lit(Str(value=accept))))\ncontainers:\n  outcome target=measurements members=[v#1,~7~accept,~7~accept~filter,~7~investigate,~7~investigate~filter,~7~route] ports={accept->~7~accept.out,investigate->~7~investigate.out}\n  readings target=measurements members=[rows#1,~2] ports={rows->rows#1.out}\n  score target=foreign members=[] ports={}\nedges:\n  outcome.rows -DATA-> v#1.left\n  outcome.score -DATA-> v#1.right\n  readings.rows -DATA-> outcome.rows\n  readings.rows -DATA-> score.rows\n  score.results -DATA-> outcome.score\n  v#1.out -DATA-> ~7~route.in\n  ~2.out -DATA-> rows#1.in\n  ~7~accept~filter.out -DATA-> ~7~accept.in\n  ~7~investigate~filter.out -DATA-> ~7~investigate.in\n  ~7~route.out -DATA-> ~7~accept~filter.in\n  ~7~route.out -DATA-> ~7~investigate~filter.in\n",
+        "graph": "nodes:\n  rows#1 = Project(fn.coalesce(cast(lit(Null) as integer),col(left.reading_id)),fn.coalesce(cast(lit(Null) as integer),col(left.sampled)),fn.coalesce(cast(lit(Null) as integer),col(left.expected)))\n  v#1 = Join(type=LEFT, on=op.eq(col(left.reading_id),col(right.reading_id)), allCols=false)\n  ~2 = Load(source=er.entity.measurement, schemaRef=null)\n  ~7~accept = Project(lit(Str(value={})))\n  ~7~accept~filter = Filter(op.eq(col(route),lit(Str(value=accept))))\n  ~7~investigate = Project(lit(Str(value={})))\n  ~7~investigate~filter = Filter(op.eq(col(route),lit(Str(value=investigate))))\n  ~7~route = Project(case(op.gt(col(ratio),lit(Num(raw=0.60)))=>lit(Str(value=investigate)),else=>lit(Str(value=accept))))\ncontainers:\n  outcome target=measurements members=[v#1,~7~accept,~7~accept~filter,~7~investigate,~7~investigate~filter,~7~route] ports={accept->~7~accept.out,investigate->~7~investigate.out}\n  readings target=measurements members=[rows#1,~2] ports={rows->rows#1.out}\n  score target=foreign members=[] ports={}\nedges:\n  outcome.rows -DATA-> v#1.left\n  outcome.score -DATA-> v#1.right\n  readings.rows -DATA-> outcome.rows\n  readings.rows -DATA-> score.rows\n  score.results -DATA-> outcome.score\n  v#1.out -DATA-> ~7~route.in\n  ~2.out -DATA-> rows#1.in\n  ~7~accept~filter.out -DATA-> ~7~accept.in\n  ~7~investigate~filter.out -DATA-> ~7~investigate.in\n  ~7~route.out -DATA-> ~7~accept~filter.in\n  ~7~route.out -DATA-> ~7~investigate~filter.in\n",
         "key": [
           "measurement.reading_id"
         ],
@@ -758,19 +758,19 @@
           }
         }
       },
-      "innerBase": "sha256:393a893e0f1d148ec769ef8f940f00fe1ec94832915b3be49b76c1cd248217ed",
+      "innerBase": "sha256:e83b4043bbbe20261ec6062f5350228de57b3af0a93724b49dd147b3c494fa46",
       "writer": {
         "version": 2,
         "imports": [
           "sample",
           "sample.automation"
         ],
-        "textBase": "sha256:393a893e0f1d148ec769ef8f940f00fe1ec94832915b3be49b76c1cd248217ed",
+        "textBase": "sha256:e83b4043bbbe20261ec6062f5350228de57b3af0a93724b49dd147b3c494fa46",
         "actions": {
           "record_result": "sha256:624ed6256172b04177f916dad2e04c52da6b820ffd7fb8f23d467547c5ab7eda"
         }
       },
-      "coveredInner": "sha256:eede5d1adc694a0c1ccfc40879632c9770c5bef9b88eb6a6567c643d9a740e6f",
+      "coveredInner": "sha256:632de2030ae796db278dbe8b661789680736552d1044047098f1698c68927f83",
       "execution": {
         "version": 1,
         "abi": "polars-frame-map/1",
@@ -879,7 +879,7 @@
   },
   "files": {
     "README.md": "sha256:b66342bd31f59140d367362e23bfc6ad519cdeaf53e9c47985d7ae010f86a78a",
-    "catalog/inspect.ttrm": "sha256:6d549e775d68496bb60edc2a7c8bfaf8313305a47e1d824967493a0a27a6e3e4",
+    "catalog/inspect.ttrm": "sha256:2a2d453bfb7147c0804f224da9b0d024c3a039226ca33e2552bc91e59bb86b51",
     "catalog/inspect_verdict.ttrm": "sha256:fc0b446a20432e622a0205bd1d30d1b85fc62f7acc26208e34107a6e394dd2e1",
     "islands/outcome.accept.sql": "sha256:08e24474190607453ef6684ea79600fa3f1b0ae3a329b59b1c97c61f91dcbb36",
     "islands/outcome.investigate.sql": "sha256:a020f54e1eff3a12b225fe8df3d0c6ec3f9834a652b39baa63c841b85837fb01",

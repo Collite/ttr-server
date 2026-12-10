@@ -23,10 +23,18 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.apache.arrow.memory.RootAllocator
+import org.apache.arrow.vector.BigIntVector
+import org.apache.arrow.vector.IntVector
+import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.ipc.ArrowStreamReader
+import org.apache.arrow.vector.ipc.ArrowStreamWriter
 import org.apache.arrow.vector.types.pojo.ArrowType
+import org.apache.arrow.vector.types.pojo.Field
+import org.apache.arrow.vector.types.pojo.FieldType
+import org.apache.arrow.vector.types.pojo.Schema
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
@@ -48,7 +56,10 @@ import org.tatrman.query.v1.RunRequest
 import org.tatrman.translate.v1.Language
 import org.tatrman.worker.v1.ResultBatch
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.nio.file.Path
+import java.sql.ResultSetMetaData
+import java.sql.Types
 import java.time.Clock
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -92,7 +103,7 @@ class ForeignDryRuntimeSpec :
                             fields.map { it.isNullable } shouldBe listOf(false, true, true)
                         }
                     }
-                    ArrowTables.decode(listOf(bytes), readingColumns).rows shouldBe readingRows
+                    ArrowTables.decode(listOf(bytes), readingColumns).rows.toSet() shouldBe readingRows.toSet()
                     ArrowTables.encode(Table(scoreColumns, scoreRows), setOf("reading_id"))
                 },
             ) { runtime ->
@@ -201,23 +212,14 @@ class ForeignDryRuntimeSpec :
             f.writes.get() shouldBe 0
         }
 
-        "a wrong physical source field fails before dispatch" {
-            val bad =
-                Table(
-                    readingColumns.map {
-                        if (it.name ==
-                            "sampled"
-                        ) {
-                            it.copy(type = "text")
-                        } else {
-                            it
-                        }
-                    },
-                    readingRows.map {
-                        listOf(it[0], it[1].toString(), it[2])
-                    },
+        "a PostgreSQL Int32 source fails before dispatch" {
+            val f =
+                DryForeignFixture(
+                    loadForeign(fixtureRoot),
+                    tempdir().toPath(),
+                    realm,
+                    sourceWidth = SourceWidth.INTEGER,
                 )
-            val f = DryForeignFixture(loadForeign(fixtureRoot), tempdir().toPath(), realm, source = bad)
             f.approve()
             f.useRuntime(ForeignDryWorker { _, _, _, _ -> error("foreclosed") }) { runtime ->
                 routeApi(runtime, realm) {
@@ -227,6 +229,7 @@ class ForeignDryRuntimeSpec :
                     result.code() shouldBe "door-refused"
                 }
             }
+            f.reads.get() shouldBe 1
             f.calls.get() shouldBe 0
             f.writes.get() shouldBe 0
         }
@@ -339,11 +342,81 @@ private fun JsonObject.code(): String =
         .getValue("code")
         .jsonPrimitive.content
 
+private enum class SourceWidth(
+    val sqlType: String,
+) {
+    BIGINT("bigint"),
+    INTEGER("integer"),
+}
+
+/** Run the emitted SQL against the two fixture rows. Match the PostgreSQL worker's integer widths from JDBC. */
+private fun postgresSource(
+    sql: String,
+    width: SourceWidth,
+): ResultBatch =
+    LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { db ->
+        db.createStatement().use { statement ->
+            val type = width.sqlType
+            statement.execute(
+                "CREATE TEMP TABLE measurement (reading_id $type PRIMARY KEY, sampled $type, expected $type)",
+            )
+            statement.execute("INSERT INTO measurement VALUES (101, 3, 4), (202, 1, 4)")
+            statement.executeQuery(sql).use { rows ->
+                val metadata = rows.metaData
+                val fields =
+                    (1..metadata.columnCount).map { index ->
+                        val bitWidth =
+                            when (metadata.getColumnType(index)) {
+                                Types.BIGINT -> 64
+                                Types.INTEGER -> 32
+                                else -> error("unexpected PostgreSQL result type")
+                            }
+                        val nullable = metadata.isNullable(index) != ResultSetMetaData.columnNoNulls
+                        Field(
+                            metadata.getColumnLabel(index),
+                            FieldType(nullable, ArrowType.Int(bitWidth, true), null),
+                            null,
+                        )
+                    }
+                RootAllocator().use { allocator ->
+                    VectorSchemaRoot.create(Schema(fields), allocator).use { root ->
+                        root.allocateNew()
+                        var row = 0
+                        while (rows.next()) {
+                            root.fieldVectors.forEachIndexed { index, vector ->
+                                val value = rows.getLong(index + 1)
+                                when {
+                                    rows.wasNull() -> vector.setNull(row)
+                                    vector is BigIntVector -> vector.setSafe(row, value)
+                                    vector is IntVector -> vector.setSafe(row, Math.toIntExact(value))
+                                    else -> error("unexpected PostgreSQL result vector")
+                                }
+                            }
+                            row++
+                        }
+                        root.rowCount = row
+                        val bytes = ByteArrayOutputStream()
+                        ArrowStreamWriter(root, null, bytes).use { writer ->
+                            writer.start()
+                            writer.writeBatch()
+                            writer.end()
+                        }
+                        ResultBatch
+                            .newBuilder()
+                            .setBatchRowCount(row.toLong())
+                            .setArrowIpc(ByteString.copyFrom(bytes.toByteArray()))
+                            .build()
+                    }
+                }
+            }
+        }
+    }
+
 private class DryForeignFixture(
     private val bundle: Bundle,
     private val staging: Path,
     private val realm: TestRealm,
-    source: Table = Table(readingColumns, readingRows),
+    sourceWidth: SourceWidth = SourceWidth.BIGINT,
     budget: String = "12s",
 ) {
     val reads = AtomicInteger()
@@ -390,14 +463,9 @@ private class DryForeignFixture(
                     request.world shouldBe "synthetic"
                     request.source.contains("FROM \"measurement\"") shouldBe true
                     request.allowedErReads.objectsList shouldBe listOf("er.entity.measurement")
+                    val result = withContext(Dispatchers.IO) { postgresSource(request.source, sourceWidth) }
                     reads.incrementAndGet()
-                    emit(
-                        ResultBatch
-                            .newBuilder()
-                            .setBatchRowCount(source.rows.size.toLong())
-                            .setArrowIpc(ByteString.copyFrom(ArrowTables.encode(source)))
-                            .build(),
-                    )
+                    emit(result)
                 }
         }
 

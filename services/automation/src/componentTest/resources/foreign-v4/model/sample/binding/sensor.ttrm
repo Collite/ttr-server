@@ -1,7 +1,7 @@
 package sample
 model binding
-def er2db_entity measurement_map { entity: er.entity.measurement, target: { table: db.public.measurements } }
-def er2db_attribute id_map { attribute: er.entity.measurement.reading_id, target: { column: db.public.measurements.reading_id } }
-def er2db_attribute sampled_map { attribute: er.entity.measurement.sampled, target: { column: db.public.measurements.sampled } }
-def er2db_attribute expected_map { attribute: er.entity.measurement.expected, target: { column: db.public.measurements.expected } }
-def er2db_attribute status_map { attribute: er.entity.measurement.status, target: { column: db.public.measurements.status } }
+def er2db_entity measurement_map { entity: er.entity.measurement, target: { table: db.public.measurement } }
+def er2db_attribute id_map { attribute: er.entity.measurement.reading_id, target: { column: db.public.measurement.reading_id } }
+def er2db_attribute sampled_map { attribute: er.entity.measurement.sampled, target: { column: db.public.measurement.sampled } }
+def er2db_attribute expected_map { attribute: er.entity.measurement.expected, target: { column: db.public.measurement.expected } }
+def er2db_attribute status_map { attribute: er.entity.measurement.status, target: { column: db.public.measurement.status } }

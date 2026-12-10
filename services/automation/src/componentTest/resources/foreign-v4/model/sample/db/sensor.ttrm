@@ -1,11 +1,11 @@
 package sample
 model db schema public
-def table measurements {
+def table measurement {
     primaryKey: [reading_id]
     columns: [
-        def column reading_id { type: integer, isKey: true },
-        def column sampled { type: integer },
-        def column expected { type: integer },
+        def column reading_id { type: bigint, isKey: true },
+        def column sampled { type: bigint },
+        def column expected { type: bigint },
         def column status { type: text }
     ]
 }

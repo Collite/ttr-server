@@ -3,8 +3,12 @@ import sample.*
 import sample.automation.*
 recipe {
     key: measurement.reading_id
+    // The typed NULLs give Core a logical integer result while preserving PostgreSQL bigint.
     candidates readings(out rows) target measurements """sql
-        SELECT m.reading_id, m.sampled, m.expected FROM er.entity.measurement m
+        SELECT COALESCE(CAST(NULL AS INTEGER), m.reading_id) AS reading_id,
+               COALESCE(CAST(NULL AS INTEGER), m.sampled) AS sampled,
+               COALESCE(CAST(NULL AS INTEGER), m.expected) AS expected
+        FROM er.entity.measurement m
     """
     context score(in rows, out results) foreign python per candidate schema ratio_result """python
 # SPDX-License-Identifier: Apache-2.0
