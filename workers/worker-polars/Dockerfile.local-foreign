@@ -1,0 +1,12 @@
+# Local dry-recipe child. The normal worker image and entrypoint are separate.
+FROM ghcr.io/collite/python:3.13-slim
+COPY uv.lock /tmp/worker.lock
+RUN python -c 'import tomllib; lock = tomllib.load(open("/tmp/worker.lock", "rb")); \
+    requirements = [pkg["name"] + "==" + pkg["version"] + " " + " ".join("--hash=" + wheel["hash"] for wheel in pkg["wheels"]) \
+    for pkg in lock["package"] if pkg["name"] in {"polars", "polars-runtime-32", "pyarrow"}]; \
+    assert len(requirements) == 3; open("/tmp/foreign-requirements.txt", "w").write("\n".join(requirements) + "\n")' \
+    && pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/foreign-requirements.txt \
+    && rm /tmp/worker.lock /tmp/foreign-requirements.txt
+COPY src/workers_polars/local_foreign.py /opt/worker/local_foreign.py
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/python", "-IB", "/opt/worker/local_foreign.py"]

@@ -1,0 +1,1 @@
+[{"name":"reading_id","nullable":false,"physical":"int64","required":true,"type":"integer"},{"name":"ratio","nullable":true,"physical":"float64","required":true,"type":"double"}]
