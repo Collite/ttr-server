@@ -79,6 +79,24 @@ class DraftValuesPreviewSpec :
             val sql = servedDirectory.resolve(routeFile).readText().trimEnd() + " WHERE :tolerance < 0.05\n"
             val hash = Fingerprints.sha256(sql)
             servedDirectory.resolve(routeFile).writeText(sql)
+            val servedDecimal = "1e-16383"
+            val draftDecimal = "1e-16384"
+
+            fun valuesFingerprint(
+                tolerance: String,
+                unusedDecimal: String,
+            ) = Fingerprints.sha256(
+                "ttrp-recipe-values/1\nconfirmation_threshold\tdecimal\t50000\n" +
+                    "tolerance\tdecimal\t$tolerance\nunused_decimal\tdecimal\t$unusedDecimal\n",
+            )
+
+            val baselineParameters = baseline.resolve("automation/automation.ttrm")
+            val declaration = "\ndef parameter unused_decimal { type: decimal, value: $servedDecimal }\n"
+            baselineParameters.writeText(
+                baselineParameters.readText() + declaration,
+            )
+            val recipe = requireNotNull(manifest.recipe)
+            val unused = ManifestParameter("unused_decimal", "decimal", servedDecimal)
             val servedManifest =
                 manifest.copy(
                     islands =
@@ -95,26 +113,26 @@ class DraftValuesPreviewSpec :
                             )
                         },
                     files = manifest.files + (routeFile to hash),
-                    recipe = requireNotNull(manifest.recipe).copy(tests = listOf("tests/invented.yaml")),
+                    recipe =
+                        recipe.copy(
+                            tests = listOf("tests/invented.yaml"),
+                            parameters = recipe.parameters + unused,
+                            fingerprints = recipe.fingerprints.copy(values = valuesFingerprint("0.01", servedDecimal)),
+                        ),
                 )
             manifestPath.writeText(RecipeManifest.JSON.encodeToString(servedManifest))
             val draft = tempdir().toPath()
             copyFixtureTree(baseline, draft)
-            val draftValues =
-                Fingerprints.sha256(
-                    "ttrp-recipe-values/1\nconfirmation_threshold\tdecimal\t50000\ntolerance\tdecimal\t0.10\n",
-                )
+            val draftValues = valuesFingerprint("0.10", draftDecimal)
             val servedRecipe = requireNotNull(servedManifest.recipe)
             val draftRecipe =
                 servedRecipe.copy(
                     parameters =
                         servedRecipe.parameters.map {
-                            if (it.name ==
-                                "tolerance"
-                            ) {
-                                it.copy(value = "0.10")
-                            } else {
-                                it
+                            when (it.name) {
+                                "tolerance" -> it.copy(value = "0.10")
+                                "unused_decimal" -> it.copy(value = draftDecimal)
+                                else -> it
                             }
                         },
                     fingerprints = servedRecipe.fingerprints.copy(values = draftValues),
@@ -123,7 +141,12 @@ class DraftValuesPreviewSpec :
                 RecipeManifest.JSON.encodeToString(servedManifest.copy(recipe = draftRecipe)),
             )
             val parameters = draft.resolve("automation/automation.ttrm")
-            parameters.writeText(parameters.readText().replace("value: 0.01", "value: 0.10"))
+            parameters.writeText(
+                parameters
+                    .readText()
+                    .replace("value: 0.01", "value: 0.10")
+                    .replace(servedDecimal, draftDecimal),
+            )
 
             val book = LedgerBundles()
             val registryClock = MutableClock(Instant.parse("2000-01-01T12:00:00Z"))
@@ -371,7 +394,7 @@ class DraftValuesPreviewSpec :
                                 .map { it.jsonObject.getValue("payload").jsonObject }
                                 .single { it["event"] == JsonPrimitive("opened") }
                         val effective = openedEvent.getValue("effectiveParameters").jsonObject
-                        effective.keys shouldBe setOf("confirmation_threshold", "tolerance")
+                        effective.keys shouldBe setOf("confirmation_threshold", "tolerance", "unused_decimal")
                         effective.getValue("confirmation_threshold").jsonObject shouldBe
                             buildJsonObject {
                                 put("type", "decimal")
@@ -381,6 +404,11 @@ class DraftValuesPreviewSpec :
                             buildJsonObject {
                                 put("type", "decimal")
                                 put("value", Json.parseToJsonElement("0.10"))
+                            }
+                        effective.getValue("unused_decimal").jsonObject shouldBe
+                            buildJsonObject {
+                                put("type", "decimal")
+                                put("value", Json.parseToJsonElement("1E-16384"))
                             }
                         client.get("/automation/runs/${result.runId}/protocol") { bearerAuth(stranger) }.status shouldBe
                             HttpStatusCode.Forbidden
