@@ -98,7 +98,7 @@ object ValueReadings {
         if (mentionable(candidate)) {
             val top = span.contenders.firstOrNull()?.match
             val claimed = triggers[candidate.start to candidate.end].orEmpty().isNotEmpty()
-            if (claimed && top?.source != SourceTag.MEMBER) {
+            if (claimed && top?.source != SourceTag.MEMBER && (top == null || DeclaredMembers.of(top) == null)) {
                 return GatedSpan(asMention(candidate), emptyList(), ambiguous = false)
             }
             if (top != null && Bindings.namesModelObject(top)) return span.copy(candidate = asMention(candidate))
