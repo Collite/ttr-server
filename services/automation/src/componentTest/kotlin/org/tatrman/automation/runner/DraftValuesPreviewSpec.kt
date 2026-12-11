@@ -357,6 +357,34 @@ class DraftValuesPreviewSpec :
                         result.dryRun shouldBe true
                         decideAndClose(result.runId).verdict.none shouldBe 1L
 
+                        suspend fun readProtocol(): JsonObject {
+                            val response = client.get("/automation/runs/${result.runId}/protocol") { bearerAuth(owner) }
+                            response.status shouldBe HttpStatusCode.OK
+                            return Json.parseToJsonElement(response.bodyAsText()).jsonObject
+                        }
+
+                        val protocolBeforeReplay = readProtocol()
+                        val sections = protocolBeforeReplay.getValue("sections").jsonObject
+                        val events = sections.getValue("automation").jsonArray
+                        val openedEvent =
+                            events
+                                .map { it.jsonObject.getValue("payload").jsonObject }
+                                .single { it["event"] == JsonPrimitive("opened") }
+                        val effective = openedEvent.getValue("effectiveParameters").jsonObject
+                        effective.keys shouldBe setOf("confirmation_threshold", "tolerance")
+                        effective.getValue("confirmation_threshold").jsonObject shouldBe
+                            buildJsonObject {
+                                put("type", "decimal")
+                                put("value", Json.parseToJsonElement("50000"))
+                            }
+                        effective.getValue("tolerance").jsonObject shouldBe
+                            buildJsonObject {
+                                put("type", "decimal")
+                                put("value", Json.parseToJsonElement("0.10"))
+                            }
+                        client.get("/automation/runs/${result.runId}/protocol") { bearerAuth(stranger) }.status shouldBe
+                            HttpStatusCode.Forbidden
+
                         val descriptor = client.get("/automation/?bundle=$bundleId") { bearerAuth(owner) }
                         descriptor.status shouldBe HttpStatusCode.OK
                         val selected = Json.parseToJsonElement(descriptor.bodyAsText()).jsonObject
@@ -381,6 +409,7 @@ class DraftValuesPreviewSpec :
                         val replay = open(bundleId)
                         replay.status shouldBe HttpStatusCode.OK
                         Json.decodeFromString<OpenResponse>(replay.bodyAsText()).runId shouldBe result.runId
+                        readProtocol() shouldBe protocolBeforeReplay
 
                         val beforeClose = bookWrites
                         checksUntilClose = 2

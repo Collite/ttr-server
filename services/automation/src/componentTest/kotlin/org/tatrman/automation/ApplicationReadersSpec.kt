@@ -140,6 +140,7 @@ class ApplicationReadersSpec :
                     val lifecycle = document.sections.getValue("automation")
                     lifecycle.map { it.seq } shouldBe listOf(1, 2, 3)
                     lifecycle[0].payload.jsonObject["event"] shouldBe JsonPrimitive("opened")
+                    lifecycle[0].payload.jsonObject.containsKey("effectiveParameters") shouldBe false
                     lifecycle[1].payload.jsonObject["event"] shouldBe JsonPrimitive("closed")
                     lifecycle[2].payload.jsonObject["sealed"] shouldBe JsonPrimitive(true)
                     val batch = client.get("/automation/runs/$id/batch") { bearerAuth(token) }
