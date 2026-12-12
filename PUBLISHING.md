@@ -21,6 +21,23 @@ action; no workflow publishes anything from a branch.
 | `morph/v<x.y.z>[-RELEASE]` | Czech morphology snapshot, separable members and notice | GitHub Actions build artifact; GitHub release assets and `ghcr.io/collite/nlp-morph-tools` on `-RELEASE` | `publish-morph.yml` | every tag compiles and checks; `-RELEASE` publishes and triggers list export |
 | *(manual dispatch only)* | the n8n base mirror `n8n:<n8n>` | `ghcr.io/collite/n8n` | `n8n-base-mirror.yml` | the requested version must equal the Dockerfile pin |
 
+### Image scan and SBOM
+
+Every image `release-image.yml` pushes is scanned right after the push by `scan-image.yml`:
+
+- Trivy reads `ghcr.io/collite/<module>:<version>` (linux/amd64), both the OS packages and the application ones.
+- **A tag push:** a report of the HIGH and CRITICAL findings (`<module>-<version>.vulnerabilities.txt`) and a
+  CycloneDX SBOM (`<module>-<version>.sbom.cdx.json`) are attached to the tag's GitHub release. When the tag has no
+  release, one is created and not marked latest.
+- **A dispatched build:** the two files stay on the run as an artifact for 90 days.
+- **A CRITICAL finding turns the run red**, unless `.trivyignore.yaml` lists it with a `statement` (the reason and
+  who accepted it) and, preferably, an `expired_at` date. The image is already pushed by then, so red means "do not
+  pin this version": fix the dependency and release again.
+- **Any image already in GHCR** can be scanned by hand, including the images of the manual lanes: Actions → *Scan
+  image* → *Run workflow*, with the image name and version, and the release tag if there is one.
+- The scan reads with the push credentials (`TATRMAN_PKG_USER`/`TATRMAN_PKG_TOKEN`). Without them, the job token can
+  read only packages this repository owns.
+
 ### The `server-libs` set
 
 One `server-libs/v<x.y.z>` tag publishes all sixteen `org.tatrman:*` libraries at the

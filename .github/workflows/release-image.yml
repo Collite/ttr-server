@@ -321,3 +321,23 @@ jobs:
           IMG="${REGISTRY}/${IMAGE_ORG}/${{ matrix.name }}:${{ matrix.version }}"
           docker build -t "$IMG" "${{ matrix.path }}"
           docker push "$IMG"
+
+  # Vulnerability scan and SBOM of every image pushed above (scan-image.yml; PUBLISHING.md, "Image scan
+  # and SBOM"). A tag's report and SBOM go to its GitHub release; a dispatched build keeps them as a
+  # workflow artifact. A CRITICAL finding turns the run red after the push: do not pin that version.
+  scan:
+    needs: [setup, build]
+    permissions:
+      contents: write
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.setup.outputs.matrix) }}
+    uses: ./.github/workflows/scan-image.yml
+    with:
+      image: ${{ matrix.name }}
+      version: ${{ matrix.version }}
+      release-tag: ${{ github.event_name == 'push' && github.ref_name || '' }}
+    secrets:
+      TATRMAN_PKG_USER: ${{ secrets.TATRMAN_PKG_USER }}
+      TATRMAN_PKG_TOKEN: ${{ secrets.TATRMAN_PKG_TOKEN }}
