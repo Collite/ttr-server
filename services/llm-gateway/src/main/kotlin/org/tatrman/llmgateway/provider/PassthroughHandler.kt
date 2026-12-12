@@ -42,11 +42,26 @@ class PassthroughHandler(
         req: ChatRequest,
         target: UpstreamTarget,
         key: Key,
-    ): ProviderResult {
-        // model → upstream, model_tags stripped, everything else byte-faithful (B-T2 + LG-D1)
-        val upstreamBody = reasoningAware(req.withModel(target.upstream).toUpstreamJson(), target)
-        return call(target, key, path = "chat/completions", body = upstreamBody)
+    ): ProviderResult = sendCompletion(prepareCompletion(req, target), target, key)
+
+    internal class PreparedCompletion(
+        val url: String,
+        val body: String,
+    )
+
+    internal fun prepareCompletion(
+        req: ChatRequest,
+        target: UpstreamTarget,
+    ): PreparedCompletion {
+        val body = reasoningAware(req.withModel(target.upstream).toUpstreamJson(), target)
+        return PreparedCompletion(target.baseUrl + UrlBuilder.path(target, "chat/completions"), body.toString())
     }
+
+    internal suspend fun sendCompletion(
+        prepared: PreparedCompletion,
+        target: UpstreamTarget,
+        key: Key,
+    ): ProviderResult = call(target, key, prepared.url, prepared.body)
 
     override fun stream(
         req: ChatRequest,
@@ -97,7 +112,7 @@ class PassthroughHandler(
         key: Key,
     ): ProviderResult {
         val upstreamBody = JsonObject(rawBody.toMutableMap().apply { put("model", JsonPrimitive(target.upstream)) })
-        return call(target, key, path = "embeddings", body = upstreamBody)
+        return call(target, key, target.baseUrl + UrlBuilder.path(target, "embeddings"), upstreamBody.toString())
     }
 
     /**
@@ -128,14 +143,14 @@ class PassthroughHandler(
     private suspend fun call(
         target: UpstreamTarget,
         key: Key,
-        path: String,
-        body: JsonObject,
+        url: String,
+        body: String,
     ): ProviderResult {
         val response =
-            client.post(target.baseUrl + UrlBuilder.path(target, path)) {
+            client.post(url) {
                 header(target.authHeader, target.authScheme?.let { "$it ${key.value}" } ?: key.value)
                 contentType(ContentType.Application.Json)
-                setBody(body.toString())
+                setBody(body)
             }
         val text = response.bodyAsText()
         val json = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrDefault(JsonObject(emptyMap()))

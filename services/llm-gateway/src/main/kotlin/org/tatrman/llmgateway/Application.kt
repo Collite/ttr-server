@@ -74,6 +74,8 @@ import org.tatrman.llmgateway.observability.PromptLogRecord
 import org.tatrman.llmgateway.observability.PromptLogRepo
 import org.tatrman.llmgateway.observability.PromptLogWriter
 import org.tatrman.llmgateway.observability.toJson
+import org.tatrman.llmgateway.provider.ChatCompletionControl
+import org.tatrman.llmgateway.provider.ControlledCompletion
 import org.tatrman.llmgateway.provider.PassthroughHandler
 import org.tatrman.llmgateway.provider.ProviderRegistry
 import org.tatrman.llmgateway.provider.ProviderResult
@@ -117,6 +119,7 @@ fun Application.module(
     config: Config,
     gateway: GatewayConfig = ConfigLoader.loadFromResources(),
     otelOverride: OpenTelemetry? = null, // tests inject an in-memory-exporter SDK; prod builds the OTLP one
+    completionControl: ChatCompletionControl? = null,
 ) {
     val serverConfig = KtorConfigFactory.fromConfig(config, "llm-gateway", 7280)
     installKtorServerBase(serverConfig)
@@ -177,6 +180,18 @@ fun Application.module(
                 connectTimeoutMillis = 5_000
             }
         }
+    // Controlled requests reserve an attempt for these exact bytes and URL. Never follow a redirect.
+    val controlledClient =
+        completionControl?.let {
+            HttpClient(CIO) {
+                followRedirects = false
+                install(HttpTimeout) {
+                    requestTimeoutMillis = gateway.providers.retry.wallClockBudgetMs
+                    connectTimeoutMillis = 5_000
+                }
+            }
+        }
+    val controlledHandler = controlledClient?.let(::PassthroughHandler)
     val registry =
         ProviderRegistry.build(
             gateway,
@@ -211,6 +226,12 @@ fun Application.module(
                 metrics = metrics,
             )
         }
+    val controlledRateLimiter = completionControl?.let { RateLimiter(redis, metrics, failOpen = false) }
+    val hardBudgetTeams =
+        gateway.governance.teams
+            .filter { it.budget?.mode == "hard" && (it.budget.usdPerMonth > 0) }
+            .map { it.id }
+            .toSet()
     val teamRpm = gateway.governance.teams.associate { it.id to it.rateLimit?.requestsPerMinute }
     val teamCostCenter = gateway.governance.teams.associate { it.id to it.costCenterPrefix }
 
@@ -258,14 +279,30 @@ fun Application.module(
 
     // Admission gate (architecture §3.1 order): rate-limit (hard 429) → money-budget pre-check (hard 429).
     // Reuses the GatewayError rendering — RateLimit carries Retry-After, BudgetExceeded the x-gateway-reason.
-    fun admit(principal: KeyPrincipal) {
-        val rl = rateLimiter.check(principal.keyId, teamRpm[principal.team], principal.rpmOverride)
+    fun admit(
+        principal: KeyPrincipal,
+        controlled: Boolean = false,
+    ) {
+        val budgetOverride = principal.budgetUsdOverride
+        if (controlled &&
+            (
+                redis == null ||
+                    budgetService == null ||
+                    principal.team !in hardBudgetTeams ||
+                    (budgetOverride != null && (!budgetOverride.isFinite() || budgetOverride <= 0))
+            )
+        ) {
+            throw GatewayException(GatewayError.Auth(403))
+        }
+        val limiter = if (controlled) checkNotNull(controlledRateLimiter) else rateLimiter
+        val rl = limiter.check(principal.keyId, teamRpm[principal.team], principal.rpmOverride)
         if (!rl.allowed) throw GatewayException(GatewayError.RateLimit(rl.retryAfterSeconds * 1000))
+        if (controlled && rl.member == null) throw GatewayException(GatewayError.Auth(403))
         val budget = budgetService?.precheck(principal.team, principal.budgetUsdOverride)
         if (budget != null && !budget.allowed) {
             // refused before any upstream work: hand back the rate slot just taken, so a key retrying over
             // its budget does not fill its own rate window with requests that never went upstream
-            rl.member?.let { rateLimiter.release(principal.keyId, it) }
+            rl.member?.let { limiter.release(principal.keyId, it) }
             throw GatewayException(GatewayError.BudgetExceeded())
         }
     }
@@ -275,14 +312,17 @@ fun Application.module(
         runCatching { pg?.close() }
         runCatching { redis?.close() }
         runCatching { upstreamClient.close() }
+        runCatching { controlledClient?.close() }
     }
 
     routing {
         // ── Data plane (virtual key required, D-1) ──────────────────────────────────────────────
         post("/v1/chat/completions") {
             val principal = call.requireKey(keyValidator)
-            admit(principal) // rate-limit + budget pre-check (429 on breach) BEFORE any upstream work
+            val control = completionControl?.takeIf { it.controls(principal) }
+            admit(principal, controlled = control != null)
             val req = ChatRequest.parse(call.receiveText()) // bad body → SerializationException → 400 (§1.7)
+            if (control != null && req.stream) throw GatewayException(GatewayError.Auth(403))
             val startMs = System.currentTimeMillis()
             // Attribution (D-2): prefix-validate X-Cost-Center against the key's team (foreign bucket → 400).
             val costCenter = costCenterFor(principal.team, call.request.headers["X-Cost-Center"])
@@ -393,7 +433,7 @@ fun Application.module(
             // skip the read (both still store on the miss below); a positive catalog TTL gates cacheability.
             val cacheMode = call.request.headers["X-Gateway-Cache"]
             val cacheKey =
-                if (cacheCfg.enabled && entry.model.cacheTtlSeconds > 0) {
+                if (control == null && cacheCfg.enabled && entry.model.cacheTtlSeconds > 0) {
                     CacheKey.of(cacheCfg.keyPrefix, entry.model.name, req)
                 } else {
                     null
@@ -572,7 +612,38 @@ fun Application.module(
                 return@post
             }
 
-            when (val outcome = engine.complete(chain, req)) {
+            val outcome =
+                if (control == null) {
+                    engine.complete(chain, req)
+                } else {
+                    if (entry.handler !is PassthroughHandler) throw GatewayException(GatewayError.Auth(403))
+                    val handler = checkNotNull(controlledHandler)
+                    val prepared = handler.prepareCompletion(req, entry.target)
+                    val result =
+                        control.complete(
+                            ControlledCompletion(
+                                principal,
+                                call.request.headers
+                                    .getAll("X-Turn-Ref")
+                                    .orEmpty(),
+                                req,
+                                entry.model.name,
+                                entry.target,
+                                chain.size != 1,
+                                prepared.url,
+                                prepared.body,
+                            ),
+                        ) { handler.sendCompletion(prepared, entry.target, entry.key) }
+                    if (result.status in 200..299) {
+                        InferenceEngine.ChainResult.Ok(result, entry, null, result.stripped)
+                    } else {
+                        InferenceEngine.ChainResult.Failed(
+                            entry.errorConverter.convert(result.status, result.body),
+                            entry,
+                        )
+                    }
+                }
+            when (outcome) {
                 is InferenceEngine.ChainResult.Ok -> {
                     val serving = outcome.serving
                     call.response.header("X-Gateway-Provider", serving.target.providerName)
@@ -627,6 +698,7 @@ fun Application.module(
         }
         post("/v1/embeddings") {
             val principal = call.requireKey(keyValidator)
+            if (completionControl?.controls(principal) == true) throw GatewayException(GatewayError.Auth(403))
             admit(principal) // embeddings cost money too — same rate-limit + budget gate as chat
             // D-2: prefix-validate X-Cost-Center against the key's team (foreign bucket → 400)
             val costCenter = costCenterFor(principal.team, call.request.headers["X-Cost-Center"])
