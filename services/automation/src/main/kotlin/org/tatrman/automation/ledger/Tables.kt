@@ -28,7 +28,7 @@ private fun Table.json(name: String): Column<JsonElement> =
     jsonb(name, { it.toString() }, { exactNumbers(ledgerJson.parseToJsonElement(it)) })
 
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-private fun exactNumbers(value: JsonElement): JsonElement =
+internal fun exactNumbers(value: JsonElement): JsonElement =
     when (value) {
         is JsonObject -> JsonObject(value.mapValues { exactNumbers(it.value) })
         is JsonArray -> JsonArray(value.map(::exactNumbers))

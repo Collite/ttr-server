@@ -2540,15 +2540,33 @@ class Ledger(
                 ProtocolSection.entries.associate { section ->
                     section.wire to
                         rows.filter { it[RunProtocol.section] == section.wire }.map { row ->
+                            val seq = row[RunProtocol.seq]
+                            val payload = row[RunProtocol.payload]
+                            val opening = section == ProtocolSection.AUTOMATION && seq == 1
                             ProtocolEntry(
-                                row[RunProtocol.seq],
+                                seq,
                                 row[RunProtocol.at].toInstant().toString(),
-                                row[RunProtocol.payload],
+                                if (opening) restoreOpeningParameters(payload) else payload,
                             )
                         }
                 },
             )
         }
+    }
+
+    // jsonb coerces JSON numbers to PostgreSQL numeric. Store the parameter object as JSON text to preserve
+    // the full range of the recipe bindings and restore the typed object for authorized protocol reads.
+    private fun storeOpeningParameters(payload: JsonElement): JsonElement {
+        val opening = payload as? JsonObject ?: return payload
+        val parameters = opening["effectiveParameters"] as? JsonObject ?: return payload
+        return JsonObject(opening + ("effectiveParameters" to JsonPrimitive(parameters.toString())))
+    }
+
+    private fun restoreOpeningParameters(payload: JsonElement): JsonElement {
+        val opening = payload as? JsonObject ?: return payload
+        val stored = (opening["effectiveParameters"] as? JsonPrimitive)?.takeIf { it.isString } ?: return payload
+        val parameters = exactNumbers(Json.parseToJsonElement(stored.content)).jsonObject
+        return JsonObject(opening + ("effectiveParameters" to parameters))
     }
 
     /** Called only while holding the run row, in the step/output transaction. */
@@ -2632,7 +2650,7 @@ class Ledger(
                 it[run] = runId
                 it[section] = ProtocolSection.AUTOMATION.wire
                 it[seq] = 1
-                it[RunProtocol.payload] = payload
+                it[RunProtocol.payload] = storeOpeningParameters(payload)
                 it[at] = now.utc()
             }
         }

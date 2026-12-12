@@ -8,6 +8,7 @@ import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.*
 import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.*
+import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.ttr.metadata.model.AutomationDuration
 import org.tatrman.ttr.metadata.model.AutomationProgram
 import org.tatrman.ttrp.resolve.AutomationScope
@@ -269,6 +270,7 @@ class Open(
                     )
             }
         require(bindings.keys.none { it.startsWith("_au_port_") }) { "reserved port binding prefix in recipe" }
+        val effectiveParameters = recipe.recipe.parameters.associate { it.name to bindings.getValue(it.name) }
         val sync = program.budgetSync?.duration() ?: syncDefault
         val batch = program.budgetBatch?.duration() ?: batchDefault
         require(!sync.isNegative && !sync.isZero) { "invalid sync budget" }
@@ -392,6 +394,12 @@ class Open(
                                 put("program", programFp)
                                 put("deployment", deploymentFp)
                             },
+                        )
+                        put(
+                            "effectiveParameters",
+                            Json.encodeToJsonElement(
+                                ProtocolRecorder.parameters(effectiveParameters),
+                            ),
                         )
                         put("author", bundle.author)
                         put("port", request.port)
