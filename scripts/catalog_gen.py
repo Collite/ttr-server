@@ -84,6 +84,7 @@ class Config:
     package_upstream: list[tuple[str, str]]
     allowed: set[str]
     pom_meta: str = ""
+    gradle_root: str = ""
 
     @property
     def name(self) -> str:
@@ -123,6 +124,7 @@ def load_config(repo: Path, errs: Errors) -> Config | None:
         package_upstream=list(upstream.get("packages", {}).items()),
         allowed=set(upstream.get("allowed", [])),
         pom_meta=raw.get("names", {}).get("pom_meta", ""),
+        gradle_root=raw.get("gradle", {}).get("root", "").strip("/"),
     )
     if not cfg.roots:
         errs.add(f"{CONFIG_PATH}: [units] roots is empty")
@@ -248,6 +250,7 @@ class Unit:
     depends: set[str] = field(default_factory=set)
     apis: list[dict] = field(default_factory=list)
     generic_servers: set[str] = field(default_factory=set)
+    runtime_tools: bool = False
     readme: str = ""
 
 
@@ -324,6 +327,12 @@ def api_name_of_package(package: str) -> str:
 _POM_META = re.compile(r'"(:[\w:.-]+)"\s+to\s+Triple\(\s*"([^"]+)"')
 
 
+def gradle_dir(cfg: Config, project: str) -> str:
+    """A Gradle project path (``:shared:proto``) as a repo path, under ``[gradle] root`` when set."""
+    rel = project.strip(":").replace(":", "/")
+    return posixpath.join(cfg.gradle_root, rel) if cfg.gradle_root else rel
+
+
 def published_artifacts(repo: Path, cfg: Config, errs: Errors) -> dict[str, str]:
     """unit path -> published artifactId, from the ``pomMeta`` table of the Gradle build that
     ``[names] pom_meta`` names. Without that key, no unit publishes and each takes its directory name."""
@@ -334,7 +343,7 @@ def published_artifacts(repo: Path, cfg: Config, errs: Errors) -> dict[str, str]
         errs.add(f"{CONFIG_PATH}: [names] pom_meta names {cfg.pom_meta}, which does not exist")
         return {}
     text = strip_comments(path.read_text(encoding="utf-8"), ".kts")
-    return {gradle.strip(":").replace(":", "/"): artifact for gradle, artifact in _POM_META.findall(text)}
+    return {gradle_dir(cfg, gradle): artifact for gradle, artifact in _POM_META.findall(text)}
 
 
 def assign_names(units: dict[str, Unit], artifacts: dict[str, str]) -> None:
@@ -418,10 +427,23 @@ def derive_grpc(
                 else:
                     unit.generic_servers.add(dotted)
         for svc in provided:
-            if svc not in service_pkg:
-                errs.add(f"{path}: serves '{svc}', which no proto of this repo declares")
+            if svc in service_pkg:
+                unit.provides.add(api_name_of_package(service_pkg[svc]))
                 continue
-            unit.provides.add(api_name_of_package(service_pkg[svc]))
+            # A service of another repo, served here: its package comes from the file's import.
+            found = re.search(r"\b(org(?:\.\w+)+)\." + re.escape(svc) + r"Grpc(?:Kt)?\b", text)
+            if found is None:
+                errs.add(
+                    f"{path}: serves '{svc}', which no proto of this repo declares, and the file does not "
+                    "say which package it is in"
+                )
+                continue
+            package = found.group(1)
+            repo_name = upstream_repo(cfg.package_upstream, package + ".", str.startswith)
+            if repo_name is None:
+                errs.add(f"{path}: serves {package}.{svc}, which matches no [upstream] packages line")
+            elif ref.check_repo(repo_name, f"the service {package}.{svc}"):
+                unit.provides.add(f"{repo_name}/{api_name_of_package(package)}")
         for svc in consumed:
             if svc in service_pkg:
                 unit.consumes.add(api_name_of_package(service_pkg[svc]))
@@ -468,7 +490,7 @@ def read_mcp_tools(unit: Unit, errs: Errors) -> list[str] | None:
             else:
                 errs.add(f"{path}: tool name constant '{const}' has no `const val` in {unit.path}")
     if not names:
-        errs.add(f"{unit.path}: registers an MCP tool (addTool) but no tool name could be read")
+        unit.runtime_tools = True  # registered from a registry at run time: the API says so (contracts §5)
     return sorted(names)
 
 
@@ -569,12 +591,17 @@ def derive_depends(
         elif target_path != unit.path:
             unit.depends.add(f"component:{units[target_path].name}")
 
-    gradle = base / "build.gradle.kts"
-    if gradle.is_file():
-        text = main_dependencies(strip_comments(gradle.read_text(encoding="utf-8"), ".kts"))
+    # The unit's own build file and those of its Gradle sub-modules (a nested unit's builds are its own).
+    builds = [
+        full
+        for rel, full in walk_files(base)
+        if posixpath.basename(rel) == "build.gradle.kts"
+        and unit_of(posixpath.join(unit.path, rel), units) == unit.path
+    ]
+    text = "\n".join(main_dependencies(strip_comments(b.read_text(encoding="utf-8"), ".kts")) for b in builds)
+    if builds:
         for project in _GRADLE_PROJECT.findall(text):
-            target = project.strip(":").replace(":", "/")
-            add_in_repo(target if target in units else None, f"Gradle project {project}")
+            add_in_repo(unit_of(gradle_dir(cfg, project), units), f"Gradle project {project}")
         for alias in sorted(used_libraries(text, libs, bundles)):
             group, artifact = libs[alias]
             if group not in ("org.tatrman", "cz.tatrman"):
@@ -713,16 +740,15 @@ def build_model(repo: Path, errs: Errors) -> Model | None:
             )
             unit.provides.add(f"{unit.name}-http")
         tools = read_mcp_tools(unit, errs)
-        if tools:
+        if tools is not None and (tools or unit.runtime_tools):
             mcp_name = mcp_api_name(unit.name)
-            unit.apis.append(
-                {
-                    "name": mcp_name,
-                    "description": f"MCP tools of {unit.name}: {', '.join(tools)}.",
-                    "type": "mcp",
-                    "definition": "\n".join(tools),
-                }
-            )
+            if tools:
+                description = f"MCP tools of {unit.name}: {', '.join(tools)}."
+                definition = "\n".join(tools)
+            else:
+                description = f"MCP tools of {unit.name}, registered at run time."
+                definition = "The tools are registered from a registry at run time; their names are not in the code."
+            unit.apis.append({"name": mcp_name, "description": description, "type": "mcp", "definition": definition})
             unit.provides.add(mcp_name)
     if errs:
         return None
@@ -738,7 +764,7 @@ def build_model(repo: Path, errs: Errors) -> Model | None:
         for u in units.values()
         for dotted in u.generic_servers
         if api_name_of_package(dotted.rsplit(".", 1)[0]) not in u.provides
-    )
+    ) + sorted(f"{u.path}: its MCP tool names (registered at run time)" for u in units.values() if u.runtime_tools)
     files[UNITS_MD] = render_units_md(cfg, units, types, not_derived)
     return Model(cfg, units, files, not_derived)
 

@@ -378,6 +378,50 @@ class ReadFromCodeTest(CatalogTest):
         self.assertIn("services/gen: serves org.tatrman.other.v1.OtherService", self.repo.read("docs/catalog/units.md"))
 
 
+class LayoutTest(CatalogTest):
+    """KD-D22: a Gradle root in a subdirectory, sub-module builds, a foreign service served, run-time tools."""
+
+    def test_gradle_root_prefixes_project_paths_and_pom_meta(self):
+        cfg = CONFIG.replace('roots = ["services/*", "tools/*", "shared/libs/*", "shared/proto"]',
+                             'roots = ["services/*", "tools/*", "shared/libs/*", "shared/proto", "kotlin/lib/*"]')
+        self.repo.put("docs/catalog/catalog.toml", cfg + '\n[gradle]\nroot = "kotlin"\n\n[names]\npom_meta = "kotlin/build.gradle.kts"\n')
+        self.repo.unit("kotlin/lib/a", build='dependencies { implementation(project(":lib:b")) }\n')
+        self.repo.unit("kotlin/lib/b")
+        for u in ("a", "b"):
+            self.repo.put(f"kotlin/lib/{u}/docs/unit.toml", unit_toml() + 'type = "library"\n')
+        self.repo.put("kotlin/build.gradle.kts", 'val pomMeta = mapOf(":lib:b" to Triple("demo-b", "n", "d"))\n')
+        self.generate()
+        self.assertIn("dependsOn:\n    - component:demo-b\n", self.repo.read("kotlin/lib/a/docs/catalog-info.yaml"))
+
+    def test_sub_module_builds_belong_to_their_unit_and_self_edges_drop(self):
+        self.repo.unit("services/big", build='dependencies { implementation(project(":services:big:modules:api")) }\n')
+        self.repo.put("services/big/modules/api/build.gradle.kts",
+                      'dependencies { implementation(project(":shared:proto")) }\n')
+        self.generate()
+        text = self.repo.read("services/big/docs/catalog-info.yaml")
+        self.assertIn("dependsOn:\n    - component:proto\n", text)
+        self.assertNotIn("component:big", text)
+
+    def test_a_service_of_an_upstream_repo_served_here_is_a_cross_repo_provide(self):
+        self.repo.unit("services/time")
+        self.repo.put(
+            "services/time/src/main/kotlin/demo/G.kt",
+            "import org.tatrman.plan.v1.PlanServiceGrpcKt\n"
+            "class G : PlanServiceGrpcKt.PlanServiceCoroutineImplBase() {}\n",
+        )
+        self.generate()
+        self.assertIn("providesApis:\n    - api:core/plan-v1\n", self.repo.read("services/time/docs/catalog-info.yaml"))
+
+    def test_tools_registered_at_run_time_are_an_api_that_says_so(self):
+        self.repo.unit("tools/reg")
+        self.repo.put("tools/reg/src/main/kotlin/demo/M.kt", "registry.all().forEach { server.addTool(it) }\n")
+        self.generate()
+        text = self.repo.read("tools/reg/docs/catalog-info.yaml")
+        self.assertIn("api:reg-mcp", text)
+        self.assertIn("registered from a registry at run time", text)
+        self.assertIn("tools/reg: its MCP tool names", self.repo.read("docs/catalog/units.md"))
+
+
 class OutputTest(CatalogTest):
     def test_root_system_carries_techdocs_ref_and_one_location_of_sorted_targets(self):
         self.generate()
