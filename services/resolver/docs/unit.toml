@@ -1,0 +1,1 @@
+description = "The deterministic resolver: turns the NLP parse and the declared vocabulary into a resolution lattice, through an MCP door."

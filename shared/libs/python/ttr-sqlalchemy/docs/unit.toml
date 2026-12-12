@@ -1,0 +1,1 @@
+description = "A Python DB-API driver and the tatrman:// SQLAlchemy dialect for the Arrow Flight SQL edge of a Tatrman Server."

@@ -1,0 +1,30 @@
+# The repo config of the generated Backstage catalog (scripts/catalog_gen.py). Hand-written.
+
+[system]
+name = "ttr-server"
+title = "Tatrman Server"
+description = "The open runtime of the Tatrman platform: a governed, deterministic query path and an MCP surface that serve modeled data for AI consumption."
+slug = "Collite/ttr-server"
+open = true
+owner = "group:default/collite"
+lifecycle = "production"
+
+[units]
+roots = ["services/*", "workers/*", "tools/*", "connectors/*", "infra/*",
+         "shared/libs/kotlin/*", "shared/libs/python/*", "shared/proto", "shared/proto-llm"]
+exclude = ["infra/backstage"]
+types = { "services/*" = "service", "workers/*" = "service", "tools/*" = "tool", "infra/*" = "service", "connectors/*" = "connector", "shared/**" = "library" }
+
+[names]
+pom_meta = "build.gradle.kts"
+
+[proto]
+roots = ["shared/proto/src/main/proto", "shared/proto-llm/src/main/proto"]
+
+[pins]
+file = "gradle/libs.versions.toml"
+
+[upstream]
+artifacts = { "org.tatrman:ttr-*" = "ttr-core", "org.tatrman:ttrp-*" = "ttr-core" }
+packages = { "org.tatrman.plan." = "ttr-core", "org.tatrman.transdsl." = "ttr-core" }
+allowed = ["ttr-core"]

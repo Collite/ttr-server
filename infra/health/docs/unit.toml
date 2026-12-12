@@ -1,0 +1,1 @@
+description = "The cluster health aggregator: runs native, TCP and Prometheus checks against configured targets and serves the roll-up."

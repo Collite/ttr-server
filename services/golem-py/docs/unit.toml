@@ -1,0 +1,1 @@
+description = "The Python reference implementation of the resolution loop: reads the gaps the deterministic core left, then climbs the ladder, asks one question, answers or refuses."

@@ -1,0 +1,1 @@
+description = "A generic Keycloak client_credentials token provider, free of any domain code."

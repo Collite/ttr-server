@@ -1,0 +1,1 @@
+description = "Initialises the OpenTelemetry SDK from HOCON: OTLP exporters for traces, metrics and logs, and the resource attributes."

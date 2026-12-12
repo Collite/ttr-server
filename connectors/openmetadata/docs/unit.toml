@@ -1,0 +1,1 @@
+description = "A standalone Python connector that projects a Tatrman model (graph, definitions and conceptual tier) into an OpenMetadata catalog."

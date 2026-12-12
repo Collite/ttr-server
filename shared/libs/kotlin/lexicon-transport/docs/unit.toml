@@ -1,0 +1,1 @@
+description = "Resolves the inputs of a compiled-lexicon archive, from mounted paths or, when configured, from HTTP URLs."

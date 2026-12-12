@@ -1,0 +1,1 @@
+description = "Routes a validated physical plan to a capable worker and pipes the worker's Arrow IPC result stream back upstream."

@@ -1,0 +1,1 @@
+description = "The PostgreSQL worker: a stateless per-engine query executor that runs a validated plan over JDBC, read-only under per-tenant row-level security, and streams Arrow IPC batches."

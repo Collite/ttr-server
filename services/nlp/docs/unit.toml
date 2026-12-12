@@ -1,0 +1,1 @@
+description = "The NLP foundation service: multi-engine text analysis (Stanza, spaCy, NameTag, MorphoDiTa, language identification) over Python and FastAPI."

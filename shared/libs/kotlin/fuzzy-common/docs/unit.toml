@@ -1,0 +1,1 @@
+description = "Czech-aware fuzzy match primitives (Jaro-Winkler, n-gram, Damerau-Levenshtein) in pure Kotlin."

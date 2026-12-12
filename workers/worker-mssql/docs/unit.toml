@@ -1,0 +1,1 @@
+description = "The MSSQL worker: a stateless per-engine query executor that unparses a validated plan to MSSQL, runs it over JDBC and streams Arrow IPC batches."

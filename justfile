@@ -83,6 +83,17 @@ lint module="":
         py) just lint-py "$path" ;;
     esac
 
+# Write the Backstage catalog from the code (hand-written: catalog.toml and each unit.toml; see docs/catalog/README.md).
+docs-gen:
+    python3 scripts/catalog_gen.py
+
+# Fail, with the diff and the fix, when a committed catalog file is not what the generator writes or a unit has no unit.toml.
+docs-check:
+    python3 scripts/catalog_gen.py --check
+
+# The repo's gates in order: lint, test, then the catalog check.
+check: lint test docs-check
+
 # Build everything (Kotlin + Python). One module: `just build metadata`.
 build module="":
     #!/usr/bin/env bash
