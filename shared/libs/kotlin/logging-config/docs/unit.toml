@@ -1,0 +1,1 @@
+description = "SLF4J and Logback bridge to OpenTelemetry log records, with Ktor and gRPC client logging plugins and HOCON-driven initialisation."

@@ -1,0 +1,1 @@
+description = "HikariCP and Exposed bootstrap for MSSQL and Postgres, with HOCON-driven configuration and a connection lifecycle owner."

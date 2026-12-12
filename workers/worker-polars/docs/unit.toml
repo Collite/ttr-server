@@ -1,0 +1,1 @@
+description = "The Polars worker: a stateful, session-scoped DataFrame engine served over gRPC."

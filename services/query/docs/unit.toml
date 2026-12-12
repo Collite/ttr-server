@@ -1,0 +1,1 @@
+description = "The query orchestrator and the single entry point for running a query: chains translate, validate and dispatch to a worker and returns the Arrow IPC result."

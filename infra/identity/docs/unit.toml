@@ -1,0 +1,1 @@
+description = "The user and role directory and OPA bundle server: syncs users and roles from upstream sources into its own Postgres and serves them."

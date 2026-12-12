@@ -1,0 +1,1 @@
+description = "Resolves the caller identity of an MCP request from a verified bearer token, with JWKS key fetching and the identity gate."

@@ -1,0 +1,1 @@
+description = "The MCP face of the grounding services: thin tools that wrap chrono (time), geo (places) and money (amounts)."

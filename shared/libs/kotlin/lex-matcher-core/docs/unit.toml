@@ -1,0 +1,1 @@
+description = "The embedded fuzzy-matching engine: token index and vocabulary, index-first retrieval and the match cascade."

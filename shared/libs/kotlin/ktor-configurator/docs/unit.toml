@@ -1,0 +1,1 @@
+description = "The shared Ktor server bootstrap and the MCP base (routing, health, error handling, safe tool wrapper) for the services."

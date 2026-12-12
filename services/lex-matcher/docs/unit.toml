@@ -1,0 +1,1 @@
+description = "The Czech-aware fuzzy matcher: returns the best-matching catalog entries for a term and an entity type through an algorithm cascade."

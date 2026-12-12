@@ -1,0 +1,1 @@
+description = "The translator: a thin gRPC service over the Calcite and RelNode translator engine that converts between languages and SQL dialects."

@@ -1,0 +1,1 @@
+description = "The validator: the single mandatory checkpoint between what the user asked and what runs against data, applying row-level security, column rules and limits to a physical plan."
