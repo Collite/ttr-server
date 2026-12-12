@@ -46,6 +46,7 @@ just build      / just test     # same, via the justfile
 just build-py   / just test-py  # the Python workers (uv)
 bash scripts/check-spdx.sh      # SPDX header gate (add-spdx.sh to add headers)
 bash scripts/check-dependency-rules.sh   # module dependency rules (contracts §7)
+just docs-check                 # the generated Backstage catalog is current (see docs/catalog/README.md)
 ```
 
 The Kotlin spine consumes the published `org.tatrman:*` toolchain artifacts; you
