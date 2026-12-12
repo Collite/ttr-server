@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Collite
+# Vulnerability scan and SBOM of a released image (PUBLISHING.md, "Image scan and SBOM").
+#
+# Called by release-image.yml after every image it pushes, and runnable by hand for any image already in GHCR
+# (Actions → Scan image → Run workflow: the image name and version, plus the release tag when there is one).
+# - Trivy scans ghcr.io/collite/<image>:<version> once (OS and application packages, linux/amd64).
+# - A HIGH/CRITICAL report and a CycloneDX SBOM go to the GitHub release of the tag (created, not marked
+#   latest, when the tag has none). Without a tag, for example a dispatched build, they are kept as a workflow
+#   artifact for 90 days.
+# - A CRITICAL finding fails the run unless .trivyignore.yaml lists it with a statement (the reason).
+# The image is already in the registry when this runs: a red scan means "do not pin this version".
+name: Scan image
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image name under ghcr.io/collite, e.g. query
+        required: true
+        type: string
+      version:
+        description: Image version, e.g. 0.11.5
+        required: true
+        type: string
+      release-tag:
+        description: The git tag whose release gets the report and the SBOM; empty keeps them as an artifact
+        required: false
+        type: string
+        default: ''
+    secrets:
+      TATRMAN_PKG_USER:
+        required: false
+      TATRMAN_PKG_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Image name under ghcr.io/collite, e.g. query
+        required: true
+        type: string
+      version:
+        description: Image version, e.g. 0.11.5
+        required: true
+        type: string
+      release-tag:
+        description: Optional git tag to attach the report and the SBOM to, e.g. query/v0.11.5
+        required: false
+        type: string
+        default: ''
+
+permissions: {}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_ORG: collite
+  TRIVY_VERSION: 0.77.0
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # create the tag's release and attach the report and the SBOM
+      packages: read    # read the image from GHCR when no PAT is configured
+    env:
+      IMAGE_NAME: ${{ inputs.image }}
+      VERSION: ${{ inputs.version }}
+      RELEASE_TAG: ${{ inputs.release-tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Name the image and the files
+        run: |
+          [[ "$IMAGE_NAME" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || { echo "::error::'$IMAGE_NAME' is not an image name"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || { echo "::error::'$VERSION' is not a version"; exit 1; }
+          {
+            echo "IMAGE=$REGISTRY/$IMAGE_ORG/$IMAGE_NAME:$VERSION"
+            echo "BASE=$IMAGE_NAME-$VERSION"
+          } >> "$GITHUB_ENV"
+
+      - name: Every allow-listed finding has a reason
+        run: |
+          missing=$(yq '[(.vulnerabilities // [])[] | select((.statement // "") == "") | .id] | join(" ")' .trivyignore.yaml)
+          if [ -n "$missing" ]; then
+            echo "::error file=.trivyignore.yaml::entries without a statement: $missing"
+            exit 1
+          fi
+
+      - name: Install Trivy and its databases
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/trivy.tar.gz" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "$TRIVY_SHA256  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c --quiet -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # Fetched before any registry credentials exist: Trivy offers its credentials to every
+          # registry it talks to, and the databases come from public registries.
+          "$RUNNER_TEMP/bin/trivy" image --quiet --download-db-only
+          "$RUNNER_TEMP/bin/trivy" image --quiet --download-java-db-only
+
+      - name: Scan the image
+        env:
+          # The PAT the release lane pushes with; unset, the job token reads packages this repository owns.
+          TRIVY_USERNAME: ${{ secrets.TATRMAN_PKG_USER != '' && secrets.TATRMAN_PKG_USER || github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.TATRMAN_PKG_TOKEN != '' && secrets.TATRMAN_PKG_TOKEN || github.token }}
+        run: |
+          mkdir -p scan
+          # One pull: every package (for the SBOM) and every finding, before any allow-list applies.
+          trivy image --quiet --skip-db-update --skip-java-db-update --platform linux/amd64 \
+            --scanners vuln --list-all-pkgs --ignorefile "" \
+            --format json --output scan/scan.json "$IMAGE"
+          trivy convert --quiet --ignorefile "" --format cyclonedx \
+            --output "scan/$BASE.sbom.cdx.json" scan/scan.json
+          # The report shows allow-listed findings too, in their own table with the statement.
+          trivy convert --quiet --ignorefile .trivyignore.yaml --show-suppressed --severity HIGH,CRITICAL \
+            --format table --output "scan/$BASE.vulnerabilities.txt" scan/scan.json
+          {
+            echo "### $IMAGE: HIGH and CRITICAL findings"
+            echo '```'
+            head -c 60000 "scan/$BASE.vulnerabilities.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attach the report and the SBOM to the release of the tag
+        if: inputs.release-tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --verify-tag --latest=false --title "$IMAGE_NAME $VERSION" \
+              --notes "Image $IMAGE. The vulnerability report (HIGH and CRITICAL) and the CycloneDX SBOM are attached by scan-image.yml."
+          fi
+          gh release upload "$RELEASE_TAG" --clobber "scan/$BASE.sbom.cdx.json" "scan/$BASE.vulnerabilities.txt"
+
+      - name: Keep the report and the SBOM as a workflow artifact
+        if: inputs.release-tag == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.BASE }}-scan
+          path: |
+            scan/${{ env.BASE }}.sbom.cdx.json
+            scan/${{ env.BASE }}.vulnerabilities.txt
+          retention-days: 90
+
+      - name: A CRITICAL finding fails the run unless allow-listed
+        run: |
+          trivy convert --quiet --ignorefile .trivyignore.yaml --severity CRITICAL \
+            --format table --exit-code 1 scan/scan.json
