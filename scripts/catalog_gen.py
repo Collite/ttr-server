@@ -83,6 +83,7 @@ class Config:
     artifact_upstream: list[tuple[str, str]]
     package_upstream: list[tuple[str, str]]
     allowed: set[str]
+    pom_meta: str = ""
 
     @property
     def name(self) -> str:
@@ -121,6 +122,7 @@ def load_config(repo: Path, errs: Errors) -> Config | None:
         artifact_upstream=list(upstream.get("artifacts", {}).items()),
         package_upstream=list(upstream.get("packages", {}).items()),
         allowed=set(upstream.get("allowed", [])),
+        pom_meta=raw.get("names", {}).get("pom_meta", ""),
     )
     if not cfg.roots:
         errs.add(f"{CONFIG_PATH}: [units] roots is empty")
@@ -307,6 +309,11 @@ def read_protos(repo: Path, cfg: Config, errs: Errors) -> dict[str, ProtoPackage
     return packages
 
 
+def mcp_api_name(unit_name: str) -> str:
+    """``<unit>-mcp``; a unit whose name already ends in ``-mcp`` names its API after itself."""
+    return unit_name if unit_name.endswith("-mcp") else f"{unit_name}-mcp"
+
+
 def api_name_of_package(package: str) -> str:
     stem = package[len("org.tatrman."):] if package.startswith("org.tatrman.") else package
     return stem.replace(".", "-")
@@ -317,10 +324,14 @@ def api_name_of_package(package: str) -> str:
 _POM_META = re.compile(r'"(:[\w:.-]+)"\s+to\s+Triple\(\s*"([^"]+)"')
 
 
-def published_artifacts(repo: Path) -> dict[str, str]:
-    """unit path -> published artifactId, from the ``pomMeta`` table of the root Gradle build."""
-    path = repo / "build.gradle.kts"
+def published_artifacts(repo: Path, cfg: Config, errs: Errors) -> dict[str, str]:
+    """unit path -> published artifactId, from the ``pomMeta`` table of the Gradle build that
+    ``[names] pom_meta`` names. Without that key, no unit publishes and each takes its directory name."""
+    if not cfg.pom_meta:
+        return {}
+    path = repo / cfg.pom_meta
     if not path.is_file():
+        errs.add(f"{CONFIG_PATH}: [names] pom_meta names {cfg.pom_meta}, which does not exist")
         return {}
     text = strip_comments(path.read_text(encoding="utf-8"), ".kts")
     return {gradle.strip(":").replace(":", "/"): artifact for gradle, artifact in _POM_META.findall(text)}
@@ -401,7 +412,11 @@ def derive_grpc(
             provided = _PY_PROVIDES.findall(text)
             consumed = _PY_CONSUMES.findall(text)
             for dotted in _PY_GENERIC_SERVER.findall(text):
-                unit.generic_servers.add(dotted)
+                package, _, svc = dotted.rpartition(".")
+                if service_pkg.get(svc) == package:
+                    unit.provides.add(api_name_of_package(package))
+                else:
+                    unit.generic_servers.add(dotted)
         for svc in provided:
             if svc not in service_pkg:
                 errs.add(f"{path}: serves '{svc}', which no proto of this repo declares")
@@ -648,7 +663,7 @@ def build_model(repo: Path, errs: Errors) -> Model | None:
     if errs:
         return None
 
-    published = published_artifacts(repo)
+    published = published_artifacts(repo, cfg, errs)
     assign_names(units, published)
     packages = read_protos(repo, cfg, errs)
     service_pkg: dict[str, str] = {}
@@ -699,15 +714,16 @@ def build_model(repo: Path, errs: Errors) -> Model | None:
             unit.provides.add(f"{unit.name}-http")
         tools = read_mcp_tools(unit, errs)
         if tools:
+            mcp_name = mcp_api_name(unit.name)
             unit.apis.append(
                 {
-                    "name": f"{unit.name}-mcp",
+                    "name": mcp_name,
                     "description": f"MCP tools of {unit.name}: {', '.join(tools)}.",
                     "type": "mcp",
                     "definition": "\n".join(tools),
                 }
             )
-            unit.provides.add(f"{unit.name}-mcp")
+            unit.provides.add(mcp_name)
     if errs:
         return None
 

@@ -20,7 +20,7 @@ spec:
   lifecycle: production
   owner: group:default/collite
   providesApis:
-    - api:nlp-mcp-mcp
+    - api:nlp-mcp
   system: ttr-server
   type: tool
 ---
@@ -28,7 +28,7 @@ apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   description: "MCP tools of nlp-mcp: analyze."
-  name: nlp-mcp-mcp
+  name: nlp-mcp
   namespace: ttr-server
 spec:
   definition: analyze

@@ -14,5 +14,7 @@ spec:
     - component:server-proto
   lifecycle: production
   owner: group:default/collite
+  providesApis:
+    - api:worker-v1
   system: ttr-server
   type: service

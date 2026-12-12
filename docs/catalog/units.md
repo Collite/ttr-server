@@ -17,7 +17,7 @@
 | `services/dispatch` | service | `dispatch-v1` | `worker-v1` | `execution-receipt`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](../../services/dispatch/README.md) |
 | `services/geo` | service | `grounding-v1` | `meta-v1` | `db-common`, `grounding-core`, `grounding-lexicon`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto`, `text`, `ttr-core/ttr-translator` | none |
 | `services/golem-py` | service | — | `meta-v1`, `query-v1`, `resolver-v1` | — | [README](../../services/golem-py/README.md) |
-| `services/grounding-mcp` | service | `grounding-mcp-mcp` | `grounding-v1` | `capabilities-client`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](../../services/grounding-mcp/README.md) |
+| `services/grounding-mcp` | service | `grounding-mcp` | `grounding-v1` | `capabilities-client`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](../../services/grounding-mcp/README.md) |
 | `services/lex-matcher` | service | `fuzzy-v1` | `meta-v1`, `nlp-v1` | `diagnostics`, `fuzzy-common`, `ktor-configurator`, `lex-matcher-core`, `lexicon-transport`, `logging-config`, `otel-config`, `server-proto`, `text`, `ttr-core/ttr-lexicon`, `ttr-core/ttr-snapshot` | [README](../../services/lex-matcher/README.md) |
 | `services/llm-gateway` | service | `llm-gateway-http` | — | `db-common`, `ktor-configurator`, `logging-config`, `otel-config`, `proto-llm` | [README](../../services/llm-gateway/README.md) |
 | `services/metadata` | service | `meta-v1` | — | `diagnostics`, `ktor-configurator`, `logging-config`, `mcp-identity`, `otel-config`, `server-proto`, `translate-snapshot`, `ttr-core/ttr-concept`, `ttr-core/ttr-metadata`, `ttr-core/ttr-metadata-git`, `ttr-core/ttr-profile`, `ttr-core/ttr-translator` | [README](../../services/metadata/README.md) |
@@ -58,13 +58,13 @@
 | `shared/proto` | library | — | — | `ttr-core/ttr-plan-proto` | none |
 | `shared/proto-llm` | library | — | — | — | none |
 | `tools/_smoke-test` | tool | — | — | — | none |
-| `tools/lex-matcher-mcp` | tool | `lex-matcher-mcp-mcp` | `fuzzy-v1` | `capabilities-client`, `fuzzy-common`, `ktor-configurator`, `lex-matcher`, `logging-config`, `otel-config`, `server-proto` | none |
-| `tools/meta-mcp` | tool | `meta-mcp-mcp` | — | `capabilities-client`, `ktor-configurator`, `logging-config`, `meta-client`, `metadata`, `otel-config`, `server-proto` | [README](../../tools/meta-mcp/README.md) |
-| `tools/nlp-mcp` | tool | `nlp-mcp-mcp` | `nlp-v1` | `capabilities-client`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | none |
-| `tools/query-mcp` | tool | `query-mcp-mcp` | `meta-v1`, `query-v1`, `translate-v1`, `validate-v1` | `capabilities-client`, `data-formatter`, `execution-receipt`, `ktor-configurator`, `logging-config`, `mcp-identity`, `otel-config`, `server-proto` | [README](../../tools/query-mcp/README.md) |
+| `tools/lex-matcher-mcp` | tool | `lex-matcher-mcp` | `fuzzy-v1` | `capabilities-client`, `fuzzy-common`, `ktor-configurator`, `lex-matcher`, `logging-config`, `otel-config`, `server-proto` | none |
+| `tools/meta-mcp` | tool | `meta-mcp` | — | `capabilities-client`, `ktor-configurator`, `logging-config`, `meta-client`, `metadata`, `otel-config`, `server-proto` | [README](../../tools/meta-mcp/README.md) |
+| `tools/nlp-mcp` | tool | `nlp-mcp` | `nlp-v1` | `capabilities-client`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | none |
+| `tools/query-mcp` | tool | `query-mcp` | `meta-v1`, `query-v1`, `translate-v1`, `validate-v1` | `capabilities-client`, `data-formatter`, `execution-receipt`, `ktor-configurator`, `logging-config`, `mcp-identity`, `otel-config`, `server-proto` | [README](../../tools/query-mcp/README.md) |
 | `workers/worker-docproc` | service | — | `fuzzy-v1`, `nlp-v1` | `otel-config-python` | [README](../../workers/worker-docproc/README.md) |
 | `workers/worker-mssql` | service | `worker-v1` | `translate-v1` | `execution-receipt`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](../../workers/worker-mssql/README.md) |
-| `workers/worker-polars` | service | — | — | `otel-config-python`, `server-proto` | [README](../../workers/worker-polars/README.md) |
+| `workers/worker-polars` | service | `worker-v1` | — | `otel-config-python`, `server-proto` | [README](../../workers/worker-polars/README.md) |
 | `workers/worker-postgres` | service | `worker-v1` | `translate-v1` | `execution-receipt`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](../../workers/worker-postgres/README.md) |
 
 ## Not derived
@@ -74,4 +74,3 @@ What the generator could not read from the code. An edge that is not read is abs
 - Which unit calls which over HTTP or MCP: callers are configured by address, not named in code.
 - Events and queue payloads that are not a proto message.
 - A unit's published name outside the Gradle POM table of the root build (a wheel or an npm package).
-- workers/worker-polars: serves org.tatrman.worker.v1.WorkerService through a generic gRPC handler, not a `<Svc>Servicer` class

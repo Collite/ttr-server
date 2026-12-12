@@ -22,7 +22,7 @@ spec:
   lifecycle: production
   owner: group:default/collite
   providesApis:
-    - api:lex-matcher-mcp-mcp
+    - api:lex-matcher-mcp
   system: ttr-server
   type: tool
 ---
@@ -30,7 +30,7 @@ apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   description: "MCP tools of lex-matcher-mcp: match."
-  name: lex-matcher-mcp-mcp
+  name: lex-matcher-mcp
   namespace: ttr-server
 spec:
   definition: match

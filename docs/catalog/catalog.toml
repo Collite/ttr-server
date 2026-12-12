@@ -15,6 +15,9 @@ roots = ["services/*", "workers/*", "tools/*", "connectors/*", "infra/*",
 exclude = ["infra/backstage"]
 types = { "services/*" = "service", "workers/*" = "service", "tools/*" = "tool", "infra/*" = "service", "connectors/*" = "connector", "shared/**" = "library" }
 
+[names]
+pom_meta = "build.gradle.kts"
+
 [proto]
 roots = ["shared/proto/src/main/proto", "shared/proto-llm/src/main/proto"]
 

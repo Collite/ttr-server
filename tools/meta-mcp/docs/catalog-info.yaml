@@ -20,7 +20,7 @@ spec:
   lifecycle: production
   owner: group:default/collite
   providesApis:
-    - api:meta-mcp-mcp
+    - api:meta-mcp
   system: ttr-server
   type: tool
 ---
@@ -28,7 +28,7 @@ apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   description: "MCP tools of meta-mcp: get_entities, get_entity_details, get_model, get_pattern_queries, get_pattern_query_details, get_relationships, get_roles_for_entity, get_sql_queries, get_sql_query_details, get_stored_procedure_details, get_stored_procedures, get_table_details, get_tables, list_roles, resolve_area."
-  name: meta-mcp-mcp
+  name: meta-mcp
   namespace: ttr-server
 spec:
   definition: |-

@@ -26,7 +26,7 @@ spec:
   lifecycle: production
   owner: group:default/collite
   providesApis:
-    - api:query-mcp-mcp
+    - api:query-mcp
   system: ttr-server
   type: tool
 ---
@@ -34,7 +34,7 @@ apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   description: "MCP tools of query-mcp: compile, query."
-  name: query-mcp-mcp
+  name: query-mcp
   namespace: ttr-server
 spec:
   definition: |-

@@ -20,7 +20,7 @@ spec:
   lifecycle: production
   owner: group:default/collite
   providesApis:
-    - api:grounding-mcp-mcp
+    - api:grounding-mcp
   system: ttr-server
   type: service
 ---
@@ -28,7 +28,7 @@ apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   description: "MCP tools of grounding-mcp: ground_geo, ground_money, ground_time, scan_time."
-  name: grounding-mcp-mcp
+  name: grounding-mcp
   namespace: ttr-server
 spec:
   definition: |-

@@ -306,6 +306,15 @@ class ReadFromCodeTest(CatalogTest):
         self.assertIn("type: mcp", text)
         self.assertIn("definition: |-\n    b.tool:v1\n    zeta\n", text)
 
+    def test_a_unit_named_like_an_mcp_server_names_its_api_after_itself(self):
+        self.repo.unit("tools/query-mcp")
+        self.repo.put("tools/query-mcp/src/main/kotlin/demo/Tools.kt", 'val x = Tool(name = "q")\nserver.addTool(x) {}\n')
+        self.generate()
+        text = self.repo.read("tools/query-mcp/docs/catalog-info.yaml")
+        self.assertIn("providesApis:\n    - api:query-mcp\n", text)
+        self.assertIn("  name: query-mcp\n", text)
+        self.assertNotIn("query-mcp-mcp", text)
+
     def test_openapi_file_becomes_an_http_api(self):
         self.repo.put("services/query/docs/openapi/openapi.json", '{"openapi": "3.0.0"}')
         self.generate()
@@ -327,6 +336,7 @@ class ReadFromCodeTest(CatalogTest):
         self.assertEqual(len(set(names)), 2, names)
 
     def test_a_published_artifact_id_names_the_component(self):
+        self.repo.put("docs/catalog/catalog.toml", CONFIG + '\n[names]\npom_meta = "build.gradle.kts"\n')
         self.repo.put(
             "build.gradle.kts",
             'val pomMeta = mapOf(":shared:proto" to Triple("demo-proto", "n", "d"))\n',
@@ -334,14 +344,38 @@ class ReadFromCodeTest(CatalogTest):
         self.generate()
         self.assertIn("  name: demo-proto\n", self.repo.read("shared/proto/docs/catalog-info.yaml"))
 
-    def test_generic_python_server_is_listed_as_not_derived(self):
+    def test_without_the_pom_meta_key_a_pom_meta_table_is_not_read(self):
+        self.repo.put(
+            "build.gradle.kts",
+            'val pomMeta = mapOf(":shared:proto" to Triple("demo-proto", "n", "d"))\n',
+        )
+        self.generate()
+        self.assertIn("  name: proto\n", self.repo.read("shared/proto/docs/catalog-info.yaml"))
+
+    def test_a_pom_meta_key_naming_a_missing_file_is_an_error(self):
+        self.repo.put("docs/catalog/catalog.toml", CONFIG + '\n[names]\npom_meta = "nope.gradle.kts"\n')
+        code, out = self.repo.run()
+        self.assertNotEqual(code, 0)
+        self.assertIn("pom_meta names nope.gradle.kts", out)
+
+    def test_generic_python_server_of_a_declared_service_provides_its_api(self):
         self.repo.unit("services/gen")
         self.repo.put(
             "services/gen/src/g.py",
             'h = grpc.method_handlers_generic_handler("org.tatrman.query.v1.QueryService", {})\n',
         )
         self.generate()
-        self.assertIn("services/gen: serves org.tatrman.query.v1.QueryService", self.repo.read("docs/catalog/units.md"))
+        self.assertIn("providesApis:\n    - api:query-v1\n", self.repo.read("services/gen/docs/catalog-info.yaml"))
+        self.assertNotIn("services/gen: serves", self.repo.read("docs/catalog/units.md"))
+
+    def test_generic_python_server_of_an_undeclared_service_is_listed_as_not_derived(self):
+        self.repo.unit("services/gen")
+        self.repo.put(
+            "services/gen/src/g.py",
+            'h = grpc.method_handlers_generic_handler("org.tatrman.other.v1.OtherService", {})\n',
+        )
+        self.generate()
+        self.assertIn("services/gen: serves org.tatrman.other.v1.OtherService", self.repo.read("docs/catalog/units.md"))
 
 
 class OutputTest(CatalogTest):
