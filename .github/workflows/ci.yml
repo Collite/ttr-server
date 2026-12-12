@@ -27,6 +27,26 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_debug_run.py' -v
           python3 scripts/test_metadata_ops_cert.py
 
+  # KD S1.1 — the generated Backstage catalog. `just docs-check` fails when a committed catalog file
+  # differs from what scripts/catalog_gen.py writes, or a unit has no docs/unit.toml. Tags are fetched
+  # (fetch-depth: 0) for the breaking-change reference of S1.2. Standard library only.
+  docs-check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: extractions/setup-just@v2
+      - name: catalog generator specs
+        run: python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py' -v
+      - name: docs-check
+        run: just docs-check
+
   # Also the WIRE-COMPATIBILITY gate (RV-P2.1.T7). `:shared:proto:check` runs
   # ProtoCompatSpec, which diffs every in-repo proto against the checked-in baseline
   # `shared/proto/compat/wire-baseline.desc` and fails on anything that is not purely
