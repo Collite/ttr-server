@@ -15,9 +15,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * drowned by run-to-run noise.
  *
  * This is the tested authority. The live replay (capture 1.x + 2.0 pairs, then `diff`) is a manual
- * procedure documented in `contract-diff/README.md`, and re-uses this exact logic via the
- * `-Dcontract.diff.base`-gated replay — no second, untested implementation (deviates deliberately from
- * the task's `diff.main.kts`; recorded in S2 findings).
+ * procedure on the llm-gateway unit page (`docs/reference/units/llm-gateway.md`) and re-uses this
+ * exact logic — no second, untested implementation.
  */
 object ContractDiff {
     /** Leaf keys whose values are volatile identity/telemetry — removed from both sides before diffing. */

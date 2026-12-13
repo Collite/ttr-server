@@ -51,6 +51,10 @@ out/
 
 # Generated eval reports (routing + resolution harnesses)
 agents/themis/eval/results/
+# ttr-morph tool outputs: `ttr-morph eval`, eval/qa_simplemma.py, `ttr-morph bootstrap`
+shared/libs/python/ttr-morph/eval/eval-report.md
+shared/libs/python/ttr-morph/eval/qa-simplemma.md
+shared/libs/python/ttr-morph/bootstrap/*/bootstrap-report.md
 
 # Backup files
 *.bak

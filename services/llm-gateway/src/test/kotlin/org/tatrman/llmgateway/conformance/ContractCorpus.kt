@@ -10,8 +10,9 @@ import java.io.File
  * LG-P0·S2·T3 — the consumer contract corpus: one entry per consumer×shape, git-tracked under
  * `contract-diff/corpus/`. Request bodies are reconstructed from each consumer's real source (marked
  * `origin: reconstructed-from-source`); response captures against a live 1.x are added later by the
- * documented manual procedure (`contract-diff/README.md`). `readsResponseFields` is the load-bearing
- * column — it says which response fields each consumer actually depends on, so the diff can rank hits.
+ * manual procedure on the llm-gateway unit page (`docs/reference/units/llm-gateway.md`).
+ * `readsResponseFields` is the load-bearing column — it says which response fields each consumer
+ * actually depends on, so the diff can rank hits.
  */
 @Serializable
 data class CorpusEntry(

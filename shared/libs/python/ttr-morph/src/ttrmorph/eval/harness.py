@@ -26,9 +26,9 @@ side in an environment nobody is watching, on a schedule, forever; and one that
 shipped the test side inside the repo would put the sentences the model is
 scored on into every clone. So the corpus numbers are produced deliberately, by
 a human or a scheduled job with the corpus in hand, and *committed* as
-``eval/baseline.json`` + ``eval/eval-report.md``. The gate then checks what it
-can actually see: that the cases still pass and that the artifact has not shrunk
-under the numbers those files claim.
+``eval/baseline.json`` (``eval/eval-report.md`` is the run's local, untracked
+report). The gate then checks what it can actually see: that the cases still
+pass and that the artifact has not shrunk under the numbers the baseline claims.
 
 If ``--cac`` and ``--gate`` are given together the corpus metrics are gated too,
 which is what a scheduled full run does.

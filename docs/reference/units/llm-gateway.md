@@ -104,3 +104,38 @@ just test-kt llm-gateway                         # mocked unit tier, incl. wire 
 
 General commands: [build and test](../../how-to/build-and-test.md). Images publish from tags
 `llm-gateway/v<x.y.z>`: [release](../../how-to/release.md).
+
+## The contract-diff corpus
+
+`services/llm-gateway/contract-diff/corpus/` holds one JSON file per consumer and call shape: what a consumer sends
+to the gateway and which response fields it reads. It backs the check that a gateway change keeps every consumer's
+response shape. A clean diff over a thin corpus is a false pass, so the corpus must carry every consumer and shape.
+
+Each file is a `CorpusEntry` (`src/test/kotlin/.../conformance/ContractCorpus.kt`):
+
+| Field | Meaning |
+|---|---|
+| `consumer`, `shape` | who calls, and which distinct call shape |
+| `method`, `path` | the endpoint on the wire |
+| `headers` | the headers sent, secrets redacted |
+| `requestBody` | the request shape |
+| `readsResponseFields` | the response fields the consumer depends on; they rank the diff's hits |
+| `origin` | `reconstructed-from-source` until a real response is stored, then `captured` |
+| `sources` | `file:line` provenance in the consumer's code |
+
+`ContractDiff` (`src/test/kotlin/.../conformance/ContractDiff.kt`) compares two response envelopes and reports
+field-level deltas: keys added or removed, values or types changed, array sizes changed. It ignores volatile identity
+(`id`, `created`, `created_at`, `createdAt`, `system_fingerprint`) and the value of model-generated text (any
+`.content`); presence and type are still checked, so a dropped field is always a hit. `ContractDiffSpec` and
+`ContractCorpusSpec` run in `just test-kt llm-gateway`.
+
+A live capture is manual and needs a running gateway and the real caller secrets:
+
+1. For each `corpus/*.json`, send its `requestBody` to `<base>` + `path` with its `headers`, filling the
+   `__REDACTED_*__` and `__…__` placeholders from the caller's secret at run time.
+2. Save the response beside the request as `corpus/<name>.response-<version>.json`, redacting any echoed key.
+3. Repeat against the other gateway version.
+4. Compare each pair with `ContractDiff.diff` and render the per-consumer markdown with `ContractDiff.report`.
+
+Before every commit to the corpus: no bearer tokens, API keys, `ttrk-` or `gw-` secrets, instance ids, real trace
+ids or personal data. Use `__REDACTED_*__` for secrets and `__…__` for caller-specific values.
