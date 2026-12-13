@@ -1,0 +1,89 @@
+# worker-postgres
+
+The PostgreSQL worker of the [governed query path](../../overview/query-path.md). A stateless executor: it receives a
+validated plan from dispatch, asks translate to unparse it to PostgreSQL, runs it over JDBC on a named connection and
+streams the result as Arrow IPC batches. A connection can carry a tenant binding, so the database's own row-level
+security scopes every row.
+
+## Interfaces
+
+| Interface | Port | Notes |
+|---|---|---|
+| HTTP | 7302 (`POSTGRES_SERVER_PORT`) | probes |
+| gRPC | 7303 (`POSTGRES_SERVER_GRPC_PORT`) | `org.tatrman.worker.v1.WorkerService` (`Execute`, `GetCapabilities`, `GetStatus`), see [gRPC services](../apis.md#grpc-services) |
+
+It advertises `engine_name = "postgres"`, `supported_dialects = ["POSTGRESQL"]`, `supports_stateful_sessions = false`
+and the connection ids it serves. Dispatch registers it through `DISPATCH_WORKER_POSTGRES_ENDPOINT`. It calls translate
+`UnparseFromRelNode` (gRPC 7276) with target dialect `POSTGRESQL`. Image `ghcr.io/collite/worker-postgres`; Helm value
+key `postgres`.
+
+**Execution.** A JDBC `ResultSet` becomes Arrow vectors and Arrow IPC batches; the first batch carries the schema and
+its `schema_fingerprint` (SHA-256, the same algorithm on every engine), and the last batch carries the statement half
+of the execution receipt (dialect, statement, masked parameters, connection, rows, duration, RLS outcome).
+`PostgresArrowTypeMapper` maps native types: `NUMERIC(p,s)` to `Decimal128(p,s)`, `timestamptz` to UTC, `uuid` and
+`json`/`jsonb` to VARCHAR with metadata, ranges and arrays to opaque VARBINARY with an `unsupported_type_as_binary`
+warning. A cell over 8 MiB is rejected (`blob_too_large`).
+
+**Tenant binding.** On a connection with `requires-tenant-id = true`, each `Execute` runs in one transaction that
+first issues `SET LOCAL app.tenant_id = '<uuid>'`, the tenant parsed from `PipelineContext.tenant_id` to a canonical
+UUID. A missing or invalid tenant fails closed (`tenant_id_required`, nothing runs); a failed `SET LOCAL` rolls back
+(`rls_set_failed`). `SET LOCAL` is transaction-scoped, so no tenant leaks across pooled connections. Use a role that
+does not own the tables, so the database enforces its policies. Reads on write-capable connections run in explicit
+read-only transactions.
+
+## HTTP routes
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | liveness |
+| GET | `/ready` | 200 when at least one connection is configured (or in fixture mode) |
+| GET | `/status` | engine, gRPC port, supported connections, active queries, pool statistics |
+
+## Configuration
+
+| Env | Default | Meaning |
+|---|---|---|
+| `POSTGRES_SERVER_PORT` | `7302` | HTTP port |
+| `POSTGRES_SERVER_GRPC_PORT` | `7303` | gRPC port |
+| `POSTGRES_SERVER_GRPC_BIND_ADDRESS` | empty (all interfaces) | gRPC bind address |
+| `POSTGRES_SERVER_GRPC_PROTECTED_INGRESS` | `false` | protected mode: exactly one read-only pool behind a local authenticated proxy |
+| `GRPC_REFLECTION_ENABLED` | `false` | gRPC server reflection |
+| `POSTGRES_ENGINE_VERSION` | `PostgreSQL` | advertised engine version |
+| `POSTGRES_USE_FIXTURE` | `false` | skip pools and translator wiring (tests, local smoke) |
+| `TRANSLATE_SERVER`, `TRANSLATE_SERVER_GRPC_PORT` | `translate`, `7276` | translate |
+| `TRANSLATE_TIMEOUT_SECONDS` | `120` | unparse deadline |
+| `OTEL_ENABLED_POSTGRES` | `false` | OpenTelemetry export |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | OTLP endpoint |
+| `POSTGRES_OTEL_PROTOCOL` | `grpc` | OTLP protocol |
+
+**Connections.** JDBC connections are declared per `connection_id` in the HOCON `connections {}` block; the id is
+what arrives in `ExecuteRequest.connection_id`. Fields: `host`, `port`, `database`, `default-schema`, `username`,
+`password`, `max-pool-size`, `read-only`, `requires-tenant-id`. Pools open lazily on first use. A block whose `host`
+is empty is skipped, so a declared connection stays inert until its environment is set; but only declared blocks are
+read, so a new connection needs a block in the config, not just environment variables. Credentials come from the
+environment, never from a request. Execution limits (`execution {}`): batches of 10 000 rows by default and 100 000
+at most, a 300 s default and 600 s maximum timeout.
+
+The image declares these connections, each activated by its `_HOST` variable:
+
+| Connection id | Environment prefix | Database | Notes |
+|---|---|---|---|
+| `pg-hartland-us`, `pg-hartland-cz` | `POSTGRES_PG_HARTLAND_US_*`, `POSTGRES_PG_HARTLAND_CZ_*` | `hartland_us`, `hartland_cz` | the Hartland demo worlds, read-only |
+| `pg-hartland-us-writer`, `pg-hartland-cz-writer` | `POSTGRES_PG_HARTLAND_US_WRITER_*`, `POSTGRES_PG_HARTLAND_CZ_WRITER_*` | `hartland_us`, `hartland_cz` | write-capable, for row writes |
+| `pg-hartland-automation-us`, `pg-hartland-automation-cz` | `POSTGRES_PG_HARTLAND_AUTOMATION_US_*`, `POSTGRES_PG_HARTLAND_AUTOMATION_CZ_*` | `automation` (schemas `us`, `cz`) | write-capable, for automation |
+| `pg-entry` | `POSTGRES_PG_ENTRY_*` | `entry` | read-only |
+| `pg-tpcds` | `POSTGRES_PG_TPCDS_*` | `tpc-ds-1g` | read-only; has a default host |
+
+Each prefix takes `_HOST`, `_USER` and `_PASSWORD`. Other connections are added with a HOCON block in a mounted config.
+
+## Build and test
+
+```bash
+just build worker-postgres
+just test-kt worker-postgres                          # includes RlsEnvelopeSpec (SET LOCAL order, fail-closed, rollback)
+./gradlew :workers:worker-postgres:componentTest      # real Postgres via Testcontainers: round trip and tenant leakage
+just lint worker-postgres
+```
+
+General commands: [build and test](../../how-to/build-and-test.md). Tag lane `worker-postgres/v*`
+([release](../../how-to/release.md)).

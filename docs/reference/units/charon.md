@@ -1,0 +1,111 @@
+# charon
+
+The Arrow data mover. It moves tabular data, as Arrow, between an S3-compatible object store, Redis, named database
+connections and worker sessions, so that agents and services can stage data where the
+[governed query path](../../overview/query-path.md) or a compute engine can read it. Every move is checked against a
+fixed legality matrix, verified by schema fingerprint and bounded by per-connection allow-lists.
+
+## Interfaces
+
+| Interface | Port | Notes |
+|---|---|---|
+| HTTP | 7250 (`CHARON_HTTP_PORT`) | probes, connection reload, metrics |
+| gRPC | 7251 (`CHARON_GRPC_PORT`) | `org.tatrman.transfer.v1.CharonService`, see [gRPC services](../apis.md#grpc-services) |
+
+`CharonService` RPCs: `Materialize`, `Stage`, `Copy`, `Evict`, `Describe`. Each returns a `MoveResult` (or an evict
+or describe result) with the schema fingerprint it computed. Locations (`transfer.v1.Location`):
+
+| Kind | What it is |
+|---|---|
+| `seaweed` | a bucket and key in the S3 gateway, with an optional retention tag |
+| `redis` | a Redis key holding Arrow IPC bytes, with a TTL |
+| `worker_df` | a DataFrame in a worker session: `POLARS` (worker-polars, `worker.v1` `ImportDataFrame` / `Execute` / `DropWorkspaceEntry`) or `METIS` (a compute engine reachable over `metis.v1`) |
+| `db_table` | a table on a named connection (PostgreSQL or MSSQL, over JDBC) |
+
+**Legality** (the matrix in `core/Legality.kt`; `MovePlannerSpec` walks every cell):
+
+- `Materialize` writes to `seaweed`, `redis` or `db_table`, never to a worker session; `db_table` to `db_table` is not
+  a materialize.
+- `Stage` writes only to `worker_df`.
+- `Copy` is the generic verb for any pair, `db_table` to `db_table` across connections included.
+- `Evict` works on every kind except `db_table` (cleaning a database is its owner's job).
+- `Describe` is read-only and works on every kind.
+- An illegal pair is refused with `INVALID_ARGUMENT` naming the pair. A move to a `db_table` needs a write mode.
+
+When the request carries an expected schema fingerprint it is verified end to end; the fingerprint is the same
+cross-engine algorithm the workers stamp on their first batch. Charon consumes `transfer-core` (shared move types,
+see [libraries](../libraries.md#transfer-core)). Image `ghcr.io/collite/charon`; Helm value key `charon`.
+
+**Named connections.** Database connections are declared in a YAML file (`CHARON_CONNECTIONS_PATH`, default
+`/etc/charon/connections.yaml`), never in a request:
+
+```yaml
+connections:
+  - id: analytics-staging
+    kind: postgres            # or mssql
+    jdbc_url: ${ANALYTICS_PG_URL}
+    username: ${ANALYTICS_PG_USER}
+    password: ${ANALYTICS_PG_PASSWORD}
+    allow:
+      read: true
+      write: true
+      schemas: ["staging"]
+    pool: { max: 4 }
+```
+
+`${ENV}` tokens are substituted from the container environment. Each operation is checked against the connection's
+`allow` block; a forbidden read, write or schema is refused. Connections are validated lazily: a broken one degrades
+that connection, never the pod. `POST /refresh` re-reads the file and swaps the set atomically. The chart mounts the
+file from the ConfigMap named in `connections.configMapName` (empty by default, so a default install boots with object
+store and Redis only) and reads credentials from the optional Secret `charon-db-credentials`.
+
+**Secret store.** By default credentials come from the environment. A deployment can mount a secret-store adapter jar
+into `CHARON_PLUGIN_DIR` (chart `pluginDir.image`); charon loads it in an isolated class loader as a
+`ConnectionSecretResolver`. With `CHARON_REQUIRE_SECRET_RESOLVER=true` the pod refuses to start when no resolver
+registers.
+
+## HTTP routes
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | liveness |
+| GET | `/ready` | always 200 (a broken connection does not make the pod unready); lists the registered connection ids |
+| GET | `/status` | service name, endpoint kinds and registered connection ids |
+| POST | `/refresh` | reload the connections file; `no-op` when there is none |
+| GET | `/metrics` | Prometheus scrape |
+
+## Configuration
+
+| Env | Default | Meaning |
+|---|---|---|
+| `CHARON_HTTP_PORT` | `7250` | HTTP port |
+| `CHARON_GRPC_PORT` | `7251` | gRPC port |
+| `CHARON_S3_ENDPOINT` | `http://data-seaweedfs:8333` | S3 gateway |
+| `CHARON_S3_REGION` | `us-east-1` | S3 region |
+| `CHARON_S3_ACCESS_KEY`, `CHARON_S3_SECRET_KEY` | empty | S3 credentials (both set, or the SDK's default chain) |
+| `CHARON_REDIS_URL` | `redis://data-redis:6379` | Redis |
+| `CHARON_CONNECTIONS_PATH` | `/etc/charon/connections.yaml` | the named-connection file |
+| `CHARON_PLUGIN_DIR` | empty | directory of a mounted secret-store adapter |
+| `CHARON_REQUIRE_SECRET_RESOLVER` | `false` | fail at boot without a secret resolver |
+| `CHARON_WORKER_POLARS_TARGET` | unset | `host:port` of worker-polars; unset = `POLARS` sessions unavailable |
+| `CHARON_WORKER_METIS_TARGET` | unset | `host:port` of a `metis.v1` engine; unset = `METIS` sessions unavailable |
+| `OTEL_ENABLED_CHARON` | `false` | OpenTelemetry export |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | OTLP endpoint |
+
+HOCON only: `charon.move.chunk-rows` (65536), `charon.move.max-bytes-default` (128 MiB per move),
+`charon.move.deadline-default-ms` (120000), `charon.redis.default-ttl-s` (86400), `charon.redis.max-value-bytes`
+(64 MiB) and `charon.grpc.max-inbound-message-size-bytes` (32 MiB).
+
+## Build and test
+
+```bash
+just build charon
+just test-kt charon
+just lint charon
+./gradlew :services:charon:bench    # move-core throughput micro-bench; not a test, not in CI
+```
+
+The bench is described in
+[`services/charon/bench/README.md`](https://github.com/Collite/ttr-server/blob/master/services/charon/bench/README.md).
+General commands: [build and test](../../how-to/build-and-test.md). Tag lane `charon/v*`
+([release](../../how-to/release.md)).

@@ -1,0 +1,191 @@
+# query
+
+The door of the [governed query path](../../overview/query-path.md). It takes a query in any supported language, chains
+translate → validate → dispatch → a worker, and streams the worker's Arrow IPC batches back. It keeps an LRU cache of
+compiled plans, maps worlds to connections, and hosts the opt-in Arrow Flight SQL edge for BI clients.
+
+## Interfaces
+
+| Interface | Port | Notes |
+|---|---|---|
+| HTTP | 7305 (`QUERY_SERVER_PORT`) | probes, cache refresh, receipts |
+| gRPC | 7306 (`QUERY_SERVER_GRPC_PORT`) | `org.tatrman.query.v1.QueryService`, see [gRPC services](../apis.md#grpc-services); no authentication of its own |
+| Flight SQL | 7308 (`QUERY_FLIGHT_PORT`) | opt-in BI edge, see [Flight SQL](../apis.md#flight-sql) |
+
+`QueryService` RPCs:
+
+- `Run`: run a query (SQL, transformation DSL, DataFrame DSL or RelNode) and stream `worker.v1.ResultBatch`.
+- `Compile`: translate and validate only; returns the validated plan, the parameters it references and the predicted
+  schema fingerprint. A successful entity-level compile also returns `er_reads`, the entities the plan reads.
+- `RunSavedQuery`: read a saved query's stored plan from metadata and run it the same way.
+- `Translate`: passthrough to translate's any-to-any `Translate`.
+- `GetStatus`: readiness and cache statistics.
+
+It calls translate (gRPC 7276), validate (7286), dispatch (7291) and, for saved queries and the Flight SQL catalog,
+metadata (7261). Image `ghcr.io/collite/query`; Helm value key `query`. Agents reach it through
+[query-mcp](query-mcp.md); BI tools through the Flight SQL edge.
+
+## Behaviour
+
+**Parameters.** SQL parameters are written `{name}` and bound by name in `context.parameters`. Each execution checks
+the named references of its executable plan, cached plans included: a reference with no value is refused
+`parameter_unbound` before dispatch. Explicit NULL (`is_null = true`), zero and false are values; an omitted optional
+parameter must be sent as explicit NULL. Bind the bare name (`id`, not `{id}`). For SQL text, give the parameter names
+and types so translate can parse `{name}`. `Compile` reports an unbound reference instead of refusing it.
+
+**Read scope.** `RunRequest.allowed_er_reads` limits `Run` and `Compile` to the listed entity qnames. Query checks the
+validated entity-level plan on every request, cache hits included; an undeclared read, or a plan that cannot be
+inspected, is refused `out-of-scope-read`. An empty list permits no model reads.
+
+**Row caps.** When the row cap cut an answer, the last batch carries `top_n_applied` as a WARNING and as a typed
+notice (`requested`, `applied`). The cap itself is validate's ([row caps](validate.md#row-caps)).
+
+**Plan cache.** Caffeine LRU keyed by model version, the SHA-256 of the source, the source language and the parameter
+names and types (not values). A model-version change empties it; `POST /refresh` empties it on request.
+Caller-dependent validation is never cached.
+
+**Identity.** Roles travel in `PipelineContext.auth_roles`, set by the door that verified the caller (query-mcp or the
+Flight SQL edge), and go to validate unchanged. Query does not parse tokens on its gRPC port.
+
+**Row writes.** A row-write plan is accepted only from the technical principals listed in
+`QUERY_ROW_WRITES_PRINCIPALS` (by `user_id`); the empty default refuses every write (`row_writes_principal`).
+
+**Receipts.** The first batch carries the plan half of the execution receipt (dispatched plan, security rules applied,
+dispatch target, cache hit, compile time); the last batch carries the full receipt, the worker's statement half
+included.
+
+## Flight SQL edge
+
+An Arrow Flight SQL server in the same pod (`org.tatrman.query.flight`) for JDBC, ADBC and the `tatrman://` SQLAlchemy
+dialect. It is a client of the door: every statement is this service's own `Run`, over a loopback channel, as the
+verified caller. Client set-up is in [connect Flight SQL clients](../../how-to/connect-flight-sql-clients.md).
+
+- **Catalog** from metadata, cached by model version: the catalog is the connection's world; schemas `er.entity`
+  (entities), `obj.query` (saved logical queries without parameters) and `db.dbo` (bound tables and views). Primary
+  keys come from the model; foreign keys only from E-R relations that state join pairs.
+- **Statements run eagerly**: `GetFlightInfo` and `CreatePreparedStatement` start the run and read its first batch, so
+  the schema is real. A started run nobody fetches is cancelled after `QUERY_FLIGHT_PENDING_TTL_SECONDS`.
+- **Results** are the worker batches re-framed. The last batch carries JSON app metadata: `correlation_id`,
+  `connection_id`, `rows_total`, `top_n_applied`, `notices`. An error becomes a Flight error `"<code>: <sentence>"`,
+  with `x-ttr-code` and, when it points into the statement, `x-ttr-line` and `x-ttr-column`.
+- **Read-only**: no DML, no transactions, no `DoPut`, no bound parameters.
+- **Identity**: a bearer verified against `QUERY_FLIGHT_AUTH_ISSUER` (RS256 over the realm's JWKS, `iss`, `exp`, and
+  `aud` when set), or a user name and password the edge exchanges for one with Keycloak's direct-access grant. An
+  enabled edge without an issuer does not start.
+- **Single replica.** A statement's ticket lives in the pod that started it; the chart refuses `flight.enabled` with
+  `replicaCount` above 1.
+- `/status` has a `flight` block (running, port, bind, statements, receipts). An enabled edge that cannot listen stops
+  the service from starting, and `/ready` is not ready while an enabled edge is not running.
+- Telemetry: span `bi.statement` (`user_id`, `world`, `client`, `rows`, `status`); metrics
+  `bi_statements_total{client,status}` and `bi_statement_seconds`.
+- The JVM needs `--add-opens=java.base/java.nio=ALL-UNNAMED` for Arrow; `build.gradle.kts` sets it for run, test and
+  the image.
+
+## Receipts store
+
+Every statement through the Flight SQL edge leaves one row in `bi_receipts` (schema `query`): correlation id, time,
+user, roles, world, connection, client (`jdbc`, `adbc`, `superset`, `other`), the statement as sent, the SQL the door
+ran, the row rules applied, rows, `top_n_applied`, the notices, how it ended (`ok`, `refused`, `failed`, `cancelled`,
+`expired`) and the error code.
+
+- **On and off.** No `QUERY_RECEIPTS_DB_HOST` = no receipts. A missing or empty password logs
+  `Flight edge: receipts off …` at WARN and statements run without receipts. The password is read once at start-up,
+  so a rotation needs a restart.
+- **Writing** is best effort, after the stream, on a bounded queue: a full queue or a database outage drops receipts
+  and logs it, never failing a statement. The service creates the table on first use (Flyway); its database user must
+  own the database or schema `query`.
+- **Size.** A row is typically 1-4 KB; 10 000 statements a day is roughly 10-40 MB a day.
+- **Retention.** Nothing is deleted automatically. Prune by time (the `ts` index serves it), for example a nightly
+  `DELETE FROM query.bi_receipts WHERE ts < now() - interval '90 days'`.
+- **Reading.** `GET /receipts` on the HTTP port, below.
+
+## HTTP routes
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | liveness |
+| GET | `/ready` | 200 when the downstream clients are wired and an enabled Flight edge is running |
+| GET | `/status` | gRPC port, active runs, cache statistics, `worlds`, `require_world`, the `flight` block |
+| POST | `/refresh` | empty the plan cache; answers `cleared_entries` |
+| GET | `/receipts?correlation_id=…` or `?user_id=…[&since=<ISO-8601>][&limit=…]` | Flight edge receipts, newest first; a verified bearer with realm role `query-platform-admin` (401 without a valid bearer, 403 without the role); `limit` default 100, at most 1000 |
+
+## Configuration
+
+### Service and downstreams
+
+| Env | Default | Meaning |
+|---|---|---|
+| `QUERY_SERVER_PORT` | `7305` | HTTP port |
+| `QUERY_SERVER_GRPC_PORT` | `7306` | gRPC port |
+| `QUERY_SERVER_GRPC_BIND_ADDRESS` | empty (all interfaces) | gRPC bind address |
+| `QUERY_SERVER_GRPC_PROTECTED_INGRESS` | `false` | protected mode: needs bind `127.0.0.1`, reflection off, the Flight edge off, a loopback dispatch proxy and the HOCON `query.scoped-read` binding |
+| `GRPC_REFLECTION_ENABLED` | `false` | gRPC server reflection |
+| `TRANSLATE_SERVER`, `TRANSLATE_SERVER_GRPC_PORT` | `translate`, `7276` | translate |
+| `TRANSLATE_DEADLINE_SECONDS` | `120` | translate deadline (room for a cold first parse) |
+| `VALIDATE_SERVER`, `VALIDATE_SERVER_GRPC_PORT` | `validate`, `7286` | validate |
+| `VALIDATE_DEADLINE_SECONDS` | `120` | validate deadline |
+| `DISPATCH_SERVER`, `DISPATCH_SERVER_GRPC_PORT` | `dispatch`, `7291` | dispatch |
+| `METADATA_GRPC_HOST`, `METADATA_GRPC_PORT` | `metadata`, `7261` | metadata (saved queries, Flight catalog) |
+| `METADATA_DEADLINE_SECONDS` | `10` | metadata deadline |
+| `QUERY_CACHE_MAX` | `1000` | plan cache entries |
+| `QUERY_CACHE_TTL_MIN` | `60` | plan cache expiry after write, minutes |
+| `QUERY_RETRY_MAX` | `3` | attempts per downstream call |
+| `QUERY_RETRY_BACKOFF_MS` | `100` | initial retry backoff |
+| `QUERY_USE_FIXTURE` | `false` | boot without downstream clients (tests, local smoke) |
+| `QUERY_ROW_WRITES_PRINCIPALS` | empty | `user_id`s allowed to send row-write plans; empty refuses all |
+| `OTEL_ENABLED_QUERY` | `false` | OpenTelemetry export |
+| `QUERY_OTEL_PROTOCOL` | `grpc` | OTLP protocol |
+
+### Worlds
+
+| Env (Helm `query.*`) | Default | Meaning |
+|---|---|---|
+| `QUERY_WORLDS` (`worlds`) | empty | `world=connection_id` pairs, comma-separated: `hartland_us=pg-hartland-us,hartland_cz=pg-hartland-cz` |
+| `QUERY_REQUIRE_WORLD` (`requireWorld`) | `false` | with more than one world, refuse `Run` and `RunSavedQuery` without a world |
+
+`RunRequest.world` and `RunSavedQueryRequest.world` map through this table to `DispatchRequest.connection_id`. A world
+not in the table is refused `unknown_world`, whatever the flag says. With `QUERY_REQUIRE_WORLD` on and more than one
+world, an omitted world is refused `world_unspecified` before compilation, cache lookup or saved-query lookup,
+regardless of roles. With the flag off, or zero or one world, an omitted world keeps dispatch's routing: exact table
+match, then prefix match, then the default connection. `Compile` ignores the world. An empty table is a single-world
+configuration in which any named world is unknown; a malformed table fails the start.
+
+Configure every world the door serves: query does not discover dispatch's connections, and uses this table to count
+worlds. Turn the requirement on only once every caller names a world. Do not turn it on for a door whose dispatch
+routes tables outside its worlds through `world.table-connections` patterns: a named world overrides those patterns
+(`connection_id_overrides_derived`) and omission is refused
+([ttr-server#344](https://github.com/Collite/ttr-server/issues/344)).
+
+A world selects the data; the caller's roles and row rules decide what of it they read. Any signed-in caller may name
+any world in the table.
+
+### Flight SQL edge
+
+| Env (Helm `query.flight.*`) | Default | Meaning |
+|---|---|---|
+| `QUERY_FLIGHT_ENABLED` (`enabled`) | `false` | start the edge |
+| `QUERY_FLIGHT_PORT` (`port`) | `7308` | its port; expose it with the chart's `ports.extra` and route it with a `GRPCRoute` (TLS at the gateway, h2c to the pod, a route timeout of 300 s or more for long reads). The door's own 7306 stays unrouted. |
+| `QUERY_FLIGHT_BIND` (`bind`) | `127.0.0.1` (chart: `0.0.0.0`) | listen address; loopback unless a gateway fronts it |
+| `QUERY_FLIGHT_LOOPBACK` | empty (`127.0.0.1:<grpc port>`) | the door the edge calls |
+| `QUERY_FLIGHT_PENDING_TTL_SECONDS` | `60` | cancel a started statement nobody fetched |
+| `QUERY_FLIGHT_CATALOG_TTL_SECONDS` | `30` | how long a catalog snapshot is trusted before metadata is asked again |
+| `QUERY_FLIGHT_AUTH_ISSUER` (`auth.issuer`) | required when enabled | the realm's issuer URL; the JWKS and token endpoints derive from it |
+| `QUERY_FLIGHT_AUTH_JWKS_URI` (`auth.jwksUri`), `QUERY_FLIGHT_KC_TOKEN_URL` (`auth.tokenUrl`) | derived | in-cluster URLs when the issuer's host is not reachable from the pod |
+| `QUERY_FLIGHT_AUTH_AUDIENCE` (`auth.audience`) | empty | required `aud`; empty accepts any (logged as a warning) |
+| `QUERY_FLIGHT_KC_CLIENT` (`auth.passwordClient`) | `jdbc` | Keycloak client for password login (direct-access grants on); empty = bearer tokens only |
+| `QUERY_FLIGHT_KC_CLIENT_SECRET` | empty | its secret, for a confidential client |
+| `QUERY_RECEIPTS_DB_HOST` (`receipts.db.host`) | empty | receipts database; empty = no receipts |
+| `QUERY_RECEIPTS_DB_PORT`, `_NAME`, `_USER` | `5432`, `query`, `query` | its connection |
+| `QUERY_RECEIPTS_DB_PASSWORD` (`receipts.db.passwordSecret`) | empty | its password, by Secret reference in the chart; missing = receipts off |
+
+## Build and test
+
+```bash
+just build query
+just test-kt query                         # unit tests, including the plan-cache replay specs
+./gradlew :services:query:componentTest    # component tier (also in just test-component)
+just lint query
+```
+
+General commands: [build and test](../../how-to/build-and-test.md). Tag lane `query/v*`
+([release](../../how-to/release.md)).

@@ -15,52 +15,52 @@
 | `services/charon` | service | `transfer-v1` | `metis-v1`, `worker-v1` | `ktor-configurator`, `server-proto`, `transfer-core` | [README](https://github.com/Collite/ttr-server/blob/master/services/charon/README.md) |
 | `services/chrono` | service | `grounding-v1` | `meta-v1` | `grounding-core`, `grounding-lexicon`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto`, `ttr-core/ttr-translator` | [README](https://github.com/Collite/ttr-server/blob/master/services/chrono/README.md) |
 | `services/dispatch` | service | `dispatch-v1` | `worker-v1` | `execution-receipt`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/services/dispatch/README.md) |
-| `services/geo` | service | `grounding-v1` | `meta-v1` | `db-common`, `grounding-core`, `grounding-lexicon`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto`, `text`, `ttr-core/ttr-translator` | none |
+| `services/geo` | service | `grounding-v1` | `meta-v1` | `db-common`, `grounding-core`, `grounding-lexicon`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto`, `text`, `ttr-core/ttr-translator` | [README](https://github.com/Collite/ttr-server/blob/master/services/geo/README.md) |
 | `services/golem-py` | service | — | `meta-v1`, `query-v1`, `resolver-v1` | — | [README](https://github.com/Collite/ttr-server/blob/master/services/golem-py/README.md) |
 | `services/grounding-mcp` | service | `grounding-mcp` | `grounding-v1` | `capabilities-client`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/services/grounding-mcp/README.md) |
 | `services/lex-matcher` | service | `fuzzy-v1` | `meta-v1`, `nlp-v1` | `diagnostics`, `fuzzy-common`, `ktor-configurator`, `lex-matcher-core`, `lexicon-transport`, `logging-config`, `otel-config`, `server-proto`, `text`, `ttr-core/ttr-lexicon`, `ttr-core/ttr-snapshot` | [README](https://github.com/Collite/ttr-server/blob/master/services/lex-matcher/README.md) |
 | `services/llm-gateway` | service | `llm-gateway-http` | — | `db-common`, `ktor-configurator`, `logging-config`, `otel-config`, `proto-llm` | [README](https://github.com/Collite/ttr-server/blob/master/services/llm-gateway/README.md) |
 | `services/metadata` | service | `meta-v1` | — | `diagnostics`, `ktor-configurator`, `logging-config`, `mcp-identity`, `otel-config`, `server-proto`, `translate-snapshot`, `ttr-core/ttr-concept`, `ttr-core/ttr-metadata`, `ttr-core/ttr-metadata-git`, `ttr-core/ttr-profile`, `ttr-core/ttr-translator` | [README](https://github.com/Collite/ttr-server/blob/master/services/metadata/README.md) |
-| `services/money` | service | `grounding-v1` | `meta-v1` | `grounding-core`, `grounding-lexicon`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto`, `ttr-core/ttr-translator` | none |
+| `services/money` | service | `grounding-v1` | `meta-v1` | `grounding-core`, `grounding-lexicon`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto`, `ttr-core/ttr-translator` | [README](https://github.com/Collite/ttr-server/blob/master/services/money/README.md) |
 | `services/morph-studio` | service | `morph-studio-http` | — | `ttr-morph`, `ttr-nlp` | [README](https://github.com/Collite/ttr-server/blob/master/services/morph-studio/README.md) |
 | `services/nlp` | service | `nlp-v1` | — | `otel-config-python`, `ttr-morph`, `ttr-nlp` | [README](https://github.com/Collite/ttr-server/blob/master/services/nlp/README.md) |
 | `services/query` | service | `query-v1` | `dispatch-v1`, `meta-v1`, `query-v1`, `translate-v1`, `validate-v1` | `execution-receipt`, `ktor-configurator`, `logging-config`, `mcp-identity`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/services/query/README.md) |
 | `services/resolver` | service | `resolver-mcp`, `resolver-v1` | `fuzzy-v1`, `grounding-v1`, `nlp-v1` | `diagnostics`, `ktor-configurator`, `lexicon-transport`, `logging-config`, `mcp-identity`, `otel-config`, `server-proto`, `text`, `ttr-core/ttr-concept`, `ttr-core/ttr-lexicon`, `ttr-core/ttr-snapshot` | [README](https://github.com/Collite/ttr-server/blob/master/services/resolver/README.md) |
 | `services/translate` | service | `translate-v1` | `meta-v1` | `ktor-configurator`, `logging-config`, `otel-config`, `server-proto`, `translate-snapshot`, `ttr-core/ttr-translator` | [README](https://github.com/Collite/ttr-server/blob/master/services/translate/README.md) |
 | `services/validate` | service | `validate-v1` | `meta-v1` | `ktor-configurator`, `logging-config`, `otel-config`, `server-proto`, `ttr-core/ttr-translator`, `whois-common` | [README](https://github.com/Collite/ttr-server/blob/master/services/validate/README.md) |
-| `shared/libs/kotlin/capabilities-client` | library | — | — | `server-proto` | none |
-| `shared/libs/kotlin/component-testkit` | library | — | — | — | none |
+| `shared/libs/kotlin/capabilities-client` | library | — | — | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/capabilities-client/README.md) |
+| `shared/libs/kotlin/component-testkit` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/component-testkit/README.md) |
 | `shared/libs/kotlin/data-formatter` | library | — | — | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/data-formatter/README.md) |
 | `shared/libs/kotlin/db-common` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/db-common/README.md) |
-| `shared/libs/kotlin/diagnostics` | library | — | — | — | none |
-| `shared/libs/kotlin/execution-receipt` | library | — | — | `server-proto` | none |
+| `shared/libs/kotlin/diagnostics` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/diagnostics/README.md) |
+| `shared/libs/kotlin/execution-receipt` | library | — | — | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/execution-receipt/README.md) |
 | `shared/libs/kotlin/fuzzy-common` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/fuzzy-common/README.md) |
-| `shared/libs/kotlin/grounding-core` | library | — | — | `server-proto`, `text` | none |
-| `shared/libs/kotlin/grounding-lexicon` | library | — | — | `text`, `ttr-core/ttr-lexicon`, `ttr-core/ttr-snapshot` | none |
+| `shared/libs/kotlin/grounding-core` | library | — | — | `server-proto`, `text` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/grounding-core/README.md) |
+| `shared/libs/kotlin/grounding-lexicon` | library | — | — | `text`, `ttr-core/ttr-lexicon`, `ttr-core/ttr-snapshot` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/grounding-lexicon/README.md) |
 | `shared/libs/kotlin/integration-harness` | library | — | — | `component-testkit` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/integration-harness/README.md) |
 | `shared/libs/kotlin/keycloak-auth` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/keycloak-auth/README.md) |
 | `shared/libs/kotlin/ktor-configurator` | library | — | — | `otel-config` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/ktor-configurator/README.md) |
-| `shared/libs/kotlin/lex-matcher-core` | library | — | — | `text` | none |
-| `shared/libs/kotlin/lexicon-transport` | library | — | — | — | none |
-| `shared/libs/kotlin/llm-client` | library | — | — | — | none |
+| `shared/libs/kotlin/lex-matcher-core` | library | — | — | `text` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/lex-matcher-core/README.md) |
+| `shared/libs/kotlin/lexicon-transport` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/lexicon-transport/README.md) |
+| `shared/libs/kotlin/llm-client` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/llm-client/README.md) |
 | `shared/libs/kotlin/logging-config` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/logging-config/README.md) |
-| `shared/libs/kotlin/mcp-identity` | library | — | — | — | none |
+| `shared/libs/kotlin/mcp-identity` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/mcp-identity/README.md) |
 | `shared/libs/kotlin/meta-client` | library | — | `meta-v1` | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/meta-client/README.md) |
 | `shared/libs/kotlin/otel-config` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/otel-config/README.md) |
-| `shared/libs/kotlin/text` | library | — | — | — | none |
-| `shared/libs/kotlin/transfer-core` | library | — | — | `server-proto` | none |
-| `shared/libs/kotlin/translate-snapshot` | library | — | — | `server-proto`, `ttr-core/ttr-translator` | none |
+| `shared/libs/kotlin/text` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/text/README.md) |
+| `shared/libs/kotlin/transfer-core` | library | — | — | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/transfer-core/README.md) |
+| `shared/libs/kotlin/translate-snapshot` | library | — | — | `server-proto`, `ttr-core/ttr-translator` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/translate-snapshot/README.md) |
 | `shared/libs/kotlin/whois-common` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/whois-common/README.md) |
 | `shared/libs/python/otel-config` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/python/otel-config/README.md) |
 | `shared/libs/python/ttr-morph` | library | — | — | `ttr-nlp` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/python/ttr-morph/README.md) |
 | `shared/libs/python/ttr-nlp` | library | — | `nlp-v1` | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/python/ttr-nlp/README.md) |
 | `shared/libs/python/ttr-sqlalchemy` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/python/ttr-sqlalchemy/README.md) |
-| `shared/proto` | library | — | — | `ttr-core/ttr-plan-proto` | none |
-| `shared/proto-llm` | library | — | — | — | none |
+| `shared/proto` | library | — | — | `ttr-core/ttr-plan-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/proto/README.md) |
+| `shared/proto-llm` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/proto-llm/README.md) |
 | `tools/_smoke-test` | tool | — | — | — | none |
-| `tools/lex-matcher-mcp` | tool | `lex-matcher-mcp` | `fuzzy-v1` | `capabilities-client`, `fuzzy-common`, `ktor-configurator`, `lex-matcher`, `logging-config`, `otel-config`, `server-proto` | none |
+| `tools/lex-matcher-mcp` | tool | `lex-matcher-mcp` | `fuzzy-v1` | `capabilities-client`, `fuzzy-common`, `ktor-configurator`, `lex-matcher`, `logging-config`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/tools/lex-matcher-mcp/README.md) |
 | `tools/meta-mcp` | tool | `meta-mcp` | — | `capabilities-client`, `ktor-configurator`, `logging-config`, `meta-client`, `metadata`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/tools/meta-mcp/README.md) |
-| `tools/nlp-mcp` | tool | `nlp-mcp` | `nlp-v1` | `capabilities-client`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | none |
+| `tools/nlp-mcp` | tool | `nlp-mcp` | `nlp-v1` | `capabilities-client`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/tools/nlp-mcp/README.md) |
 | `tools/query-mcp` | tool | `query-mcp` | `meta-v1`, `query-v1`, `translate-v1`, `validate-v1` | `capabilities-client`, `data-formatter`, `execution-receipt`, `ktor-configurator`, `logging-config`, `mcp-identity`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/tools/query-mcp/README.md) |
 | `workers/worker-docproc` | service | — | `fuzzy-v1`, `nlp-v1` | `otel-config-python` | [README](https://github.com/Collite/ttr-server/blob/master/workers/worker-docproc/README.md) |
 | `workers/worker-mssql` | service | `worker-v1` | `translate-v1` | `execution-receipt`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/workers/worker-mssql/README.md) |

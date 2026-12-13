@@ -1,0 +1,172 @@
+# automation
+
+The automation service runs automation recipes over the governed query path. It serves the run API: a caller opens a
+run of a recipe's deployment, the service reads the data through `query` (the door), decides which rows go to which
+route, previews the writes and, on close, applies them through the door. Every run is kept in a ledger (PostgreSQL)
+with a sealed protocol. What it is and how a run flows: [automation overview](../../overview/automation.md).
+
+## Interfaces
+
+| | |
+|---|---|
+| HTTP | port `7131` (`AUTOMATION_SERVER_PORT`): the run API under `/automation/...`, probes `/health`, `/ready` |
+| gRPC (consumed) | `query` (door: compile and run governed reads, row writes) and `metadata` (model status). See [gRPC services](../apis.md#grpc-services). |
+| HTTP (consumed) | the IdP's JWKS and token endpoint; optionally a process engine's REST API (answer runs, approval expiry), an agent front for the `golem` lane of `POST /automation/query`, and a change-preview authority for preview branches |
+| Storage | its own PostgreSQL database (schema `automation`, pgmq queues); a staging store for run outputs (`local`, `redis` or `seaweed`) |
+| Image | `ghcr.io/collite/automation` |
+| Helm value key | `automation` (opt-in: off by default in the umbrella chart) |
+
+The service is single-replica by design: the chart sets `replicaCount: 1` and the `Recreate` update strategy, because
+a run's execution context (pinned bundle, caller credentials, open executor) lives in one process. A restart never
+rebuilds an old run's context; its durable records stay readable.
+
+### Identity
+
+Every route except `/health`, `/ready` and `/automation/health` needs a bearer that verifies: RS256 against the
+realm's JWKS, the configured issuer, not expired, and the audience when `AUTOMATION_AUTH_AUDIENCE` is set (without it,
+a token the realm issued to any client verifies; the service logs a warning at start). Anything else is
+`401 unauthenticated`.
+
+A deployment runs **as caller** (the door sees the caller's own token), **as author** (the deployer, mapped from the
+bundle's commit author through `AUTOMATION_AUTHOR_MAP`) or **as a named identity** (`def identity` in the world,
+running on its client credentials `TTR_CONN_<NAME>` = `<client id>:<client secret>`). Running as someone else needs a
+`def grant`; the deployer may always run their own deployment as author. Run reads (status, protocol, batch, outputs)
+are owned by the verified subject that opened the run; another subject gets `403 identity`.
+
+## HTTP routes
+
+Read from `services/automation/src/main/kotlin/org/tatrman/automation/api/*Routes.kt`. All paths except the probes
+require the bearer. `{id}` is a run UUID.
+
+**Probes and descriptor**
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | Liveness: `{"status":"UP"}`. |
+| GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`. |
+| GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused`. |
+| GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run. `?bundle=<id>` describes a loaded preview bundle. |
+| GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
+| GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
+| GET | `/automation/programs/{p}/manifest` | The program's recipe `manifest.json`, byte for byte, with an ETag. `?bundle=<id>` reads a preview bundle. |
+| POST | `/automation/refresh` | Reload the served bundle from git (`?branch=<name>` loads a preview branch). Needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, else `403 refresh-forbidden`. |
+
+**Recipe runs**
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/automation/recipes/{r}/runs` | Open a run: `{deployment, port, asOf?, bundle?, dryRun?, idempotencyKey?, origin?, engine?, …fingerprints}`. `201` new, `200` replay of an earlier run with the same key, `202` while that run is still live (`Location`, `Retry-After: 15`). An `engine` block with `taskId` and `answeredBy` makes an answer run (see the overview). |
+| POST | `/automation/runs/{id}/evaluate` | Evaluate the run: `200 {verdict, guards, mode?}`, or `202 {runId, status: "running", location}` when the sync budget expires first (`Location`, `Retry-After: 15`). Concurrent callers share one evaluation. |
+| POST | `/automation/runs/{id}/parts/{name}` | Preview of a part by role: `candidates`, `decision` or a context name. |
+| POST | `/automation/runs/{id}/islands/{name}` | Preview of an island by its manifest name. |
+| GET | `/automation/runs/{id}/routes/{route}` | Rows of one route after evaluation: key columns, `verdict_reason` and `detail` refs. `offset` (≥ 0) and `limit` (1 to `displayRows`). |
+| GET | `/automation/runs/{id}/routes/{route}/details/{context}` | A route's bounded detail snapshot for one context; `?row=<n>` selects one route row's key. |
+| GET | `/automation/runs/{id}/outputs/{island}.{port}` | One output port. `format=json` (default, paged), `csv` (paged, UTF-8 BOM, formula-safe) or `arrow` (the staged Arrow IPC stream, no paging). Downloads carry `X-Row-Count` and `X-Truncated`. |
+| GET | `/automation/runs/{id}` | Durable status from the ledger: status, verdict, guards, pinned recipe/program/deployment, batch summary, actions, error. `Retry-After: 15` while open or running. Never starts execution. |
+| GET | `/automation/runs/{id}/protocol` | The run's protocol document (`protocol/v1`, nine sections). `?render=raw` is the default; `?render=pt` answers `501 protocol-renderer-unavailable`. |
+| GET | `/automation/runs/{id}/batch` | The run's ordered apply batch (`mode: "preview"` rows). `409 batch-not-ready` before evaluation completes. |
+| POST | `/automation/runs/{id}/close` | Close the run. A dry run seals its preview and writes nothing; otherwise the batch is applied through the door and committed, then sealed. Retries return the same result. |
+| POST | `/automation/runs/{id}/actions/{a}/perform` | Apply one action's rows ahead of close, for the keys given (all keys when none). Idempotent per key; held rows are skipped; a dry run performs nothing. |
+| POST | `/automation/runs/{id}/actions/{a}/outcome` | Record per-key delivery outcomes (`key`, `status`, `at`, `detail?`) in the protocol. |
+| POST | `/automation/runs/{id}/revert` | Apply the inverse of a committed batch as a new batch. Needs the world's ops role. |
+| GET | `/automation/runs/{id}/digest` | The run's `notify` entries grouped by `who`, rendered as text and HTML. `?group=`, `?action=` (default `notify`), `?lang=` (default `en`). |
+
+**Engine seam, queries and lists**
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/automation/deployments/{d}/actions/{a}/perform` | Apply one typed action to one key without a recipe run (a `perform` run with its own protocol). Optional `expiry` block for a verified approval expiry from a process engine. |
+| POST | `/automation/query` | Run one governed read: exactly one lane of `query` (a `def query`, by name or qname), `statement` (SQL over ER entities, `{name}` parameters) or `golem` (a question to an agent front). `200` answered or replayed, `202` while the key's run is live. |
+| GET | `/automation/queries` | The served bundle's `def query` objects and their parameters. |
+| GET | `/automation/runs` | The caller's runs, newest first. `status` (default `closed`; `any` for all), `kind` (`recipe`, `query`, `perform`, `answer`, `import`), `deployment`, `since` (ISO-8601), `limit` (default 100), `cursor`. |
+| GET | `/automation/templates/{target}` | Engine templates for `camunda-7`, `camunda-8` or `n8n`. Not served yet: answers a `templates` error naming the reason. |
+| POST | `/automation/runs/import` | Import offline (ungoverned) run evidence from a service subject allowed by `ops.importDeployments`. JSON body up to 1 MiB, at most 64 runs. |
+
+**Ops artefacts**
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/automation/ops/package.ttrm` | The bundled automation ops TTR-M package; `Accept: application/x-tar+gzip` returns it as a tarball. ETag and `If-None-Match`. |
+| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` substituted. |
+
+Both need a role in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
+
+**Development only** (mounted when `AUTOMATION_DEV_ROUTES=true`, otherwise 404; each needs the world's ops role)
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/automation/dev/approvals` | Record one approval of a served object's current fingerprints. |
+| POST | `/automation/dev/runs/{id}/held/{group}/commit` | Commit a waiting run's held group (`{group}` is the group key's canonical JSON, URL-encoded). |
+| POST | `/automation/dev/runs/{id}/held/{group}/reject` | Discard a held group. |
+
+**Errors.** Every error is the envelope `{"error": {"code", "message", "detail?"}}`. The codes and their HTTP statuses
+are the `ErrorCode` enum in
+[`api/Errors.kt`](https://github.com/Collite/ttr-server/blob/master/services/automation/src/main/kotlin/org/tatrman/automation/api/Errors.kt);
+common ones: `401 unauthenticated`, `403 identity`, `404 recipe` / `deployment`, `409 recipe-stale`, `409 superseded`,
+`409 close-not-ready`, `409 run-closed`, `410 staging-released`, `501 preview-unsupported`, `503 run-abandoned`,
+`503 paused`, `504 budget`.
+
+## Configuration
+
+`automation.*` in
+[`application.conf`](https://github.com/Collite/ttr-server/blob/master/services/automation/src/main/resources/application.conf).
+Five keys have no default and the service stops at start naming every missing one: `db.host`, `door.queryUrl`,
+`door.metadataUrl`, `auth.jwksUrl`, `auth.issuer`. Keys without an env var are set through a config overlay.
+
+| Env var (key) | Default | Meaning |
+|---|---|---|
+| `AUTOMATION_SERVER_PORT` | `7131` | HTTP port. |
+| `AUTOMATION_DB_HOST` (`db.host`) | required | Ledger PostgreSQL host. |
+| `AUTOMATION_DB_PORT` / `_NAME` / `_USER` / `_PASSWORD` | `5432` / `automation` / `automation` / empty | Ledger database. The user must own the database; Flyway migrates schema `automation` at start, before the HTTP port opens. |
+| `AUTOMATION_DOOR_QUERY_URL` (`door.queryUrl`) | required | `query` gRPC address. |
+| `AUTOMATION_DOOR_METADATA_URL` (`door.metadataUrl`) | required | `metadata` gRPC address. |
+| `AUTOMATION_DOOR_ROUTES` (`door.routes`) | empty | `world/storage=alias` pairs, comma-separated: the `query` world each logical storage reads through (each alias must exist in query's `QUERY_WORLDS`). An unmapped storage refuses before any read. |
+| `AUTOMATION_DOOR_WRITE_ROUTES` (`door.writeRoutes`) | empty | The same shape for row writes; never falls back to `door.routes`. Each alias needs a writable world in `query`. |
+| `AUTOMATION_DOOR_SIDECAR_URL` (`door.sidecarUrl`) | unset | Loaded, not used by the current code. |
+| `AUTOMATION_DOOR_IRIS_URL` (`door.irisUrl`) | unset | Base URL of the agent front for the `golem` lane of `POST /automation/query`; unset disables that lane. |
+| `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. |
+| `AUTOMATION_PG_SCHEMAS` (`pgSchemas`) | empty | `world=schema` pairs: where refresh creates each world's model tables in the service's database. An unmapped world refuses refresh with `422 bundle-invalid`. |
+| `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. |
+| `AUTOMATION_WORLD_ZONES` (`worldZones`) | empty | `world=Region/City` pairs: the zone an `expect` row's `due` date is computed in. Unmapped worlds use UTC; a fixed offset or unknown zone stops the start. |
+| `AUTOMATION_AUTH_JWKS_URL` (`auth.jwksUrl`) | required | The realm's JWKS URL. |
+| `AUTOMATION_AUTH_ISSUER` (`auth.issuer`) | required | Required `iss`. |
+| `AUTOMATION_AUTH_AUDIENCE` (`auth.audience`) | unset | Required `aud` when set. |
+| `AUTOMATION_AUTH_TOKEN_URL` (`auth.tokenUrl`) | the JWKS URL's sibling token endpoint | Where named identities exchange client credentials for tokens. |
+| `AUTOMATION_AUTHOR_MAP` (`auth.authorMap`) | empty | `author=principal` pairs mapping a commit author (e-mail, else name) to a deployment's author principal. |
+| `AUTOMATION_AUTH_REFRESH_ROLES` (`auth.refreshRoles`) | `ops` | Realm roles that may call `POST /automation/refresh`, comma-separated. |
+| `TTR_CONN_<NAME>` (`connections.<NAME>`) | none | A named identity's or connector's client credentials, `<client id>:<client secret>`. Never logged. |
+| `AUTOMATION_BUNDLE_GIT_URL` (`bundle.git.url`) | unset | The model repository bundles are read from. Unset serves nothing. |
+| `AUTOMATION_BUNDLE_GIT_BRANCH` / `_PATH` / `_TOKEN` | `master` / empty / unset | Served branch, path inside the repository, read token. |
+| `AUTOMATION_BUNDLE_POLL_SECONDS` (`bundle.git.pollSeconds`) | `0` | Refresh poll interval; `0` is off (`POST /automation/refresh` remains). |
+| `AUTOMATION_BUNDLE_CHECKOUT_DIR` (`bundle.git.checkoutDir`) | `/tmp/automation-bundles` | Local checkout directory. |
+| `AUTOMATION_BUNDLE_METADATA_SOURCE` (`bundle.metadataSource`) | unset | The `metadata` source that must serve this repository's model; unset accepts any. |
+| `bundle.previews.allowedBranches` / `idleEvictHours` | `[]` / `24` | Preview branches that may be loaded (exact names or prefixes), and when an idle preview is evicted. |
+| `AUTOMATION_CHANGE_PREVIEW_AUTHORITY_URL`, `_REPOSITORY_ID`, `_CREDENTIAL`, `_AUTHORITY_CA_FILE`, `_TOKEN_URL`, `_TOKEN_CA_FILE` (`bundle.previews.authority.*`) | unset | The external service that authorizes preview branches for a verified person. All unset disables it; when set, the origin, a numeric repository id, a client credential and an HTTPS token URL are required. |
+| `AUTOMATION_STAGING_KIND` (`staging.kind`) | `local` | `local`, `redis` or `seaweed` (S3). |
+| `AUTOMATION_STAGING_PATH` | `/tmp/automation-staging` | Local staging root. |
+| `AUTOMATION_STAGING_URL` | unset | Redis `redis[s]://…` URL, or the S3 endpoint origin. |
+| `AUTOMATION_STAGING_BUCKET` | unset | Dedicated unversioned bucket; required for `seaweed`. |
+| `AUTOMATION_STAGING_PREFIX` / `_REGION` / `_ANONYMOUS` | `automation/staging` / `us-east-1` / `false` | Namespace in the store, S3 region, anonymous S3. S3 credentials come from the AWS default provider chain. |
+| `AUTOMATION_ENGINE_URL` / `_CA` / `_CLIENT_ID` (`engine.*`) | unset / unset / `process-engine` | The process engine's REST base, its CA (PEM path) and the IdP client it is called as; `engine.timeout` `5s`. Unset disables engine checks. |
+| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close + grace or at start + staging hours; protocols are kept this many days. |
+| `AUTOMATION_RUNNER_WORKERS` (`runner.workers`) | `4` | Evaluation consumers (1 to 256). |
+| `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
+| `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
+| `AUTOMATION_PAUSED` (`paused`) | `false` | `true` answers new runs, queries and performs `503 paused`. |
+| `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount the `/automation/dev/...` routes. |
+| `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |
+| `ops.roles` / `ops.readerSubjects` / `ops.importDeployments` | empty | Who may read the ops artefacts, and which service subjects may import runs for which deployments. |
+| `OTEL_ENABLED_AUTOMATION` | `false` | OpenTelemetry export; `AUTOMATION_OTEL_PROTOCOL` (default `grpc`). |
+
+## Build and test
+
+```bash
+just build-kt automation
+just test-kt automation                      # mocked unit tier
+./gradlew :services:automation:componentTest # real PostgreSQL, Redis and SeaweedFS (needs Docker)
+just test-automation-debug                   # contract tests of scripts/debug-run.sh (no services)
+```
+
+General commands: [build and test](../../how-to/build-and-test.md). Images publish from tags
+`automation/v<x.y.z>`: [release](../../how-to/release.md). To walk a dry run against a deployed service:
+[debug an automation run](../../how-to/debug-an-automation-run.md).

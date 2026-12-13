@@ -1,0 +1,79 @@
+# Release lanes
+
+Every artifact this repository ships is tag-driven: pushing a tag is the release action, and no workflow publishes
+from a branch. `just publish` cuts the tags (see [release a unit](../how-to/release.md)).
+
+## Lanes
+
+| Tag | Artifact | Registry | Workflow | Gate |
+|---|---|---|---|---|
+| `server-libs/v<x.y.z>` | the sixteen `org.tatrman:*` Kotlin libraries | GitHub Packages | `publish.yml` | every tag |
+| `server-libs/v<x.y.z>-RELEASE` | the same set | GitHub Packages and Maven Central | `publish.yml` | the `-RELEASE` marker |
+| `<module>/v<x.y.z>` | one container image | `ghcr.io/collite/<module>` | `release-image.yml` | every tag |
+| `superset/v<superset>-ttr<N>` | the Superset image with `ttr-sqlalchemy` | `ghcr.io/collite/superset` | `release-image.yml` | every tag; the version must be `<x.y.z>-ttr<N>` |
+| *(manual dispatch)* | the four `nlp-<backend>` images | `ghcr.io/collite/nlp-*` | `release-nlp-backends.yml` | a person dispatches it |
+| `python-nlp/v<x.y.z>[-RELEASE]` | the `ttr-nlp` wheel | build artifact; PyPI on `-RELEASE` | `publish-python.yml` | `-RELEASE` and the `pypi` environment |
+| `python-sqlalchemy/v<x.y.z>[-RELEASE]` | the `ttr-sqlalchemy` wheel | build artifact; PyPI on `-RELEASE` | `publish-python.yml` | as `python-nlp` |
+| `n8n-nodes-tatrman/v<x.y.z>` | `@collite/n8n-nodes-tatrman` and the image `n8n-tatrman:<n8n>-<x.y.z>` | GitHub Packages (npm), `ghcr.io/collite/n8n-tatrman` | `n8n-nodes.yml` | every tag; the version must equal `package.json` |
+| `platform-question/v<x.y.z>` | the platform-question contract and Camunda template archive | GitHub release asset | `platform-question.yml` | every tag, after validation |
+| `morph/v<x.y.z>[-RELEASE]` | the Czech morphology snapshot, its separable members and notice | build artifact; on `-RELEASE` GitHub release assets and `ghcr.io/collite/nlp-morph-tools` | `publish-morph.yml` | every tag compiles and checks; `-RELEASE` publishes and starts `export-lists.yml` |
+| *(manual dispatch)* | the n8n base mirror `n8n:<n8n>` | `ghcr.io/collite/n8n` | `n8n-base-mirror.yml` | the version must equal the `Dockerfile` pin |
+| *(recipe, no tag)* | the umbrella chart `tatrman-server` | `oci://ghcr.io/collite/charts` | `just charts-publish` | lint and golden output; master only |
+
+The image modules `release-image.yml` builds are the `image_modules` list at the top of the `justfile`; the two lists
+are kept in step. Kotlin images are built with Jib, Python images from their `Dockerfile`.
+
+## The `-RELEASE` marker
+
+A public registry (Maven Central, PyPI) is reached only by a tag that carries `-RELEASE`. The marker is stripped
+before the version reaches a registry: `python-nlp/v0.1.0-RELEASE` publishes `0.1.0`. A bare tag runs the whole build
+and its content checks without spending a public version number. One version line per prefix: a `-RELEASE` tag always
+takes a new number.
+
+## Which lane a consumer reads
+
+Maven Central is an output of the ecosystem, never an input. Every build in the ecosystem resolves `org.tatrman:*`
+from GitHub Packages only: `settings.gradle.kts` excludes the group from Maven Central, so the two lanes cannot race
+and no build comes to depend on a public release by accident. The one exception is
+[`scripts/verify-public-resolution`](https://github.com/Collite/ttr-server/tree/master/scripts/verify-public-resolution),
+a standalone build whose only repository is Maven Central; it proves the public lane resolves anonymously.
+
+## The `server-libs` set
+
+One `server-libs/v<x.y.z>` tag publishes all sixteen libraries listed in `publishableLibs` and `pomMeta` in the root
+`build.gradle.kts`: `server-proto`, `otel-config`, `logging-config`, `ktor-configurator`, `db-common`,
+`data-formatter`, `lex-matcher-core`, `text`, `fuzzy-common`, `whois-common`, `keycloak-auth`, `meta-client`,
+`llm-client`, `transfer-core`, `grounding-core`, `grounding-lexicon`. What each one is: [libraries](libraries.md).
+Before publishing, `publish.yml` runs the retired-persona name gate and the dependency rules. The CI `build` job
+checks the grounding kernel from a consumer's side on every pull request: it publishes `server-proto`, `text`,
+`grounding-core` and `grounding-lexicon` to Maven Local and compiles
+[`scripts/verify-grounding-kernel`](https://github.com/Collite/ttr-server/tree/master/scripts/verify-grounding-kernel)
+against them.
+
+## The wheels
+
+The wheels publish to PyPI through Trusted Publishing (OIDC); there is no API token in the repository. The version
+comes from the tag: `pyproject.toml` keeps `version = "0.0.0"` and the workflow injects the tag's version at build
+time. The trusted-publisher registration on PyPI names the repository `Collite/ttr-server`, the workflow file
+`publish-python.yml` and the environment `pypi`; renaming the file or the environment breaks publishing until it is
+registered again.
+
+## The n8n nodes
+
+The tag publishes the npm package and the derived image from one checked tarball; `<n8n>` is the base pinned in
+`connectors/n8n-nodes-tatrman/Dockerfile`. The workflow refuses a tag that differs from the package version before any
+registry write. If the image was pushed but the npm publication failed, dispatch `n8n-nodes.yml` with
+`release_tag=n8n-nodes-tatrman/v<x.y.z>` to republish npm only. A new n8n base: dispatch `n8n-base-mirror.yml` with the
+new version on a ref whose `Dockerfile` pins it, then release.
+
+## Image scan and SBOM
+
+Every image `release-image.yml` pushes is scanned right after by `scan-image.yml`:
+
+- Trivy reads `ghcr.io/collite/<module>:<version>` (linux/amd64), OS and application packages.
+- A tag push attaches a report of the HIGH and CRITICAL findings (`<module>-<version>.vulnerabilities.txt`) and a
+  CycloneDX SBOM (`<module>-<version>.sbom.cdx.json`) to the tag's GitHub release, creating the release (not marked
+  latest) if needed. A dispatched build keeps both as a run artifact for 90 days.
+- A CRITICAL finding turns the run red unless `.trivyignore.yaml` lists it with a `statement` (the reason and who
+  accepted it) and preferably an `expired_at`. The image is already pushed: red means "do not pin this version".
+- Any image in GHCR can be scanned by hand: Actions, *Scan image*, *Run workflow*, with the image name and version.
