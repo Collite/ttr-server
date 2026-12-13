@@ -37,3 +37,46 @@ It runs `python3 scripts/catalog_gen.py --check` and fails, with the diff and th
 An edge that is wrong in the output is fixed in the code it was read from, never in the catalog.
 `just check` runs `lint`, `test` and `docs-check`. CI runs the generator's own specs
 (`python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py'`) and `docs-check` on every pull request.
+
+## A breaking change
+
+`just docs-check` also runs `scripts/proto_breaking.sh`. The in-build gate (`ProtoCompatSpec` in
+`./gradlew :shared:proto:check`) compares the protos with the committed `compat/wire-baseline.desc`, and
+`just proto-baseline` refreshes that file in the same commit as a change. The script compares the protos of
+`shared/proto` and `shared/proto-llm` with the baseline as it was committed at the newest `server-libs/v*` tag
+reachable from HEAD. A break since that tag stays red even after the baseline was refreshed:
+
+```
+shared/proto: breaking since server-libs/v0.14.0: org/tatrman/common/v1/response_message.proto: ResponseMessage.source_file (#4) was removed
+shared/proto: to accept a break, add its line to shared/proto/compat/accepted-breaks.txt:
+    server-libs/v0.14.0 | org/tatrman/common/v1/response_message.proto: ResponseMessage.source_file (#4) was removed | <flag id>
+```
+
+Fix the change, or accept the break: copy the printed line into `<root>/compat/accepted-breaks.txt` and put the
+flag id in its last field. The stage that adds the line raises that flag as Tier B and continues. After the next
+tag the line names an old tag and the check fails with "remove the stale line" until it is deleted. When no tag
+is reachable (a clone without tags), or the tag holds no baseline for a root, the check says so and passes.
+`shared/proto-llm` writes its baseline with `./gradlew :shared:proto-llm:refreshProtoBaseline`.
+
+## OpenAPI drift
+
+Every HTTP service commits its `openapi.json` and a test that fails when the file and the code disagree. A
+service that declares its spec in code dumps it in the test and compares (`services/morph-studio/tests/test_openapi.py`).
+A Ktor service whose file is written by hand compares the file with the routes of the running application:
+`OpenApiDrift` in `shared/libs/kotlin/component-testkit` (package `org.tatrman.testkit.openapi`) reads the
+routing tree of an `Application` booted in `testApplication`, never the sources. `llm-gateway` is the example:
+
+- `services/llm-gateway/src/test/kotlin/org/tatrman/llmgateway/OpenApiDriftSpec.kt` boots the gateway without
+  stores and runs in `just docs-check`;
+- an operation the service mounts only under a condition carries `"x-requires": ["postgres", "admin"]` in the
+  file; `OpenApiDriftComponentSpec` (component tier) boots with those conditions and checks them too;
+- the test task declares `docs/openapi/openapi.json` as an input, so an edit to the file re-runs the spec.
+
+The check prints one line per disagreement, for example after `/v1/embeddings` was renamed in the file by hand:
+
+```
+POST /v1/embeddings is served but missing from docs/openapi/openapi.json: add it
+POST /v1/embedding is in docs/openapi/openapi.json but the service does not serve it: remove it
+```
+
+The third kind is an `x-requires` mark on a route that is served without its conditions: remove the mark.
