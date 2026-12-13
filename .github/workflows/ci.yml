@@ -27,9 +27,10 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_debug_run.py' -v
           python3 scripts/test_metadata_ops_cert.py
 
-  # KD S1.1 — the generated Backstage catalog. `just docs-check` fails when a committed catalog file
-  # differs from what scripts/catalog_gen.py writes, or a unit has no docs/unit.toml. Tags are fetched
-  # (fetch-depth: 0) for the breaking-change reference of S1.2. Standard library only.
+  # The generated Backstage catalog and the docs site. `just docs-check` fails when a committed catalog
+  # file differs from what scripts/catalog_gen.py writes, a unit has no docs/unit.toml, or
+  # `mkdocs build --strict` (the portal's techdocs-core pin, through uvx) fails on the site in docs/.
+  # Tags are fetched (fetch-depth: 0) for the breaking-change reference.
   docs-check:
     runs-on: ubuntu-latest
     permissions:
@@ -41,6 +42,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
       - uses: extractions/setup-just@v2
       - name: catalog generator specs
         run: python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py' -v
