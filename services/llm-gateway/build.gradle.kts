@@ -34,6 +34,14 @@ tasks.test {
 // the specs instead of replaying a cached green result.
 tasks.withType<Test>().configureEach {
     inputs.file("docs/openapi/openapi.json").withPathSensitivity(PathSensitivity.RELATIVE)
+    // A failed spec prints its message on the console (`just docs-check` shows the drift, not a report path).
+    testLogging {
+        listOf(this, quiet).forEach {
+            it.events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
+            it.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            it.showStackTraces = false
+        }
+    }
 }
 
 val osArch = System.getProperty("os.arch").lowercase()

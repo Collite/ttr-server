@@ -4,7 +4,7 @@ package org.tatrman.llmgateway
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import io.kotest.core.spec.style.StringSpec
-import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.assertions.fail
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.testing.testApplication
 import org.tatrman.testkit.openapi.OpenApiDrift
@@ -59,6 +59,6 @@ class OpenApiDriftComponentSpec :
                 }
                 startApplication()
             }
-            drift.shouldBeEmpty()
+            if (drift.isNotEmpty()) fail("openapi.json drifted from the routes:\n" + drift.joinToString("\n"))
         }
     })
