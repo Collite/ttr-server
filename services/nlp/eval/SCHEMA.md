@@ -71,7 +71,7 @@ Seed corpus questions are curated to cover:
 1. Add a new JSON line to the appropriate corpus file
 2. Ensure `charStart`/`charEnd` are accurate (byte offsets in the UTF-8 string)
 3. Include at least tokens and entities for evaluation
-4. Run `just eval-nlp` to update metrics
+4. Run `eval/run_eval.py` against a running front to update metrics (see [`README.md`](README.md))
 
 ## Metrics Computed
 

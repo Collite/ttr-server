@@ -1,14 +1,13 @@
 # Connectors
 
-Integration contracts and adapters for external systems.
+Integration packages for external systems. Each is built and released on its own.
 
-- [`platform-question/`](platform-question/README.md): the open read-only question
-  contract, configuration schema, Camunda 7 templates in English and Czech, and a
-  generic BPMN process. Released as one archive at `platform-question/v0.11.0`.
-  The bridge service follows separately; none is included here yet.
-- [`openmetadata/`](openmetadata/): the OpenMetadata connector source.
-- [`n8n-nodes-tatrman/`](n8n-nodes-tatrman/README.md): the Tatrman Automation nodes for n8n
-  (Tatrman Run, Tatrman Trigger and their credential), moved from `kantheon` with their history
-  (OL W6·S1). A standalone pnpm project; `n8n-nodes-tatrman/v*` publishes the npm package
-  `@collite/n8n-nodes-tatrman` (GitHub Packages) and the derived image `ghcr.io/collite/n8n-tatrman`
-  through `n8n-nodes.yml` — see [`PUBLISHING.md`](../PUBLISHING.md).
+- [`n8n-nodes-tatrman/`](n8n-nodes-tatrman/README.md): n8n nodes (Tatrman Run, Tatrman Trigger and their credential)
+  that drive the `automation` service. An npm package and a derived n8n image.
+- [`openmetadata/`](openmetadata/README.md): `ttr-connect-openmetadata`, which projects a model export into an
+  OpenMetadata catalog. A Python CLI and an image.
+- [`platform-question/`](platform-question/README.md): the read-only question contract and Camunda 7 templates.
+  Released as one archive.
+
+Documentation: [n8n-nodes-tatrman](../docs/reference/units/n8n-nodes-tatrman.md) ·
+[openmetadata](../docs/reference/units/openmetadata.md) · [platform-question](../docs/reference/units/platform-question.md)
