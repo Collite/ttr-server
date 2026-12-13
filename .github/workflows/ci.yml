@@ -28,13 +28,16 @@ jobs:
           python3 scripts/test_metadata_ops_cert.py
 
   # The generated Backstage catalog and the docs site. `just docs-check` fails when a committed catalog
-  # file differs from what scripts/catalog_gen.py writes, a unit has no docs/unit.toml, or
-  # `mkdocs build --strict` (the portal's techdocs-core pin, through uvx) fails on the site in docs/.
-  # Tags are fetched (fetch-depth: 0) for the breaking-change reference.
+  # file differs from what scripts/catalog_gen.py writes, a unit has no docs/unit.toml,
+  # `mkdocs build --strict` (the portal's techdocs-core pin, through uvx) fails on the site in docs/,
+  # a proto broke since the last server-libs/v* tag (scripts/proto_breaking.sh), or llm-gateway's
+  # openapi.json and its routes disagree (OpenApiDriftSpec). Tags are fetched (fetch-depth: 0) for the
+  # breaking-change reference; Java and the packages token are for the two Gradle checks.
   docs-check:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -48,8 +51,16 @@ jobs:
       - uses: extractions/setup-just@v2
       - name: catalog generator specs
         run: python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py' -v
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
       - name: docs-check
         run: just docs-check
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Also the WIRE-COMPATIBILITY gate (RV-P2.1.T7). `:shared:proto:check` runs
   # ProtoCompatSpec, which diffs every in-repo proto against the checked-in baseline

@@ -30,6 +30,20 @@ tasks.test {
     useJUnitPlatform()
 }
 
+// OpenApiDriftSpec (both tiers) reads the committed OpenAPI file: an input, so an edit to it re-runs
+// the specs instead of replaying a cached green result.
+tasks.withType<Test>().configureEach {
+    inputs.file("docs/openapi/openapi.json").withPathSensitivity(PathSensitivity.RELATIVE)
+    // A failed spec prints its message on the console (`just docs-check` shows the drift, not a report path).
+    testLogging {
+        listOf(this, quiet).forEach {
+            it.events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
+            it.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            it.showStackTraces = false
+        }
+    }
+}
+
 val osArch = System.getProperty("os.arch").lowercase()
 val isArm64 = osArch.contains("aarch64") || osArch.contains("arm64")
 val isCi = System.getenv("CI") != null
@@ -135,6 +149,9 @@ dependencies {
     testImplementation(libs.ktor.client.mock)
     testImplementation(libs.kotlinx.coroutines.test) // virtual-time retry/backoff specs (LG-P3·S2)
     testImplementation(libs.auth0.java.jwt) // sign test admin JWTs with generated RS256 keys (LG-P4·S3)
+    // OpenApiDrift: docs/openapi/openapi.json against the running application's routes (both tiers)
+    testImplementation(project(":shared:libs:kotlin:component-testkit"))
+    "componentTestImplementation"(project(":shared:libs:kotlin:component-testkit"))
 
     // Component tier (Testcontainers) — the root suite already carries project()/kotest/testcontainers;
     // these are main `implementation` deps the BootComponentSpec references directly (not transitive on

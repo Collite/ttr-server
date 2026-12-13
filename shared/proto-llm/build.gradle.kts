@@ -48,6 +48,15 @@ protobuf {
     }
     generateProtoTasks {
         all().forEach { task ->
+            // KD S1.2 — the descriptor set the breaking check reads (scripts/proto_breaking.sh), the same
+            // way :shared:proto writes it. Imports included, so the set resolves on its own.
+            task.generateDescriptorSet = true
+            task.descriptorSetOptions.includeImports = true
+            task.descriptorSetOptions.path =
+                layout.buildDirectory
+                    .file("descriptors/${task.sourceSet.name}.desc")
+                    .get()
+                    .asFile.path
             task.builtins {
                 id("kotlin") { }
             }
@@ -61,6 +70,17 @@ protobuf {
 
 tasks.named<Test>("test") {
     useJUnitPlatform()
+}
+
+// KD S1.2 — the baseline of llm.v1, written by the same task as :shared:proto's. Not wired into any
+// build: the breaking check reads it as committed at the last published tag.
+val refreshProtoBaseline by tasks.registering(Copy::class) {
+    group = "verification"
+    description = "Overwrite the checked-in wire baseline with the CURRENT protos. Review the diff."
+    dependsOn("generateProto")
+    from(layout.buildDirectory.file("descriptors/main.desc"))
+    into(file("compat"))
+    rename { "wire-baseline.desc" }
 }
 
 ktlint {

@@ -127,6 +127,32 @@ val refreshProtoBaseline by tasks.registering(Copy::class) {
     rename { "wire-baseline.desc" }
 }
 
+// KD S1.2 — the breaking check against the last published tag (`just docs-check`; docs/catalog/README.md "A breaking change").
+// `scripts/proto_breaking.sh` finds the tag, extracts the baseline committed there and runs this
+// once per proto root: `-PprotoBreaks.<key>=<value>` for root, pattern, tag, baseline, current and
+// accepted (see `runProtoBreaks`). The engine is ProtoCompatSpec's own `breaksBetween`; it lives
+// in the test source set, so it never enters the published jar.
+val protoBreaks by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Print the breaks between a baseline descriptor set (-PprotoBreaks.baseline) and the current protos."
+    dependsOn("generateProto", "testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.tatrman.proto.ProtoTagCheckKt")
+    val defaults =
+        mapOf(
+            "root" to "shared/proto",
+            "current" to
+                layout.buildDirectory
+                    .file("descriptors/main.desc")
+                    .get()
+                    .asFile.path,
+            "accepted" to file("compat/accepted-breaks.txt").path,
+        )
+    val keys = listOf("root", "pattern", "tag", "baseline", "current", "accepted")
+    val values = keys.map { key -> key to providers.gradleProperty("protoBreaks.$key").orElse(defaults[key] ?: "") }
+    argumentProviders += CommandLineArgumentProvider { values.map { (key, value) -> "$key=${value.get()}" } }
+}
+
 ktlint {
     // Generated proto Kotlin sources are not human-authored — exclude.
     filter {
