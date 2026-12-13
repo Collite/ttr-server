@@ -422,6 +422,31 @@ class LayoutTest(CatalogTest):
         self.assertIn("tools/reg: its MCP tool names", self.repo.read("docs/catalog/units.md"))
 
 
+class NamesTest(CatalogTest):
+    """Backstage entity names and addTool literals (KD-D23)."""
+
+    def test_entity_names_are_valid_for_backstage(self):
+        self.assertEqual(gen.entity_name("_smoke-test"), "smoke-test")
+        self.assertEqual(gen.entity_name("kantheon-_smoke-v1"), "kantheon-smoke-v1")
+        self.assertEqual(gen.entity_name("a--b..c"), "a-b-c")
+        self.assertEqual(gen.entity_name("query-v1"), "query-v1")
+        self.assertLessEqual(len(gen.entity_name("x" * 80)), 63)
+
+    def test_a_leading_underscore_unit_gets_a_valid_name(self):
+        self.repo.unit("tools/_smoke")
+        self.generate()
+        self.assertIn("  name: smoke\n", self.repo.read("tools/_smoke/docs/catalog-info.yaml"))
+
+    def test_add_tool_with_a_name_literal_is_read(self):
+        self.repo.unit("tools/caps")
+        self.repo.put("tools/caps/src/main/kotlin/demo/R.kt",
+                      'server.addTool(name = "caps.list", description = "d") {}\n')
+        self.generate()
+        text = self.repo.read("tools/caps/docs/catalog-info.yaml")
+        self.assertIn("definition: caps.list", text)
+        self.assertNotIn("registered from a registry at run time", text)
+
+
 class OutputTest(CatalogTest):
     def test_root_system_carries_techdocs_ref_and_one_location_of_sorted_targets(self):
         self.generate()

@@ -317,9 +317,20 @@ def mcp_api_name(unit_name: str) -> str:
     return unit_name if unit_name.endswith("-mcp") else f"{unit_name}-mcp"
 
 
+_NAME_BAD = re.compile(r"[^A-Za-z0-9_.-]+")
+_NAME_SEPS = re.compile(r"[-_.]{2,}")
+
+
+def entity_name(raw: str) -> str:
+    """A Backstage entity name: letters and digits, separated by single ``-``, ``_`` or ``.`` (``_smoke-test`` →
+    ``smoke-test``, ``kantheon-_smoke-v1`` → ``kantheon-smoke-v1``)."""
+    name = _NAME_SEPS.sub("-", _NAME_BAD.sub("-", raw)).strip("-_.")
+    return name[:63].rstrip("-_.")
+
+
 def api_name_of_package(package: str) -> str:
     stem = package[len("org.tatrman."):] if package.startswith("org.tatrman.") else package
-    return stem.replace(".", "-")
+    return entity_name(stem.replace(".", "-"))
 
 
 # ── names ────────────────────────────────────────────────────────────────────────────────────────
@@ -350,14 +361,14 @@ def assign_names(units: dict[str, Unit], artifacts: dict[str, str]) -> None:
     """The published artifactId, else the directory name. A directory name another unit's name already
     holds (two ``otel-config``) takes its parent directory as a suffix."""
     for path, unit in units.items():
-        unit.name = artifacts.get(path, posixpath.basename(path))
+        unit.name = entity_name(artifacts.get(path, posixpath.basename(path)))
     published = {p for p in units if p in artifacts}
     counts: dict[str, int] = {}
     for unit in units.values():
         counts[unit.name] = counts.get(unit.name, 0) + 1
     for path, unit in units.items():
         if counts[unit.name] > 1 and path not in published:
-            unit.name = f"{unit.name}-{posixpath.basename(posixpath.dirname(path))}"
+            unit.name = entity_name(f"{unit.name}-{posixpath.basename(posixpath.dirname(path))}")
 
 
 def unit_of(path: str, units: dict[str, Unit]) -> str | None:
@@ -470,6 +481,7 @@ _ADD_TOOL = re.compile(r"\baddTool\(")
 _TOOL_NAME = re.compile(
     r'\b(?:Tool|tool|frameTool)\(\s*(?:name\s*=\s*)?(?:"([^"]+)"|([A-Z][A-Z0-9_]*)\b)'
     r'|\boverride\s+val\s+name(?:\s*:\s*String)?\s*=\s*"([^"]+)"'
+    r'|\baddTool\(\s*name\s*=\s*"([^"]+)"'
 )
 _CONST = re.compile(r'\bconst\s+val\s+(\w+)(?:\s*:\s*String)?\s*=\s*"([^"]*)"')
 
@@ -482,9 +494,9 @@ def read_mcp_tools(unit: Unit, errs: Errors) -> list[str] | None:
     consts = {name: value for _, t in kt for name, value in _CONST.findall(t)}
     names: set[str] = set()
     for path, text in kt:
-        for literal, const, override in _TOOL_NAME.findall(text):
-            if literal or override:
-                names.add(literal or override)
+        for literal, const, override, added in _TOOL_NAME.findall(text):
+            if literal or override or added:
+                names.add(literal or override or added)
             elif const in consts:
                 names.add(consts[const])
             else:
