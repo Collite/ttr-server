@@ -1,48 +1,45 @@
-# nlp Evaluation
+# nlp evaluation
 
-This directory contains the evaluation infrastructure for the nlp NLP service
-(formerly Kadmos; forked from the predecessor platform's `infra/nlp/eval`, unchanged — same
-harness + corpus, so the kantheon results equal the predecessor original's at the
-fork point).
+The evaluation harness of the nlp service: a hand-curated Czech corpus and a runner that scores every engine on it.
+How to run it, and the emulation-quality recipe, are in
+[run the evals](../../../docs/how-to/run-the-evals.md#nlp-emulation-quality).
 
 ## Corpus
 
-The corpus lives in `corpus/seed.jsonl` (50 hand-curated Czech questions with expected
-parses and entity bindings), carried over verbatim from the predecessor original.
+`corpus/seed.jsonl` holds 50 Czech questions with expected tokens, lemmas, POS and entities. The line format is in
+[`SCHEMA.md`](SCHEMA.md).
 
-### Adding New Fixtures
+To add a case:
 
-1. Add a JSON line to `corpus/seed.jsonl`
-2. Ensure `charStart`/`charEnd` are correct byte offsets
-3. Include at least tokens and entities
+1. Add a JSON line to `corpus/seed.jsonl`.
+2. Check that `charStart`/`charEnd` are correct.
+3. Include at least tokens and entities.
 
-## Running Evaluation
+## Running
+
+From `services/nlp`, against a running front:
 
 ```bash
-# Against local K3s deployment (port-forwards the nlp pod on 7270)
-just eval-nlp
-
-# Against a specific URL (e.g. a local `uv run` instance on 7270)
-uv run python eval/run_eval.py --url http://localhost:7270
-
-# With output files
-uv run python eval/run_eval.py \
-    --url http://localhost:7270 \
+uv run python eval/run_eval.py --url http://localhost:7270 \
     --output-json eval/reports/metrics.json \
     --output-md eval/reports/report.md
 ```
 
+`--emulation-quality` scores the LLM-emulated engine against the golden and against the incumbent engine; the recipe
+`just eval-nlp-emulation-quality` wraps it. Reports land in `reports/`.
+
 ## Metrics
 
-- **Token F1**: Tokenization accuracy with character-offset alignment
-- **Lemma Accuracy**: Exact lemma match rate
+- **Token F1**: tokenization, with character-offset alignment
+- **Lemma accuracy**: exact lemma match rate
 - **POS F1**: Universal Dependencies POS tag F1
-- **NER F1**: Named entity span F1
-- **Alignment ambiguity rate**: When engines tokenize the same input differently
+- **NER F1**: named entity span F1
+- **Alignment ambiguity rate**: how often engines tokenize the same input differently
 
-## Architecture
+## Files
 
-- `run_eval.py`: Main eval harness - reads corpus, calls NLP service in COMPARE mode,
-  computes per-engine metrics
-- `corpus/`: JSONL corpus files
-- `reports/`: Generated comparison reports
+- `run_eval.py`: reads the corpus, calls the service in `COMPARE` mode, computes per-engine metrics. A case whose
+  asserted ops are routed to the LLM-emulated engine is reported as skipped in the default run.
+- `corpus/`: JSONL corpus files.
+- `offline-config.yaml`: the front's config for `docker-compose.offline.yml`.
+- `reports/`: generated reports.

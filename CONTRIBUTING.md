@@ -37,8 +37,9 @@ The MCP surface is the ecosystem's most public wire; treat changes to it as core
 
 ## Development quickstart
 
-Tatrman Server is a Gradle (Kotlin) build with some Python workers. Convenience
-recipes are in the [`justfile`](./justfile).
+Tatrman Server is a Gradle (Kotlin) build with some Python units. Convenience
+recipes are in the [`justfile`](./justfile); the full guide is
+[docs/how-to/build-and-test.md](docs/how-to/build-and-test.md).
 
 ```bash
 ./gradlew build                 # build + test all modules
@@ -46,7 +47,7 @@ just build      / just test     # same, via the justfile
 just build-py   / just test-py  # the Python workers (uv)
 bash scripts/check-spdx.sh      # SPDX header gate (add-spdx.sh to add headers)
 bash scripts/check-dependency-rules.sh   # module dependency rules (contracts §7)
-just docs-check                 # the generated Backstage catalog is current (see docs/catalog/README.md)
+just docs-check                 # the generated catalog is current and the docs site builds (docs/catalog/README.md)
 ```
 
 The Kotlin spine consumes the published `org.tatrman:*` toolchain artifacts; you
@@ -74,7 +75,8 @@ anonymously.
 - Sign off every commit (`git commit -s`).
 - Keep unrelated changes in separate commits/PRs; reference the issue or RFC.
 - CI must be green: build, tests, the SPDX header gate, the dependency-rules
-  check, and the no-retired-persona gate.
+  check, the DCO check and the docs check. What each job runs and how to
+  reproduce it: [docs/how-to/run-the-ci.md](docs/how-to/run-the-ci.md).
 
 ## Communication
 

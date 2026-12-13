@@ -6,7 +6,7 @@ metadata:
     backstage.io/source-location: url:https://github.com/Collite/ttr-server/tree/master/tools/_smoke-test/
     github.com/project-slug: Collite/ttr-server
   description: "An exercise module that proves the toolchain, the version catalog and the CI wiring; it ships nothing."
-  name: _smoke-test
+  name: smoke-test
   namespace: ttr-server
 spec:
   lifecycle: production

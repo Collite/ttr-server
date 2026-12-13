@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Collite
-# Vulnerability scan and SBOM of a released image (PUBLISHING.md, "Image scan and SBOM").
+# Vulnerability scan and SBOM of a released image (docs/reference/release-lanes.md, "Image scan and SBOM").
 #
 # Called by release-image.yml after every image it pushes, and runnable by hand for any image already in GHCR
 # (Actions → Scan image → Run workflow: the image name and version, plus the release tag when there is one).

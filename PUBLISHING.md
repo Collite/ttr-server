@@ -1,89 +1,16 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Publishing — tatrman-server release lanes
+# Publishing
 
-Every artifact this repo ships is **tag-driven**. Pushing a tag is the release
-action; no workflow publishes anything from a branch.
+The release lanes of this repository and how to cut a release are documented in the docs site:
 
-## Lanes
+- [Release lanes](docs/reference/release-lanes.md): tags, artifacts, registries, workflows, gates, image scan and SBOM.
+- [Release a unit](docs/how-to/release.md): `just publish`, the umbrella chart, and what to do when a release refuses.
 
-| Tag | Artifact | Registry | Workflow | Gate |
-|---|---|---|---|---|
-| `server-libs/v<x.y.z>` | the `org.tatrman:*` Kotlin library set | GitHub Packages | `publish.yml` | every tag |
-| `server-libs/v<x.y.z>-RELEASE` | ↑ same set | **+ Maven Central** | `publish.yml` | `-RELEASE` marker |
-| `python-nlp/v<x.y.z>` | `ttr-nlp` wheel | GitHub Actions build artifact | `publish-python.yml` | every tag |
-| `python-nlp/v<x.y.z>-RELEASE` | `ttr-nlp` wheel | **PyPI** | `publish-python.yml` | `-RELEASE` marker + `pypi` env |
-| `<module>/v<x.y.z>` | one container image | `ghcr.io/collite/<module>` | `release-image.yml` | every tag |
-| *(manual dispatch only)* | the four `nlp-<backend>` images | `ghcr.io/collite/nlp-*` | `release-nlp-backends.yml` | human dispatch + FI-4 legal gate |
-| `superset/v<superset>-ttr<N>` | the operated Superset image (official + `ttr-sqlalchemy`) | `ghcr.io/collite/superset` | `release-image.yml` | every tag; the version must be `<x.y.z>-ttr<N>` |
-| `python-sqlalchemy/v<x.y.z>[-RELEASE]` | `ttr-sqlalchemy` wheel | PyPI on `-RELEASE` | `publish-python.yml` | as `python-nlp` |
-| `n8n-nodes-tatrman/v<x.y.z>` | `@collite/n8n-nodes-tatrman` + the derived n8n image `n8n-tatrman:<n8n>-<x.y.z>` | GitHub Packages (npm) + `ghcr.io/collite/n8n-tatrman` | `n8n-nodes.yml` | every tag; the version must equal `package.json` |
-| `platform-question/v<x.y.z>` | the platform-question contract and Camunda template archive | GitHub release asset | `platform-question.yml` | every tag after validation |
-| `morph/v<x.y.z>[-RELEASE]` | Czech morphology snapshot, separable members and notice | GitHub Actions build artifact; GitHub release assets and `ghcr.io/collite/nlp-morph-tools` on `-RELEASE` | `publish-morph.yml` | every tag compiles and checks; `-RELEASE` publishes and triggers list export |
-| *(manual dispatch only)* | the n8n base mirror `n8n:<n8n>` | `ghcr.io/collite/n8n` | `n8n-base-mirror.yml` | the requested version must equal the Dockerfile pin |
+## Release records
 
-### Image scan and SBOM
+The sections below are records of individual releases, kept here until they move out of the repository.
 
-Every image `release-image.yml` pushes is scanned right after the push by `scan-image.yml`:
-
-- Trivy reads `ghcr.io/collite/<module>:<version>` (linux/amd64), both the OS packages and the application ones.
-- **A tag push:** a report of the HIGH and CRITICAL findings (`<module>-<version>.vulnerabilities.txt`) and a
-  CycloneDX SBOM (`<module>-<version>.sbom.cdx.json`) are attached to the tag's GitHub release. When the tag has no
-  release, one is created and not marked latest.
-- **A dispatched build:** the two files stay on the run as an artifact for 90 days.
-- **A CRITICAL finding turns the run red**, unless `.trivyignore.yaml` lists it with a `statement` (the reason and
-  who accepted it) and, preferably, an `expired_at` date. The image is already pushed by then, so red means "do not
-  pin this version": fix the dependency and release again.
-- **Any image already in GHCR** can be scanned by hand, including the images of the manual lanes: Actions → *Scan
-  image* → *Run workflow*, with the image name and version, and the release tag if there is one.
-- The scan reads with the push credentials (`TATRMAN_PKG_USER`/`TATRMAN_PKG_TOKEN`). Without them, the job token can
-  read only packages this repository owns.
-
-### The `server-libs` set
-
-One `server-libs/v<x.y.z>` tag publishes all sixteen `org.tatrman:*` libraries at the
-tag's version. They are listed in `publishableLibs` and `pomMeta` in the root
-`build.gradle.kts`; `publish.yml`'s header carries the same list.
-
-| Artifact | What it is |
-|---|---|
-| `server-proto` | the gRPC/protobuf wire contracts (`:shared:proto`) |
-| `otel-config` · `logging-config` · `ktor-configurator` | the services' shared bootstrap |
-| `db-common` · `data-formatter` | JDBC helpers and result formatting |
-| `lex-matcher-core` · `text` · `fuzzy-common` | the fuzzy engine, the S-2 text fold, fuzzy types |
-| `whois-common` · `keycloak-auth` | identity and bearer auth |
-| `meta-client` · `llm-client` | clients for `meta.v1` and `llm.v1` |
-| `transfer-core` | the Charon transfer seam (`transfer.v1`) |
-| `grounding-core` · `grounding-lexicon` | the grounding kernel: plan.v1 recipe scaffolding and the `ground:<kind>` lexicon slice (OL W3·S1, OL-C27) |
-
-The grounding kernel joined the set so the time service in `ttr-platform` can build
-on published artefacts rather than `project()` edges (OL-C28). CI's `build` job
-checks both from a consumer's side on every PR: it publishes them to Maven Local,
-and [`scripts/verify-grounding-kernel`](./scripts/verify-grounding-kernel/) compiles
-against them as artefacts.
-
-## `n8n-nodes-tatrman/v*` — the n8n nodes
-
-`connectors/n8n-nodes-tatrman` moved here from `kantheon` in OL W6·S1 (OL-C37); the package name,
-the image name and the version line did not change, and versions up to `0.1.0` were published from
-`kantheon`. The tag publishes two artefacts from one checked tarball: the npm package
-`@collite/n8n-nodes-tatrman` on GitHub Packages and `ghcr.io/collite/n8n-tatrman:<n8n>-<x.y.z>`,
-where `<n8n>` is the base pinned in the folder's `Dockerfile`. npmjs is not a lane until a public
-release is called; the tag carries no `-RELEASE` marker.
-
-- **Cutting a release:** bump `version` in the folder's `package.json` in a PR; after the merge,
-  from a clean current master, `just publish n8n-nodes-tatrman set <x.y.z>`. The workflow refuses
-  a tag that differs from the package version before any registry write.
-- **Access:** both writes use the job's `GITHUB_TOKEN` (`packages: write`); the PR and release jobs
-  pull `ghcr.io/collite/n8n` with it. The three packages were created by `kantheon`'s workflows, so
-  each needs `Collite/ttr-server` in its *Manage Actions access* list: `n8n` (Read; Write for
-  `n8n-base-mirror.yml`), `n8n-tatrman` (Write), npm `n8n-nodes-tatrman` (Write).
-- **Recovery:** if the image was pushed but npm publication failed, `gh workflow run n8n-nodes.yml
-  --repo Collite/ttr-server --ref master -f release_tag=n8n-nodes-tatrman/v<x.y.z>` republishes the
-  npm package only. Never move a released tag.
-- **A new n8n base:** dispatch `n8n-base-mirror.yml` with the new version on a ref whose
-  `Dockerfile` pins it, then release.
-
-### Released from this repository
+## `n8n-nodes-tatrman` released from this repository
 
 | Version | npm package | Image | Digest |
 |---|---|---|---|
@@ -95,86 +22,10 @@ The first internal cut is `golem-py/v0.11.0` (OL W1c·S3b). After independent so
 and merge, tag the reviewed merge SHA and push that tag to run `release-image.yml`. Verify
 the workflow's tag and checkout SHA, and compare the push digest with the GHCR digest for
 `ghcr.io/collite/golem-py:0.11.0`. Use the verified digest for the
-[certification Job](services/golem-py/README.md#ol-w1c-certification).
+[certification Job](services/golem-py/k8s/certification-job.yaml).
 The [certification PR](https://github.com/Collite/ttr-server/pull/463) records the source SHA,
 tag, release CI run and digest together with the live verification.
 
-## The `-RELEASE` marker
-
-A public registry has no internal staging equivalent and, for Maven Central, a
-monthly quota that fast-iteration publishing would exhaust. So reaching a public
-registry requires an **explicit** `-RELEASE` marker on the tag rather than being
-inferred from the absence of a prerelease suffix (the 2026-07-16 polarity flip,
-synced across the four repos).
-
-The marker is a **tag-level** signal only: it is stripped before the version
-reaches any registry, so `python-nlp/v0.1.0-RELEASE` publishes as plain `0.1.0`.
-
-Cutting a bare tag is a genuinely useful thing to do — it runs the whole build
-and all its content checks without spending a public version number.
-
-### Which lane a consumer reads (2026-09-24)
-
-Maven Central is an **output** of this ecosystem, never an input. Every internal
-consumer — this repo, `kantheon`, `ttr-platform`, a downstream platform — resolves
-`org.tatrman:*` from **GitHub Packages alone**: each one's `settings.gradle.kts`
-carries `mavenCentral { content { excludeGroup("org.tatrman") } }` beside the
-`Collite/ttr-{core,server}` package repos, so the two lanes cannot race and no
-internal build can quietly come to depend on a public release.
-
-That exclusion is what makes the bare-tag cadence work. A `-RELEASE` is for
-people outside the ecosystem; nothing inside it waits on one, and a `server-libs`
-cut is consumable by kantheon minutes after `publish.yml` finishes rather than
-after a Central sync and a quota decision.
-
-The one deliberate exception is
-[`scripts/verify-public-resolution`](./scripts/verify-public-resolution/) — a
-standalone build whose only repository is `mavenCentral()`. Its entire job is to
-prove the *public* lane really is anonymously resolvable, so it must not be
-"fixed" to use GitHub Packages.
-
-## `python-nlp/v*` — the `ttr-nlp` wheel
-
-Package `shared/libs/python/ttr-nlp` → PyPI project [`ttr-nlp`], via **PyPI
-Trusted Publishing** (OIDC). There is no API token anywhere in this repo:
-PyPI mints a short-lived one per run for the `publish` job.
-
-From 0.11.0 the wheel carries no rule engine; 0.10.1 on PyPI is the last version that does.
-
-**Version comes from the tag.** The repo tree permanently keeps
-`version = "0.0.0"` in `pyproject.toml`; the workflow injects the tag's version
-at build time and verifies the injection took. Never hand-edit that version to
-make a release — the tag is the only place a version is decided.
-
-### ⚑ The name coupling
-
-The trusted-publisher registration on PyPI names three things, and **all three
-must keep matching** or the OIDC handshake fails with an opaque 403 at upload:
-
-| Registration field | Value |
-|---|---|
-| Repository | `Collite/ttr-server` |
-| Workflow filename | `publish-python.yml` |
-| Environment | `pypi` |
-
-Renaming the workflow file or the GitHub environment silently breaks publishing.
-Re-register on PyPI if either has to change.
-
-Setting both up is a one-time account-level action that only the PyPI project
-owner can perform (tracked as **P-BP T1/T2**). Until it is done, `-RELEASE` tags
-will build and then fail at the upload step; bare tags are unaffected.
-
-### Cutting a release
-
-```bash
-git tag python-nlp/v0.1.0-RELEASE && git push origin python-nlp/v0.1.0-RELEASE
-```
-
-There is no `just publish` lane for the wheel yet — `just publish` currently
-covers the `server-libs` bundle and the container-image modules only. Adding the
-Python lane belongs with the first real publish (NLS-P4.T7).
-
-[`ttr-nlp`]: https://pypi.org/p/ttr-nlp
 
 ## TS-P0 internal release — 2026-11-08
 

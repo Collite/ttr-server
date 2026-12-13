@@ -1,0 +1,88 @@
+site_name: Tatrman Server
+site_description: The open runtime of the Tatrman platform — a governed, deterministic query path and an MCP surface that serve modeled data for AI consumption.
+repo_url: https://github.com/Collite/ttr-server
+edit_uri: edit/master/docs/
+docs_dir: docs
+
+plugins:
+  - techdocs-core
+
+nav:
+  - Home: index.md
+  - Overview:
+      - Architecture: overview/architecture.md
+      - The query path: overview/query-path.md
+      - Understanding: overview/understanding.md
+      - Resolver slots and equivalence: overview/resolver-slots-and-equivalence.md
+      - Automation: overview/automation.md
+      - LLM gateway: overview/llm-gateway.md
+  - How-to:
+      - Build and test: how-to/build-and-test.md
+      - Run locally: how-to/run-locally.md
+      - Run the CI: how-to/run-the-ci.md
+      - Release a unit: how-to/release.md
+      - Add a unit: how-to/add-a-unit.md
+      - Change a wire contract: how-to/change-a-wire-contract.md
+      - Install with Helm: how-to/install-with-helm.md
+      - Operate the server: how-to/operate-the-server.md
+      - Run the conformance suite: how-to/run-conformance.md
+      - Run the evals: how-to/run-the-evals.md
+      - Connect Flight SQL clients: how-to/connect-flight-sql-clients.md
+      - Connect Superset: how-to/connect-superset.md
+      - Run morph-studio: how-to/run-morph-studio.md
+      - Issue LLM gateway keys: how-to/issue-llm-gateway-keys.md
+      - Debug an automation run: how-to/debug-an-automation-run.md
+      - Use the n8n nodes: how-to/use-the-n8n-nodes.md
+      - Sync to OpenMetadata: how-to/sync-to-openmetadata.md
+  - Reference:
+      - Units (generated): catalog/units.md
+      - The generated catalog: catalog/README.md
+      - APIs: reference/apis.md
+      - Configuration: reference/configuration.md
+      - Recipes: reference/recipes.md
+      - Release lanes: reference/release-lanes.md
+      - Libraries and protos: reference/libraries.md
+      - Library chart: reference/library-chart.md
+      - query-mcp error codes: reference/query-mcp-error-codes.md
+      - Unit pages:
+          - Model and query path:
+              - metadata: reference/units/metadata.md
+              - query: reference/units/query.md
+              - translate: reference/units/translate.md
+              - validate: reference/units/validate.md
+              - dispatch: reference/units/dispatch.md
+              - charon: reference/units/charon.md
+          - Workers:
+              - worker-postgres: reference/units/worker-postgres.md
+              - worker-mssql: reference/units/worker-mssql.md
+              - worker-polars: reference/units/worker-polars.md
+              - worker-docproc: reference/units/worker-docproc.md
+          - Understanding:
+              - nlp: reference/units/nlp.md
+              - lex-matcher: reference/units/lex-matcher.md
+              - resolver: reference/units/resolver.md
+              - chrono: reference/units/chrono.md
+              - geo: reference/units/geo.md
+              - money: reference/units/money.md
+              - morph-studio: reference/units/morph-studio.md
+          - MCP doors:
+              - query-mcp: reference/units/query-mcp.md
+              - meta-mcp: reference/units/meta-mcp.md
+              - grounding-mcp: reference/units/grounding-mcp.md
+              - lex-matcher-mcp: reference/units/lex-matcher-mcp.md
+              - nlp-mcp: reference/units/nlp-mcp.md
+          - Agents and automation:
+              - golem-py: reference/units/golem-py.md
+              - automation: reference/units/automation.md
+              - llm-gateway: reference/units/llm-gateway.md
+          - Operations:
+              - health: reference/units/health.md
+              - identity: reference/units/identity.md
+          - Connectors:
+              - n8n-nodes-tatrman: reference/units/n8n-nodes-tatrman.md
+              - openmetadata: reference/units/openmetadata.md
+              - platform-question: reference/units/platform-question.md
+          - Python libraries:
+              - ttr-nlp: reference/units/ttr-nlp.md
+              - ttr-morph: reference/units/ttr-morph.md
+              - ttr-sqlalchemy: reference/units/ttr-sqlalchemy.md

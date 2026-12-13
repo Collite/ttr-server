@@ -6,7 +6,7 @@
 # working on it. This one brings up the LOOP: the front that misses a word, the
 # studio that works it out, the shared directory the overlay travels through,
 # and the gRPC call that tells the front to read it again. It is also the
-# reference for a per-world deployment — see `docs/morph-studio.md`.
+# reference for a per-world deployment — see `docs/how-to/run-morph-studio.md`.
 #
 #   front  ──(1) a query misses `Kauflandu`
 #          ──(2) POST /v1/ingest ─────────────▶  morph-studio

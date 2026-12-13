@@ -1,0 +1,58 @@
+# Run the CI
+
+What each GitHub Actions workflow checks, and how to reproduce it on your machine before you push. Commands run from
+the repository root unless a folder is named.
+
+## `ci.yml`: every pull request and push to master
+
+`ci.yml` runs on every pull request and push to `master`, on manual dispatch, nightly at 03:00 UTC and weekly on
+Monday at 05:00 UTC (the OpenMetadata conformance).
+
+| Job | What it checks | Reproduce locally |
+|---|---|---|
+| `build` | `./gradlew build`: compile, the mocked unit tests, ktlint and the wire-compatibility gate for every Kotlin unit; then the grounding kernel from a consumer's side | `./gradlew build`; the consumer check: the `publishToMavenLocal` tasks of the job, then `./gradlew -p scripts/verify-grounding-kernel build` |
+| `component-test` | the Testcontainers tier of the Kotlin units | `just test-component` (needs Docker) |
+| `conformance` | the gating service-level conformance corpora (resolver, fuzzy match, grounding) and their content hashes | `just conformance-service-level` ([run the conformance suite](run-conformance.md)) |
+| `docs-check` | the catalog generator's specs, the generated catalog is current, every unit has `docs/unit.toml`, the docs site builds with `mkdocs build --strict` | `python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py'` and `just docs-check` (needs `uv`) |
+| `golem-py`, `nlp`, `morph-studio`, `ttr-nlp`, `ttr-morph`, `ttr-sqlalchemy`, `worker-docproc` | ruff, mypy where configured, pytest; the two wheels are also built and checked | in the unit's folder: `uv run ruff check .`, `uv run mypy`, `uv run pytest -q`; or `just lint-py <unit>` and `just test-py <unit>` |
+| `connect-openmetadata` | ruff, mypy, pytest of `connectors/openmetadata`, only when it changed | in `connectors/openmetadata`: `uv sync --locked`, then `uv run --locked ruff check .`, `mypy`, `pytest -q` |
+| `om-conformance` | the connector against a disposable local OpenMetadata, when it changed and weekly | `just om-up`, `just om-test`, `just om-image-test`, then `just om-down` ([sync to OpenMetadata](sync-to-openmetadata.md)) |
+| `morph-studio-frontend` | type-check, unit tests and build of the Vue frontend | `just fe-install`, then `just fe-test` and `just fe-build` |
+| `superset-image` | the Superset image builds, only when `images/superset` changed | `docker build -t superset-ttr:ci images/superset` |
+| `automation-debug` | the debug-run script and its mocked HTTP contracts | `just test-automation-debug` |
+| `dependency-rules` | no dependency on closed or foreign namespaces in build files and protos | `bash scripts/check-dependency-rules.sh` |
+| `dco` | every commit of the pull request has a `Signed-off-by` trailer | sign off with `git commit -s`; fix a missing one with `git commit --amend -s` or `git rebase --signoff` |
+| `spdx` | the SPDX header on every source file, plus the self-tests of the guard scripts | `bash scripts/check-spdx.sh` (`bash scripts/add-spdx.sh` adds headers) |
+| `helm` | the umbrella chart lints, its golden output is current, the render guards refuse bad values | `just charts` |
+| `helm-install` | the `values-kind-ci.yaml` subset installs on a kind cluster and becomes Ready; the published metadata image answers over gRPC | see [run locally](run-locally.md#install-a-subset-in-a-local-kind-cluster); runs nightly, on dispatch, or on a pull request labelled `chart-install` |
+
+## Release and maintenance workflows
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| `publish.yml` | tag `server-libs/v*` | the retired-persona name gate, the dependency rules, then publishes the library set |
+| `publish-python.yml` | tags `python-nlp/v*`, `python-sqlalchemy/v*` | builds the wheel; PyPI on `-RELEASE` |
+| `publish-morph.yml` | tag `morph/v*`, dispatch | compiles and checks the morphology snapshot; publishes on `-RELEASE` |
+| `release-image.yml` | tags `<module>/v*` (not the lanes above), dispatch | builds and pushes `ghcr.io/collite/<module>`, then calls `scan-image.yml` |
+| `scan-image.yml` | called by `release-image.yml`, dispatch | Trivy scan and SBOM of an image |
+| `release-nlp-backends.yml` | dispatch | builds the four `nlp-*` backend images |
+| `n8n-nodes.yml` | pull requests and pushes touching the n8n connector, tag `n8n-nodes-tatrman/v*`, dispatch | checks the n8n nodes; on a tag publishes the npm package and image |
+| `platform-question.yml` | pushes and pull requests touching the connector, tag `platform-question/v*` | validates the contract; on a tag releases the archive |
+| `export-lists.yml` | dispatch (started by `publish-morph.yml`) | re-exports the gazetteer lists from a snapshot |
+| `mirror-base-images.yml` | weekly, dispatch | mirrors upstream base images to GHCR |
+| `n8n-base-mirror.yml` | dispatch | mirrors the pinned n8n base image |
+| `validate-central-token.yml` | dispatch | checks that the Maven Central token works |
+
+The lanes these publish to are in [release lanes](../reference/release-lanes.md). The `release-private-*.yml` and
+`rehome-images.yml` workflows are one-off manual jobs and not part of the release process.
+
+## Before you push
+
+```bash
+./gradlew build
+just test-component          # if you touched a Kotlin unit with component specs
+just lint-py <unit> && just test-py <unit>   # if you touched a Python unit
+just docs-check
+just charts                  # if you touched a chart
+bash scripts/check-spdx.sh
+```

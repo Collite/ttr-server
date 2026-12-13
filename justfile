@@ -17,7 +17,7 @@ set shell := ["bash", "-uc"]
 # `nlp-morphodita`/`nlp-nametag3` bake a LINDAT model and are deliberately NOT here —
 # CI cannot build them without its URL. All four: `just nlp-backend-image`.
 # `superset` (images/superset) is not here either: its version is Superset's plus `-ttr<N>`, not ours, so it is
-# released by tag only — `superset/v6.1.0-ttr1` (images/superset/README.md).
+# released by tag only — `superset/v6.1.0-ttr1` (docs/how-to/connect-superset.md).
 image_modules := "connect-openmetadata metadata query translate validate dispatch charon lex-matcher llm-gateway nlp nlp-stanza nlp-spacy golem-py morph-studio chrono geo money grounding-mcp resolver automation meta-mcp query-mcp lex-matcher-mcp nlp-mcp worker-postgres worker-mssql worker-polars worker-docproc identity health"
 
 # The pure-Python wheels publish-python.yml builds (`python-<lane>/v*` tag →
@@ -87,9 +87,10 @@ lint module="":
 docs-gen:
     python3 scripts/catalog_gen.py
 
-# Fail, with the diff and the fix, when a committed catalog file is not what the generator writes or a unit has no unit.toml.
+# Fail when a committed catalog file is not what the generator writes, a unit has no unit.toml, or the docs site does not build strictly.
 docs-check:
     python3 scripts/catalog_gen.py --check
+    NO_MKDOCS_2_WARNING=1 uvx --with mkdocs-techdocs-core==2.0.0 mkdocs build --strict -d "$(mktemp -d)/site"
 
 # The repo's gates in order: lint, test, then the catalog check.
 check: lint test docs-check
@@ -378,11 +379,7 @@ eval-grounding:
 # what a gate must not depend on. The harness is committed and re-runnable; the
 # snapshot it writes is dated and is not.
 #
-#   URL=http://localhost:7270 just eval-nlp-emulation-quality
-#
-# ⚑ Note `eval/README.md` also documents a `just eval-nlp` that does not exist in
-# this justfile (pre-existing drift, not RV-P8's to guess at — it describes a
-# port-forward this checkout cannot verify).
+#   just eval-nlp-emulation-quality http://localhost:7270
 eval-nlp-emulation-quality url="http://localhost:7270" out="eval/reports/emulation-quality.md":
     cd services/nlp && uv run python eval/run_eval.py --emulation-quality \
         --url {{url}} --output-md {{out}} --output-json eval/reports/emulation-quality.json

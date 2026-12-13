@@ -1,0 +1,108 @@
+# validate
+
+The validator of the [governed query path](../../overview/query-path.md): the one mandatory checkpoint between what the
+caller asked for and what runs against data. It receives a physical plan from query and returns the augmented plan
+plus the list of security rules it applied (`SecurityRuleApplied`), which the execution receipt carries.
+
+- **Security.** Row-level policies wrap each matching table scan in a filter; column rules reject (`deny`) or rewrite
+  (`mask`). A policy that applies to a caller and cannot be enforced for it refuses the plan (`access_denied`, then the
+  reason) instead of running without the predicate.
+- **Row cap.** A limit on every answer, see [Row caps](#row-caps).
+- **Strict coercion** (request option `strict_coercion`): rejects implicit type widening the database would do
+  silently (`strict_coercion_rejected`).
+- **LLM guard** (opt-in): an LLM review of the validated plan through the [llm-gateway](llm-gateway.md), failing closed
+  or open by configuration. Off by default; no LLM is on the path unless an operator turns this on.
+- **Admin bypass.** `apply_security = false` is honoured only when the caller holds the configured admin role;
+  otherwise security stays on with a `security_bypass_denied` warning.
+
+## Interfaces
+
+| Interface | Port | Notes |
+|---|---|---|
+| HTTP | 7285 (`VALIDATE_SERVER_PORT`) | probes |
+| gRPC | 7286 (`VALIDATE_SERVER_GRPC_PORT`) | `org.tatrman.validate.v1.ValidateService` (`Validate`), see [gRPC services](../apis.md#grpc-services) |
+
+`org.tatrman.security.v1` is a data contract only (the policy engine's request, predicate and column-rule messages);
+policies are evaluated in process. Validate reads metadata's model version on every call: a plan compiled against
+another version gets `model_version_mismatch_minor`, one with no version `model_version_missing`, and an unreachable
+metadata fails the call with gRPC `UNAVAILABLE`. Image `ghcr.io/collite/validate`; Helm value key `validate`.
+
+**Roles.** Validate reads roles from `PipelineContext.auth_roles`, which the door filled from the caller's verified
+token (`realm_access.roles`). It does not parse or verify the bearer itself. With `VALIDATE_ROLE_SOURCE=whois` it also
+expands those roles through the [identity](identity.md) service, keyed by the trusted `user_id`; identity never asserts
+who the caller is.
+
+**Policies.** The default set is HOCON in
+[`policies/policies.conf`](https://github.com/Collite/ttr-server/blob/master/services/validate/src/main/resources/policies/policies.conf)
+(`validate.policies = [...]`): each policy has an `id`, optional `roles` and `exempt-roles` gates, an optional
+`subject-attribute`, a `match` (`namespace`, `exact` or `all`), a `predicate` whose values come from literals or caller
+attributes (`roles`, `tenant_id`, `user_id`), and optional `column-rules`. To replace the set without a rebuild, mount a
+HOCON file and point `VALIDATE_POLICIES_FILE` at it; its `validate.policies` replaces the built-in set.
+
+## HTTP routes
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | liveness |
+| GET | `/ready` | 200 while metadata answers `GetStatus` (or in fixture mode); 503 with `dependencies_down` otherwise |
+| GET | `/status` | gRPC port, metadata version, LLM guard flag, `default_top_n`, `max_top_n`, `max_top_n_by_role`, dependency states |
+
+## Configuration
+
+| Env | Default | Meaning |
+|---|---|---|
+| `VALIDATE_SERVER_PORT` | `7285` | HTTP port |
+| `VALIDATE_SERVER_GRPC_PORT` | `7286` | gRPC port |
+| `GRPC_REFLECTION_ENABLED` | `false` | gRPC server reflection |
+| `METADATA_HOST` or `METADATA_SERVER` | `metadata` | metadata host |
+| `METADATA_GRPC_PORT` or `METADATA_SERVER_GRPC_PORT` | `7261` | metadata gRPC port |
+| `METADATA_GRPC_DEADLINE_SECONDS` | `30` | deadline of the model-version read |
+| `METADATA_POLL_INTERVAL_SECONDS` | `60` | model-version poll |
+| `VALIDATE_POLICIES_FILE` | empty | a mounted HOCON file whose `validate.policies` replaces the built-in set |
+| `VALIDATE_ROLE_SOURCE` | `bearer` | `bearer` (roles from the token only) or `whois` (expanded through identity) |
+| `VALIDATE_WHOIS_BASE_URL` | `http://whois:7110` | identity service, read only with `whois` |
+| `VALIDATE_WHOIS_CACHE_TTL_SECONDS` | `300` | cache of expanded roles |
+| `VALIDATE_ADMIN_ROLE` | `query-platform-admin` | the role that may send `apply_security = false` |
+| `VALIDATE_LLM_GUARD_ENABLED` | `false` | turn the LLM guard on |
+| `VALIDATE_LLM_GUARD_GATEWAY_URL` | empty | llm-gateway base URL (e.g. `http://llm-gateway:7280`); enabled without it, the guard approves with an `llm_guard_skeleton` warning |
+| `VALIDATE_LLM_GUARD_MODEL` | `claude-haiku-4-5` | the gateway model to ask |
+| `VALIDATE_LLM_GUARD_TIMEOUT_MS` | `10000` | guard call timeout |
+| `VALIDATE_LLM_GUARD_API_KEY` | empty | sent as `Authorization: Bearer` to the gateway |
+| `VALIDATE_LLM_GUARD_FAILURE_POSTURE` | `FAIL_CLOSED` | gateway down or bad verdict: `FAIL_CLOSED` rejects, `FAIL_OPEN` approves with `llm_guard_unavailable` |
+| `VALIDATE_DEP_POLL_INTERVAL_SECONDS` | `30` | readiness probe of metadata |
+| `VALIDATE_DEP_BACKOFF_BASE_MS`, `VALIDATE_DEP_BACKOFF_MAX_MS` | `1000`, `60000` | its backoff while metadata is down |
+| `VALIDATE_ENFORCE_TOP_N` | `true` | apply the row cap |
+| `VALIDATE_USE_FIXTURE_MODEL` | `false` | boot without a metadata client (tests, local smoke) |
+| `OTEL_ENABLED_VALIDATE` | `false` | OpenTelemetry export |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | OTLP endpoint |
+| `VALIDATE_OTEL_PROTOCOL` | `grpc` | OTLP protocol |
+
+### Row caps
+
+| Env | Default | Meaning |
+|---|---|---|
+| `VALIDATE_DEFAULT_TOP_N` | `30` | rows an answer gets when the caller states no limit |
+| `VALIDATE_MAX_TOP_N` | = the default | the most a caller may ask for |
+| `VALIDATE_MAX_TOP_N_BY_ROLE` | empty | `role:rows,…`: a higher ceiling for callers holding the role (for example `bi-reader:10000`). A role only raises the ceiling; the default stays everyone's. The role name may contain `:` (the rows follow the last one). A malformed entry fails the start. |
+
+Set them through validate's `extraEnv`. A capped answer carries `top_n_applied` (a warning, and a typed notice with
+`requested` and `applied`) on its last batch; `/status` shows all three settings.
+
+**Through the Flight SQL edge** a statement asks for as many rows as its caller's ceiling allows: `VALIDATE_MAX_TOP_N`,
+or its role's higher value, and its own `LIMIT` lowers that. The default applies to door callers that state no row
+window (MCP clients, agents), not to edge statements. A caller with no ceiling role gets `VALIDATE_MAX_TOP_N`, which is
+the default unless raised. An answer the ceiling cut carries `top_n_applied` with `requested: 0` and `applied` = the
+ceiling. BI clients that read an answer whole (`ttr-sqlalchemy`, so Superset) hold up to the ceiling in memory: size
+the role's value for that.
+
+## Build and test
+
+```bash
+just build validate
+just test-kt validate                         # includes PolicyLatencySpec (in-process evaluation well under 2 ms)
+./gradlew :services:validate:componentTest    # component tier (also in just test-component)
+just lint validate
+```
+
+General commands: [build and test](../../how-to/build-and-test.md). Tag lane `validate/v*`
+([release](../../how-to/release.md)).

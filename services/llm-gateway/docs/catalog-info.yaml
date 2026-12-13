@@ -4,7 +4,6 @@ kind: Component
 metadata:
   annotations:
     backstage.io/source-location: url:https://github.com/Collite/ttr-server/tree/master/services/llm-gateway/
-    backstage.io/techdocs-ref: dir:.
     github.com/project-slug: Collite/ttr-server
   description: "The LLM gateway: centralizes and manages access to large language models for every other service and agent."
   name: llm-gateway

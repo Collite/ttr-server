@@ -5,7 +5,7 @@
 # This is the ONE configuration in the repo where the whole enrichment loop is
 # wired: the front loads the core snapshot AND the world overlay the studio
 # writes, and its miss queue posts to that studio instead of spooling to a
-# directory. `docker-compose.gate7.yml` brings it up; `docs/morph-studio.md`
+# directory. `docker-compose.gate7.yml` brings it up; `docs/how-to/run-morph-studio.md`
 # explains it as a per-world deployment.
 #
 # ⚑ No engine backends. `morph-patterns` is `morph: true, ops: [NER]`, and in
