@@ -1,0 +1,8 @@
+# Breaking changes accepted since the last published tag. `just docs-check` compares the
+# protos with compat/wire-baseline.desc as committed at the newest `server-libs/v*` tag reachable from HEAD
+# and fails on every break that has no line here. One line per break, three fields:
+#
+#   <tag> | <the break, exactly as the check prints it> | <flag id>
+#
+# The check prints the line to add. A line whose tag is not the last tag fails until it is removed.
+# The stage that adds a line raises its flag as Tier B.
