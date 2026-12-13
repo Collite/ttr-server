@@ -87,10 +87,12 @@ lint module="":
 docs-gen:
     python3 scripts/catalog_gen.py
 
-# Fail when a committed catalog file is not what the generator writes, a unit has no unit.toml, or the docs site does not build strictly.
+# Fail when a committed catalog file is not what the generator writes, a unit has no unit.toml, the docs site does not build strictly, a proto broke since the last tag, or llm-gateway's openapi.json drifted.
 docs-check:
     python3 scripts/catalog_gen.py --check
     NO_MKDOCS_2_WARNING=1 uvx --with mkdocs-techdocs-core==2.0.0 mkdocs build --strict -d "$(mktemp -d)/site"
+    scripts/proto_breaking.sh
+    ./gradlew -q --console=plain :services:llm-gateway:test --tests 'org.tatrman.llmgateway.OpenApiDriftSpec'
 
 # The repo's gates in order: lint, test, then the catalog check.
 check: lint test docs-check
