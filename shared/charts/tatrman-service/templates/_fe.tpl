@@ -2,7 +2,7 @@
 Frontend (Vue SPA on nginx) shape: a ConfigMap of runtime VITE_ + BFF_UPSTREAM_
 env, a Deployment that envFrom's it (rolling on config change via a checksum
 annotation), a ClusterIP Service, and an optional Gateway-API HTTPRoute for the
-externally-exposed FE. Lifted from frontends/iris/k8s so iris/sysifos/landing
+externally-exposed FE. Lifted from frontends/iris/k8s so iris/landing
 collapse onto the library. The checksum reads the fe-configmap template directly
 (a library template cannot use $.Template.BasePath — it resolves to the library).
 */}}

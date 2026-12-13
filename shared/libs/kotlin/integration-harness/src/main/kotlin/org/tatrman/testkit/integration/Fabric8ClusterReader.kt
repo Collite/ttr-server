@@ -154,8 +154,8 @@ class Fabric8ClusterReader(
         /**
          * Build the kube client, honouring an optional **`kubeContext`** system property (forwarded
          * from `-PkubeContext`). Without it, fabric8 auto-configures from the current kubeconfig
-         * context (the bp-olymp01 nightly path, where CI has already selected the context). Setting
-         * it — e.g. `-PkubeContext=dsk` from `just it-bp-dsk` — targets a named context **without**
+         * context (a CI run that has already selected the context). Setting
+         * it — e.g. `-PkubeContext=bp-dsk` — targets a named context **without**
          * mutating the developer's global current-context, so a bp-dsk on-demand run doesn't disturb
          * everyday `kubectl`. Read-only either way (WS-R1 T4).
          */
