@@ -103,8 +103,9 @@ object ConfigLoader {
      * `technologies` REPLACE the bundled ones rather than merging into them: it is the per-cluster
      * roster a deployment supplies (each estate runs a different set of services, and a roster change
      * must not need an image). A merge would keep every bundled target the estate does not run, as a
-     * red tile. The chart supplies it through its config fragment (`configFragment.content`, README
-     * "Per-cluster roster"); anything else in the roster (`prometheus`) replaces the bundled value too.
+     * red tile. The chart supplies it through its config fragment (`configFragment.content`,
+     * docs/reference/units/health.md "Roster"); anything else in the roster (`prometheus`) replaces the
+     * bundled value too.
      */
     fun load(config: Config = ConfigFactory.load()): HealthConfig {
         val healthConfig = config.getConfig("health-check-service")

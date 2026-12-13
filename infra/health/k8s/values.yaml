@@ -38,7 +38,7 @@ telemetry:
 # Extra container env (e.g. HEALTH_PROMETHEUS_URL for prometheus-type checks).
 extraEnv: []
 
-# The per-cluster ROSTER (README "Per-cluster roster"). The bundled application.conf carries the
+# The per-cluster ROSTER (docs/reference/units/health.md "Roster"). The bundled application.conf carries the
 # reference estate's technologies; another estate supplies its own as a config fragment:
 #
 #   configFragment:

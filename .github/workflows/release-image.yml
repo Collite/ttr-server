@@ -169,7 +169,7 @@ jobs:
               echo "::error::could not resolve a buildable path for module '$n'"
               exit 1
             fi
-            # superset's version is Superset's plus our -ttr<N> (images/superset/README.md § Tags). A dispatch (or a
+            # superset's version is Superset's plus our -ttr<N> (docs/how-to/connect-superset.md, "The Superset image"). A dispatch (or a
             # tag) without it would push e.g. `superset:0.9.0`, a tag that says nothing true about the image.
             if [ "$n" = superset ] && ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-ttr[0-9]+$ ]]; then
               echo "::error::superset's version is <superset version>-ttr<N> (e.g. 6.1.0-ttr2), not '$VERSION'"
@@ -322,7 +322,7 @@ jobs:
           docker build -t "$IMG" "${{ matrix.path }}"
           docker push "$IMG"
 
-  # Vulnerability scan and SBOM of every image pushed above (scan-image.yml; PUBLISHING.md, "Image scan
+  # Vulnerability scan and SBOM of every image pushed above (scan-image.yml; docs/reference/release-lanes.md, "Image scan
   # and SBOM"). A tag's report and SBOM go to its GitHub release; a dispatched build keeps them as a
   # workflow artifact. A CRITICAL finding turns the run red after the push: do not pin that version.
   scan:

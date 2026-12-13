@@ -7,7 +7,7 @@ name: Release NLP Backends (GHCR)
 #   - Each backend is its own image built from services/nlp/backends/<backend>/ with a
 #     self-contained context (its own baked-model stage); they are not in the module map.
 #   - The UFAL backends (morphodita, nametag3) bake CC BY-NC-SA models — *publishing* the images
-#     is a gated legal item (FI-4, see services/nlp/README.md). So there is NO push trigger:
+#     is a gated legal item (FI-4, see docs/reference/units/nlp.md). So there is NO push trigger:
 #     every publish is a deliberate human `workflow_dispatch`. spaCy/Stanza carry permissive models.
 #
 # MODEL SOURCE (UFAL backends only) — set these as repo Actions VARIABLES

@@ -262,7 +262,7 @@ class FlightJdbcRoundTripSpec :
                 door.requests.last().world shouldBe "hartland_us"
                 // Canary — driver 18.3.0 closes its client handler twice, and with `catalog` set the second close
                 // re-sends CloseSession on the channel it has just shut down (apache/arrow-java#863): the statements
-                // are fine, Connection.close() reports UNAVAILABLE. docs/jdbc.md says so and recommends `world`.
+                // are fine, Connection.close() reports UNAVAILABLE. docs/how-to/connect-flight-sql-clients.md says so and recommends `world`.
                 // When a driver upgrade fixes it this assertion fails: update the doc and drop it.
                 shouldThrow<SQLException> { conn.close() }.message shouldBe "Channel shutdown invoked"
                 connect(edge, "token" to token, "world" to "hartland_cz").use { conn ->

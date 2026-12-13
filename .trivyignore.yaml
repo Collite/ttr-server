@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Collite
-# Allow-list of the image scan (.github/workflows/scan-image.yml; PUBLISHING.md, "Image scan and SBOM").
+# Allow-list of the image scan (.github/workflows/scan-image.yml; docs/reference/release-lanes.md, "Image scan and SBOM").
 #
 # A CRITICAL finding fails a release unless it is listed here. Every entry needs a statement: why the
 # finding does not apply or why it is accepted, and who decided. Give an expiry date so the
