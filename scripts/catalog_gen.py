@@ -909,7 +909,7 @@ def render_units_md(cfg: Config, units: dict[str, Unit], types: dict, not_derive
     for path in sorted(units):
         unit = units[path]
         readme = (
-            f"[README](../../{unit.readme})"
+            f"[README]({github_url(cfg, 'blob', unit.readme)})"  # absolute: the page is built by MkDocs from docs/
             if unit.readme
             else "none"
         )

@@ -468,7 +468,7 @@ class OutputTest(CatalogTest):
         self.repo.put("services/query/README.md", "# query\n")
         self.generate()
         index = self.repo.read("docs/catalog/units.md")
-        self.assertIn("| `services/query` | service | `query-v1` | — | — | [README](../../services/query/README.md) |", index)
+        self.assertIn("| `services/query` | service | `query-v1` | — | — | [README](https://github.com/Acme/demo/blob/master/services/query/README.md) |", index)
         self.assertIn("| `services/caller` | service | — | `query-v1` | — | none |", index)
         self.assertIn("## Not derived", index)
 
