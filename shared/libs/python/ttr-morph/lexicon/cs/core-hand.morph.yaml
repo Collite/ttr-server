@@ -26,8 +26,8 @@
 # is a fact about a phrase, not about the word, and the lexicon that claimed
 # otherwise would have to claim it twice for every preposition that governs two.
 #
-# ⚑ **This seed is deliberately incomplete**, and the gaps are named in
-# `importers-report.md` rather than half-filled. A pronoun paradigm that is 80%
+# ⚑ **This seed is deliberately incomplete**: the gaps stay gaps rather than
+# half-filled. A pronoun paradigm that is 80%
 # right is worse than an absent one: the missing fifth returns a confident wrong
 # lemma instead of a miss the enrichment queue would pick up (LM-5).
 

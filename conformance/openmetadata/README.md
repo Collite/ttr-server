@@ -37,6 +37,5 @@ Lane facts:
     `OM_SERVER_IMAGE`, `OM_INGESTION_IMAGE`, `OM_POSTGRES_IMAGE` and `OM_OPENSEARCH_IMAGE` override the images; the
     connector's Dockerfile accepts `OM_BASE_IMAGE`.
 
-Verification records: [V-OM-1](V-OM-1.md) (OWL import acceptance; why the default CN path is the glossary) and
-[V-OM-2](V-OM-2.md) (the supported search version). SDK and live facts:
+SDK and live facts, including why the default CN path is the glossary and the supported search version:
 [`sdk-facts.md`](../../connectors/openmetadata/docs/sdk-facts.md).

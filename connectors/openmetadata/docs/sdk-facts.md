@@ -135,13 +135,11 @@ Verified against real OM 2.0.6 + PostgreSQL 16 + OpenSearch 3.4.0 on 2026-10-24.
   exists. Other extension data and existing native assets are preserved.
 - RDF owl and both profiles are accepted with original IRIs, but hierarchy and
   language tags are lossy. Default CN path is now **glossary**, as the prepared
-  fallback requires. Explicit owl remains available. [V-OM-1](../../../conformance/openmetadata/V-OM-1.md)
-  records the actual import fields and warnings.
+  fallback requires. Explicit owl remains available.
 - ingestion-base:2.0.6 runs Python 3.12.15 / SDK 2.0.6.0 as nonroot user
   **openmetadata**; there is no airflow user. The Dockerfile uses the actual user.
 - [OM 2.0 minimum requirements](https://docs.open-metadata.org/v2.0.x/deployment/minimum-requirements)
-  require OpenSearch **>=3.4.0** due to older script_score failures. See
-  [V-OM-2](../../../conformance/openmetadata/V-OM-2.md) for both real lane results.
+  require OpenSearch **>=3.4.0** due to older script_score failures.
 
 These live observations supersede S2.1/S2.2's SDK-only assumptions about column
 registry naming and native metric-column persistence. Neither fake HTTP success
