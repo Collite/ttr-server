@@ -16,8 +16,8 @@ cache and a prompt log. A Kotlin Ktor service, package `org.tatrman.llmgateway`.
 | Image | `ghcr.io/collite/llm-gateway` |
 | Helm value key | `llm-gateway` |
 
-The OpenAPI spec committed under `services/llm-gateway/docs/openapi/` is being regenerated from the code; until then
-the routes below are the reference.
+`services/llm-gateway/docs/openapi/openapi.json` describes the routes below; `OpenApiDriftSpec` fails when the file
+and the routes the application registers disagree.
 
 ## HTTP routes
 
