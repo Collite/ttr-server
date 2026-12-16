@@ -298,6 +298,7 @@ class Ledger(
     private val clock: Clock = Clock.systemUTC(),
     private val protocolHistory: Duration = Duration.ofDays(400),
     private val abandoned: (recipe: String) -> Unit = {},
+    private val terminalRun: (TerminalRun) -> Unit = {},
 ) {
     /**
      * Opens a run, or answers the key's existing one (D-46). Without a key every call opens a run.
