@@ -3,10 +3,12 @@ package org.tatrman.automation.runner
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.api.trace.StatusCode
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -24,6 +26,7 @@ import org.tatrman.automation.bundle.*
 import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.RunOutput
 import org.tatrman.automation.obs.NativeStepProbe
+import org.tatrman.automation.obs.NativeStepTelemetry
 import org.tatrman.automation.obs.step
 import org.tatrman.automation.staging.*
 import java.nio.file.Files
@@ -292,6 +295,61 @@ class PartRunnerSpec :
                 }
             }
         }
+        "SDK and no-op tracing publish identical Arrow and protocol evidence" {
+            val context = runnerContext(splitRecipe())
+            val door =
+                Door { read ->
+                    if (read.storage == "erp_db") {
+                        ReadResult(Table(COLUMNS, listOf(listOf(12L, "x"), listOf(13L, "y"))))
+                    } else {
+                        ReadResult(Table(listOf(ManifestColumn("key", "text")), listOf(listOf("12"), listOf("13"))))
+                    }
+                }
+            data class Snapshot(
+                val outputs: List<RunOutput>,
+                val bytes: List<List<Byte>>,
+                val protocol: List<IslandExecution>,
+            )
+
+            suspend fun snapshot(telemetry: NativeStepTelemetry): Snapshot =
+                coroutineScope {
+                    val ledger = mockk<Ledger>()
+                    val evidence = java.util.concurrent.ConcurrentLinkedQueue<IslandExecution>()
+                    every { ledger.putOutput(any(), any()) } answers {
+                        evidence.add(secondArg<IslandExecution>().copy(durationMs = 0))
+                        Unit
+                    }
+                    every { ledger.recordExecution(any(), any()) } answers {
+                        evidence.add(secondArg<IslandExecution>().copy(durationMs = 0))
+                        Unit
+                    }
+                    val protocol = ProtocolRecorder(ledger)
+                    PartRunner(
+                        context,
+                        door,
+                        Staging(LocalStagingStore(tempdir().toPath()), protocol),
+                        this,
+                        recordRead = protocol::part,
+                        nativeTelemetry = telemetry,
+                    ).use { runner ->
+                        val outputs = runner.all().sortedBy { it.output.port }
+                        Snapshot(
+                            outputs.map { it.output },
+                            outputs.map { runner.stagedData(it).arrow.toList() },
+                            evidence.sortedWith(compareBy(IslandExecution::name, IslandExecution::port)),
+                        )
+                    }
+                }
+
+            NativeStepProbe().use { probe ->
+                val baseline = snapshot(NativeStepTelemetry(OpenTelemetry.noop().getTracer("no-op")))
+                snapshot(probe.telemetry) shouldBe baseline
+                baseline.outputs.size shouldBe 2
+                baseline.protocol.size shouldBe 4
+                probe.spans.size shouldBe 4
+            }
+        }
+
         "a later output without warnings cannot erase an earlier restricted read notice" {
             coroutineScope {
                 val base = splitRecipe()
