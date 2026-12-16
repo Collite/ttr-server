@@ -21,6 +21,8 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.*
+import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -427,9 +429,15 @@ class AnswerRunSpec :
             val runtime = f.start()
             try {
                 val original = waiting(f, runtime)
-                runtime.sessions.open("release_order", answer(k4711, "task-1", "alice"), engine).httpStatus shouldBe 201
+                val first = runtime.sessions.open("release_order", answer(k4711, "task-1", "alice"), engine)
+                first.httpStatus shouldBe 201
                 runtime.sessions.open("release_order", answer(k4712, "task-2", "bob"), engine).httpStatus shouldBe 201
                 f.ledger.findRun(original)!!.status shouldBe RunStatus.CLOSED
+                val originalEnd = Instant.parse(f.ledger.readRunProgress(original, f.caller.sub).endedAt)
+                val answerId = UUID.fromString(first.response.runId)
+                val recordedAnswer = f.ledger.readRunProgress(answerId, engine.sub)
+                val answerEnd = Instant.parse(recordedAnswer.endedAt)
+                f.base.now = maxOf(originalEnd, answerEnd).plus(Duration.ofDays(400))
                 val sent = fake.writes.size
                 val late =
                     runtime.sessions.open(

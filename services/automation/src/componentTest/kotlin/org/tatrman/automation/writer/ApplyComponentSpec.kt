@@ -666,9 +666,20 @@ class ApplyComponentSpec :
             val writes = ledger.readProtocol(UUID.fromString(answer.runId), subject).sections.getValue("writes")
             writes.last().payload.jsonObject["outcome"] shouldBe JsonPrimitive("applied")
             // The same key replays the recorded outcome and sends nothing again.
-            val again = perform.perform(name, "hold", request, caller)
+            val completedAt = clock.now
+            val ended = Instant.parse(ledger.readRunProgress(run.id, subject).endedAt)
+            val again =
+                try {
+                    clock.now = ended.plus(Duration.ofDays(400))
+                    perform.perform(name, "hold", request, caller)
+                } finally {
+                    clock.now = completedAt
+                }
             again.replayed shouldBe true
             again.runId shouldBe answer.runId
+            again.outcome shouldBe answer.outcome
+            again.rows shouldBe answer.rows
+            ledger.findRun(run.id)?.open?.idempotencyKey shouldBe requireNotNull(run.open.idempotencyKey)
             fake.writes.size shouldBe 2
             // An action needing approval refuses without `by`; an engine action has no typed perform; unknown columns 400.
             val recipe = served.recipes.getValue("release_order")

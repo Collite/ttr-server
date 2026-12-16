@@ -327,7 +327,14 @@ class RouteHistorySpec :
                     f.base.now = closedAt.plus(Duration.ofDays(f.config.retention.protocolDays)).minusSeconds(1)
                     page("$base/routes/hold_sales", token)["rowCount"] shouldBe JsonPrimitive(1)
                     f.base.now = f.base.now.plusSeconds(1)
-                    page(base, token)["routeHistory"] shouldBe JsonPrimitive("expired")
+                    val statusBefore = page(base, token)
+                    val batchBefore = page("$base/batch", token)
+                    val closeBefore = runtime.closer.close(id, f.caller)
+                    statusBefore["routeHistory"] shouldBe JsonPrimitive("expired")
+                    client.get("$base/protocol") { bearerAuth(token) }.status shouldBe HttpStatusCode.Gone
+                    page(base, token) shouldBe statusBefore
+                    page("$base/batch", token) shouldBe batchBefore
+                    runtime.closer.close(id, f.caller) shouldBe closeBefore
                     unavailablePage("$base/routes/hold_sales", token)
                     checkDenied(base, realm, "hold_sales")
                     f.ledger.purgeExpiredRouteHistory()
