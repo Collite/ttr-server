@@ -4,6 +4,7 @@ package org.tatrman.automation.obs
 import io.opentelemetry.api.trace.Span
 import io.opentelemetry.api.trace.StatusCode
 import io.opentelemetry.api.trace.Tracer
+import io.opentelemetry.context.Context
 import io.opentelemetry.extension.kotlin.asContextElement
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -13,6 +14,7 @@ import org.slf4j.MDC
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import java.util.UUID
+import kotlin.coroutines.EmptyCoroutineContext
 
 internal enum class NativeStepKind(val label: String) {
     PART("part"),
@@ -29,6 +31,12 @@ class NativeStepTelemetry(
     private val tracer: Tracer,
     private val logger: Logger = LoggerFactory.getLogger(NativeStepTelemetry::class.java),
 ) {
+    internal fun parentContext() =
+        runCatching {
+            val current = Context.current()
+            if (Span.fromContext(current).spanContext.isValid) current.asContextElement() else EmptyCoroutineContext
+        }.getOrDefault(EmptyCoroutineContext)
+
     internal suspend fun <T> observe(
         runId: UUID,
         kind: NativeStepKind,

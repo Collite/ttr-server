@@ -39,6 +39,7 @@ import java.time.Clock
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** The immutable execution inputs pinned at open. The API/ledger open policy owns their validation. */
 data class RunContext(
@@ -430,7 +431,8 @@ class PartRunner(
         engine: NativeStepEngine,
         work: suspend () -> T,
     ): Deferred<T> =
-        scope.async {
+        // Bridge only trace context from the creator of this promise. The work keeps its owned Job and dispatcher.
+        scope.async(nativeSteps?.parentContext() ?: EmptyCoroutineContext) {
             val telemetry = nativeSteps
             if (telemetry == null) work() else telemetry.observe(context.id, kind, engine, work)
         }
