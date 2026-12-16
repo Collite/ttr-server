@@ -18,6 +18,8 @@ import kotlinx.coroutines.delay
 import org.tatrman.automation.bundle.*
 import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.RunOutput
+import org.tatrman.automation.obs.NativeStepProbe
+import org.tatrman.automation.obs.step
 import org.tatrman.automation.staging.*
 import java.nio.file.Files
 import java.util.UUID
@@ -59,36 +61,47 @@ class PartRunnerSpec :
                         )
                     }
                 val dir = Files.createTempDirectory("au-stage")
-                PartRunner(
-                    context,
-                    door,
-                    Staging(LocalStagingStore(dir), protocol),
-                    this,
-                    recordRead = protocol::part,
-                ).use { runner ->
-                    val results = listOf(async { runner.all() }, async { runner.all() }).awaitAll()
-                    reads.mapValues { it.value.get() } shouldBe mapOf("erp_db" to 1, "automation_db" to 1)
-                    recorded.size shouldBe 2
-                    steps.size shouldBe 4
-                    steps.filter { it.kind == "part" }.map { it.name }.toSet() shouldBe setOf("erp", "ledger")
-                    steps.filter { it.kind == "output" }.forEach {
-                        it.statement shouldBe "combine.sql" // Never the compatibility SQL.
-                        it.engine shouldBe "duckdb"
-                        it.rows shouldBe 1 // The filtered published snapshot, not the two source rows.
-                        (it.bytes!! > 0) shouldBe true
-                    }
-                    steps.forEach {
-                        it.params.keys shouldBe setOf("limit") // The unused secret binding never enters evidence.
-                        it.warnings shouldBe listOf("security_predicate_applied")
-                        (it.durationMs >= 0) shouldBe true
-                    }
-                    results.flatten().forEach { it.table.rows shouldBe listOf(listOf(12L, "x")) }
-                    runner.warnings shouldBe setOf("security_predicate_applied")
-                    runner.warningsByRead.keys shouldBe setOf("parts/erp", "parts/ledger")
-                    for (o in recorded) {
-                        val bytes = Files.readAllBytes(dir.resolve(o.path!!))
-                        bytes.size.toLong() shouldBe o.bytes
-                        ArrowTables.decode(listOf(bytes)).rows shouldBe listOf(listOf(12L, "x"))
+                NativeStepProbe().use { probe ->
+                    PartRunner(
+                        context,
+                        door,
+                        Staging(LocalStagingStore(dir), protocol),
+                        this,
+                        recordRead = protocol::part,
+                        nativeTelemetry = probe.telemetry,
+                    ).use { runner ->
+                        val results = listOf(async { runner.all() }, async { runner.all() }).awaitAll()
+                        reads.mapValues { it.value.get() } shouldBe mapOf("erp_db" to 1, "automation_db" to 1)
+                        recorded.size shouldBe 2
+                        steps.size shouldBe 4
+                        steps.filter { it.kind == "part" }.map { it.name }.toSet() shouldBe setOf("erp", "ledger")
+                        steps.filter { it.kind == "output" }.forEach {
+                            it.statement shouldBe "combine.sql" // Never the compatibility SQL.
+                            it.engine shouldBe "duckdb"
+                            it.rows shouldBe 1 // The filtered published snapshot, not the two source rows.
+                            (it.bytes!! > 0) shouldBe true
+                        }
+                        steps.forEach {
+                            it.params.keys shouldBe setOf("limit") // The unused secret binding never enters evidence.
+                            it.warnings shouldBe listOf("security_predicate_applied")
+                            (it.durationMs >= 0) shouldBe true
+                        }
+                        results.flatten().forEach { it.table.rows shouldBe listOf(listOf(12L, "x")) }
+                        runner.warnings shouldBe setOf("security_predicate_applied")
+                        runner.warningsByRead.keys shouldBe setOf("parts/erp", "parts/ledger")
+                        for (o in recorded) {
+                            val bytes = Files.readAllBytes(dir.resolve(o.path!!))
+                            bytes.size.toLong() shouldBe o.bytes
+                            ArrowTables.decode(listOf(bytes)).rows shouldBe listOf(listOf(12L, "x"))
+                        }
+                        probe.spans.groupingBy { it.step("kind") to it.step("engine") }.eachCount() shouldBe
+                            mapOf(("part" to "query") to 2, ("port" to "duckdb") to 2)
+                        probe.spans.all { it.step("outcome") == "succeeded" } shouldBe true
+                        probe.logs.size shouldBe reads.values.sumOf { it.get() } + recorded.size
+                        runner.readStaged(results.first().first()).rows shouldBe listOf(listOf(12L, "x"))
+                        runner.all() shouldBe results.first()
+                        probe.spans.size shouldBe 4
+                        probe.logs.size shouldBe 4
                     }
                 }
             }
@@ -187,15 +200,21 @@ class PartRunnerSpec :
                             DuckDbCombiner().use { db -> ReadResult(db.query(read.sql, read.bindings)) }
                         }
                     }
-                PartRunner(
-                    runnerContext(recipe).copy(keys = listOf(mapOf("id" to 12L))),
-                    door,
-                    Staging(LocalStagingStore(Files.createTempDirectory("au-scoped"))) {},
-                    this,
-                ).use { runner ->
-                    runner.all().map { it.table.rows } shouldBe
-                        listOf(listOf(listOf(12L, "x")), listOf(listOf(12L, "x")))
-                    direct.await().bindings shouldBe mapOf("_au_port_0_0" to BoundValue("int", 12L))
+                NativeStepProbe().use { probe ->
+                    PartRunner(
+                        runnerContext(recipe).copy(keys = listOf(mapOf("id" to 12L))),
+                        door,
+                        Staging(LocalStagingStore(Files.createTempDirectory("au-scoped"))) {},
+                        this,
+                        nativeTelemetry = probe.telemetry,
+                    ).use { runner ->
+                        runner.all().map { it.table.rows } shouldBe
+                            listOf(listOf(listOf(12L, "x")), listOf(listOf(12L, "x")))
+                        direct.await().bindings shouldBe mapOf("_au_port_0_0" to BoundValue("int", 12L))
+                        probe.spans.groupingBy { it.step("kind") to it.step("engine") }.eachCount() shouldBe
+                            mapOf(("part" to "query") to 1, ("port" to "duckdb") to 1, ("port" to "query") to 1)
+                        probe.logs.size shouldBe 3
+                    }
                 }
             }
         }

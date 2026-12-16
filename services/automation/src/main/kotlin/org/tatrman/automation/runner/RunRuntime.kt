@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import org.tatrman.automation.obs.NativeStepTelemetry
 import org.tatrman.automation.writer.applyContext
 
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +55,7 @@ class RunRuntime(
     engineHistory: org.tatrman.automation.engine.EngineHistory = org.tatrman.automation.engine.NoEngine,
     previewBundle: ((String, Caller) -> PreviewAccess)? = null,
     foreignWorker: ForeignDryWorker? = null,
+    nativeTelemetry: NativeStepTelemetry? = null,
 ) {
     private val shutdownLock = Mutex()
     private var shutdownComplete = false
@@ -202,6 +204,7 @@ class RunRuntime(
                         ledger::completeEvaluation,
                         foreignWorker,
                         clock,
+                        nativeTelemetry = nativeTelemetry,
                     )
                 },
                 { ledger.findRun(it)?.status },
