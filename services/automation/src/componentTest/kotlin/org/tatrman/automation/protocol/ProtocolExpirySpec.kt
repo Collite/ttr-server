@@ -57,15 +57,19 @@ class ProtocolExpirySpec :
         }
         afterSpec { realm.close() }
 
-        fun run(status: RunStatus, end: Instant?): UUID {
+        fun run(
+            status: RunStatus,
+            end: Instant?,
+        ): UUID {
             val id =
-                ledger.claimRun(
-                    RunOpen(
-                        "release_order",
-                        callerSubject = owner,
-                        openingProtocol = buildJsonObject { put("event", "opened") },
-                    ),
-                ).runId
+                ledger
+                    .claimRun(
+                        RunOpen(
+                            "release_order",
+                            callerSubject = owner,
+                            openingProtocol = buildJsonObject { put("event", "opened") },
+                        ),
+                    ).runId
             transaction {
                 Runs.update({ Runs.id eq id }) {
                     it[Runs.status] = status.wire
@@ -78,7 +82,8 @@ class ProtocolExpirySpec :
         "the default window uses the stored end and leaves old unfinished protocols readable" {
             clock.now = ended.minus(Duration.ofDays(401))
             val terminal = listOf(RunStatus.CLOSED, RunStatus.FAILED, RunStatus.ABANDONED).map { run(it, ended) }
-            val retained = listOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED, RunStatus.CLOSED).map { run(it, null) }
+            val retained =
+                listOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED, RunStatus.CLOSED).map { run(it, null) }
             val expected = (terminal + retained).associateWith { ledger.readProtocol(it, owner) }
             val deadline = ended.plus(Duration.ofDays(400))
 
@@ -110,7 +115,8 @@ class ProtocolExpirySpec :
                         val response = client.get("/automation/runs/$id/protocol") { bearerAuth(token) }
                         response.status shouldBe if (id in retained) HttpStatusCode.OK else status
                         if (response.status == HttpStatusCode.OK) {
-                            Json.decodeFromString<ProtocolDocument>(response.bodyAsText()) shouldBe expected.getValue(id)
+                            Json.decodeFromString<ProtocolDocument>(response.bodyAsText()) shouldBe
+                                expected.getValue(id)
                         }
                     }
                 }

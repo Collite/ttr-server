@@ -157,7 +157,8 @@ class ProtocolRoutesSpec :
             api {
                 val response = client.get("/automation/runs/$id/protocol?render=raw") { bearerAuth(token) }
                 response.status shouldBe HttpStatusCode.Gone
-                val error = Json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("error").jsonObject
+                val body = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+                val error = body.getValue("error").jsonObject
                 error.getValue("code") shouldBe JsonPrimitive("protocol-expired")
                 error.getOrDefault("detail", JsonNull) shouldBe JsonNull
             }

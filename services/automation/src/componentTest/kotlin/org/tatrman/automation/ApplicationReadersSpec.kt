@@ -237,6 +237,11 @@ class ApplicationReadersSpec :
                 val renamed = realm.person(username = "renamed", subject = "sub-maya")
                 val other = realm.person(username = "maya", subject = "different-subject")
 
+                fun error(body: String): JsonObject {
+                    val envelope = Json.parseToJsonElement(body).jsonObject
+                    return envelope.getValue("error").jsonObject
+                }
+
                 client.get(path).status shouldBe HttpStatusCode.Unauthorized
                 client.get("/automation/runs/not-a-uuid/protocol") { bearerAuth(token) }.status shouldBe
                     HttpStatusCode.BadRequest
@@ -253,23 +258,21 @@ class ApplicationReadersSpec :
                         response.bodyAsText()
                     }
                 hidden.distinct().size shouldBe 1
-                Json.parseToJsonElement(hidden.first()).jsonObject.getValue("error").jsonObject.getValue("code") shouldBe
-                    JsonPrimitive("identity")
+                error(hidden.first()).getValue("code") shouldBe JsonPrimitive("identity")
 
                 val pt = client.get("$path?render=pt") { bearerAuth(token) }
                 pt.status shouldBe HttpStatusCode.NotImplemented
-                Json.parseToJsonElement(pt.bodyAsText()).jsonObject.getValue("error").jsonObject.getValue("code") shouldBe
+                error(pt.bodyAsText()).getValue("code") shouldBe
                     JsonPrimitive("protocol-renderer-unavailable")
                 val invalid = client.get("$path?render=bad") { bearerAuth(token) }
                 invalid.status shouldBe HttpStatusCode.BadRequest
-                Json.parseToJsonElement(invalid.bodyAsText()).jsonObject.getValue("error").jsonObject.getValue("code") shouldBe
+                error(invalid.bodyAsText()).getValue("code") shouldBe
                     JsonPrimitive("bad-request")
 
                 for ((url, bearer) in listOf(path to token, "$path?render=raw" to renamed)) {
                     val response = client.get(url) { bearerAuth(bearer) }
                     response.status shouldBe HttpStatusCode.Gone
-                    val error = Json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("error").jsonObject
-                    error.filterValues { it != JsonNull } shouldBe
+                    error(response.bodyAsText()).filterValues { it != JsonNull } shouldBe
                         buildJsonObject {
                             put("code", "protocol-expired")
                             put("message", "the protocol is outside the historical read window")

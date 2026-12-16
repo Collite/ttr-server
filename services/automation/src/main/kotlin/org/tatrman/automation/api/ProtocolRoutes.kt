@@ -17,7 +17,10 @@ fun Route.protocolRoutes(protocol: ProtocolRecorder) {
         when (call.request.queryParameters["render"]) {
             null, "raw" -> {
                 if (expired) {
-                    throw AutomationException(ErrorCode.PROTOCOL_EXPIRED, "the protocol is outside the historical read window")
+                    throw AutomationException(
+                        ErrorCode.PROTOCOL_EXPIRED,
+                        "the protocol is outside the historical read window",
+                    )
                 }
                 call.respond(protocol.read(run, caller))
             }
