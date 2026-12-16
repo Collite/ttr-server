@@ -6,3 +6,8 @@ protocol of every run, and serves the run API under `/automation/...`.
 Documentation: [automation](../../docs/reference/units/automation.md) ·
 [overview](../../docs/overview/automation.md) ·
 [debug an automation run](../../docs/how-to/debug-an-automation-run.md)
+
+Authorized authors can load managed Change branches for explicit debug dry runs. The preview registry defaults to
+16 branches per service instance and sweeps entries idle for 24 hours, independently of served-bundle polling.
+At capacity, adding a new branch returns `429 previews-full`. Refreshing an active branch remains available.
+Eviction releases the in-memory registry entry. Already opened runs keep their pinned bundle and ledger history.

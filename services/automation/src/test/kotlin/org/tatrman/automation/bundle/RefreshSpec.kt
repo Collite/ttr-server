@@ -298,21 +298,28 @@ class RefreshSpec :
             val entered = CompletableDeferred<Unit>()
             val release = CountDownLatch(1)
             val book = BundleFixture.MemoryBook()
-            val fixture = PreviewFixture(PreviewClock(), book, max = 1) { branch ->
-                if (branch == PreviewFixture.FIRST) {
-                    entered.complete(Unit)
-                    check(release.await(10, TimeUnit.SECONDS))
-                    throw CheckoutFailedException("fixture refused checkout")
+            val fixture =
+                PreviewFixture(PreviewClock(), book, max = 1) { branch ->
+                    if (branch == PreviewFixture.FIRST) {
+                        entered.complete(Unit)
+                        check(release.await(10, TimeUnit.SECONDS))
+                        throw CheckoutFailedException("fixture refused checkout")
+                    }
                 }
-            }
             val bundles = fixture.bundles
             coroutineScope {
-                val attempt = async {
-                    shouldThrow<AutomationException> { bundles.refresh(PreviewFixture.FIRST, fixture.owner) }
-                }
+                val attempt =
+                    async {
+                        shouldThrow<AutomationException> { bundles.refresh(PreviewFixture.FIRST, fixture.owner) }
+                    }
                 try {
                     entered.await()
-                    shouldThrow<AutomationException> { bundles.refresh(PreviewFixture.SECOND, fixture.owner) }.code shouldBe
+                    shouldThrow<AutomationException> {
+                        bundles.refresh(
+                            PreviewFixture.SECOND,
+                            fixture.owner,
+                        )
+                    }.code shouldBe
                         ErrorCode.REFRESH_IN_PROGRESS
                 } finally {
                     release.countDown()
