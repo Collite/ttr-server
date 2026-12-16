@@ -57,6 +57,7 @@ import kotlin.io.path.writeText
 private const val DEPLOYMENT = "release_native_event"
 private const val RECIPE = "release_order"
 private const val CHANGE = "model/maya/1"
+private const val OTHER_CHANGE = "model/maya/2"
 
 class DraftValuesPreviewSpec :
     StringSpec({
@@ -162,7 +163,7 @@ class DraftValuesPreviewSpec :
             val bundles =
                 Bundles(
                     "master",
-                    PreviewsConfig(listOf("model/*"), 24),
+                    PreviewsConfig(listOf("model/*"), 24, max = 1),
                     BundleSource { branch ->
                         check(branch == "master")
                         Checkout(baseline, branch, "a".repeat(40), "maya", "maya@example.org")
@@ -189,12 +190,22 @@ class DraftValuesPreviewSpec :
                             if (checksUntilClose == 0) open = false
                             if (!open ||
                                 person != PreviewPerson(TestRealm.ISSUER, "sub-maya") ||
-                                ref != fullRef
+                                (ref != fullRef && ref != "refs/heads/$OTHER_CHANGE")
                             ) {
                                 throw AutomationException(ErrorCode.REFRESH_FORBIDDEN, "change denied")
                             }
                             val proof =
-                                ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", ref, commit, revision)
+                                ChangePreviewProof(
+                                    if (ref == fullRef) {
+                                        "00000000-0000-0000-0000-000000000001"
+                                    } else {
+                                        "00000000-0000-0000-0000-000000000002"
+                                    },
+                                    "17",
+                                    ref,
+                                    commit,
+                                    revision,
+                                )
                             if (expected != null && expected != proof) {
                                 throw AutomationException(ErrorCode.CHANGE_HEAD_CHANGED, "binding moved")
                             }
@@ -305,6 +316,7 @@ class DraftValuesPreviewSpec :
                             token: String = owner,
                             dry: Boolean = true,
                             expected: String? = null,
+                            key: String = "try-4711",
                         ) = client.post("/automation/recipes/$RECIPE/runs") {
                             bearerAuth(token)
                             contentType(ContentType.Application.Json)
@@ -314,7 +326,7 @@ class DraftValuesPreviewSpec :
                                         asOf = "2000-01-01T12:00:00Z",
                                         bundle = bundle,
                                         dryRun = dry,
-                                        idempotencyKey = "try-4711",
+                                        idempotencyKey = key,
                                         recipeValuesFingerprint = expected,
                                     ),
                                 ),
@@ -333,8 +345,8 @@ class DraftValuesPreviewSpec :
                             return Json.decodeFromString(body)
                         }
 
-                        suspend fun refresh(): String {
-                            val response = client.post("/automation/refresh?branch=$CHANGE") { bearerAuth(owner) }
+                        suspend fun refresh(branch: String = CHANGE): String {
+                            val response = client.post("/automation/refresh?branch=$branch") { bearerAuth(owner) }
                             val body = response.bodyAsText()
                             withClue(body) { response.status shouldBe HttpStatusCode.OK }
                             return Json
@@ -373,6 +385,19 @@ class DraftValuesPreviewSpec :
                         head = draft
                         commit = "c".repeat(40)
                         val bundleId = refresh()
+                        val beforeFull = bookWrites to checkouts
+                        val full = client.post("/automation/refresh?branch=$OTHER_CHANGE") { bearerAuth(owner) }
+                        full.status shouldBe HttpStatusCode.TooManyRequests
+                        val refusal =
+                            Json
+                                .parseToJsonElement(full.bodyAsText())
+                                .jsonObject
+                                .getValue("error")
+                                .jsonObject
+                        refusal["code"] shouldBe JsonPrimitive("previews-full")
+                        refusal["message"] shouldBe JsonPrimitive("preview capacity reached")
+                        refusal["detail"]?.let { it shouldBe JsonNull }
+                        (bookWrites to checkouts) shouldBe beforeFull
                         open(unchanged).status shouldBe HttpStatusCode.NotFound
                         val opened = open(bundleId, expected = draftValues)
                         withClue(opened.bodyAsText()) { opened.status shouldBe HttpStatusCode.Created }
@@ -493,11 +518,26 @@ class DraftValuesPreviewSpec :
                         }
                         fixture.rowWrites.get() shouldBe 0
 
+                        val pending = open(bundleId, key = "pin-through-expiry")
+                        pending.status shouldBe HttpStatusCode.Created
+                        val pinned = Json.decodeFromString<OpenResponse>(pending.bodyAsText())
                         registryClock.now = registryClock.now.plus(Duration.ofHours(24))
+                        val replacementId = refresh(OTHER_CHANGE)
+                        val replacement = bundles.previews().single().bundle
+                        replacement.branch shouldBe OTHER_CHANGE
+                        replacement.id shouldBe replacementId
                         open(bundleId).status shouldBe HttpStatusCode.NotFound
                         client.get("/automation/?bundle=$bundleId") { bearerAuth(owner) }.status shouldBe
                             HttpStatusCode.NotFound
+                        decideAndClose(pinned.runId).verdict.none shouldBe 1L
+                        transaction {
+                            Runs.selectAll().single { it[Runs.id].toString() == pinned.runId }[Runs.bundle] shouldBe
+                                bundleId
+                        }
+                        fixture.rowWrites.get() shouldBe 0
+                        bundles.served shouldBe served
 
+                        registryClock.now = registryClock.now.plus(Duration.ofHours(24))
                         val draftWorld = draft.resolve("model/worlds/demo.ttrm")
                         val enabledDebug = draftWorld.readText()
                         draftWorld.writeText(enabledDebug.replace("debug: true,", "debug: true, enabled: false,"))
@@ -523,7 +563,7 @@ class DraftValuesPreviewSpec :
                         draftManifestPath.writeText(pristineDraft.replace(hash, changedHash))
                         commit = "f".repeat(40)
                         open(refresh()).status shouldBe HttpStatusCode.BadRequest
-                        transaction { Runs.selectAll().count() } shouldBe 3L
+                        transaction { Runs.selectAll().count() } shouldBe 4L
                     }
                 }
             } finally {

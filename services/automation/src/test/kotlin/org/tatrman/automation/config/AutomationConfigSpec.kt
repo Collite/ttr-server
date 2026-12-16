@@ -54,6 +54,15 @@ class AutomationConfigSpec :
             c.connections shouldBe emptyMap()
         }
 
+        "preview capacity defaults to 16 and requires a positive limit" {
+            load(required).previews.max shouldBe 16
+            load(required + "\nautomation.bundle.previews.max = 1").previews.max shouldBe 1
+            for (limit in listOf(0, -1)) {
+                shouldThrow<IllegalArgumentException> { load(required + "\nautomation.bundle.previews.max = $limit") }
+                    .message shouldContain "automation.bundle.previews.max must be positive"
+            }
+        }
+
         "protocol history accepts its default and bounds and rejects unsafe cutoffs at config load" {
             for (days in listOf(1L, 400L, 36_500L)) {
                 load(required + "\nautomation.retention.protocolDays = $days").retention.protocolDays shouldBe days

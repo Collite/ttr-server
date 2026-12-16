@@ -49,7 +49,7 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
 | GET | `/automation/programs/{p}/manifest` | The program's recipe `manifest.json`, byte for byte, with an ETag. `?bundle=<id>` reads a preview bundle. |
-| POST | `/automation/refresh` | Reload the served bundle from git (`?branch=<name>` loads a preview branch). Needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, else `403 refresh-forbidden`. |
+| POST | `/automation/refresh` | Reload the served bundle from git. `?branch=<name>` loads an authorized preview. Needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, else `403 refresh-forbidden`. An authorized new preview at capacity receives `429 previews-full`. |
 
 **Recipe runs**
 
@@ -140,7 +140,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_BUNDLE_POLL_SECONDS` (`bundle.git.pollSeconds`) | `0` | Refresh poll interval; `0` is off (`POST /automation/refresh` remains). |
 | `AUTOMATION_BUNDLE_CHECKOUT_DIR` (`bundle.git.checkoutDir`) | `/tmp/automation-bundles` | Local checkout directory. |
 | `AUTOMATION_BUNDLE_METADATA_SOURCE` (`bundle.metadataSource`) | unset | The `metadata` source that must serve this repository's model; unset accepts any. |
-| `bundle.previews.allowedBranches` / `idleEvictHours` | `[]` / `24` | Preview branches that may be loaded (exact names or prefixes), and when an idle preview is evicted. |
+| `bundle.previews.allowedBranches` / `idleEvictHours` | `[]` / `24` | Preview branches that may be loaded (exact names or prefixes). The service sweeps idle entries every minute even when served-bundle polling is off. |
+| `bundle.previews.max` | `16` | Positive per-instance limit on loaded preview branches. Expiry frees a slot, and refreshing an active branch does not consume another slot. |
 | `AUTOMATION_CHANGE_PREVIEW_AUTHORITY_URL`, `_REPOSITORY_ID`, `_CREDENTIAL`, `_AUTHORITY_CA_FILE`, `_TOKEN_URL`, `_TOKEN_CA_FILE` (`bundle.previews.authority.*`) | unset | The external service that authorizes preview branches for a verified person. All unset disables it; when set, the origin, a numeric repository id, a client credential and an HTTPS token URL are required. |
 | `AUTOMATION_STAGING_KIND` (`staging.kind`) | `local` | `local`, `redis` or `seaweed` (S3). |
 | `AUTOMATION_STAGING_PATH` | `/tmp/automation-staging` | Local staging root. |

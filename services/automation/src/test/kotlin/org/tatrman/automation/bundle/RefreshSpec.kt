@@ -11,9 +11,13 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -23,8 +27,14 @@ import org.tatrman.automation.bundle.BundleFixture.edit
 import org.tatrman.automation.config.BundleGitConfig
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * AU-server S0.2 T4 — `/refresh` over a real git repo (the fixture committed into a throwaway repo, read by
@@ -194,6 +204,185 @@ class RefreshSpec :
             book.rows.getValue(published.id) shouldBe receipt
         }
 
+        "an authorized touch extends idle expiry and an expired head is reloaded from source" {
+            val clock = PreviewClock()
+            val book = BundleFixture.MemoryBook()
+            val fixture = PreviewFixture(clock, book)
+            val bundles = fixture.bundles
+            val served = bundles.refresh().bundle
+            val first = bundles.refresh(PreviewFixture.FIRST, fixture.owner).bundle
+
+            clock.advance(Duration.ofHours(24).minusNanos(1))
+            val stranger = fixture.owner.copy(sub = "sub-other")
+            shouldThrow<AutomationException> { bundles.previewFor(first.id, stranger) }.code shouldBe
+                ErrorCode.BUNDLE_UNKNOWN
+            book.rows.getValue(first.id).second shouldBe first.loadedAt
+            bundles.visiblePreviews(fixture.owner).single().lastUsedAt shouldBe first.loadedAt
+            bundles.previewFor(first.id, fixture.owner) shouldBe first
+            book.rows.getValue(first.id).second shouldBe clock.instant()
+
+            clock.advance(Duration.ofHours(1))
+            val second = bundles.refresh(PreviewFixture.SECOND, fixture.owner).bundle
+            clock.advance(Duration.ofHours(23))
+            shouldThrow<AutomationException> { bundles.previewFor(first.id, fixture.owner) }.code shouldBe
+                ErrorCode.BUNDLE_UNKNOWN
+            bundles.previewFor(second.id, fixture.owner) shouldBe second
+
+            val reloaded = bundles.refresh(PreviewFixture.FIRST, fixture.owner)
+            reloaded.changed shouldBe true
+            reloaded.bundle.id shouldBe first.id
+            (reloaded.bundle === first) shouldBe false
+            fixture.checkouts shouldBe listOf(PreviewFixture.FIRST, PreviewFixture.SECOND, PreviewFixture.FIRST)
+            bundles.previews().map { it.bundle } shouldBe listOf(reloaded.bundle, second)
+            bundles.served shouldBe served
+            book.rows.keys shouldBe setOf(served.id, first.id, second.id)
+        }
+
+        "scheduled preview eviction reclaims entries without a refresh or an authorized read" {
+            val clock = PreviewClock()
+            val book = BundleFixture.MemoryBook()
+            val fixture = PreviewFixture(clock, book)
+            val bundles = fixture.bundles
+            val served = bundles.refresh().bundle
+            val first = bundles.refresh(PreviewFixture.FIRST, fixture.owner).bundle
+            clock.advance(Duration.ofHours(1))
+            val second = bundles.refresh(PreviewFixture.SECOND, fixture.owner).bundle
+            clock.advance(Duration.ofHours(23))
+
+            coroutineScope {
+                val sweep = launchPreviewEviction(bundles, interval = 5.milliseconds)
+                try {
+                    withTimeout(5_000) {
+                        while (bundles.previews().size == 2) delay(5)
+                    }
+                } finally {
+                    sweep.cancelAndJoin()
+                }
+            }
+            bundles.previews().single().bundle shouldBe second
+            bundles.served shouldBe served
+            book.rows.keys shouldBe setOf(served.id, first.id, second.id)
+        }
+
+        "the catalogue returns the current metadata after an overlapping same-head reload without touching it" {
+            val clock = PreviewClock()
+            val book = BundleFixture.MemoryBook()
+            val authorizing = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val pauseNextAuthorization = AtomicBoolean(false)
+            val fixture =
+                PreviewFixture(
+                    clock,
+                    book,
+                    beforeAuthorize = {
+                        if (pauseNextAuthorization.compareAndSet(true, false)) {
+                            authorizing.complete(Unit)
+                            check(release.await(10, TimeUnit.SECONDS))
+                        }
+                    },
+                )
+            val bundles = fixture.bundles
+            bundles.refresh(PreviewFixture.FIRST, fixture.owner)
+            val original = bundles.previews().single()
+
+            coroutineScope {
+                pauseNextAuthorization.set(true)
+                val listing = async(Dispatchers.IO) { bundles.visiblePreviews(fixture.owner) }
+                val current =
+                    try {
+                        withTimeout(10_000) { authorizing.await() }
+                        clock.advance(Duration.ofHours(24))
+                        bundles.evictIdlePreviews()
+                        bundles.previews() shouldBe emptyList()
+                        bundles.refresh(PreviewFixture.FIRST, fixture.owner).changed shouldBe true
+                        bundles.previews().single().also {
+                            it.proof shouldBe original.proof
+                            (it.bundle === original.bundle) shouldBe false
+                            it.lastUsedAt shouldBe clock.instant()
+                            clock.advance(Duration.ofMinutes(1))
+                        }
+                    } finally {
+                        release.countDown()
+                    }
+
+                val visible = listing.await().single()
+                visible.lastUsedAt shouldBe current.lastUsedAt
+                (visible.bundle === current.bundle) shouldBe true
+                bundles.previews().single().lastUsedAt shouldBe current.lastUsedAt
+                book.rows.getValue(current.bundle.id).second shouldBe current.lastUsedAt
+            }
+        }
+
+        "capacity is checked after authority and before checkout or ledger writes" {
+            val clock = PreviewClock()
+            val book = BundleFixture.MemoryBook()
+            val fixture = PreviewFixture(clock, book, max = 1)
+            val bundles = fixture.bundles
+            val served = bundles.refresh().bundle
+            val first = bundles.refresh(PreviewFixture.FIRST, fixture.owner).bundle
+            val before = book.rows.toMap()
+
+            val stranger = fixture.owner.copy(sub = "sub-other")
+            shouldThrow<AutomationException> { bundles.refresh(PreviewFixture.SECOND, stranger) }.code shouldBe
+                ErrorCode.REFRESH_FORBIDDEN
+            val full = shouldThrow<AutomationException> { bundles.refresh(PreviewFixture.SECOND, fixture.owner) }
+            full.code shouldBe ErrorCode.PREVIEWS_FULL
+            full.detail shouldBe null
+            fixture.checkouts shouldBe listOf(PreviewFixture.FIRST)
+            book.rows shouldBe before
+            bundles.previews().single().bundle shouldBe first
+            bundles.served shouldBe served
+
+            bundles.refresh(PreviewFixture.FIRST, fixture.owner).changed shouldBe false
+            fixture.head = "b".repeat(40)
+            val replacement = bundles.refresh(PreviewFixture.FIRST, fixture.owner)
+            replacement.changed shouldBe true
+            bundles.previews().single().bundle shouldBe replacement.bundle
+
+            clock.advance(Duration.ofHours(24))
+            val admitted = bundles.refresh(PreviewFixture.SECOND, fixture.owner).bundle
+            bundles.previews().single().bundle shouldBe admitted
+            book.rows.keys shouldBe setOf(served.id, first.id, replacement.bundle.id, admitted.id)
+        }
+
+        "competing preview admissions cannot overbook and failed checkout cannot consume capacity" {
+            val entered = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val book = BundleFixture.MemoryBook()
+            val fixture =
+                PreviewFixture(PreviewClock(), book, max = 1) { branch ->
+                    if (branch == PreviewFixture.FIRST) {
+                        entered.complete(Unit)
+                        check(release.await(10, TimeUnit.SECONDS))
+                        throw CheckoutFailedException("fixture refused checkout")
+                    }
+                }
+            val bundles = fixture.bundles
+            coroutineScope {
+                val attempt =
+                    async {
+                        shouldThrow<AutomationException> { bundles.refresh(PreviewFixture.FIRST, fixture.owner) }
+                    }
+                try {
+                    entered.await()
+                    shouldThrow<AutomationException> {
+                        bundles.refresh(
+                            PreviewFixture.SECOND,
+                            fixture.owner,
+                        )
+                    }.code shouldBe
+                        ErrorCode.REFRESH_IN_PROGRESS
+                } finally {
+                    release.countDown()
+                }
+                attempt.await().code shouldBe ErrorCode.CHECKOUT_FAILED
+            }
+            bundles.previews() shouldBe emptyList()
+            book.rows shouldBe emptyMap()
+            val admitted = bundles.refresh(PreviewFixture.SECOND, fixture.owner).bundle
+            bundles.previews().single().bundle shouldBe admitted
+        }
+
         "one refresh at a time: a second one meanwhile is 409 refresh-in-progress" {
             val entered = CompletableDeferred<Unit>()
             val release = CountDownLatch(1)
@@ -215,3 +404,55 @@ class RefreshSpec :
             }
         }
     })
+
+private class PreviewClock : Clock() {
+    @Volatile private var now = BundleFixture.clock.instant()
+
+    override fun getZone(): ZoneId = BundleFixture.clock.zone
+
+    override fun withZone(zone: ZoneId): Clock = Clock.fixed(now, zone)
+
+    override fun instant(): Instant = now
+
+    fun advance(duration: Duration) {
+        now = now.plus(duration)
+    }
+}
+
+private class PreviewFixture(
+    clock: Clock,
+    book: BundleBook,
+    max: Int = 16,
+    beforeAuthorize: () -> Unit = {},
+    beforeLoad: (String) -> Unit = {},
+) {
+    val owner = Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = "https://realm.test")
+    val checkouts = mutableListOf<String>()
+    var head = "a".repeat(40)
+    private val checkout = BundleFixture.checkout()
+    val bundles =
+        BundleFixture.bundles(
+            BundleSource { checkout },
+            allowed = listOf("model/maya/*"),
+            book = book,
+            authority =
+                ChangePreviewAuthority { person, ref, _ ->
+                    if (person.subject != owner.sub) previewForbidden()
+                    beforeAuthorize()
+                    ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", ref, head, 1)
+                },
+            previewSource =
+                PreviewBundleSource { branch, sha, load ->
+                    checkouts += branch
+                    beforeLoad(branch)
+                    load(checkout.copy(branch = branch, commit = sha))
+                },
+            clock = clock,
+            maxPreviews = max,
+        )
+
+    companion object {
+        const val FIRST = "model/maya/1"
+        const val SECOND = "model/maya/2"
+    }
+}
