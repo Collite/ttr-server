@@ -78,7 +78,8 @@ class AbandonmentSpec :
             outputs(ids.first()) shouldBe 1L // Existing immutable evidence survives; blob retention is separate.
             ledger.abandonExpiredRuns() shouldBe emptyList()
             counted.size shouldBe 3
-            endings.toList() shouldBe List(3) { TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.ABANDONED, t0, clock.now) }
+            endings.toList() shouldBe
+                List(3) { TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.ABANDONED, t0, clock.now) }
         }
 
         "the sweep uses batch then sync then configured budget, without expiring waiting or terminal runs" {
@@ -234,7 +235,8 @@ class AbandonmentSpec :
                 ledger.claimRun(RunOpen("release_order", idempotencyKey = "engine:1")) shouldBe
                     Claim.Running(fresh, RunStatus.OPEN, dryRun = false)
                 counted.size shouldBe 1
-                endings.toList() shouldBe listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.ABANDONED, t0, clock.now))
+                endings.toList() shouldBe
+                    listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.ABANDONED, t0, clock.now))
             } finally {
                 pool.shutdownNow()
             }
@@ -269,7 +271,8 @@ class AbandonmentSpec :
             status(old) shouldBe RunStatus.ABANDONED
             ledger.abandonExpiredRuns() shouldBe emptyList()
             counted.toList() shouldBe listOf("statement")
-            endings.toList() shouldBe listOf(TerminalRun("statement", RUN_KIND_QUERY, RunStatus.ABANDONED, t0, clock.now))
+            endings.toList() shouldBe
+                listOf(TerminalRun("statement", RUN_KIND_QUERY, RunStatus.ABANDONED, t0, clock.now))
         }
 
         "the first concurrent failure commits once and a retry can claim a new run under the same key" {
@@ -284,7 +287,8 @@ class AbandonmentSpec :
                 status(first) shouldBe RunStatus.FAILED
                 status(fresh) shouldBe RunStatus.OPEN
                 counted.toList() shouldBe emptyList()
-                endings.toList() shouldBe listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.FAILED, t0, clock.now))
+                endings.toList() shouldBe
+                    listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.FAILED, t0, clock.now))
             } finally {
                 pool.shutdownNow()
             }

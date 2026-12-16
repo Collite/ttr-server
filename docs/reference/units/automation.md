@@ -158,6 +158,22 @@ Five keys have no default and the service stops at start naming every missing on
 | `ops.roles` / `ops.readerSubjects` / `ops.importDeployments` | empty | Who may read the ops artefacts, and which service subjects may import runs for which deployments. |
 | `OTEL_ENABLED_AUTOMATION` | `false` | OpenTelemetry export; `AUTOMATION_OTEL_PROTOCOL` (default `grpc`). |
 
+## Terminal run metrics
+
+With OpenTelemetry enabled, each committed terminal recipe run, query or typed perform adds one to
+`automation_runs_total` and one sample to the `automation_run_duration_seconds` histogram. Both use
+`recipe` (validated recipe, named query or action, or the fixed `statement` and `golem` labels),
+`status` (ledger `closed`, `failed` or `abandoned`) and `kind` (`run`, `query` or `perform`).
+A query clarification or a typed perform with failed rows uses `closed` if that is the ledger's final status.
+
+Duration is the difference between the stored start and end timestamps, in seconds at millisecond
+precision. A held recipe ends at the last group decision, so approval wait time is included.
+A backwards clock yields zero. Replays, active or waiting responses, pre-claim refusals, and
+rolled-back attempts leave both instruments unchanged.
+
+Telemetry is recorded after commit and delivery is best effort. A process crash between commit and
+observation can lose a sample. The refresh and abandonment counters continue to report independently.
+
 ## Build and test
 
 ```bash

@@ -104,7 +104,8 @@ class CloseLedgerSpec :
             restarted.closePreview(id, "owner") shouldBe result
             restarted.readRunProgress(id, "owner") shouldBe progress
             restarted.readProtocol(id, "owner") shouldBe protocol
-            endings.toList() shouldBe listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, now, now.plusSeconds(5)))
+            endings.toList() shouldBe
+                listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, now, now.plusSeconds(5)))
             transaction {
                 BatchRows.selectAll().single()[BatchRows.status] shouldBe "staged"
                 Batches.selectAll().single()[Batches.committedAt] shouldBe null
@@ -131,7 +132,8 @@ class CloseLedgerSpec :
                     .getValue("writes")
                     .size shouldBe 2
                 ledger.readRunBatch(id, "owner").rows shouldBe emptyList()
-                endings.toList() shouldBe listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, now, now))
+                endings.toList() shouldBe
+                    listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, now, now))
             } finally {
                 pool.shutdownNow()
             }
@@ -151,7 +153,8 @@ class CloseLedgerSpec :
             val restarted = Ledger(Duration.ofMinutes(30), clock, terminalRun = { endings.add(it) })
             RunCloser(restarted).close(id, caller).status shouldBe "closed"
             restarted.findRun(id)!!.open.dryRun shouldBe true
-            endings.toList() shouldBe listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, now, clock.now))
+            endings.toList() shouldBe
+                listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, now, clock.now))
         }
 
         "owner filtering precedes status and seal checks for unknown, other and legacy handles" {

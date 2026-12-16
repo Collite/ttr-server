@@ -22,7 +22,12 @@ class AutomationTelemetry(
     val tracer: Tracer = openTelemetry.getTracer(SCOPE)
     private val meter = openTelemetry.getMeter(SCOPE)
 
-    private val runsTotal = meter.counterBuilder(RUNS_TOTAL).setDescription("Runs ended, by recipe, status and kind").build()
+    private val runsTotal =
+        meter
+            .counterBuilder(
+                RUNS_TOTAL,
+            ).setDescription("Runs ended, by recipe, status and kind")
+            .build()
     private val runDuration =
         meter
             .histogramBuilder(RUN_DURATION)

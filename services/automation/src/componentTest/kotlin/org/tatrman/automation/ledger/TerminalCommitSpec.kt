@@ -49,7 +49,8 @@ class TerminalCommitSpec :
                 endings.size shouldBe 0
             }
             ledger.closePreview(id, "owner").status shouldBe "closed"
-            endings.toList() shouldBe listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, startedAt, clock.now))
+            endings.toList() shouldBe
+                listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, startedAt, clock.now))
             ledger.closePreview(id, "owner").status shouldBe "closed"
             endings.size shouldBe 1
         }
@@ -69,9 +70,15 @@ class TerminalCommitSpec :
             }
             ledger.finishAdHocRun(id, entries)
             ledger.readRunProgress(id, "owner").status shouldBe "closed"
-            ledger.readProtocol(id, "owner").sections.getValue("automation").single().payload shouldBe
+            ledger
+                .readProtocol(id, "owner")
+                .sections
+                .getValue("automation")
+                .single()
+                .payload shouldBe
                 buildJsonObject { put("sealed", true) }
-            endings.toList() shouldBe listOf(TerminalRun("statement", RUN_KIND_QUERY, RunStatus.CLOSED, startedAt, clock.now))
+            endings.toList() shouldBe
+                listOf(TerminalRun("statement", RUN_KIND_QUERY, RunStatus.CLOSED, startedAt, clock.now))
             shouldThrow<IllegalRunTransition> { ledger.finishAdHocRun(id, entries) }
             endings.size shouldBe 1
         }
@@ -167,9 +174,10 @@ private fun Connection.waitForDeferredCheck() {
     createStatement().use { statement ->
         while (System.nanoTime() < deadline) {
             val waiting =
-                statement.executeQuery(
-                    "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = $COMMIT_FAULT_LOCK AND NOT granted",
-                ).use { it.next() }
+                statement
+                    .executeQuery(
+                        "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = $COMMIT_FAULT_LOCK AND NOT granted",
+                    ).use { it.next() }
             if (waiting) return
             Thread.sleep(10)
         }
