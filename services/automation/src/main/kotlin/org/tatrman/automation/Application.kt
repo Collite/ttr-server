@@ -22,6 +22,7 @@ import org.tatrman.automation.api.runRoutes
 import org.tatrman.automation.api.healthRoutes
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.launchPreviewEviction
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.ExecutorType
 import org.tatrman.automation.bundle.GitBundleSource
@@ -251,6 +252,7 @@ fun Application.module(config: Config) {
     // The served bundle: loaded at start (a failure leaves nothing served, the service up), then by the poll, the
     // CI call on merge and the manual POST /refresh (D-74). No repo configured = nothing is served.
     if (automation.bundleGit.url != null) {
+        launchPreviewEviction(bundles)
         launch {
             refreshQuietly(bundles)
             val every = automation.bundleGit.pollSeconds

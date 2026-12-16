@@ -12,8 +12,11 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -23,8 +26,13 @@ import org.tatrman.automation.bundle.BundleFixture.edit
 import org.tatrman.automation.config.BundleGitConfig
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * AU-server S0.2 T4 — `/refresh` over a real git repo (the fixture committed into a throwaway repo, read by
@@ -194,6 +202,66 @@ class RefreshSpec :
             book.rows.getValue(published.id) shouldBe receipt
         }
 
+        "an authorized touch extends idle expiry and an expired head is reloaded from source" {
+            val clock = PreviewClock()
+            val book = BundleFixture.MemoryBook()
+            val fixture = PreviewFixture(clock, book)
+            val bundles = fixture.bundles
+            val served = bundles.refresh().bundle
+            val first = bundles.refresh(PreviewFixture.FIRST, fixture.owner).bundle
+
+            clock.advance(Duration.ofHours(24).minusNanos(1))
+            val stranger = fixture.owner.copy(sub = "sub-other")
+            shouldThrow<AutomationException> { bundles.previewFor(first.id, stranger) }.code shouldBe
+                ErrorCode.BUNDLE_UNKNOWN
+            book.rows.getValue(first.id).second shouldBe first.loadedAt
+            bundles.visiblePreviews(fixture.owner).single().lastUsedAt shouldBe first.loadedAt
+            bundles.previewFor(first.id, fixture.owner) shouldBe first
+            book.rows.getValue(first.id).second shouldBe clock.instant()
+
+            clock.advance(Duration.ofHours(1))
+            val second = bundles.refresh(PreviewFixture.SECOND, fixture.owner).bundle
+            clock.advance(Duration.ofHours(23))
+            shouldThrow<AutomationException> { bundles.previewFor(first.id, fixture.owner) }.code shouldBe
+                ErrorCode.BUNDLE_UNKNOWN
+            bundles.previewFor(second.id, fixture.owner) shouldBe second
+
+            val reloaded = bundles.refresh(PreviewFixture.FIRST, fixture.owner)
+            reloaded.changed shouldBe true
+            reloaded.bundle.id shouldBe first.id
+            (reloaded.bundle === first) shouldBe false
+            fixture.checkouts shouldBe listOf(PreviewFixture.FIRST, PreviewFixture.SECOND, PreviewFixture.FIRST)
+            bundles.previews().map { it.bundle } shouldBe listOf(reloaded.bundle, second)
+            bundles.served shouldBe served
+            book.rows.keys shouldBe setOf(served.id, first.id, second.id)
+        }
+
+        "scheduled preview eviction reclaims entries without a refresh or an authorized read" {
+            val clock = PreviewClock()
+            val book = BundleFixture.MemoryBook()
+            val fixture = PreviewFixture(clock, book)
+            val bundles = fixture.bundles
+            val served = bundles.refresh().bundle
+            val first = bundles.refresh(PreviewFixture.FIRST, fixture.owner).bundle
+            clock.advance(Duration.ofHours(1))
+            val second = bundles.refresh(PreviewFixture.SECOND, fixture.owner).bundle
+            clock.advance(Duration.ofHours(23))
+
+            coroutineScope {
+                val sweep = launchPreviewEviction(bundles, interval = 5.milliseconds)
+                try {
+                    withTimeout(5_000) {
+                        while (bundles.previews().size == 2) delay(5)
+                    }
+                } finally {
+                    sweep.cancelAndJoin()
+                }
+            }
+            bundles.previews().single().bundle shouldBe second
+            bundles.served shouldBe served
+            book.rows.keys shouldBe setOf(served.id, first.id, second.id)
+        }
+
         "one refresh at a time: a second one meanwhile is 409 refresh-in-progress" {
             val entered = CompletableDeferred<Unit>()
             val release = CountDownLatch(1)
@@ -215,3 +283,44 @@ class RefreshSpec :
             }
         }
     })
+
+private class PreviewClock : Clock() {
+    @Volatile private var now = BundleFixture.clock.instant()
+
+    override fun getZone(): ZoneId = BundleFixture.clock.zone
+
+    override fun withZone(zone: ZoneId): Clock = Clock.fixed(now, zone)
+
+    override fun instant(): Instant = now
+
+    fun advance(duration: Duration) {
+        now = now.plus(duration)
+    }
+}
+
+private class PreviewFixture(clock: Clock, book: BundleBook) {
+    val owner = Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = "https://realm.test")
+    val checkouts = mutableListOf<String>()
+    private val checkout = BundleFixture.checkout()
+    val bundles =
+        BundleFixture.bundles(
+            BundleSource { checkout },
+            allowed = listOf("model/maya/*"),
+            book = book,
+            authority =
+                ChangePreviewAuthority { _, ref, _ ->
+                    ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", ref, "a".repeat(40), 1)
+                },
+            previewSource =
+                PreviewBundleSource { branch, sha, load ->
+                    checkouts += branch
+                    load(checkout.copy(branch = branch, commit = sha))
+                },
+            clock = clock,
+        )
+
+    companion object {
+        const val FIRST = "model/maya/1"
+        const val SECOND = "model/maya/2"
+    }
+}

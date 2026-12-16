@@ -2,7 +2,11 @@
 package org.tatrman.automation.bundle
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -17,6 +21,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.minutes
 
 /** The `bundles` rows of the ledger (contracts §2): one per loaded bundle; a preview's `last_used_at` moves on use. */
 interface BundleBook {
@@ -28,7 +33,7 @@ interface BundleBook {
     )
 }
 
-/** A preview bundle (D-111) and when it was last used — eviction (P4) reads [lastUsedAt]. */
+/** A preview bundle (D-111) and when it was last used. */
 data class Preview(
     val bundle: Bundle,
     val lastUsedAt: Instant,
@@ -161,18 +166,25 @@ class Bundles(
         entry: Preview,
     ) {
         authorizeAccess(id, entry)
-        previews.compute(entry.bundle.branch) { _, current ->
+        if (!touch(entry)) unknown(id)
+    }
+
+    private fun touch(entry: Preview): Boolean {
+        var touched = false
+        previews.computeIfPresent(entry.bundle.branch) { _, current ->
             val now = clock.instant()
-            if (current == null ||
-                current.bundle !== entry.bundle ||
+            if (current.bundle !== entry.bundle ||
                 current.proof != entry.proof ||
                 expired(current, now)
             ) {
-                unknown(id)
+                current
+            } else {
+                book.touch(current.bundle.id, now)
+                touched = true
+                current.copy(lastUsedAt = now)
             }
-            book.touch(id, now)
-            current.copy(lastUsedAt = now)
         }
+        return touched
     }
 
     private fun unknown(id: String): Nothing =
@@ -182,6 +194,14 @@ class Bundles(
         preview: Preview,
         now: Instant,
     ): Boolean = Duration.between(preview.lastUsedAt, now).toHours() >= previewsConfig.idleEvictHours
+
+    /** Release only registry references. Recheck under the same per-branch lock as authorized touches. */
+    internal fun evictIdlePreviews() {
+        val now = clock.instant()
+        for (branch in previews.keys) {
+            previews.computeIfPresent(branch) { _, current -> current.takeUnless { expired(it, now) } }
+        }
+    }
 
     suspend fun refresh(
         branch: String? = null,
@@ -262,9 +282,14 @@ class Bundles(
         val ref = "refs/heads/$branch"
         val proof = verify.authorize(person, ref, null)
         if (proof.fullRef != ref || !fullCommit.matches(proof.head)) previewUnavailable()
-        val prior = previews[branch]?.takeIf { it.proof == proof && it.owner == person }
+        val prior =
+            previews[branch]?.takeIf { it.proof == proof && it.owner == person && !expired(it, clock.instant()) }
+        if (prior != null) {
+            revalidate(person, proof)
+            if (touch(prior)) return RefreshOutcome(prior.bundle, changed = false)
+        }
         val bundle =
-            prior?.bundle ?: try {
+            try {
                 source.load(branch, proof.head) { checkout ->
                     if (checkout.branch != branch || checkout.commit != proof.head) previewChanged()
                     load(checkout, BundleKind.PREVIEW)
@@ -275,9 +300,9 @@ class Bundles(
         if (bundle.branch != branch || bundle.commit != proof.head) previewChanged()
         revalidate(person, proof)
         val now = clock.instant()
-        if (prior == null) book.record(bundle) else book.touch(bundle.id, now)
+        book.record(bundle)
         previews[branch] = Preview(bundle, now, person, proof)
-        return RefreshOutcome(bundle, changed = prior == null)
+        return RefreshOutcome(bundle, changed = true)
     }
 
     private fun revalidate(
@@ -315,5 +340,16 @@ class Bundles(
         const val UNCHANGED = "unchanged"
 
         private val log = LoggerFactory.getLogger(Bundles::class.java)
+    }
+}
+
+/** The application owns this job independently of served-bundle polling. */
+internal fun CoroutineScope.launchPreviewEviction(
+    bundles: Bundles,
+    interval: kotlin.time.Duration = 1.minutes,
+) = launch {
+    while (isActive) {
+        delay(interval)
+        bundles.evictIdlePreviews()
     }
 }
