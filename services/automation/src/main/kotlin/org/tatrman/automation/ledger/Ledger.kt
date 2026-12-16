@@ -35,6 +35,7 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import org.jetbrains.exposed.v1.jdbc.updateReturning
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.runner.EvaluationResult
@@ -308,8 +309,16 @@ class Ledger(
         val terminal: TerminalRun? = null,
     )
 
-    private fun ResultRow.terminalAt(status: RunStatus, endedAt: OffsetDateTime) =
-        TerminalRun(this[Runs.recipe], this[Runs.kind], status, this[Runs.startedAt].toInstant(), endedAt.toInstant())
+    private val terminalColumns = listOf(Runs.id, Runs.recipe, Runs.kind, Runs.status, Runs.startedAt, Runs.endedAt)
+
+    private fun ResultRow.toTerminalRun() =
+        TerminalRun(
+            this[Runs.recipe],
+            this[Runs.kind],
+            RunStatus.of(this[Runs.status]),
+            this[Runs.startedAt].toInstant(),
+            checkNotNull(this[Runs.endedAt]).toInstant(),
+        )
 
     private fun <T> RunTransition<T>.observeAfterCommit(): T {
         terminal?.let(::observeTerminal)
@@ -375,12 +384,12 @@ class Ledger(
                     is ClaimDecision.Replay -> Claim.Replay(decision.runId, dryRun = decision.dryRun)
                     is ClaimDecision.Wait -> Claim.Running(decision.runId, decision.status, dryRun = decision.dryRun)
                     is ClaimDecision.AbandonThenOpen -> {
-                        Runs.update({ Runs.id eq decision.runId }) {
-                            it[status] = RunStatus.ABANDONED.wire
-                            it[endedAt] = now.utc()
-                            it[error] = JsonObject(mapOf("code" to JsonPrimitive("run-abandoned")))
-                        }
-                        abandonedRun = row?.terminalAt(RunStatus.ABANDONED, now.utc())
+                        abandonedRun =
+                            Runs.updateReturning(terminalColumns, { Runs.id eq decision.runId }) {
+                                it[status] = RunStatus.ABANDONED.wire
+                                it[endedAt] = now.utc()
+                                it[error] = JsonObject(mapOf("code" to JsonPrimitive("run-abandoned")))
+                            }.single().toTerminalRun()
                         // After the abandon, in this transaction: the key's own stale run no longer holds the window.
                         Watermark.guardOpen(open)
                         Claim.Claimed(insertRun(open, now), abandoned = decision.runId, startedAt = now)
@@ -459,18 +468,17 @@ class Ledger(
         return transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
             val now = clock.instant().utc()
             val failed =
-                Runs.update({
-                    (Runs.id eq runId) and
-                        (
-                            Runs.status inList
-                                listOf(RunStatus.OPEN.wire, RunStatus.RUNNING.wire, RunStatus.EVALUATED.wire)
-                        )
-                }) {
+                Runs.updateReturning(
+                    terminalColumns,
+                    {
+                        (Runs.id eq runId) and
+                            (Runs.status inList listOf(RunStatus.OPEN.wire, RunStatus.RUNNING.wire, RunStatus.EVALUATED.wire))
+                    },
+                ) {
                     it[status] = RunStatus.FAILED.wire
                     it[endedAt] = now
                     it[Runs.error] = error
-                } == 1
-            if (!failed) return@transaction RunTransition(false)
+                }.singleOrNull() ?: return@transaction RunTransition(false)
             if (refusedIsland != null && !onRouteSilent(runId)) {
                 Runs.update({ Runs.id eq runId }) { it[Runs.refusedIsland] = refusedIsland }
             }
@@ -485,11 +493,7 @@ class Ledger(
                     )
                 insertProtocol(runId, ProtocolSection.AUTOMATION, entry, now)
             }
-            val row =
-                Runs.select(Runs.recipe, Runs.kind, Runs.startedAt)
-                    .where { Runs.id eq runId }
-                    .single()
-            RunTransition(true, row.terminalAt(RunStatus.FAILED, now))
+            RunTransition(true, failed.toTerminalRun())
         }.observeAfterCommit()
     }
 
@@ -1070,11 +1074,12 @@ class Ledger(
             }
             seal(runId, batchId, dryRun = true, now, row[Runs.program], row[Runs.port], advance = false)
             ensureRunBudget(runId, defaultBudget, clock)
-            Runs.update({ Runs.id eq runId }) {
-                it[status] = RunStatus.CLOSED.wire
-                it[endedAt] = now
-            }
-            RunTransition(result, row.terminalAt(RunStatus.CLOSED, now))
+            val closed =
+                Runs.updateReturning(terminalColumns, { Runs.id eq runId }) {
+                    it[status] = RunStatus.CLOSED.wire
+                    it[endedAt] = now
+                }.single()
+            RunTransition(result, closed.toTerminalRun())
         }.observeAfterCommit()
     }
 
@@ -1240,14 +1245,15 @@ class Ledger(
             seal(runId, batchId, dryRun = false, now, row[Runs.program], row[Runs.port], advance = !holdsWatermark)
             ensureRunBudget(runId, defaultBudget, clock, wetClose = true)
             val status = if (waiting) RunStatus.WAITING else RunStatus.CLOSED
-            Runs.update({ Runs.id eq runId }) {
-                it[Runs.status] = status.wire
-                // D-97: a waiting run is never abandoned and has not ended; the last group's decision ends it.
-                if (!waiting) it[endedAt] = now
-            }
+            val updated =
+                Runs.updateReturning(terminalColumns, { Runs.id eq runId }) {
+                    it[Runs.status] = status.wire
+                    // D-97: the last group's decision ends a waiting run.
+                    if (!waiting) it[endedAt] = now
+                }.single()
             RunTransition(
                 CloseResult(status.wire, RunBatch(batchId.toString(), outcome, all.size), protocolRef),
-                if (waiting) null else row.terminalAt(status, now),
+                if (waiting) null else updated.toTerminalRun(),
             )
         }.observeAfterCommit()
     }
@@ -1697,17 +1703,20 @@ class Ledger(
             now,
         )
         val by = (attribution["by"] as? JsonPrimitive)?.content
-        if (last) {
-            Batches.update({ Batches.id eq batchId }) {
-                it[state] = "committed"
-                it[committedBy] = by
-                it[committedAt] = now
+        val terminal =
+            if (last) {
+                Batches.update({ Batches.id eq batchId }) {
+                    it[state] = "committed"
+                    it[committedBy] = by
+                    it[committedAt] = now
+                }
+                Runs.updateReturning(terminalColumns, { Runs.id eq runId }) {
+                    it[Runs.status] = RunStatus.CLOSED.wire
+                    it[endedAt] = now
+                }.single().toTerminalRun()
+            } else {
+                null
             }
-            Runs.update({ Runs.id eq runId }) {
-                it[Runs.status] = RunStatus.CLOSED.wire
-                it[endedAt] = now
-            }
-        }
         return RunTransition(
             HeldDecision(
                 batchId.toString(),
@@ -1720,7 +1729,7 @@ class Ledger(
                 unknown = counts["unknown"] ?: 0,
                 by = by,
             ),
-            if (last) run.terminalAt(RunStatus.CLOSED, now) else null,
+            terminal,
         )
     }
 
@@ -2071,11 +2080,7 @@ class Ledger(
         outermost("finishAdHocRun")
         val terminal = transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
             lockRun(runId)
-            val row =
-                Runs.select(Runs.status, Runs.recipe, Runs.kind, Runs.startedAt)
-                    .where { Runs.id eq runId }
-                    .single()
-            val from = RunStatus.of(row[Runs.status])
+            val from = RunStatus.of(Runs.select(Runs.status).where { Runs.id eq runId }.single()[Runs.status])
             val to = if (error == null) RunStatus.CLOSED else RunStatus.FAILED
             if (from !in setOf(RunStatus.OPEN, RunStatus.RUNNING)) throw IllegalRunTransition(runId, from, to)
             if (isSealed(runId)) throw ProtocolSealed(runId)
@@ -2090,12 +2095,11 @@ class Ledger(
                     it[at] = now
                 }
             }
-            Runs.update({ Runs.id eq runId }) {
+            Runs.updateReturning(terminalColumns, { Runs.id eq runId }) {
                 it[status] = to.wire
                 it[endedAt] = now
                 if (error != null) it[Runs.error] = error
-            }
-            row.terminalAt(to, now)
+            }.single().toTerminalRun()
         }
         observeTerminal(terminal)
     }
@@ -2232,10 +2236,10 @@ class Ledger(
             transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
                 val now = clock.instant()
                 // Numeric elapsed milliseconds avoid floating-point rounding at the strict grace boundary.
-                val rows =
+                val ids =
                     exec(
                         """
-                        SELECT id, recipe, kind, started_at FROM automation.runs
+                        SELECT id FROM automation.runs
                         WHERE status IN ('open', 'running', 'evaluated')
                           -- A verified expiry is linked to its original approval and retries only this hold run.
                           AND NOT (kind = '$RUN_KIND_PERFORM' AND engine_task_id IS NOT NULL)
@@ -2254,27 +2258,18 @@ class Ledger(
                         ),
                         StatementType.SELECT,
                     ) { rs ->
-                        buildList<Pair<UUID, TerminalRun>> {
-                            while (rs.next()) {
-                                val run = TerminalRun(
-                                    rs.getString("recipe"),
-                                    rs.getString("kind"),
-                                    RunStatus.ABANDONED,
-                                    rs.getObject("started_at", OffsetDateTime::class.java).toInstant(),
-                                    now,
-                                )
-                                add(rs.getObject("id", UUID::class.java) to run)
-                            }
+                        buildList<UUID> {
+                            while (rs.next()) add(rs.getObject("id", UUID::class.java))
                         }
                     } ?: error("abandonment sweep answered no result")
-                if (rows.isNotEmpty()) {
-                    Runs.update({ Runs.id inList rows.map { it.first } }) {
+                if (ids.isEmpty()) return@transaction emptyList<Pair<UUID, TerminalRun>>()
+                val updated =
+                    Runs.updateReturning(terminalColumns, { Runs.id inList ids }) {
                         it[status] = RunStatus.ABANDONED.wire
                         it[endedAt] = now.utc()
                         it[error] = JsonObject(mapOf("code" to JsonPrimitive("run-abandoned")))
-                    }
-                }
-                rows
+                    }.associate { it[Runs.id] to it.toTerminalRun() }
+                ids.map { id -> id to updated.getValue(id) }
             }
         expired.forEach { (_, run) ->
             observeTerminal(run)
