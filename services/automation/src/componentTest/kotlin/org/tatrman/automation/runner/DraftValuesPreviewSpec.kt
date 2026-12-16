@@ -537,6 +537,7 @@ class DraftValuesPreviewSpec :
                         fixture.rowWrites.get() shouldBe 0
                         bundles.served shouldBe served
 
+                        registryClock.now = registryClock.now.plus(Duration.ofHours(24))
                         val draftWorld = draft.resolve("model/worlds/demo.ttrm")
                         val enabledDebug = draftWorld.readText()
                         draftWorld.writeText(enabledDebug.replace("debug: true,", "debug: true, enabled: false,"))
@@ -562,7 +563,7 @@ class DraftValuesPreviewSpec :
                         draftManifestPath.writeText(pristineDraft.replace(hash, changedHash))
                         commit = "f".repeat(40)
                         open(refresh()).status shouldBe HttpStatusCode.BadRequest
-                        transaction { Runs.selectAll().count() } shouldBe 3L
+                        transaction { Runs.selectAll().count() } shouldBe 4L
                     }
                 }
             } finally {
