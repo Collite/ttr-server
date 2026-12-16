@@ -68,12 +68,15 @@ class ApplicationReadersSpec :
             staging.toFile().deleteRecursively()
         }
 
-        suspend fun api(block: suspend ApplicationTestBuilder.(Application) -> Unit) {
+        suspend fun api(
+            overrides: String = "",
+            block: suspend ApplicationTestBuilder.(Application) -> Unit,
+        ) {
             try {
                 testApplication {
                     lateinit var installed: Application
                     application {
-                        module(config)
+                        module(ConfigFactory.parseString(overrides).withFallback(config).resolve())
                         installed = this
                     }
                     startApplication()
@@ -272,6 +275,25 @@ class ApplicationReadersSpec :
                             put("message", "the protocol is outside the historical read window")
                         }
                 }
+            }
+        }
+
+        "mounted protocol GET uses both the configured window and the service clock" {
+            val id = completed()
+            transaction {
+                Runs.update({ Runs.id eq id }) {
+                    it[endedAt] = clock.instant().minus(Duration.ofHours(13)).atOffset(ZoneOffset.UTC)
+                }
+            }
+            val path = "/automation/runs/$id/protocol"
+            api(overrides = "automation.retention.protocolDays = 2") { _ ->
+                client.get(path) { bearerAuth(token) }.status shouldBe HttpStatusCode.OK
+            }
+            api(overrides = "automation.clock.skew = 36h") { _ ->
+                client.get(path) { bearerAuth(token) }.status shouldBe HttpStatusCode.OK
+            }
+            api(overrides = "automation.retention.protocolDays = 2\nautomation.clock.skew = 36h") { _ ->
+                client.get(path) { bearerAuth(token) }.status shouldBe HttpStatusCode.Gone
             }
         }
 
