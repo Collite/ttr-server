@@ -55,6 +55,7 @@ enum class ErrorCode(
     PAUSED("paused", HttpStatusCode.ServiceUnavailable, "S3.3"),
     RUN_ABANDONED("run-abandoned", HttpStatusCode.ServiceUnavailable, "S1.3"),
     PROTOCOL_RENDERER_UNAVAILABLE("protocol-renderer-unavailable", HttpStatusCode.NotImplemented, "S1.3"),
+    PROTOCOL_EXPIRED("protocol-expired", HttpStatusCode.Gone, "S4.3"),
     PREVIEW_UNSUPPORTED("preview-unsupported", HttpStatusCode.NotImplemented, "S1.3"),
     RUN_CLOSED("run-closed", HttpStatusCode.Conflict, "S1.3"),
     CLOSE_NOT_READY("close-not-ready", HttpStatusCode.Conflict, "S1.3"),

@@ -88,10 +88,17 @@ class ProtocolRecorder(
     suspend fun read(
         run: UUID,
         caller: Caller,
-    ): ProtocolDocument =
+    ): ProtocolDocument = readOwned { ledger.readProtocol(run, caller.sub) }
+
+    internal suspend fun isGetExpired(
+        run: UUID,
+        caller: Caller,
+    ): Boolean = readOwned { ledger.isProtocolGetExpired(run, caller.sub) }
+
+    private suspend fun <T> readOwned(read: () -> T): T =
         withContext(Dispatchers.IO) {
             try {
-                ledger.readProtocol(run, caller.sub)
+                read()
             } catch (_: NoSuchRun) {
                 // Unknown, legacy-unowned and other subjects' handles are deliberately indistinguishable.
                 throw AutomationException(ErrorCode.IDENTITY, "the protocol is not available to this caller")

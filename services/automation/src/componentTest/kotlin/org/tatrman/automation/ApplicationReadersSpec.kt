@@ -12,9 +12,11 @@ import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.*
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
 import org.tatrman.automation.apply.*
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.ledger.*
@@ -24,6 +26,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.time.Clock
 import java.time.Duration
+import java.time.ZoneOffset
 import java.util.UUID
 
 /** The real production module, migrations, auth and ledger; no test-only routing or runtime assembly. */
@@ -212,6 +215,63 @@ class ApplicationReadersSpec :
                 RunEvaluations.selectAll().count() shouldBe 0L
                 RunOutputs.selectAll().count() shouldBe 0L
                 Batches.selectAll().count() shouldBe 0L
+            }
+        }
+
+        "historical protocol GET discloses expiry only to the owner and preserves renderer errors" {
+            val id = completed()
+            val legacy = open(null)
+            val ended = clock.instant().minus(Duration.ofDays(401)).atOffset(ZoneOffset.UTC)
+            transaction {
+                Runs.update({ Runs.id eq id }) { it[endedAt] = ended }
+                Runs.update({ Runs.id eq legacy }) {
+                    it[status] = RunStatus.CLOSED.wire
+                    it[endedAt] = ended
+                }
+            }
+            api { _ ->
+                val path = "/automation/runs/$id/protocol"
+                val renamed = realm.person(username = "renamed", subject = "sub-maya")
+                val other = realm.person(username = "maya", subject = "different-subject")
+
+                client.get(path).status shouldBe HttpStatusCode.Unauthorized
+                client.get("/automation/runs/not-a-uuid/protocol") { bearerAuth(token) }.status shouldBe
+                    HttpStatusCode.BadRequest
+                val hidden =
+                    listOf(
+                        path to other,
+                        "$path?render=pt" to other,
+                        "$path?render=bad" to other,
+                        "/automation/runs/$legacy/protocol" to token,
+                        "/automation/runs/${UUID.randomUUID()}/protocol" to token,
+                    ).map { (url, bearer) ->
+                        val response = client.get(url) { bearerAuth(bearer) }
+                        response.status shouldBe HttpStatusCode.Forbidden
+                        response.bodyAsText()
+                    }
+                hidden.distinct().size shouldBe 1
+                Json.parseToJsonElement(hidden.first()).jsonObject.getValue("error").jsonObject.getValue("code") shouldBe
+                    JsonPrimitive("identity")
+
+                val pt = client.get("$path?render=pt") { bearerAuth(token) }
+                pt.status shouldBe HttpStatusCode.NotImplemented
+                Json.parseToJsonElement(pt.bodyAsText()).jsonObject.getValue("error").jsonObject.getValue("code") shouldBe
+                    JsonPrimitive("protocol-renderer-unavailable")
+                val invalid = client.get("$path?render=bad") { bearerAuth(token) }
+                invalid.status shouldBe HttpStatusCode.BadRequest
+                Json.parseToJsonElement(invalid.bodyAsText()).jsonObject.getValue("error").jsonObject.getValue("code") shouldBe
+                    JsonPrimitive("bad-request")
+
+                for ((url, bearer) in listOf(path to token, "$path?render=raw" to renamed)) {
+                    val response = client.get(url) { bearerAuth(bearer) }
+                    response.status shouldBe HttpStatusCode.Gone
+                    val error = Json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("error").jsonObject
+                    error.filterValues { it != JsonNull } shouldBe
+                        buildJsonObject {
+                            put("code", "protocol-expired")
+                            put("message", "the protocol is outside the historical read window")
+                        }
+                }
             }
         }
 

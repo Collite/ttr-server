@@ -52,6 +52,10 @@ class ProtocolRoutesSpec :
         val ledger = mockk<Ledger>()
         beforeEach {
             clearMocks(ledger)
+            every { ledger.isProtocolGetExpired(any(), any()) } answers {
+                if (firstArg<UUID>() != id || secondArg<String>() != "sub-maya") throw NoSuchRun(firstArg())
+                false
+            }
             every { ledger.readProtocol(any(), any()) } answers {
                 if (firstArg<UUID>() == id &&
                     secondArg<String>() == "sub-maya"
@@ -98,6 +102,7 @@ class ProtocolRoutesSpec :
                     response.bodyAsText().contains(token) shouldBe false
                 }
             }
+            verify(exactly = 2) { ledger.isProtocolGetExpired(id, "sub-maya") }
             verify(exactly = 2) { ledger.readProtocol(id, "sub-maya") }
             confirmVerified(ledger)
         }
@@ -145,6 +150,18 @@ class ProtocolRoutesSpec :
                 client.get("/automation/runs/$id/protocol?render=unknown") { bearerAuth(token) }.status shouldBe
                     HttpStatusCode.BadRequest
             }
+        }
+
+        "expired raw reads return the standard refusal without loading the protocol document" {
+            every { ledger.isProtocolGetExpired(id, "sub-maya") } returns true
+            api {
+                val response = client.get("/automation/runs/$id/protocol?render=raw") { bearerAuth(token) }
+                response.status shouldBe HttpStatusCode.Gone
+                val error = Json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("error").jsonObject
+                error.getValue("code") shouldBe JsonPrimitive("protocol-expired")
+                error.getOrDefault("detail", JsonNull) shouldBe JsonNull
+            }
+            verify(exactly = 0) { ledger.readProtocol(any(), any()) }
         }
 
         "declared parameter values retain nulls, exact decimals and canonical temporal values" {
