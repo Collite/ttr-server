@@ -16,12 +16,16 @@ import org.tatrman.automation.api.ErrorCode
 import java.util.UUID
 import kotlin.coroutines.EmptyCoroutineContext
 
-internal enum class NativeStepKind(val label: String) {
+internal enum class NativeStepKind(
+    val label: String,
+) {
     PART("part"),
     PORT("port"),
 }
 
-internal enum class NativeStepEngine(val label: String) {
+internal enum class NativeStepEngine(
+    val label: String,
+) {
     QUERY("query"),
     DUCKDB("duckdb"),
 }
@@ -87,7 +91,13 @@ class NativeStepTelemetry(
         }
     }
 
-    private fun logOutcome(span: Span?, runId: UUID, kind: String, engine: String, outcome: String) {
+    private fun logOutcome(
+        span: Span?,
+        runId: UUID,
+        kind: String,
+        engine: String,
+        outcome: String,
+    ) {
         val scope = runCatching { span?.makeCurrent() }.getOrNull()
         try {
             // The service appender captures MDC. This event carries only the explicit step fields.
@@ -101,7 +111,13 @@ class NativeStepTelemetry(
                     .addKeyValue(STEP_KIND, kind)
                     .addKeyValue(STEP_ENGINE, engine)
                     .addKeyValue(STEP_OUTCOME, outcome)
-                    .log("automation.island runId={} step.kind={} step.engine={} step.outcome={}", id, kind, engine, outcome)
+                    .log(
+                        "automation.island runId={} step.kind={} step.engine={} step.outcome={}",
+                        id,
+                        kind,
+                        engine,
+                        outcome,
+                    )
             } finally {
                 if (mdc == null) MDC.clear() else MDC.setContextMap(mdc)
             }
@@ -110,7 +126,9 @@ class NativeStepTelemetry(
         }
     }
 
-    private enum class Outcome(val label: String) {
+    private enum class Outcome(
+        val label: String,
+    ) {
         SUCCEEDED("succeeded"),
         REFUSED("refused"),
         FAILED("failed"),

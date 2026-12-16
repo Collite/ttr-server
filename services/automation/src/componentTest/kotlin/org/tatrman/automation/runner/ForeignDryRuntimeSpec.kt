@@ -100,7 +100,13 @@ class ForeignDryRuntimeSpec :
             val body = bodyPath.readText()
             val tracer = mockk<Tracer>()
             val logger = mockk<Logger>()
-            val f = DryForeignFixture(bundle, tempdir().toPath(), realm, nativeTelemetry = NativeStepTelemetry(tracer, logger))
+            val f =
+                DryForeignFixture(
+                    bundle,
+                    tempdir().toPath(),
+                    realm,
+                    nativeTelemetry = NativeStepTelemetry(tracer, logger),
+                )
             f.approve()
             f.useRuntime(
                 ForeignDryWorker { call ->

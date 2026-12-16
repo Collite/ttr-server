@@ -6,6 +6,9 @@ protocol of every run, and serves the run API under `/automation/...`.
 With OpenTelemetry enabled, Automation reports the count and duration of committed terminal
 recipe, query and typed perform runs.
 
+Native recipe parts and output ports report bounded execution outcomes in logs and, when
+OpenTelemetry is enabled, in `automation.island` spans.
+
 Documentation: [automation](../../docs/reference/units/automation.md) ·
 [overview](../../docs/overview/automation.md) ·
 [debug an automation run](../../docs/how-to/debug-an-automation-run.md)

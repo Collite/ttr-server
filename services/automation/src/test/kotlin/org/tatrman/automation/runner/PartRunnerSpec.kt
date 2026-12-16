@@ -154,7 +154,10 @@ class PartRunnerSpec :
                         recordRead = protocol::part,
                         nativeTelemetry = probe.telemetry,
                     ).use { runner ->
-                        repeat(2) { shouldThrow<IllegalStateException> { runner.all() }.message shouldBe "journal refused" }
+                        repeat(2) {
+                            shouldThrow<IllegalStateException> { runner.all() }.message shouldBe
+                                "journal refused"
+                        }
                         probe.spans.associate { it.step("kind") to it.step("outcome") } shouldBe
                             mapOf("part" to "failed", "port" to "failed")
                         probe.spans.size shouldBe 2
@@ -173,18 +176,12 @@ class PartRunnerSpec :
         "a located Door refusal keeps the public evidence and adds no observation on retry" {
             val base = splitRecipe()
             val island = base.manifest.islands.single()
+            val direct = ManifestOutput("rows", "direct.sql", columns = COLUMNS, storage = "erp_db")
             val recipe =
                 base.copy(
                     manifest =
                         base.manifest.copy(
-                            islands = listOf(
-                                island.copy(
-                                    schema = "er",
-                                    outputs = listOf(
-                                        ManifestOutput("rows", "direct.sql", columns = COLUMNS, storage = "erp_db"),
-                                    ),
-                                ),
-                            ),
+                            islands = listOf(island.copy(schema = "er", outputs = listOf(direct))),
                         ),
                     statements = base.statements + ("direct.sql" to "SELECT 1"),
                 )
@@ -203,7 +200,9 @@ class PartRunnerSpec :
                             reads.incrementAndGet()
                             throw refused
                         },
-                        Staging(LocalStagingStore(Files.createTempDirectory("au-door-refused"))) { writes.incrementAndGet() },
+                        Staging(
+                            LocalStagingStore(Files.createTempDirectory("au-door-refused")),
+                        ) { writes.incrementAndGet() },
                         work,
                         nativeTelemetry = probe.telemetry,
                     ).use { runner ->
@@ -224,7 +223,10 @@ class PartRunnerSpec :
                             it.status.statusCode shouldBe StatusCode.ERROR
                             it.events.size shouldBe 0
                         }
-                        probe.logs.single().formattedMessage.contains("synthetic restricted text") shouldBe false
+                        probe.logs
+                            .single()
+                            .formattedMessage
+                            .contains("synthetic restricted text") shouldBe false
                     }
                 }
             } finally {
@@ -305,6 +307,7 @@ class PartRunnerSpec :
                         ReadResult(Table(listOf(ManifestColumn("key", "text")), listOf(listOf("12"), listOf("13"))))
                     }
                 }
+
             data class Snapshot(
                 val outputs: List<RunOutput>,
                 val bytes: List<List<Byte>>,

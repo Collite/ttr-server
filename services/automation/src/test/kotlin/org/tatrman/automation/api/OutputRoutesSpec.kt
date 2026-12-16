@@ -252,16 +252,17 @@ class OutputRoutesSpec :
             suspend fun snapshot(telemetry: NativeStepTelemetry): ResponseSnapshot {
                 val fixture =
                     RunSessionFixture(
-                        door = Door { read ->
-                            if (read.island == "shortfall") {
-                                throw AutomationException(
-                                    ErrorCode.OUT_OF_SCOPE_READ,
-                                    "fixture refused",
-                                    buildJsonObject { put("island", "shortfall") },
-                                )
-                            }
-                            ReadResult(Table(read.columns, listOf(listOf("4711", "fixture"))))
-                        },
+                        door =
+                            Door { read ->
+                                if (read.island == "shortfall") {
+                                    throw AutomationException(
+                                        ErrorCode.OUT_OF_SCOPE_READ,
+                                        "fixture refused",
+                                        buildJsonObject { put("island", "shortfall") },
+                                    )
+                                }
+                                ReadResult(Table(read.columns, listOf(listOf("4711", "fixture"))))
+                            },
                         nativeTelemetry = telemetry,
                     )
                 lateinit var result: ResponseSnapshot

@@ -63,12 +63,18 @@ class NativeStepContextSpec :
                     }
                 val firstRunner =
                     PartRunner(
-                        first, door, Staging(LocalStagingStore(tempdir().toPath())) {}, work,
+                        first,
+                        door,
+                        Staging(LocalStagingStore(tempdir().toPath())) {},
+                        work,
                         nativeTelemetry = probe.telemetry,
                     )
                 val secondRunner =
                     PartRunner(
-                        second, door, Staging(LocalStagingStore(tempdir().toPath())) {}, work,
+                        second,
+                        door,
+                        Staging(LocalStagingStore(tempdir().toPath())) {},
+                        work,
                         nativeTelemetry = probe.telemetry,
                     )
                 try {
@@ -76,16 +82,24 @@ class NativeStepContextSpec :
                         coroutineScope {
                             val owner = async(firstParent.asContextElement()) { firstRunner.all() }
                             val entered = firstRead.await()
-                            val waiter = async(laterParent.asContextElement(), CoroutineStart.UNDISPATCHED) { firstRunner.all() }
+                            val waiter =
+                                async(laterParent.asContextElement(), CoroutineStart.UNDISPATCHED) { firstRunner.all() }
                             owner.cancelAndJoin()
                             finishRead.complete(Unit)
-                            waiter.await().single().table.rows shouldBe stepTable.rows
+                            waiter
+                                .await()
+                                .single()
+                                .table.rows shouldBe stepTable.rows
                             withContext(secondParent.asContextElement()) {
-                                secondRunner.all().single().table.rows shouldBe stepTable.rows
+                                secondRunner
+                                    .all()
+                                    .single()
+                                    .table.rows shouldBe stepTable.rows
                                 Span.current().spanContext shouldBe secondParent.spanContext
                             }
                             val groups = probe.spans.groupBy { it.traceId }
-                            groups.keys shouldBe setOf(firstParent.spanContext.traceId, secondParent.spanContext.traceId)
+                            groups.keys shouldBe
+                                setOf(firstParent.spanContext.traceId, secondParent.spanContext.traceId)
                             for ((parent, read) in listOf(firstParent to entered, secondParent to secondRead.await())) {
                                 val spans = groups.getValue(parent.spanContext.traceId)
                                 val port = spans.single { it.step("kind") == "port" }
@@ -95,8 +109,10 @@ class NativeStepContextSpec :
                                 read.spanId shouldBe part.spanId
                             }
                             calls.get() shouldBe 2
-                            probe.logs.map { log -> log.keyValuePairs.single { it.key == "runId" }.value }
-                                .groupingBy { it }.eachCount() shouldBe
+                            probe.logs
+                                .map { log -> log.keyValuePairs.single { it.key == "runId" }.value }
+                                .groupingBy { it }
+                                .eachCount() shouldBe
                                 mapOf(first.id.toString() to 2, second.id.toString() to 2)
                         }
                     }
@@ -117,13 +133,17 @@ class NativeStepContextSpec :
                 val workJob = SupervisorJob()
                 val work = CoroutineScope(workJob + Dispatchers.Default)
                 val entered = CompletableDeferred<Unit>()
-                val door = Door {
-                    entered.complete(Unit)
-                    kotlinx.coroutines.awaitCancellation()
-                }
+                val door =
+                    Door {
+                        entered.complete(Unit)
+                        kotlinx.coroutines.awaitCancellation()
+                    }
                 val runner =
                     PartRunner(
-                        context, door, Staging(LocalStagingStore(tempdir().toPath())) {}, work,
+                        context,
+                        door,
+                        Staging(LocalStagingStore(tempdir().toPath())) {},
+                        work,
                         nativeTelemetry = probe.telemetry,
                     )
                 try {
@@ -138,12 +158,18 @@ class NativeStepContextSpec :
                     }
                     val unstarted =
                         PartRunner(
-                            context, door, Staging(LocalStagingStore(tempdir().toPath())) {}, work,
+                            context,
+                            door,
+                            Staging(LocalStagingStore(tempdir().toPath())) {},
+                            work,
                             nativeTelemetry = probe.telemetry,
                         )
                     unstarted.use { shouldThrow<CancellationException> { it.all() } }
                     probe.spans.single().step("outcome") shouldBe "cancelled"
-                    probe.logs.single().keyValuePairs.associate { it.key to it.value } shouldBe
+                    probe.logs
+                        .single()
+                        .keyValuePairs
+                        .associate { it.key to it.value } shouldBe
                         mapOf(
                             "runId" to context.id.toString(),
                             "step.kind" to "port",
@@ -166,7 +192,9 @@ private fun stepRecipe(combine: Boolean): LoadedRecipe {
     val output =
         if (combine) {
             ManifestOutput(
-                "rows", "direct.sql", columns = stepColumns,
+                "rows",
+                "direct.sql",
+                columns = stepColumns,
                 combine = ManifestCombine("combine.sql", parts = listOf("source")),
             )
         } else {
@@ -174,7 +202,11 @@ private fun stepRecipe(combine: Boolean): LoadedRecipe {
         }
     return LoadedRecipe(
         "step",
-        RecipeManifest(3, islands = listOf(ManifestIsland("output", outputs = listOf(output))), waves = listOf(listOf("output"))),
+        RecipeManifest(
+            3,
+            islands = listOf(ManifestIsland("output", outputs = listOf(output))),
+            waves = listOf(listOf("output")),
+        ),
         ManifestRecipe("step", parts = if (combine) listOf(part) else emptyList()),
         mapOf("source.sql" to "SOURCE", "combine.sql" to "SELECT value FROM source", "direct.sql" to "DIRECT"),
     )

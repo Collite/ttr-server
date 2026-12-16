@@ -46,13 +46,15 @@ class NativeStepTelemetrySpec :
                     try {
                         MDC.put("callerText", secret)
                         telemetry.observe(runId, NativeStepKind.PART, NativeStepEngine.QUERY) { 42 } shouldBe 42
-                        val thrown = shouldThrow<AutomationException> {
-                            telemetry.observe(runId, NativeStepKind.PORT, NativeStepEngine.QUERY) { throw refused }
-                        }
+                        val thrown =
+                            shouldThrow<AutomationException> {
+                                telemetry.observe(runId, NativeStepKind.PORT, NativeStepEngine.QUERY) { throw refused }
+                            }
                         (thrown === refused) shouldBe true
-                        val journalError = shouldThrow<IllegalStateException> {
-                            telemetry.observe(runId, NativeStepKind.PORT, NativeStepEngine.DUCKDB) { throw failed }
-                        }
+                        val journalError =
+                            shouldThrow<IllegalStateException> {
+                                telemetry.observe(runId, NativeStepKind.PORT, NativeStepEngine.DUCKDB) { throw failed }
+                            }
                         (journalError === failed) shouldBe true
                         MDC.get("callerText") shouldBe secret
                     } finally {
@@ -68,17 +70,19 @@ class NativeStepTelemetrySpec :
                     val spans = exporter.finishedSpanItems
                     spans.map { it.name } shouldBe List(3) { "automation.island" }
                     spans.map { it.attributes.asMap().mapKeys { (key, _) -> key.key } } shouldBe fields
-                    spans.map { it.status.statusCode } shouldBe listOf(StatusCode.UNSET, StatusCode.ERROR, StatusCode.ERROR)
+                    spans.map { it.status.statusCode } shouldBe
+                        listOf(StatusCode.UNSET, StatusCode.ERROR, StatusCode.ERROR)
                     spans.forEach {
                         it.status.description shouldBe ""
                         it.events.size shouldBe 0
                     }
                     logs.list.size shouldBe 3
                     logs.list.zip(fields).forEach { (log, expected) ->
-                        log.keyValuePairs.associate { it.key to it.value } shouldBe expected + ("runId" to runId.toString())
+                        log.keyValuePairs.associate { it.key to it.value } shouldBe
+                            expected + ("runId" to runId.toString())
                         log.formattedMessage shouldBe
                             "automation.island runId=$runId step.kind=${expected["step.kind"]} " +
-                                "step.engine=${expected["step.engine"]} step.outcome=${expected["step.outcome"]}"
+                            "step.engine=${expected["step.engine"]} step.outcome=${expected["step.outcome"]}"
                         log.throwableProxy shouldBe null
                         log.mdcPropertyMap.containsKey("callerText") shouldBe false
                     }
@@ -99,10 +103,11 @@ class NativeStepTelemetrySpec :
             val exporter = InMemorySpanExporter.create()
             SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build().use { provider ->
                 val failed = IllegalStateException("original")
-                val thrown = shouldThrow<IllegalStateException> {
-                    NativeStepTelemetry(provider.get("test"), logger)
-                        .observe(runId, NativeStepKind.PORT, NativeStepEngine.DUCKDB) { throw failed }
-                }
+                val thrown =
+                    shouldThrow<IllegalStateException> {
+                        NativeStepTelemetry(provider.get("test"), logger)
+                            .observe(runId, NativeStepKind.PORT, NativeStepEngine.DUCKDB) { throw failed }
+                    }
                 (thrown === failed) shouldBe true
                 exporter.finishedSpanItems.single().name shouldBe "automation.island"
             }
