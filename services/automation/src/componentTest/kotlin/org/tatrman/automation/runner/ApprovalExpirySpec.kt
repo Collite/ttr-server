@@ -60,6 +60,8 @@ import org.tatrman.automation.ledger.TerminalRun
 import org.tatrman.automation.writer.RowWritesQueryFake
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -78,6 +80,16 @@ class ApprovalExpirySpec :
             expiryFixture { fixture ->
                 val (f, runtime, engine, history, fake) = fixture
                 val original = waiting(f, runtime, engine)
+                val waitingAt = f.base.now
+                try {
+                    f.base.now = waitingAt.plus(Duration.ofDays(401))
+                    val protocol = read("/automation/runs/$original/protocol", engine.token)
+                    protocol.getValue("sections").jsonObject.getValue("automation").jsonArray.any {
+                        it.jsonObject.getValue("payload").jsonObject["sealed"] == JsonPrimitive(true)
+                    } shouldBe true
+                } finally {
+                    f.base.now = waitingAt
+                }
                 history.original = original.toString()
                 val request = expiryRequest(original)
                 val before = fake.writes.size
@@ -231,12 +243,16 @@ class ApprovalExpirySpec :
                 history.original = original.toString()
                 val before = fake.writes.size
                 val request = expiryRequest(original)
+                f.base.now = f.base.now.plusSeconds(1)
                 perform(engine.token, request).status shouldBe HttpStatusCode.ServiceUnavailable
                 salesState("4711") shouldBe listOf("held", "Sales")
                 fake.writes.size shouldBe before + 2
 
                 val status = read("/automation/runs/$original", engine.token)
                 status["status"] shouldBe JsonPrimitive("closed")
+                val endedAt = Instant.parse(status.getValue("endedAt").jsonPrimitive.content)
+                endedAt shouldBe f.clock.instant()
+                (endedAt > Instant.parse(status.getValue("startedAt").jsonPrimitive.content)) shouldBe true
                 val decision =
                     status
                         .getValue("actions")
@@ -248,6 +264,18 @@ class ApprovalExpirySpec :
                 val hold = decision.getValue("holdRun").jsonPrimitive.content
                 read("/automation/runs/$hold", engine.token)["status"] shouldBe JsonPrimitive("open")
                 writes(hold, engine.token).none { it["event"] == JsonPrimitive("performed") } shouldBe true
+                val beforeHistoricalRead = f.base.now
+                val baseAtDeadline = endedAt.plus(Duration.ofDays(400)).minus(f.config.clockSkew)
+                try {
+                    f.base.now = baseAtDeadline.minusNanos(1_000)
+                    read("/automation/runs/$original/protocol", engine.token)
+                    f.base.now = baseAtDeadline
+                    client.get("/automation/runs/$original/protocol") { bearerAuth(engine.token) }.status shouldBe
+                        HttpStatusCode.Gone
+                    read("/automation/runs/$hold/protocol", engine.token)["run"] shouldBe JsonPrimitive(hold)
+                } finally {
+                    f.base.now = beforeHistoricalRead
+                }
                 f.base.now = f.base.now.plusSeconds(3600)
                 f.ledger.abandonExpiredRuns() shouldBe emptyList()
                 fixture.endings.map { it.kind to it.status } shouldBe listOf(RUN_KIND_RECIPE to RunStatus.CLOSED)

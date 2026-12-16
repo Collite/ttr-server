@@ -75,10 +75,11 @@ class ProtocolExpirySpec :
             return id
         }
 
-        "the default window expires terminal protocols at the stored end plus 400 days" {
+        "the default window uses the stored end and leaves old unfinished protocols readable" {
+            clock.now = ended.minus(Duration.ofDays(401))
             val terminal = listOf(RunStatus.CLOSED, RunStatus.FAILED, RunStatus.ABANDONED).map { run(it, ended) }
-            val missingEnd = run(RunStatus.CLOSED, null)
-            val expected = (terminal + missingEnd).associateWith { ledger.readProtocol(it, owner) }
+            val retained = listOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED, RunStatus.CLOSED).map { run(it, null) }
+            val expected = (terminal + retained).associateWith { ledger.readProtocol(it, owner) }
             val deadline = ended.plus(Duration.ofDays(400))
 
             testApplication {
@@ -105,9 +106,9 @@ class ProtocolExpirySpec :
                     deadline.plus(1, ChronoUnit.MICROS) to HttpStatusCode.Gone,
                 )) {
                     clock.now = now
-                    for (id in terminal + missingEnd) {
+                    for (id in terminal + retained) {
                         val response = client.get("/automation/runs/$id/protocol") { bearerAuth(token) }
-                        response.status shouldBe if (id == missingEnd) HttpStatusCode.OK else status
+                        response.status shouldBe if (id in retained) HttpStatusCode.OK else status
                         if (response.status == HttpStatusCode.OK) {
                             Json.decodeFromString<ProtocolDocument>(response.bodyAsText()) shouldBe expected.getValue(id)
                         }

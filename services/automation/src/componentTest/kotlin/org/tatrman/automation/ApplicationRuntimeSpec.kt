@@ -51,6 +51,7 @@ import java.security.KeyStore
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -133,11 +134,15 @@ class ApplicationRuntimeSpec :
             val f = fixture(offlineDeployment = true)
             val uploader = realm.service("offline-fixture")
             val peer = realm.service("offline-peer")
-            val config = """automation.ops.importDeployments { "sub-offline-fixture" = ["release_offline"] }"""
+            val config =
+                """
+                automation.ops.importDeployments { "sub-offline-fixture" = ["release_offline"] }
+                automation.clock.skew = 0h
+                """.trimIndent()
             val item =
                 """
                 {
-                  "externalId":" local-1 ", "asOf":"2026-10-19T12:00:00Z",
+                  "externalId":" local-1 ", "asOf":"2020-10-19T12:00:00Z",
                   "keys":[{"order-number":"4711"}],
                   "verdicts":[{"key":{"order-number":"4711"},"route":"release","verdict_reason":"fixture"}],
                   "actions":[{"key":{"order-number":"4711"},"action":"notify","status":"skipped"}]
@@ -154,6 +159,7 @@ class ApplicationRuntimeSpec :
                     setBody("""{"deployment":"release_offline","engine":"python-offline","runs":[$itemJson]}""")
                 }
                 lateinit var runId: String
+                val beforeIngest = Instant.now().truncatedTo(ChronoUnit.MICROS)
                 f.api(extraConfig = config) { _ ->
                     submit(bearer = peer).status shouldBe HttpStatusCode.Forbidden
                     coroutineScope {
@@ -168,11 +174,14 @@ class ApplicationRuntimeSpec :
                     }
                     runId = transaction { Runs.selectAll().single()[Runs.id].toString() }
                 }
+                val firstEnd = transaction { requireNotNull(Runs.selectAll().single()[Runs.endedAt]).toInstant() }
+                (firstEnd >= beforeIngest) shouldBe true
                 f.api(extraConfig = config) { _ ->
                     val reordered =
                         JsonObject(originalEvidence.entries.reversed().associate { it.toPair() })
                     Json.parseToJsonElement(submit(reordered.toString()).bodyAsText()) shouldBe
                         Json.parseToJsonElement("""{"imported":1,"rejected":0}""")
+                    transaction { Runs.selectAll().single()[Runs.endedAt]?.toInstant() } shouldBe firstEnd
                     val conflict = submit(item.replace("4711", "4712"))
                     Json.parseToJsonElement(conflict.bodyAsText()) shouldBe
                         Json.parseToJsonElement("""{"imported":0,"rejected":1}""")
