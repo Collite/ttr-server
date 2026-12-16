@@ -288,6 +288,10 @@ class Bundles(
             revalidate(person, proof)
             if (touch(prior)) return RefreshOutcome(prior.bundle, changed = false)
         }
+        evictIdlePreviews()
+        if (branch !in previews.keys && previews.size >= previewsConfig.max) {
+            throw AutomationException(ErrorCode.PREVIEWS_FULL, "preview capacity reached")
+        }
         val bundle =
             try {
                 source.load(branch, proof.head) { checkout ->

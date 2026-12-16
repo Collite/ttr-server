@@ -262,6 +262,69 @@ class RefreshSpec :
             book.rows.keys shouldBe setOf(served.id, first.id, second.id)
         }
 
+        "capacity is checked after authority and before checkout or ledger writes" {
+            val clock = PreviewClock()
+            val book = BundleFixture.MemoryBook()
+            val fixture = PreviewFixture(clock, book, max = 1)
+            val bundles = fixture.bundles
+            val served = bundles.refresh().bundle
+            val first = bundles.refresh(PreviewFixture.FIRST, fixture.owner).bundle
+            val before = book.rows.toMap()
+
+            val stranger = fixture.owner.copy(sub = "sub-other")
+            shouldThrow<AutomationException> { bundles.refresh(PreviewFixture.SECOND, stranger) }.code shouldBe
+                ErrorCode.REFRESH_FORBIDDEN
+            val full = shouldThrow<AutomationException> { bundles.refresh(PreviewFixture.SECOND, fixture.owner) }
+            full.code shouldBe ErrorCode.PREVIEWS_FULL
+            full.detail shouldBe null
+            fixture.checkouts shouldBe listOf(PreviewFixture.FIRST)
+            book.rows shouldBe before
+            bundles.previews().single().bundle shouldBe first
+            bundles.served shouldBe served
+
+            bundles.refresh(PreviewFixture.FIRST, fixture.owner).changed shouldBe false
+            fixture.head = "b".repeat(40)
+            val replacement = bundles.refresh(PreviewFixture.FIRST, fixture.owner)
+            replacement.changed shouldBe true
+            bundles.previews().single().bundle shouldBe replacement.bundle
+
+            clock.advance(Duration.ofHours(24))
+            val admitted = bundles.refresh(PreviewFixture.SECOND, fixture.owner).bundle
+            bundles.previews().single().bundle shouldBe admitted
+            book.rows.keys shouldBe setOf(served.id, first.id, replacement.bundle.id, admitted.id)
+        }
+
+        "competing preview admissions cannot overbook and failed checkout cannot consume capacity" {
+            val entered = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val book = BundleFixture.MemoryBook()
+            val fixture = PreviewFixture(PreviewClock(), book, max = 1) { branch ->
+                if (branch == PreviewFixture.FIRST) {
+                    entered.complete(Unit)
+                    check(release.await(10, TimeUnit.SECONDS))
+                    throw CheckoutFailedException("fixture refused checkout")
+                }
+            }
+            val bundles = fixture.bundles
+            coroutineScope {
+                val attempt = async {
+                    shouldThrow<AutomationException> { bundles.refresh(PreviewFixture.FIRST, fixture.owner) }
+                }
+                try {
+                    entered.await()
+                    shouldThrow<AutomationException> { bundles.refresh(PreviewFixture.SECOND, fixture.owner) }.code shouldBe
+                        ErrorCode.REFRESH_IN_PROGRESS
+                } finally {
+                    release.countDown()
+                }
+                attempt.await().code shouldBe ErrorCode.CHECKOUT_FAILED
+            }
+            bundles.previews() shouldBe emptyList()
+            book.rows shouldBe emptyMap()
+            val admitted = bundles.refresh(PreviewFixture.SECOND, fixture.owner).bundle
+            bundles.previews().single().bundle shouldBe admitted
+        }
+
         "one refresh at a time: a second one meanwhile is 409 refresh-in-progress" {
             val entered = CompletableDeferred<Unit>()
             val release = CountDownLatch(1)
@@ -298,9 +361,15 @@ private class PreviewClock : Clock() {
     }
 }
 
-private class PreviewFixture(clock: Clock, book: BundleBook) {
+private class PreviewFixture(
+    clock: Clock,
+    book: BundleBook,
+    max: Int = 16,
+    beforeLoad: (String) -> Unit = {},
+) {
     val owner = Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = "https://realm.test")
     val checkouts = mutableListOf<String>()
+    var head = "a".repeat(40)
     private val checkout = BundleFixture.checkout()
     val bundles =
         BundleFixture.bundles(
@@ -308,15 +377,18 @@ private class PreviewFixture(clock: Clock, book: BundleBook) {
             allowed = listOf("model/maya/*"),
             book = book,
             authority =
-                ChangePreviewAuthority { _, ref, _ ->
-                    ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", ref, "a".repeat(40), 1)
+                ChangePreviewAuthority { person, ref, _ ->
+                    if (person.subject != owner.sub) previewForbidden()
+                    ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", ref, head, 1)
                 },
             previewSource =
                 PreviewBundleSource { branch, sha, load ->
                     checkouts += branch
+                    beforeLoad(branch)
                     load(checkout.copy(branch = branch, commit = sha))
                 },
             clock = clock,
+            maxPreviews = max,
         )
 
     companion object {

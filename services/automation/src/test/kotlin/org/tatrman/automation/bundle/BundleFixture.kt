@@ -120,9 +120,10 @@ object BundleFixture {
         authority: ChangePreviewAuthority? = null,
         previewSource: PreviewBundleSource? = source as? PreviewBundleSource,
         clock: Clock = this.clock,
+        maxPreviews: Int = 16,
     ) = Bundles(
         "master",
-        PreviewsConfig(allowed, 24),
+        PreviewsConfig(allowed, 24, max = maxPreviews),
         source,
         BundleLoader(authorMap, clock),
         book,

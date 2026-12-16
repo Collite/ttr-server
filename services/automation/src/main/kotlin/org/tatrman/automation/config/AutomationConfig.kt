@@ -66,7 +66,12 @@ data class PreviewsConfig(
     val allowedBranches: List<String>,
     val idleEvictHours: Long,
     val authority: ChangePreviewAuthorityConfig? = null,
-)
+    val max: Int = 16,
+) {
+    init {
+        require(max > 0) { "automation.bundle.previews.max must be positive" }
+    }
+}
 
 data class ChangePreviewAuthorityConfig(
     val endpoint: URI,
@@ -388,6 +393,7 @@ data class AutomationConfig(
                     PreviewsConfig(
                         allowedBranches = c.getStringList("bundle.previews.allowedBranches"),
                         idleEvictHours = c.getLong("bundle.previews.idleEvictHours"),
+                        max = c.getInt("bundle.previews.max"),
                         authority =
                             ChangePreviewAuthorityConfig.load(
                                 c.optString("bundle.previews.authority.url"),
