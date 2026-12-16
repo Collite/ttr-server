@@ -47,6 +47,7 @@ internal fun wetRuntimeFixture(
     candidates: () -> List<String> = { keys },
     ledgerFor: (org.tatrman.automation.ledger.Ledger) -> org.tatrman.automation.ledger.Ledger = { it },
     afterPrepare: (Bundle) -> Bundle = { it },
+    terminalRun: (org.tatrman.automation.ledger.TerminalRun) -> Unit = {},
 ): Triple<DurableRuntimeFixture, org.tatrman.automation.writer.RowWritesQueryFake, Unit> {
     val root = ApprovalFixture.copyTo(temp.resolve("branch"))
     val catalog =
@@ -167,6 +168,7 @@ internal fun wetRuntimeFixture(
             tokens = tokens,
             runAsCaller = runAsCaller,
             ledgerFor = ledgerFor,
+            terminalRun = terminalRun,
         )
     return Triple(f, fake, Unit)
 }

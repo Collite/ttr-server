@@ -13,8 +13,11 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.apply.*
 import org.tatrman.automation.ledger.*
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.TokenKind
 import java.time.*
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -24,11 +27,13 @@ class CloseLedgerSpec :
         LedgerTestDb.ready()
         val now = Instant.parse("2026-10-23T12:00:00Z")
         val clock = MutableClock(now)
-        val ledger = Ledger(Duration.ofMinutes(30), clock)
+        val endings = ConcurrentLinkedQueue<TerminalRun>()
+        val ledger = Ledger(Duration.ofMinutes(30), clock, terminalRun = { endings.add(it) })
         val decision = EvaluationResult(VerdictSummary(emptyMap(), 0), emptyList())
         beforeEach {
             LedgerTestDb.reset()
             clock.now = now
+            endings.clear()
         }
 
         fun open(
@@ -95,10 +100,12 @@ class CloseLedgerSpec :
                 .last()
                 .payload.jsonObject["applied"] shouldBe JsonPrimitive(0)
             clock.now = now.plusSeconds(7200)
-            val restarted = Ledger(Duration.ofMinutes(30), clock)
+            val restarted = Ledger(Duration.ofMinutes(30), clock, terminalRun = { endings.add(it) })
             restarted.closePreview(id, "owner") shouldBe result
             restarted.readRunProgress(id, "owner") shouldBe progress
             restarted.readProtocol(id, "owner") shouldBe protocol
+            endings.toList() shouldBe
+                listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, now, now.plusSeconds(5)))
             transaction {
                 BatchRows.selectAll().single()[BatchRows.status] shouldBe "staged"
                 Batches.selectAll().single()[Batches.committedAt] shouldBe null
@@ -125,9 +132,29 @@ class CloseLedgerSpec :
                     .getValue("writes")
                     .size shouldBe 2
                 ledger.readRunBatch(id, "owner").rows shouldBe emptyList()
+                endings.toList() shouldBe
+                    listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, now, now))
             } finally {
                 pool.shutdownNow()
             }
+        }
+
+        "close observes a committed run before cleanup and does not count a retry from a new runtime" {
+            val id = open()
+            evaluate(id)
+            val caller = Caller("owner", "owner", emptySet(), TokenKind.PERSON, "test")
+            clock.now = now.plusSeconds(1)
+            val closer =
+                RunCloser(ledger, release = {
+                    endings.size shouldBe 1
+                    error("injected cleanup failure")
+                })
+            shouldThrow<IllegalStateException> { closer.close(id, caller) }.message shouldBe "injected cleanup failure"
+            val restarted = Ledger(Duration.ofMinutes(30), clock, terminalRun = { endings.add(it) })
+            RunCloser(restarted).close(id, caller).status shouldBe "closed"
+            restarted.findRun(id)!!.open.dryRun shouldBe true
+            endings.toList() shouldBe
+                listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, now, clock.now))
         }
 
         "owner filtering precedes status and seal checks for unknown, other and legacy handles" {
@@ -210,6 +237,7 @@ class CloseLedgerSpec :
                 Ledger(
                     Duration.ofMinutes(30),
                     ticking,
+                    terminalRun = { endings.add(it) },
                 ).closePreview(id, "owner")
             }.code shouldBe
                 ErrorCode.BUDGET
@@ -217,6 +245,8 @@ class CloseLedgerSpec :
             ledger.readProtocol(id, "owner") shouldBe protocol
             ledger.readRunProgress(id, "owner").endedAt shouldBe null
             ledger.findRun(id)!!.status shouldBe RunStatus.EVALUATED
+            endings.toList() shouldBe emptyList()
             ledger.closePreview(id, "owner").status shouldBe "closed"
+            endings.size shouldBe 1
         }
     })

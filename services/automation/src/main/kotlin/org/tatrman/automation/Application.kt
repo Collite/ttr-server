@@ -137,6 +137,7 @@ fun Application.module(config: Config) {
             clock = clock,
             protocolHistory = Duration.ofDays(automation.retention.protocolDays),
             abandoned = telemetry::abandoned,
+            terminalRun = telemetry::runEnded,
         )
     val ledgerBundles = LedgerBundles()
     val writerDdl =

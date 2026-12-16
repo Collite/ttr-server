@@ -5,6 +5,10 @@ import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.trace.Tracer
+import org.tatrman.automation.ledger.RUN_KIND_PERFORM
+import org.tatrman.automation.ledger.RUN_KIND_QUERY
+import org.tatrman.automation.ledger.RUN_KIND_RECIPE
+import org.tatrman.automation.ledger.TerminalRun
 import java.time.Duration
 
 /**
@@ -18,25 +22,34 @@ class AutomationTelemetry(
     val tracer: Tracer = openTelemetry.getTracer(SCOPE)
     private val meter = openTelemetry.getMeter(SCOPE)
 
-    private val runsTotal = meter.counterBuilder(RUNS_TOTAL).setDescription("Runs ended, by recipe and status").build()
+    private val runsTotal =
+        meter
+            .counterBuilder(
+                RUNS_TOTAL,
+            ).setDescription("Runs ended, by recipe, status and kind")
+            .build()
     private val runDuration =
         meter
             .histogramBuilder(RUN_DURATION)
             .setUnit("s")
-            .setDescription("Run wall time, open to close")
+            .setDescription("Run wall time, open to terminal status")
             .build()
     private val refreshTotal = meter.counterBuilder(REFRESH_TOTAL).setDescription("/refresh calls, by outcome").build()
     private val abandonedTotal =
         meter.counterBuilder(ABANDONED_TOTAL).setDescription("Runs the clock abandoned (D-46)").build()
 
-    fun runEnded(
-        recipe: String,
-        status: String,
-        duration: Duration,
-    ) {
-        val attributes = Attributes.of(RECIPE, recipe, STATUS, status)
+    fun runEnded(run: TerminalRun) {
+        val kind =
+            when (run.kind) {
+                RUN_KIND_RECIPE -> "run"
+                RUN_KIND_QUERY, RUN_KIND_PERFORM -> run.kind
+                else -> return
+            }
+        val recipe = if (run.kind == RUN_KIND_QUERY && run.recipe.startsWith("golem:")) "golem" else run.recipe
+        val attributes = Attributes.of(RECIPE, recipe, STATUS, run.status.wire, KIND, kind)
+        val duration = Duration.between(run.startedAt, run.endedAt)
         runsTotal.add(1, attributes)
-        runDuration.record(duration.toMillis() / 1000.0, attributes)
+        runDuration.record(duration.toMillis().coerceAtLeast(0L) / 1000.0, attributes)
     }
 
     fun refreshed(outcome: String) = refreshTotal.add(1, Attributes.of(OUTCOME, outcome))
@@ -64,6 +77,7 @@ class AutomationTelemetry(
         val DEPLOYMENT: AttributeKey<String> = AttributeKey.stringKey("deployment")
         val RUN_AS: AttributeKey<String> = AttributeKey.stringKey("run_as")
         val STATUS: AttributeKey<String> = AttributeKey.stringKey("status")
+        val KIND: AttributeKey<String> = AttributeKey.stringKey("kind")
         val OUTCOME: AttributeKey<String> = AttributeKey.stringKey("outcome")
     }
 }

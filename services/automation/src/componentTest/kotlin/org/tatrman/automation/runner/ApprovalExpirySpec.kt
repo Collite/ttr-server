@@ -52,10 +52,16 @@ import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.Ledger
+import org.tatrman.automation.ledger.ProtocolSection
+import org.tatrman.automation.ledger.RUN_KIND_PERFORM
+import org.tatrman.automation.ledger.RUN_KIND_RECIPE
+import org.tatrman.automation.ledger.RunStatus
+import org.tatrman.automation.ledger.TerminalRun
 import org.tatrman.automation.writer.RowWritesQueryFake
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -219,7 +225,8 @@ class ApprovalExpirySpec :
                         callOriginal()
                     }
                 }
-            }) { (f, runtime, engine, history, fake) ->
+            }) { fixture ->
+                val (f, runtime, engine, history, fake) = fixture
                 val original = waiting(f, runtime, engine, keys = listOf("4711"))
                 history.original = original.toString()
                 val before = fake.writes.size
@@ -243,6 +250,7 @@ class ApprovalExpirySpec :
                 writes(hold, engine.token).none { it["event"] == JsonPrimitive("performed") } shouldBe true
                 f.base.now = f.base.now.plusSeconds(3600)
                 f.ledger.abandonExpiredRuns() shouldBe emptyList()
+                fixture.endings.map { it.kind to it.status } shouldBe listOf(RUN_KIND_RECIPE to RunStatus.CLOSED)
 
                 val retry = perform(engine.token, request)
                 retry.status shouldBe HttpStatusCode.OK
@@ -252,6 +260,8 @@ class ApprovalExpirySpec :
                 read("/automation/runs/$hold", engine.token)["status"] shouldBe JsonPrimitive("closed")
                 fake.writes.size shouldBe before + 2
                 writes(hold, engine.token).count { it["event"] == JsonPrimitive("performed") } shouldBe 1
+                fixture.endings.map { it.kind to it.status } shouldBe
+                    listOf(RUN_KIND_RECIPE to RunStatus.CLOSED, RUN_KIND_PERFORM to RunStatus.CLOSED)
             }
         }
 
@@ -322,8 +332,42 @@ class ApprovalExpirySpec :
             }
         }
 
+        "ordinary typed perform records a committed execution failure but not a refused request" {
+            expiryFixture(ledgerFor = { ledger ->
+                spyk(ledger).also { spy ->
+                    every { spy.appendProtocol(any(), ProtocolSection.WRITES, any()) } throws
+                        AutomationException(ErrorCode.BUDGET, "injected journal failure before the Door")
+                }
+            }) { fixture ->
+                val token = fixture.engine.token
+                perform(token, """{"key":{"unknown":"4711"}}""").status shouldBe HttpStatusCode.BadRequest
+                fixture.endings.size shouldBe 0
+                val response = perform(token, """{"key":{"order":"4711"},"params":{"department":"Sales"}}""")
+                response.status shouldBe HttpStatusCode.GatewayTimeout
+                fixture.fake.writes.size shouldBe 0
+                fixture.endings.single().let {
+                    it.kind shouldBe RUN_KIND_PERFORM
+                    it.status shouldBe RunStatus.FAILED
+                }
+            }
+        }
+
+        "an ordinary typed perform with an unknown Door outcome seals as closed" {
+            expiryFixture { fixture ->
+                fixture.fake.loseCommit = { true }
+                val request = """{"key":{"order":"4711"},"params":{"department":"Sales"},"idempotencyKey":"unknown"}"""
+                val response = perform(fixture.engine.token, request)
+                response.status shouldBe HttpStatusCode.OK
+                Json.parseToJsonElement(response.bodyAsText()).jsonObject["outcome"] shouldBe JsonPrimitive("unknown")
+                perform(fixture.engine.token, request).status shouldBe HttpStatusCode.OK
+                fixture.endings.single().status shouldBe RunStatus.CLOSED
+                fixture.fake.writes.size shouldBe 1
+            }
+        }
+
         "legacy hold performs exactly as before and asserts no timer decision" {
-            expiryFixture { (f, runtime, engine, _, fake) ->
+            expiryFixture { fixture ->
+                val (f, runtime, engine, _, fake) = fixture
                 val original = waiting(f, runtime, engine)
                 val before = fake.writes.size
                 val request = """{"key":{"order":"4711"},"params":{"department":"Sales"},"idempotencyKey":"legacy"}"""
@@ -334,6 +378,11 @@ class ApprovalExpirySpec :
                 result["expiry"] shouldBe null
                 perform(engine.token, request).status shouldBe HttpStatusCode.OK
                 fake.writes.size shouldBe before + 2
+                fixture.endings.single().let {
+                    it.kind shouldBe RUN_KIND_PERFORM
+                    it.recipe shouldBe "hold"
+                    it.status shouldBe RunStatus.CLOSED
+                }
                 f.ledger
                     .heldGroup(original, orderKey("4711"))
                     .statuses
@@ -349,6 +398,7 @@ private data class ExpiryFixture(
     val history: ExpiryHistoryStub,
     val fake: RowWritesQueryFake,
     val realm: TestRealm,
+    val endings: ConcurrentLinkedQueue<TerminalRun>,
 )
 
 private suspend fun expiryFixture(
@@ -362,6 +412,7 @@ private suspend fun expiryFixture(
             val engine =
                 Caller("sub-process-engine", "process-engine", setOf("hartland-ops"), TokenKind.SERVICE, bearer)
             val root = Files.createTempDirectory("automation-expiry-")
+            val endings = ConcurrentLinkedQueue<TerminalRun>()
             val (f, fake) =
                 wetRuntimeFixture(
                     root,
@@ -377,6 +428,7 @@ private suspend fun expiryFixture(
                         ),
                     runAsCaller = false,
                     ledgerFor = ledgerFor,
+                    terminalRun = { endings.add(it) },
                     afterPrepare = { bundle ->
                         val recipe = bundle.recipes.getValue("release_order")
                         val coverage =
@@ -405,7 +457,7 @@ private suspend fun expiryFixture(
                         install(Authentication) { AutomationBearerProvider.register(this, verifier) }
                         routing { authenticate(AUTOMATION_AUTH) { runRoutes(runtime) } }
                     }
-                    test(ExpiryFixture(f, runtime, engine, history, fake, realm))
+                    test(ExpiryFixture(f, runtime, engine, history, fake, realm, endings))
                 }
             } finally {
                 runtime.shutdown()
