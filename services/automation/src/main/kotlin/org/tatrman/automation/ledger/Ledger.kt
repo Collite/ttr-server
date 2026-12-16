@@ -52,6 +52,7 @@ import org.tatrman.automation.apply.ApplyRow.Companion.HISTORY_AT
 import org.tatrman.automation.apply.ApplyRow.Companion.HISTORY_OUTCOME
 import org.tatrman.automation.writer.RowIdentity
 import org.tatrman.automation.writer.Settlement
+import org.slf4j.LoggerFactory
 import org.tatrman.automation.writer.RowOutcome
 import org.tatrman.automation.protocol.IslandExecution
 import org.tatrman.automation.protocol.ProtocolDocument
@@ -297,9 +298,32 @@ class Ledger(
     private val defaultBudget: Duration,
     private val clock: Clock = Clock.systemUTC(),
     private val protocolHistory: Duration = Duration.ofDays(400),
-    private val abandoned: (recipe: String) -> Unit = {},
     private val terminalRun: (TerminalRun) -> Unit = {},
+    private val abandoned: (recipe: String) -> Unit = {},
 ) {
+    private val log = LoggerFactory.getLogger(Ledger::class.java)
+
+    private data class RunTransition<out T>(
+        val result: T,
+        val terminal: TerminalRun? = null,
+    )
+
+    private fun ResultRow.terminalAt(status: RunStatus, endedAt: OffsetDateTime) =
+        TerminalRun(this[Runs.recipe], this[Runs.kind], status, this[Runs.startedAt].toInstant(), endedAt.toInstant())
+
+    private fun <T> RunTransition<T>.observeAfterCommit(): T {
+        terminal?.let(::observeTerminal)
+        return result
+    }
+
+    private fun observeTerminal(run: TerminalRun) {
+        try {
+            terminalRun(run)
+        } catch (_: Exception) {
+            log.warn("could not observe committed run completion")
+        }
+    }
+
     /**
      * Opens a run, or answers the key's existing one (D-46). Without a key every call opens a run.
      *
@@ -1014,7 +1038,7 @@ class Ledger(
                 )
             if (from == RunStatus.CLOSED) {
                 check(isSealed(runId) && row[Runs.endedAt] != null) { "closed run is missing its seal/end time" }
-                return@transaction result
+                return@transaction RunTransition(result)
             }
             if (isSealed(runId)) throw ProtocolSealed(runId)
             ensureStagingAvailable(runId)
@@ -1042,8 +1066,8 @@ class Ledger(
                 it[status] = RunStatus.CLOSED.wire
                 it[endedAt] = now
             }
-            result
-        }
+            RunTransition(result, row.terminalAt(RunStatus.CLOSED, now))
+        }.observeAfterCommit()
     }
 
     /**
@@ -1081,19 +1105,23 @@ class Ledger(
                 check(batch[Batches.state] in setOf("committed", "reverted")) {
                     "a closed wet run has an uncommitted batch"
                 }
-                return@transaction CloseResult(
-                    RunStatus.CLOSED.wire,
-                    RunBatch(batchId.toString(), batch[Batches.state], batch[Batches.rows]),
-                    protocolRef,
+                return@transaction RunTransition(
+                    CloseResult(
+                        RunStatus.CLOSED.wire,
+                        RunBatch(batchId.toString(), batch[Batches.state], batch[Batches.rows]),
+                        protocolRef,
+                    ),
                 )
             }
             if (from == RunStatus.WAITING) {
                 // S2.3: the close already committed the auto rows and sealed; the held groups await their decisions.
                 check(isSealed(runId) && batch[Batches.state] == "held") { "a waiting run has no held batch" }
-                return@transaction CloseResult(
-                    RunStatus.WAITING.wire,
-                    RunBatch(batchId.toString(), "held", batch[Batches.rows]),
-                    protocolRef,
+                return@transaction RunTransition(
+                    CloseResult(
+                        RunStatus.WAITING.wire,
+                        RunBatch(batchId.toString(), "held", batch[Batches.rows]),
+                        protocolRef,
+                    ),
                 )
             }
             if (isSealed(runId)) throw ProtocolSealed(runId)
@@ -1209,8 +1237,11 @@ class Ledger(
                 // D-97: a waiting run is never abandoned and has not ended; the last group's decision ends it.
                 if (!waiting) it[endedAt] = now
             }
-            CloseResult(status.wire, RunBatch(batchId.toString(), outcome, all.size), protocolRef)
-        }
+            RunTransition(
+                CloseResult(status.wire, RunBatch(batchId.toString(), outcome, all.size), protocolRef),
+                if (waiting) null else row.terminalAt(status, now),
+            )
+        }.observeAfterCommit()
     }
 
     /**
@@ -1489,17 +1520,19 @@ class Ledger(
             if (mine.isEmpty()) throw NoHeldGroup(runId, group)
             val recorded = (mine.first()[BatchRows.row] as? JsonObject)?.get(DECIDED) as? JsonObject
             if (recorded != null) {
-                return@transaction HeldDecision(
-                    batchId.toString(),
-                    group,
-                    (recorded["decision"] as JsonPrimitive).content,
-                    mine.count { it[BatchRows.status] == "applied" },
-                    mine.count { it[BatchRows.status] == "skipped" },
-                    RunStatus.of(run[Runs.status]).wire,
-                    failed = mine.count { it[BatchRows.status] == "failed" },
-                    unknown = mine.count { it[BatchRows.status] == "staged" },
-                    replayed = true,
-                    by = (recorded["by"] as? JsonPrimitive)?.content,
+                return@transaction RunTransition(
+                    HeldDecision(
+                        batchId.toString(),
+                        group,
+                        (recorded["decision"] as JsonPrimitive).content,
+                        mine.count { it[BatchRows.status] == "applied" },
+                        mine.count { it[BatchRows.status] == "skipped" },
+                        RunStatus.of(run[Runs.status]).wire,
+                        failed = mine.count { it[BatchRows.status] == "failed" },
+                        unknown = mine.count { it[BatchRows.status] == "staged" },
+                        replayed = true,
+                        by = (recorded["by"] as? JsonPrimitive)?.content,
+                    ),
                 )
             }
             val attribution =
@@ -1507,8 +1540,8 @@ class Ledger(
                     put("by", JsonPrimitive(by))
                     answer?.let { put("answer", JsonPrimitive(it.toString())) }
                 }
-            settleHeld(runId, batchId, group, mine, RunStatus.of(run[Runs.status]), decision, attribution)
-        }
+            settleHeld(run, batchId, group, mine, decision, attribution)
+        }.observeAfterCommit()
     }
 
     /**
@@ -1539,11 +1572,13 @@ class Ledger(
                 }
                 val id = UUID.fromString(holdId)
                 val status = RunStatus.of(Runs.select(Runs.status).where { Runs.id eq id }.single()[Runs.status])
-                return@transaction when (status) {
-                    RunStatus.CLOSED -> Claim.Replay(id, dryRun = false)
-                    RunStatus.OPEN -> Claim.Running(id, status, dryRun = false)
-                    else -> expiryConflict("hold-unavailable", "the verified expiry's hold cannot be resumed")
-                }
+                return@transaction RunTransition(
+                    when (status) {
+                        RunStatus.CLOSED -> Claim.Replay(id, dryRun = false)
+                        RunStatus.OPEN -> Claim.Running(id, status, dryRun = false)
+                        else -> expiryConflict("hold-unavailable", "the verified expiry's hold cannot be resumed")
+                    },
+                )
             }
             if (!active || run[Runs.startedAt].toInstant() > taskStartedAt) {
                 val message =
@@ -1578,9 +1613,9 @@ class Ledger(
                     put("expiry", evidence)
                     put("holdRun", JsonPrimitive(id.toString()))
                 }
-            settleHeld(original, batch, group, rows, status, "expire", attribution)
-            Claim.Claimed(id, startedAt = now)
-        }
+            val settled = settleHeld(run, batch, group, rows, "expire", attribution)
+            RunTransition(Claim.Claimed(id, startedAt = now), settled.terminal)
+        }.observeAfterCommit()
     }
 
     private fun groupRows(
@@ -1605,14 +1640,14 @@ class Ledger(
 
     /** The caller holds the original run lock. Preserve the seal and close only after the last group settles. */
     private fun settleHeld(
-        runId: UUID,
+        run: ResultRow,
         batchId: UUID,
         group: JsonObject,
         mine: List<org.jetbrains.exposed.v1.core.ResultRow>,
-        status: RunStatus,
         decision: String,
         attribution: JsonObject,
-    ): HeldDecision {
+    ): RunTransition<HeldDecision> {
+        val runId = run[Runs.id]
         val now = clock.instant().utc()
         val evidence =
             kotlinx.serialization.json.buildJsonObject {
@@ -1665,16 +1700,19 @@ class Ledger(
                 it[endedAt] = now
             }
         }
-        return HeldDecision(
-            batchId.toString(),
-            group,
-            decision,
-            counts["applied"] ?: 0,
-            counts["skipped"] ?: 0,
-            if (last) RunStatus.CLOSED.wire else status.wire,
-            failed = counts["failed"] ?: 0,
-            unknown = counts["unknown"] ?: 0,
-            by = by,
+        return RunTransition(
+            HeldDecision(
+                batchId.toString(),
+                group,
+                decision,
+                counts["applied"] ?: 0,
+                counts["skipped"] ?: 0,
+                if (last) RunStatus.CLOSED.wire else RunStatus.of(run[Runs.status]).wire,
+                failed = counts["failed"] ?: 0,
+                unknown = counts["unknown"] ?: 0,
+                by = by,
+            ),
+            if (last) run.terminalAt(RunStatus.CLOSED, now) else null,
         )
     }
 

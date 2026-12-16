@@ -45,6 +45,7 @@ import org.tatrman.automation.ledger.*
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
@@ -68,7 +69,8 @@ class EngineSeamOpenSpec :
         val deployment = "release_native_event"
         val t0 = Instant.parse("2026-11-14T06:00:00Z")
         val clock = MutableClock(t0)
-        val ledger = Ledger(Duration.ofMinutes(30), clock)
+        val endings = ConcurrentLinkedQueue<TerminalRun>()
+        val ledger = Ledger(Duration.ofMinutes(30), clock, terminalRun = { endings.add(it) })
         val maya = Caller("maya-id", "maya", setOf("hartland-sales-managers"), TokenKind.PERSON, "maya-token")
         // The engine's client-credentials bearer; the fixture world grants its role the deployment's named identity.
         val engine =
@@ -117,6 +119,7 @@ class EngineSeamOpenSpec :
         beforeEach {
             LedgerTestDb.reset()
             clock.now = t0
+            endings.clear()
         }
 
         fun open(
@@ -896,6 +899,46 @@ class EngineSeamOpenSpec :
             closeWith(id, "failed" to "translator_unavailable", "failed" to "translator_unavailable")
             lastTo() shouldBe t0
             transaction { ProgramWindows.selectAll().single()[ProgramWindows.run] } shouldNotBe id
+        }
+
+        "wet close counts once, and a held run ends only after its last decision" {
+            closeWet(runId(open(windowed).open(recipe, OpenRequest(deployment, windowPort()), maya)))
+            endings.single().status shouldBe RunStatus.CLOSED
+            clock.now = t0.plusSeconds(60)
+            val startedAt = clock.now
+            val heldRun = runId(open(windowed).open(recipe, OpenRequest(deployment, windowPort()), maya))
+            val first = buildJsonObject { put("order_number", "4711") }
+            val second = buildJsonObject { put("order_number", "4712") }
+            ledger.completeEvaluation(
+                heldRun,
+                EvaluationResult(VerdictSummary(emptyMap(), 0), emptyList()),
+                PreviewPlan(
+                    UUID.randomUUID().toString(),
+                    heldRun.toString(),
+                    listOf(row(0, "update", first), row(1, "update", second)),
+                    emptyList(),
+                ),
+            )
+            ledger.closeCommitted(heldRun, maya.sub).status shouldBe "waiting"
+            ledger.closeCommitted(heldRun, maya.sub).status shouldBe "waiting"
+            ledger.readRunProgress(heldRun, maya.sub).endedAt shouldBe null
+            val watermark = lastTo()
+            endings.size shouldBe 1
+            clock.now = startedAt.plusSeconds(90)
+            ledger.decideHeld(heldRun, first, "reject", "ops-person").runStatus shouldBe "waiting"
+            endings.size shouldBe 1
+            clock.now = startedAt.plusSeconds(125)
+            ledger.decideHeld(heldRun, second, "reject", "ops-person").runStatus shouldBe "closed"
+            ledger.decideHeld(heldRun, second, "reject", "ops-person").replayed shouldBe true
+            ledger.closeCommitted(heldRun, maya.sub).status shouldBe "closed"
+            lastTo() shouldBe watermark
+            endings.size shouldBe 2
+            endings.last().let {
+                it.recipe shouldBe recipe
+                it.status shouldBe RunStatus.CLOSED
+                it.startedAt shouldBe startedAt
+                it.endedAt shouldBe clock.now
+            }
         }
 
         "D-202 (F3): a WAITING run whose seal did not advance blocks the next window; one that advanced does not" {
