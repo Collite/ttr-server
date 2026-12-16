@@ -7,6 +7,11 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.opentelemetry.api.trace.StatusCode
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.protocol.IslandExecution
 import org.tatrman.automation.protocol.ProtocolRecorder
@@ -117,7 +122,7 @@ class PartRunnerSpec :
                                 base.manifest.islands.map { island ->
                                     island.copy(
                                         outputs =
-                                            island.outputs.map {
+                                            island.outputs.take(1).map {
                                                 it.copy(
                                                     combine = it.combine!!.copy(parts = listOf("erp")),
                                                 )
@@ -134,24 +139,93 @@ class PartRunnerSpec :
             val protocol = ProtocolRecorder(journal)
             val work = kotlinx.coroutines.CoroutineScope(coroutineContext + kotlinx.coroutines.SupervisorJob())
             try {
-                PartRunner(
-                    runnerContext(recipe),
-                    Door {
-                        reads.incrementAndGet()
-                        ReadResult(Table(COLUMNS, listOf(listOf(12L, "x"))))
-                    },
-                    Staging(LocalStagingStore(Files.createTempDirectory("au-journal-refused")), protocol),
-                    work,
-                    recordRead = protocol::part,
-                ).use { runner ->
-                    shouldThrow<IllegalStateException> { runner.all() }
-                    shouldThrow<IllegalStateException> { runner.all() }
-                    reads.get() shouldBe 1
-                    verify(exactly = 1) { journal.recordExecution(any(), any()) }
-                    verify(exactly = 0) { journal.putOutput(any(), any()) }
+                NativeStepProbe().use { probe ->
+                    PartRunner(
+                        runnerContext(recipe),
+                        Door {
+                            reads.incrementAndGet()
+                            ReadResult(Table(COLUMNS, listOf(listOf(12L, "x"))))
+                        },
+                        Staging(LocalStagingStore(Files.createTempDirectory("au-journal-refused")), protocol),
+                        work,
+                        recordRead = protocol::part,
+                        nativeTelemetry = probe.telemetry,
+                    ).use { runner ->
+                        repeat(2) { shouldThrow<IllegalStateException> { runner.all() }.message shouldBe "journal refused" }
+                        probe.spans.associate { it.step("kind") to it.step("outcome") } shouldBe
+                            mapOf("part" to "failed", "port" to "failed")
+                        probe.spans.size shouldBe 2
+                        probe.spans.all { it.status.statusCode == StatusCode.ERROR } shouldBe true
+                        probe.logs.size shouldBe 2
+                        reads.get() shouldBe 1
+                        verify(exactly = 1) { journal.recordExecution(any(), any()) }
+                        verify(exactly = 0) { journal.putOutput(any(), any()) }
+                    }
                 }
             } finally {
                 work.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+            }
+        }
+
+        "a located Door refusal keeps the public evidence and adds no observation on retry" {
+            val base = splitRecipe()
+            val island = base.manifest.islands.single()
+            val recipe =
+                base.copy(
+                    manifest =
+                        base.manifest.copy(
+                            islands = listOf(
+                                island.copy(
+                                    schema = "er",
+                                    outputs = listOf(
+                                        ManifestOutput("rows", "direct.sql", columns = COLUMNS, storage = "erp_db"),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    statements = base.statements + ("direct.sql" to "SELECT 1"),
+                )
+            val context = runnerContext(recipe)
+            val detail = buildJsonObject { put("island", island.name) }
+            val refused = AutomationException(ErrorCode.OUT_OF_SCOPE_READ, "synthetic restricted text", detail)
+            val reads = AtomicInteger()
+            val writes = AtomicInteger()
+            val workJob = kotlinx.coroutines.SupervisorJob()
+            val work = kotlinx.coroutines.CoroutineScope(coroutineContext + workJob)
+            try {
+                NativeStepProbe().use { probe ->
+                    PartRunner(
+                        context,
+                        Door {
+                            reads.incrementAndGet()
+                            throw refused
+                        },
+                        Staging(LocalStagingStore(Files.createTempDirectory("au-door-refused"))) { writes.incrementAndGet() },
+                        work,
+                        nativeTelemetry = probe.telemetry,
+                    ).use { runner ->
+                        repeat(2) {
+                            val failure = shouldThrow<LocatedGuardRefusal> { runner.island(island.name) }
+                            failure.code shouldBe refused.code
+                            failure.message shouldBe refused.message
+                            failure.detail shouldBe detail
+                            failure.runId shouldBe context.id
+                            failure.island shouldBe island.name
+                        }
+                        runner.guards shouldBe listOf(GuardResult(refused.code.code, island.name, "refused"))
+                        reads.get() shouldBe 1
+                        writes.get() shouldBe 0
+                        probe.spans.single().let {
+                            it.step("kind") shouldBe "port"
+                            it.step("outcome") shouldBe "refused"
+                            it.status.statusCode shouldBe StatusCode.ERROR
+                            it.events.size shouldBe 0
+                        }
+                        probe.logs.single().formattedMessage.contains("synthetic restricted text") shouldBe false
+                    }
+                }
+            } finally {
+                workJob.cancel()
             }
         }
 
