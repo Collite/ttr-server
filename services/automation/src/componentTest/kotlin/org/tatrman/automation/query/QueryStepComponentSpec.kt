@@ -23,6 +23,9 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
@@ -50,6 +53,7 @@ import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.RunStatus
+import org.tatrman.automation.ledger.TerminalRun
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.QueryDoor
 import org.tatrman.automation.runner.QueryRun
@@ -121,7 +125,9 @@ class QueryStepComponentSpec :
             var abandonDuringAsk = false
             val requests: MutableList<RunRequest> = Collections.synchronizedList(mutableListOf())
             val asked: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
-            val ledger = Ledger(Duration.ofMinutes(30))
+            var beforeGolem: suspend () -> Unit = {}
+            val endings = Collections.synchronizedList(mutableListOf<TerminalRun>())
+            val ledger = Ledger(Duration.ofMinutes(30), terminalRun = { endings += it })
             private val query =
                 object : QueryRun {
                     override suspend fun compile(request: RunRequest): CompileResponse =
@@ -146,6 +152,7 @@ class QueryStepComponentSpec :
             val golem =
                 Golem { bearer, agent, question, originRef, _ ->
                     asked += listOf(bearer, agent, question, originRef)
+                    beforeGolem()
                     if (abandonDuringAsk) ledger.markStatus(UUID.fromString(originRef), RunStatus.ABANDONED)
                     golemAnswer
                 }
@@ -240,6 +247,7 @@ class QueryStepComponentSpec :
             // Both failures are failed query runs, their reason recorded; a failed run frees nothing else.
             f.ledger.listRuns(caller.sub, status = RunStatus.FAILED).map { it.error } shouldBe
                 listOf("variable-too-large", "row-not-single")
+            f.endings.map { it.status } shouldBe listOf(RunStatus.FAILED, RunStatus.FAILED)
         }
 
         "an inline statement goes through validate under the caller's own identity; a refusal is 400 statement" {
@@ -281,6 +289,7 @@ class QueryStepComponentSpec :
             code { f.run("""{"query":"orders_of_customer","parameters":{"customer":"C","x":1}}""") } shouldBe
                 ErrorCode.STATEMENT
             code { f.run("""{"statement":"SELECT 1","asOf":"2026-11-02T05:00:00Z"}""") } shouldBe ErrorCode.AS_OF
+            f.endings.map { it.status } shouldBe listOf(RunStatus.FAILED, RunStatus.CLOSED)
         }
 
         "a Golem question runs the headless turn as the caller; TABLE → frame, refusal/clarify → verdict, others null" {
@@ -336,6 +345,36 @@ class QueryStepComponentSpec :
             again.response.variables shouldBe first.response.variables
             again.response.rowCount shouldBe 2
             f.requests.size shouldBe 1
+            f.endings.single().let {
+                it.kind shouldBe "query"
+                it.recipe shouldBe ordersOf.qname.dotted()
+                it.status shouldBe RunStatus.CLOSED
+            }
+        }
+
+        "a running query returns its handle and clarification counts only when the query closes" {
+            val f = Fixture(golemAnswer = GolemAnswer(QueryVerdict.CLARIFY))
+            val entered = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            f.beforeGolem = {
+                entered.complete(Unit)
+                finish.await()
+            }
+            val body = """{"golem":{"agent":"sales","question":"q"},"idempotencyKey":"run-once"}"""
+            coroutineScope {
+                val first = async { f.run(body) }
+                try {
+                    kotlinx.coroutines.withTimeout(5_000) { entered.await() }
+                    f.run(body).status shouldBe 202
+                    f.endings.size shouldBe 0
+                } finally {
+                    finish.complete(Unit)
+                }
+                first.await().response.verdict shouldBe "clarify"
+            }
+            f.run(body).response.replayed shouldBe true
+            f.asked.size shouldBe 1
+            f.endings.single().status shouldBe RunStatus.CLOSED
         }
 
         "review-273 F6: one caller key under two deployments is two runs, never the other deployment's answer" {

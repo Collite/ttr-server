@@ -2061,9 +2061,13 @@ class Ledger(
         error: JsonElement? = null,
     ) {
         outermost("finishAdHocRun")
-        transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
+        val terminal = transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
             lockRun(runId)
-            val from = RunStatus.of(Runs.select(Runs.status).where { Runs.id eq runId }.single()[Runs.status])
+            val row =
+                Runs.select(Runs.status, Runs.recipe, Runs.kind, Runs.startedAt)
+                    .where { Runs.id eq runId }
+                    .single()
+            val from = RunStatus.of(row[Runs.status])
             val to = if (error == null) RunStatus.CLOSED else RunStatus.FAILED
             if (from !in setOf(RunStatus.OPEN, RunStatus.RUNNING)) throw IllegalRunTransition(runId, from, to)
             if (isSealed(runId)) throw ProtocolSealed(runId)
@@ -2083,7 +2087,9 @@ class Ledger(
                 it[endedAt] = now
                 if (error != null) it[Runs.error] = error
             }
+            row.terminalAt(to, now)
         }
+        observeTerminal(terminal)
     }
 
     /** One uniqueness decision, terminal run and sealed protocol in the same transaction. */

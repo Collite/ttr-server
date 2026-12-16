@@ -2234,6 +2234,7 @@ internal class DurableRuntimeFixture(
     runAsCaller: Boolean = true,
     /** S3.5 review-354 F2: the ledger the runtime gets (a spy injects faults); the fixture's own [ledger] by default. */
     private val ledgerFor: (Ledger) -> Ledger = { it },
+    terminalRun: (TerminalRun) -> Unit = {},
 ) {
     /** Every row_writes request that reached the door — a dry run must leave it at zero (R217-L5). */
     val rowWrites = AtomicInteger()
@@ -2262,7 +2263,7 @@ internal class DurableRuntimeFixture(
             emptyMap(),
         )
     val clock = Clock.offset(base, config.clockSkew)
-    val ledger = Ledger(config.budgets.batchDefault, clock)
+    val ledger = Ledger(config.budgets.batchDefault, clock, terminalRun = terminalRun)
     val stagingRoot = Files.createTempDirectory("au-runtime-pg")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val caller = Caller("sub-maya", "maya", setOf("hartland-sales-managers"), TokenKind.PERSON, "not-stored")
