@@ -11,6 +11,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -32,6 +33,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -262,6 +264,55 @@ class RefreshSpec :
             book.rows.keys shouldBe setOf(served.id, first.id, second.id)
         }
 
+        "the catalogue returns the current metadata after an overlapping same-head reload without touching it" {
+            val clock = PreviewClock()
+            val book = BundleFixture.MemoryBook()
+            val authorizing = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val pauseNextAuthorization = AtomicBoolean(false)
+            val fixture =
+                PreviewFixture(
+                    clock,
+                    book,
+                    beforeAuthorize = {
+                        if (pauseNextAuthorization.compareAndSet(true, false)) {
+                            authorizing.complete(Unit)
+                            check(release.await(10, TimeUnit.SECONDS))
+                        }
+                    },
+                )
+            val bundles = fixture.bundles
+            bundles.refresh(PreviewFixture.FIRST, fixture.owner)
+            val original = bundles.previews().single()
+
+            coroutineScope {
+                pauseNextAuthorization.set(true)
+                val listing = async(Dispatchers.IO) { bundles.visiblePreviews(fixture.owner) }
+                val current =
+                    try {
+                        withTimeout(10_000) { authorizing.await() }
+                        clock.advance(Duration.ofHours(24))
+                        bundles.evictIdlePreviews()
+                        bundles.previews() shouldBe emptyList()
+                        bundles.refresh(PreviewFixture.FIRST, fixture.owner).changed shouldBe true
+                        bundles.previews().single().also {
+                            it.proof shouldBe original.proof
+                            (it.bundle === original.bundle) shouldBe false
+                            it.lastUsedAt shouldBe clock.instant()
+                            clock.advance(Duration.ofMinutes(1))
+                        }
+                    } finally {
+                        release.countDown()
+                    }
+
+                val visible = listing.await().single()
+                visible.lastUsedAt shouldBe current.lastUsedAt
+                (visible.bundle === current.bundle) shouldBe true
+                bundles.previews().single().lastUsedAt shouldBe current.lastUsedAt
+                book.rows.getValue(current.bundle.id).second shouldBe current.lastUsedAt
+            }
+        }
+
         "capacity is checked after authority and before checkout or ledger writes" {
             val clock = PreviewClock()
             val book = BundleFixture.MemoryBook()
@@ -372,6 +423,7 @@ private class PreviewFixture(
     clock: Clock,
     book: BundleBook,
     max: Int = 16,
+    beforeAuthorize: () -> Unit = {},
     beforeLoad: (String) -> Unit = {},
 ) {
     val owner = Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = "https://realm.test")
@@ -386,6 +438,7 @@ private class PreviewFixture(
             authority =
                 ChangePreviewAuthority { person, ref, _ ->
                     if (person.subject != owner.sub) previewForbidden()
+                    beforeAuthorize()
                     ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", ref, head, 1)
                 },
             previewSource =

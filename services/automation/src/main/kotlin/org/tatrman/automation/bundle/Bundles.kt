@@ -102,16 +102,18 @@ class Bundles(
         val person = caller.previewPerson() ?: return emptyList()
         if (caller.roles.none { it in refreshRoles }) return emptyList()
         val now = clock.instant()
-        return previews().filter { entry ->
-            entry.owner == person &&
-                !expired(entry, now) &&
-                allowed(entry.bundle.branch) &&
-                try {
-                    revalidate(person, entry.proof)
-                    previews[entry.bundle.branch]?.proof == entry.proof
-                } catch (_: AutomationException) {
-                    false
+        return previews().mapNotNull { entry ->
+            val branch = entry.bundle.branch
+            if (entry.owner != person || expired(entry, now) || !allowed(branch)) return@mapNotNull null
+
+            try {
+                revalidate(person, entry.proof)
+                previews[branch]?.takeIf { current ->
+                    current.owner == person && current.proof == entry.proof && !expired(current, clock.instant())
                 }
+            } catch (_: AutomationException) {
+                null
+            }
         }
     }
 
