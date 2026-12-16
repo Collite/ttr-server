@@ -27,13 +27,15 @@ class AbandonmentSpec :
         val clock = MutableClock(t0)
         val budget = Duration.ofMinutes(30)
         val counted = Collections.synchronizedList(mutableListOf<String>())
-        val ledger = Ledger(budget, clock) { counted += it }
+        val endings = Collections.synchronizedList(mutableListOf<TerminalRun>())
+        val ledger = Ledger(budget, clock, terminalRun = { endings += it }, abandoned = { counted += it })
         val result = EvaluationResult(VerdictSummary(emptyMap(), 0), emptyList())
 
         beforeEach {
             LedgerTestDb.reset()
             clock.now = t0
             counted.clear()
+            endings.clear()
         }
 
         fun open(
@@ -76,6 +78,7 @@ class AbandonmentSpec :
             outputs(ids.first()) shouldBe 1L // Existing immutable evidence survives; blob retention is separate.
             ledger.abandonExpiredRuns() shouldBe emptyList()
             counted.size shouldBe 3
+            endings.toList() shouldBe List(3) { TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.ABANDONED, t0, clock.now) }
         }
 
         "the sweep uses batch then sync then configured budget, without expiring waiting or terminal runs" {
@@ -231,6 +234,7 @@ class AbandonmentSpec :
                 ledger.claimRun(RunOpen("release_order", idempotencyKey = "engine:1")) shouldBe
                     Claim.Running(fresh, RunStatus.OPEN, dryRun = false)
                 counted.size shouldBe 1
+                endings.toList() shouldBe listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.ABANDONED, t0, clock.now))
             } finally {
                 pool.shutdownNow()
             }
@@ -248,10 +252,42 @@ class AbandonmentSpec :
             shouldThrow<IllegalRunTransition> { ledger.putOutput(output(old, "late")) }
             shouldThrow<IllegalRunTransition> { ledger.completeEvaluation(old, result) }
             ledger.failActiveRun(old) shouldBe false
+            endings.map { it.status } shouldBe listOf(RunStatus.ABANDONED)
             status(old) shouldBe RunStatus.ABANDONED
             status(fresh) shouldBe RunStatus.OPEN
             outputs(old) shouldBe 1L
             transaction { RunProtocol.selectAll().count() } shouldBe 0L
+        }
+
+        "stale-key replacement observes the old row and leaves the new claim active" {
+            val old =
+                ledger.claimRun(RunOpen("statement", kind = RUN_KIND_QUERY, idempotencyKey = "stale-key")).runId
+            clock.now = t0.plusSeconds(3600)
+            val fresh = ledger.claimRun(RunOpen("new_recipe", idempotencyKey = "stale-key")) as Claim.Claimed
+            fresh.abandoned shouldBe old
+            status(fresh.runId) shouldBe RunStatus.OPEN
+            status(old) shouldBe RunStatus.ABANDONED
+            ledger.abandonExpiredRuns() shouldBe emptyList()
+            counted.toList() shouldBe listOf("statement")
+            endings.toList() shouldBe listOf(TerminalRun("statement", RUN_KIND_QUERY, RunStatus.ABANDONED, t0, clock.now))
+        }
+
+        "the first concurrent failure commits once and a retry can claim a new run under the same key" {
+            val first = open("failing-key")
+            clock.now = t0.plusSeconds(5)
+            val pool = Executors.newFixedThreadPool(4)
+            try {
+                val reports = List(8) { pool.submit<Boolean> { ledger.failActiveRun(first, protocol = true) } }
+                reports.count { it.get(10, TimeUnit.SECONDS) } shouldBe 1
+                val fresh = open("failing-key")
+                fresh shouldNotBe first
+                status(first) shouldBe RunStatus.FAILED
+                status(fresh) shouldBe RunStatus.OPEN
+                counted.toList() shouldBe emptyList()
+                endings.toList() shouldBe listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.FAILED, t0, clock.now))
+            } finally {
+                pool.shutdownNow()
+            }
         }
 
         "outputs refuse terminal, waiting, sealed and nested writes, retaining the existing immutable row" {

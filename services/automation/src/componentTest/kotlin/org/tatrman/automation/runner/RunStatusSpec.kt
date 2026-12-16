@@ -27,6 +27,7 @@ import org.tatrman.automation.ledger.*
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -35,7 +36,8 @@ class RunStatusSpec :
         LedgerTestDb.ready()
         val now = Instant.parse("2026-10-23T12:00:00Z")
         val clock = MutableClock(now)
-        val ledger = Ledger(Duration.ofMinutes(30), clock)
+        val endings = ConcurrentLinkedQueue<TerminalRun>()
+        val ledger = Ledger(Duration.ofMinutes(30), clock, terminalRun = { endings.add(it) })
         val result =
             EvaluationResult(
                 VerdictSummary(mapOf("hold" to RouteSummary(3, "arrow:held")), 1),
@@ -45,6 +47,7 @@ class RunStatusSpec :
         beforeEach {
             LedgerTestDb.reset()
             clock.now = now
+            endings.clear()
         }
 
         fun open(
@@ -242,6 +245,10 @@ class RunStatusSpec :
             clock.now = now.plusSeconds(10)
             ledger.failExecution(id, retry)
             reader.readRunProgress(id, "subject-1") shouldBe failed
+            endings.single().let {
+                it.status shouldBe RunStatus.FAILED
+                it.endedAt shouldBe now
+            }
 
             val unrelated = open()
             ledger.failExecution(unrelated, first)

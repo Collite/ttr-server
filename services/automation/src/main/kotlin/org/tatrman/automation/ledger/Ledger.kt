@@ -334,14 +334,14 @@ class Ledger(
      */
     fun claimRun(open: RunOpen): Claim {
         outermost("claimRun")
-        var abandonedRecipe: String? = null
+        var abandonedRun: TerminalRun? = null
         val claim =
             // ✅R280-A: a wet watermark open reads after its program lock, so it must see what committed before it.
             transaction(
                 transactionIsolation = Connection.TRANSACTION_READ_COMMITTED.takeIf { Watermark.guards(open) },
             ) {
                 maxAttempts = CLAIM_ATTEMPTS
-                abandonedRecipe = null
+                abandonedRun = null
                 // review-280 N1: the program lock before the key's holder read — a same-key retry then sees its winner.
                 Watermark.lockProgram(open)
                 val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS)
@@ -380,14 +380,17 @@ class Ledger(
                             it[endedAt] = now.utc()
                             it[error] = JsonObject(mapOf("code" to JsonPrimitive("run-abandoned")))
                         }
-                        abandonedRecipe = row?.get(Runs.recipe)
+                        abandonedRun = row?.terminalAt(RunStatus.ABANDONED, now.utc())
                         // After the abandon, in this transaction: the key's own stale run no longer holds the window.
                         Watermark.guardOpen(open)
                         Claim.Claimed(insertRun(open, now), abandoned = decision.runId, startedAt = now)
                     }
                 }
             }
-        abandonedRecipe?.let(abandoned)
+        abandonedRun?.let {
+            observeTerminal(it)
+            abandoned(it.recipe)
+        }
         return claim
     }
 
@@ -467,10 +470,11 @@ class Ledger(
                     it[endedAt] = now
                     it[Runs.error] = error
                 } == 1
-            if (failed && refusedIsland != null && !onRouteSilent(runId)) {
+            if (!failed) return@transaction RunTransition(false)
+            if (refusedIsland != null && !onRouteSilent(runId)) {
                 Runs.update({ Runs.id eq runId }) { it[Runs.refusedIsland] = refusedIsland }
             }
-            if (failed && protocol && !isSealed(runId)) {
+            if (protocol && !isSealed(runId)) {
                 val entry =
                     JsonObject(
                         mapOf(
@@ -481,8 +485,12 @@ class Ledger(
                     )
                 insertProtocol(runId, ProtocolSection.AUTOMATION, entry, now)
             }
-            failed
-        }
+            val row =
+                Runs.select(Runs.recipe, Runs.kind, Runs.startedAt)
+                    .where { Runs.id eq runId }
+                    .single()
+            RunTransition(true, row.terminalAt(RunStatus.FAILED, now))
+        }.observeAfterCommit()
     }
 
     /**
@@ -2227,7 +2235,7 @@ class Ledger(
                 val rows =
                     exec(
                         """
-                        SELECT id, recipe FROM automation.runs
+                        SELECT id, recipe, kind, started_at FROM automation.runs
                         WHERE status IN ('open', 'running', 'evaluated')
                           -- A verified expiry is linked to its original approval and retries only this hold run.
                           AND NOT (kind = '$RUN_KIND_PERFORM' AND engine_task_id IS NOT NULL)
@@ -2246,8 +2254,17 @@ class Ledger(
                         ),
                         StatementType.SELECT,
                     ) { rs ->
-                        buildList<Pair<UUID, String>> {
-                            while (rs.next()) add(rs.getObject("id", UUID::class.java) to rs.getString("recipe"))
+                        buildList<Pair<UUID, TerminalRun>> {
+                            while (rs.next()) {
+                                val run = TerminalRun(
+                                    rs.getString("recipe"),
+                                    rs.getString("kind"),
+                                    RunStatus.ABANDONED,
+                                    rs.getObject("started_at", OffsetDateTime::class.java).toInstant(),
+                                    now,
+                                )
+                                add(rs.getObject("id", UUID::class.java) to run)
+                            }
                         }
                     } ?: error("abandonment sweep answered no result")
                 if (rows.isNotEmpty()) {
@@ -2259,7 +2276,10 @@ class Ledger(
                 }
                 rows
             }
-        expired.forEach { (_, recipe) -> abandoned(recipe) }
+        expired.forEach { (_, run) ->
+            observeTerminal(run)
+            abandoned(run.recipe)
+        }
         return expired.map { it.first }
     }
 
