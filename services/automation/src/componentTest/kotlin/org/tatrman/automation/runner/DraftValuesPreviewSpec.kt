@@ -395,7 +395,8 @@ class DraftValuesPreviewSpec :
                                 .getValue("error")
                                 .jsonObject
                         refusal["code"] shouldBe JsonPrimitive("previews-full")
-                        refusal.keys shouldBe setOf("code", "message")
+                        refusal["message"] shouldBe JsonPrimitive("preview capacity reached")
+                        refusal["detail"]?.let { it shouldBe JsonNull }
                         (bookWrites to checkouts) shouldBe beforeFull
                         open(unchanged).status shouldBe HttpStatusCode.NotFound
                         val opened = open(bundleId, expected = draftValues)
