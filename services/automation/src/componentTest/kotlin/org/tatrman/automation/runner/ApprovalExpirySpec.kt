@@ -35,6 +35,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
@@ -60,6 +61,7 @@ import org.tatrman.automation.ledger.TerminalRun
 import org.tatrman.automation.writer.RowWritesQueryFake
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.sql.Connection
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -238,7 +240,7 @@ class ApprovalExpirySpec :
                     }
                 }
             }) { fixture ->
-                val (f, runtime, engine, history, fake) = fixture
+                val (f, runtime, engine, history, fake, realm) = fixture
                 val original = waiting(f, runtime, engine, keys = listOf("4711"))
                 history.original = original.toString()
                 val before = fake.writes.size
@@ -270,9 +272,15 @@ class ApprovalExpirySpec :
                     f.base.now = baseAtDeadline.minusNanos(1_000)
                     read("/automation/runs/$original/protocol", engine.token)
                     f.base.now = baseAtDeadline
-                    client.get("/automation/runs/$original/protocol") { bearerAuth(engine.token) }.status shouldBe
-                        HttpStatusCode.Gone
-                    read("/automation/runs/$hold/protocol", engine.token)["run"] shouldBe JsonPrimitive(hold)
+                    val stored = protocolStorageSnapshot()
+                    repeat(2) {
+                        client.get("/automation/runs/$original/protocol") { bearerAuth(engine.token) }.status shouldBe
+                            HttpStatusCode.Gone
+                        client.get("/automation/runs/$original/protocol") { bearerAuth(realm.person()) }.status shouldBe
+                            HttpStatusCode.Forbidden
+                        read("/automation/runs/$hold/protocol", engine.token)["run"] shouldBe JsonPrimitive(hold)
+                    }
+                    protocolStorageSnapshot() shouldBe stored
                 } finally {
                     f.base.now = beforeHistoricalRead
                 }
@@ -286,6 +294,11 @@ class ApprovalExpirySpec :
                 result["runId"] shouldBe JsonPrimitive(hold)
                 result["outcome"] shouldBe JsonPrimitive("applied")
                 read("/automation/runs/$hold", engine.token)["status"] shouldBe JsonPrimitive("closed")
+                val replay = perform(engine.token, request)
+                replay.status shouldBe HttpStatusCode.OK
+                val replayed = Json.parseToJsonElement(replay.bodyAsText()).jsonObject
+                replayed["runId"] shouldBe JsonPrimitive(hold)
+                replayed["replayed"] shouldBe JsonPrimitive(true)
                 fake.writes.size shouldBe before + 2
                 writes(hold, engine.token).count { it["event"] == JsonPrimitive("performed") } shouldBe 1
                 fixture.endings.map { it.kind to it.status } shouldBe
@@ -428,6 +441,17 @@ private data class ExpiryFixture(
     val realm: TestRealm,
     val endings: ConcurrentLinkedQueue<TerminalRun>,
 )
+
+private fun protocolStorageSnapshot(): Map<String, List<String>> =
+    transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
+        listOf("runs", "run_protocol", "batches", "batch_rows", "run_route_rows").associateWith { table ->
+            requireNotNull(
+                exec("SELECT row_to_json(entry)::text FROM automation.$table entry ORDER BY 1") { rows ->
+                    buildList { while (rows.next()) add(rows.getString(1)) }
+                },
+            )
+        }
+    }
 
 private suspend fun expiryFixture(
     ledgerFor: (Ledger) -> Ledger = { it },
