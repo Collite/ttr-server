@@ -345,8 +345,8 @@ class DraftValuesPreviewSpec :
                             return Json.decodeFromString(body)
                         }
 
-                        suspend fun refresh(): String {
-                            val response = client.post("/automation/refresh?branch=$CHANGE") { bearerAuth(owner) }
+                        suspend fun refresh(branch: String = CHANGE): String {
+                            val response = client.post("/automation/refresh?branch=$branch") { bearerAuth(owner) }
                             val body = response.bodyAsText()
                             withClue(body) { response.status shouldBe HttpStatusCode.OK }
                             return Json
@@ -521,8 +521,10 @@ class DraftValuesPreviewSpec :
                         pending.status shouldBe HttpStatusCode.Created
                         val pinned = Json.decodeFromString<OpenResponse>(pending.bodyAsText())
                         registryClock.now = registryClock.now.plus(Duration.ofHours(24))
-                        bundles.evictIdlePreviews()
-                        bundles.previews().size shouldBe 0
+                        val replacementId = refresh(OTHER_CHANGE)
+                        val replacement = bundles.previews().single().bundle
+                        replacement.branch shouldBe OTHER_CHANGE
+                        replacement.id shouldBe replacementId
                         open(bundleId).status shouldBe HttpStatusCode.NotFound
                         client.get("/automation/?bundle=$bundleId") { bearerAuth(owner) }.status shouldBe
                             HttpStatusCode.NotFound
