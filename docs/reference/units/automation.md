@@ -63,7 +63,7 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/automation/runs/{id}/routes/{route}/details/{context}` | A route's bounded detail snapshot for one context; `?row=<n>` selects one route row's key. |
 | GET | `/automation/runs/{id}/outputs/{island}.{port}` | One output port. `format=json` (default, paged), `csv` (paged, UTF-8 BOM, formula-safe) or `arrow` (the staged Arrow IPC stream, no paging). Downloads carry `X-Row-Count` and `X-Truncated`. |
 | GET | `/automation/runs/{id}` | Durable status from the ledger: status, verdict, guards, pinned recipe/program/deployment, batch summary, actions, error. `Retry-After: 15` while open or running. Never starts execution. |
-| GET | `/automation/runs/{id}/protocol` | The run's protocol document (`protocol/v1`, nine sections). `?render=raw` is the default; `?render=pt` answers `501 protocol-renderer-unavailable`. |
+| GET | `/automation/runs/{id}/protocol` | The owner's protocol document (`protocol/v1`, nine sections). The default and `?render=raw` return `410 protocol-expired` once a terminal run's stored end reaches the configured age limit. `?render=pt` answers `501 protocol-renderer-unavailable` for the owner. |
 | GET | `/automation/runs/{id}/batch` | The run's ordered apply batch (`mode: "preview"` rows). `409 batch-not-ready` before evaluation completes. |
 | POST | `/automation/runs/{id}/close` | Close the run. A dry run seals its preview and writes nothing; otherwise the batch is applied through the door and committed, then sealed. Retries return the same result. |
 | POST | `/automation/runs/{id}/actions/{a}/perform` | Apply one action's rows ahead of close, for the keys given (all keys when none). Idempotent per key; held rows are skipped; a dry run performs nothing. |
@@ -149,7 +149,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_STAGING_BUCKET` | unset | Dedicated unversioned bucket; required for `seaweed`. |
 | `AUTOMATION_STAGING_PREFIX` / `_REGION` / `_ANONYMOUS` | `automation/staging` / `us-east-1` / `false` | Namespace in the store, S3 region, anonymous S3. S3 credentials come from the AWS default provider chain. |
 | `AUTOMATION_ENGINE_URL` / `_CA` / `_CLIENT_ID` (`engine.*`) | unset / unset / `process-engine` | The process engine's REST base, its CA (PEM path) and the IdP client it is called as; `engine.timeout` `5s`. Unset disables engine checks. |
-| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close + grace or at start + staging hours; protocols are kept this many days. |
+| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end. |
 | `AUTOMATION_RUNNER_WORKERS` (`runner.workers`) | `4` | Evaluation consumers (1 to 256). |
 | `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
@@ -158,6 +158,10 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |
 | `ops.roles` / `ops.readerSubjects` / `ops.importDeployments` | empty | Who may read the ops artefacts, and which service subjects may import runs for which deployments. |
 | `OTEL_ENABLED_AUTOMATION` | `false` | OpenTelemetry export; `AUTOMATION_OTEL_PROTOCOL` (default `grpc`). |
+
+The protocol GET window ends at the stored end plus `retention.protocolDays`, inclusive. Imports use the end recorded at
+first successful ingest. An unfinished run or a run without a stored end remains readable to its owner. Expired GETs leave
+stored evidence available to internal digest, replay, and recovery paths.
 
 ## Terminal run metrics
 

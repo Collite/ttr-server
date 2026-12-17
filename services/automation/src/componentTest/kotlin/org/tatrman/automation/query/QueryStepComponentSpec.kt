@@ -34,6 +34,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.MutableClock
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.installAutomationErrors
@@ -68,7 +69,9 @@ import org.tatrman.ttr.metadata.model.QueryParameterDef
 import org.tatrman.worker.v1.ResultBatch
 import java.math.BigDecimal
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.util.Collections
 import java.util.UUID
 
@@ -120,6 +123,7 @@ class QueryStepComponentSpec :
             var refuse: (RunRequest) -> ResponseMessage? = { null },
             var golemAnswer: GolemAnswer = GolemAnswer(QueryVerdict.ANSWERED),
             val served: Bundle = bundle,
+            ledgerClock: Clock = Clock.systemUTC(),
         ) {
             /** review-273 F7: the sweep abandons the run while the Golem is still answering. */
             var abandonDuringAsk = false
@@ -127,7 +131,7 @@ class QueryStepComponentSpec :
             val asked: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
             var beforeGolem: suspend () -> Unit = {}
             val endings = Collections.synchronizedList(mutableListOf<TerminalRun>())
-            val ledger = Ledger(Duration.ofMinutes(30), terminalRun = { endings += it })
+            val ledger = Ledger(Duration.ofMinutes(30), ledgerClock, terminalRun = { endings += it })
             private val query =
                 object : QueryRun {
                     override suspend fun compile(request: RunRequest): CompileResponse =
@@ -333,17 +337,25 @@ class QueryStepComponentSpec :
         }
 
         "a caller's idempotency key replays the closed run's answer without re-reading" {
-            val f = Fixture()
+            val clock = MutableClock(Instant.now())
+            val f = Fixture(ledgerClock = clock)
             val body =
                 """{"query":"orders_of_customer","parameters":{"customer":"C-1"},""" +
                     """"variables":{"n":"row_count"},"idempotencyKey":"engine:42"}"""
             val first = f.run(body)
+            val run = UUID.fromString(first.response.run.id)
+            val recorded = requireNotNull(f.ledger.findRun(run))
+            val storedKey = requireNotNull(recorded.open.idempotencyKey)
+            val ended = Instant.parse(f.ledger.readRunProgress(run, caller.sub).endedAt)
+            clock.now = ended.plus(Duration.ofDays(400))
             val again = f.run(body)
             again.status shouldBe 200
             again.response.replayed shouldBe true
             again.response.run shouldBe first.response.run
             again.response.variables shouldBe first.response.variables
             again.response.rowCount shouldBe 2
+            val replayed = requireNotNull(f.ledger.findRun(run))
+            replayed.open.idempotencyKey shouldBe storedKey
             f.requests.size shouldBe 1
             f.endings.single().let {
                 it.kind shouldBe "query"

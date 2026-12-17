@@ -2588,6 +2588,25 @@ class Ledger(
         }
     }
 
+    /** Authorizes the GET using only run metadata. Internal evidence readers use [readProtocol] directly. */
+    internal fun isProtocolGetExpired(
+        runId: UUID,
+        subject: String,
+    ): Boolean {
+        require(subject.isNotBlank())
+        outermost("isProtocolGetExpired")
+        return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
+            val row =
+                Runs
+                    .select(Runs.status, Runs.endedAt)
+                    .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
+                    .firstOrNull() ?: throw NoSuchRun(runId)
+            val endedAt = row[Runs.endedAt]?.toInstant()
+            val now = clock.instant()
+            RunStatus.of(row[Runs.status]).terminal && endedAt != null && !now.isBefore(endedAt.plus(protocolHistory))
+        }
+    }
+
     /**
      * One consistent snapshot, including authorization. Unknown/other/legacy subjects answer the same failure;
      * neither the current bundle nor a live executor is needed. Only the configured verifier supplies subject.
