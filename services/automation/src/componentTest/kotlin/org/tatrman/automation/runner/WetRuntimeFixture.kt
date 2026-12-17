@@ -3,6 +3,7 @@ package org.tatrman.automation.runner
 
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.bundle.*
+import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.ttr.metadata.model.ErSchema
@@ -48,6 +49,7 @@ internal fun wetRuntimeFixture(
     ledgerFor: (org.tatrman.automation.ledger.Ledger) -> org.tatrman.automation.ledger.Ledger = { it },
     afterPrepare: (Bundle) -> Bundle = { it },
     terminalRun: (org.tatrman.automation.ledger.TerminalRun) -> Unit = {},
+    writeTelemetry: WriteTelemetry? = null,
 ): Triple<DurableRuntimeFixture, org.tatrman.automation.writer.RowWritesQueryFake, Unit> {
     val root = ApprovalFixture.copyTo(temp.resolve("branch"))
     val catalog =
@@ -169,6 +171,7 @@ internal fun wetRuntimeFixture(
             runAsCaller = runAsCaller,
             ledgerFor = ledgerFor,
             terminalRun = terminalRun,
+            writeTelemetry = writeTelemetry,
         )
     return Triple(f, fake, Unit)
 }

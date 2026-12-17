@@ -8,6 +8,13 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.serialization.json.*
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -26,6 +33,8 @@ import org.tatrman.automation.identity.RunIdentity
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.*
+import org.tatrman.automation.obs.WriteObservations
+import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.DoorWrite
@@ -56,6 +65,8 @@ class ApplyComponentSpec :
         val clock = MutableClock(Instant.parse("2026-11-11T10:00:00Z"))
         val ledger = Ledger(Duration.ofMinutes(30), clock)
         val planner = ApplyPlanner(clock)
+        val observations = WriteObservations()
+        afterSpec { observations.close() }
         val subject = "subject-wet"
         val principal = "svc-hartland-automation"
         lateinit var bundle: Bundle
@@ -159,6 +170,7 @@ class ApplyComponentSpec :
         }
         afterSpec { sql("DROP TABLE public.sales_order, public.return_request_line; DROP SCHEMA wet_fixture CASCADE") }
         beforeEach {
+            observations.reset()
             LedgerTestDb.reset()
             clock.now = Instant.parse("2026-11-11T10:00:00Z")
             fake.writes.clear()
@@ -347,10 +359,11 @@ class ApplyComponentSpec :
             id: UUID,
             door: Door = door(),
             afterBegin: () -> Unit = {},
+            observe: WriteTelemetry? = observations.telemetry,
             after: (List<RowOutcome>) -> Unit = {},
         ) {
             val state = ledger.applyState(id, subject)
-            Apply(door, clock).apply(
+            Apply(door, clock, observe).apply(
                 ApplyInput(
                     id,
                     "demo",
@@ -452,6 +465,8 @@ class ApplyComponentSpec :
                 1L
             // One request per (storage, entity group): the verdict group, the order group, then the history request.
             fake.writes.map { it.world } shouldBe listOf("w-auto", "w-erp", "w-auto")
+            observations.outcomes(c.id) shouldBe
+                listOf("group/acknowledged", "group/acknowledged", "history/acknowledged")
             val writes = writesEntry(c.id)
             writes["state"] shouldBe JsonPrimitive("committed")
             writes["failed"] shouldBe JsonPrimitive(0)
@@ -512,6 +527,8 @@ class ApplyComponentSpec :
                         listOf(listOf(2, 3)),
                     )
                 })
+            observations.outcomes(c.id) shouldBe
+                listOf("group/rolled_back", "group/acknowledged", "history/acknowledged")
             c.close.batch.state shouldBe "committed"
             val verdicts = c.batch.of("er.entity.release_order_verdict")
             verdicts.map { it.status } shouldBe listOf("skipped", "failed")
@@ -553,6 +570,7 @@ class ApplyComponentSpec :
                 .single()
                 .error shouldBe "not-writable"
             fake.writes.size shouldBe 0
+            observations.outcomes(c.id) shouldBe emptyList()
         }
 
         "a storage with no write route fails its rows storage-unmapped" {
@@ -577,12 +595,76 @@ class ApplyComponentSpec :
                 .single()
                 .error shouldBe "history-failed: storage-unmapped"
             fake.writes.map { it.world } shouldBe listOf("w-erp")
+            observations.outcomes(c.id) shouldBe listOf("group/refused", "group/acknowledged", "history/refused")
+        }
+
+        "an entry refused by QueryDoor counts once even though no write reached Query" {
+            val c =
+                commit(
+                    { run -> planned(listOf(verdict(run, "4711", "hold_sales"))) },
+                    door(emptyMap()),
+                )
+            fake.writes shouldBe emptyList()
+            c.batch.statuses
+                .map { it.error }
+                .distinct() shouldBe listOf("storage-unmapped")
+            observations.outcomes(c.id) shouldBe listOf("group/refused")
+        }
+
+        "mixed lowering preserves the surviving request, journal and close result with or without telemetry" {
+            val deadlineInputs = mutableListOf<List<DoorWrite>>()
+            val results = mutableListOf<Triple<List<Pair<String, String?>>, Map<String, JsonElement>, String>>()
+            for (observe in listOf(null, observations.telemetry)) {
+                val id =
+                    prepare({ _ ->
+                        planned(
+                            hold("4714") +
+                                ApplyRow(
+                                    3,
+                                    "er.entity.order",
+                                    "transition",
+                                    key("4712"),
+                                    attribute = "state",
+                                    to = JsonPrimitive("placed"),
+                                ),
+                            listOf(listOf(0, 1)),
+                            keys = emptyList(),
+                        )
+                    })
+                val inner = door()
+                val requests = mutableListOf<DoorWrite>()
+                val recording =
+                    object : Door by inner {
+                        override suspend fun write(write: DoorWrite): WriteResult {
+                            requests += write.copy(run = UUID(0, 0))
+                            return inner.write(write)
+                        }
+                    }
+                applyOnce(id, recording, observe = observe)
+                val closed = ledger.closeCommitted(id, subject)
+                val batch = ledger.readRunBatch(id, subject)
+                deadlineInputs += requests
+                results +=
+                    Triple(batch.statuses.map { it.status to it.error }, writesEntry(id) - "batch", closed.status)
+                observations.outcomes(id) shouldBe if (observe == null) emptyList() else listOf("group/acknowledged")
+            }
+            deadlineInputs[1] shouldBe deadlineInputs[0]
+            deadlineInputs[1].single().rows.rowsCount shouldBe 1
+            results[1] shouldBe results[0]
+            results[1].first shouldBe
+                listOf(
+                    "failed" to "stale-state",
+                    "failed" to "stale-state",
+                    "failed" to "bad-transition",
+                )
+            fake.writes.size shouldBe 2
         }
 
         // ---- T2: transitions · obligations ----
 
         "placed → held with set is one CAS answered 1, then one history row; batch_rows keeps the prior" {
             val c = commit({ _ -> planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList()) })
+            observations.outcomes(c.id) shouldBe listOf("group/acknowledged", "history/acknowledged")
             fake.writes.size shouldBe 2
             fake.writes[0].world shouldBe "w-erp"
             rows("SELECT state, held_for FROM public.sales_order WHERE order_number = '4711'") shouldBe
@@ -611,7 +693,7 @@ class ApplyComponentSpec :
                 }
         }
 
-        "S3.1 T6 (D-168): a typed perform hold on one order writes the transition + history, as its own perform run" {
+        suspend fun verifyTypedPerform(observed: Boolean) {
             val name =
                 bundle.deployments.keys.first {
                     bundle.programs[bundle.deployments.getValue(it).program]?.recipe ==
@@ -630,15 +712,24 @@ class ApplyComponentSpec :
                             ),
                 )
             val caller = Caller(subject, principal, emptySet(), TokenKind.SERVICE, "not-stored")
+            val observe = observations.telemetry.takeIf { observed }
+            val entered = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            val inner = door()
+            val blocking =
+                object : Door by inner {
+                    override suspend fun write(write: DoorWrite): WriteResult {
+                        entered.complete(Unit)
+                        resume.await()
+                        return inner.write(write)
+                    }
+                }
             val perform =
                 TypedPerform(
                     {
                         served
                     },
-                    Apply(
-                        door(),
-                        clock,
-                    ),
+                    Apply(blocking, clock, observe),
                     ledger,
                     ServiceTokens(emptyMap(), { error("unused") }),
                     Duration.ofSeconds(60),
@@ -650,7 +741,27 @@ class ApplyComponentSpec :
                     params = buildJsonObject { put("department", "Sales") },
                     idempotencyKey = "timeout:4711",
                 )
-            val answer = perform.perform(name, "hold", request, caller)
+            val answer =
+                coroutineScope {
+                    val running = async { perform.perform(name, "hold", request, caller) }
+                    entered.await()
+                    try {
+                        shouldThrow<AutomationException> {
+                            perform.perform(
+                                name,
+                                "hold",
+                                request,
+                                caller,
+                            )
+                        }.code shouldBe
+                            ErrorCode.CLOSE_NOT_READY
+                        fake.writes shouldBe emptyList()
+                        observations.outcomes() shouldBe emptyList()
+                    } finally {
+                        resume.complete(Unit)
+                    }
+                    running.await()
+                }
             answer.outcome shouldBe "applied"
             answer.rows.map { it.op to it.status } shouldBe listOf("update" to "applied", "transition" to "applied")
             fake.writes.size shouldBe 2 // the guarded write, then its history row
@@ -660,10 +771,17 @@ class ApplyComponentSpec :
                 listOf(
                     listOf("er.entity.order", """{"order_number":"4711"}""", "placed", "held", answer.runId, principal),
                 )
-            val run = ledger.findRun(UUID.fromString(answer.runId))!!
+            val id = UUID.fromString(answer.runId)
+            val run = ledger.findRun(id)!!
             run.status shouldBe RunStatus.CLOSED
             run.open.kind shouldBe RUN_KIND_PERFORM
-            val writes = ledger.readProtocol(UUID.fromString(answer.runId), subject).sections.getValue("writes")
+            val writes = ledger.readProtocol(id, subject).sections.getValue("writes")
+            writes.map {
+                it.payload.jsonObject["event"]
+                    ?.jsonPrimitive
+                    ?.content
+            } shouldBe
+                listOf("begin", "outcome", "outcome", "performed")
             writes.last().payload.jsonObject["outcome"] shouldBe JsonPrimitive("applied")
             // The same key replays the recorded outcome and sends nothing again.
             val completedAt = clock.now
@@ -681,6 +799,8 @@ class ApplyComponentSpec :
             again.rows shouldBe answer.rows
             ledger.findRun(run.id)?.open?.idempotencyKey shouldBe requireNotNull(run.open.idempotencyKey)
             fake.writes.size shouldBe 2
+            val expected = if (observed) listOf("group/acknowledged", "history/acknowledged") else emptyList()
+            observations.outcomes(id) shouldBe expected
             // An action needing approval refuses without `by`; an engine action has no typed perform; unknown columns 400.
             val recipe = served.recipes.getValue("release_order")
             val gated =
@@ -710,10 +830,7 @@ class ApplyComponentSpec :
                     {
                         gated
                     },
-                    Apply(
-                        door(),
-                        clock,
-                    ),
+                    Apply(door(), clock, observe),
                     ledger,
                     ServiceTokens(emptyMap(), { error("unused") }),
                     Duration.ofSeconds(60),
@@ -739,6 +856,13 @@ class ApplyComponentSpec :
             shouldThrow<AutomationException> { perform.perform(name, "nope", request, caller) }.code shouldBe
                 ErrorCode.ACTION
             fake.writes.size shouldBe 2
+            observations.outcomes() shouldBe expected
+        }
+
+        for (observed in listOf(false, true)) {
+            "typed perform writes once through its own journal (telemetry = $observed)" {
+                verifyTypedPerform(observed)
+            }
         }
 
         "review-273 F2/F3/F6: key vs params, paused, and a replay answers the key the run performed on" {
@@ -764,7 +888,7 @@ class ApplyComponentSpec :
             val perform =
                 TypedPerform(
                     { served },
-                    Apply(door(), clock),
+                    Apply(door(), clock, observations.telemetry),
                     ledger,
                     ServiceTokens(emptyMap(), { error("unused") }),
                     Duration.ofSeconds(60),
@@ -789,6 +913,7 @@ class ApplyComponentSpec :
                     caller,
                 )
             }.code shouldBe ErrorCode.BAD_REQUEST
+            observations.outcomes() shouldBe emptyList()
             runs() shouldBe 0L
             fake.writes.size shouldBe 0
             rows("SELECT state FROM public.sales_order WHERE order_number = '4712'") shouldBe
@@ -803,6 +928,7 @@ class ApplyComponentSpec :
             paused = true
             shouldThrow<AutomationException> { perform.perform(name, "hold", request, caller) }.code shouldBe
                 ErrorCode.PAUSED
+            observations.outcomes() shouldBe emptyList()
             runs() shouldBe 0L
             fake.writes.size shouldBe 0
             paused = false
@@ -816,6 +942,8 @@ class ApplyComponentSpec :
                     caller,
                 )
             again.replayed shouldBe true
+            observations.outcomes(UUID.fromString(again.runId)) shouldBe
+                listOf("group/acknowledged", "history/acknowledged")
             again.key shouldBe buildJsonObject { put("order", "4711") }
             fake.writes.size shouldBe 2
         }
@@ -1024,6 +1152,7 @@ class ApplyComponentSpec :
                 listOf(listOf("held"))
             rows("SELECT count(*) FROM wet_fixture.state_history") shouldBe listOf(listOf("0"))
             fake.writes.size shouldBe 1
+            observations.outcomes(c.id) shouldBe listOf("group/unknown")
         }
 
         "a close retried after a crash reads its in-flight marker as unknown and does not resend that group" {
@@ -1070,7 +1199,7 @@ class ApplyComponentSpec :
                     .map { it.seq }
             ledger.beginApply(before.batch, orderSeqs) // the process died after this request left
             val state = ledger.applyState(id, subject)
-            Apply(door(), clock).apply(
+            Apply(door(), clock, observations.telemetry).apply(
                 ApplyInput(
                     id,
                     "demo",
@@ -1099,6 +1228,7 @@ class ApplyComponentSpec :
             val batch = ledger.readRunBatch(id, subject)
             batch.of("er.entity.order").map { it.error } shouldBe listOf(RowOutcome.UNKNOWN, RowOutcome.UNKNOWN)
             fake.writes.map { it.world } shouldBe listOf("w-auto")
+            observations.outcomes(id) shouldBe listOf("group/acknowledged")
         }
 
         // ---- review-244 (Amendment 2026-11-11: history sub-outcome; close-deadline-exceeded) ----
@@ -1112,11 +1242,13 @@ class ApplyComponentSpec :
                 }
             }
             fake.writes.map { it.world } shouldBe listOf("w-erp")
+            observations.outcomes(id) shouldBe listOf("group/acknowledged")
             val pending = ledger.readRunBatch(id, subject).of("er.entity.order", "transition").single()
             Triple(pending.status, pending.error, pending.history) shouldBe Triple("applied", null, "pending")
             // Not a clean close while the history outcome is unanswered.
             shouldThrow<IllegalStateException> { ledger.closeCommitted(id, subject) }
             applyOnce(id)
+            observations.outcomes(id) shouldBe listOf("group/acknowledged", "history/acknowledged")
             fake.writes.map { it.world } shouldBe listOf("w-erp", "w-auto")
             rows("SELECT state, held_for FROM public.sales_order WHERE order_number = '4711'") shouldBe
                 listOf(listOf("held", "Sales"))
@@ -1148,6 +1280,7 @@ class ApplyComponentSpec :
             clock.now = committedAt.plusSeconds(20 * 60)
             // The run's budget is 30 min, so the retry still fits its original deadline.
             applyOnce(id)
+            observations.outcomes(id) shouldBe listOf("group/acknowledged", "history/acknowledged")
             rows("SELECT to_char(at, 'YYYY-MM-DD\"T\"HH24:MI:SS') FROM wet_fixture.state_history") shouldBe
                 listOf(listOf("2026-11-11T10:00:00"))
             committedAt shouldBe Instant.parse("2026-11-11T10:00:00Z")
@@ -1170,7 +1303,8 @@ class ApplyComponentSpec :
                 history = true,
             )
 
-        "S2.3 T3: revert applies the inverse of the recorded prior as a rev_of batch; verdicts stay; twice is 409" {
+        suspend fun revertWithPrior(observed: Boolean) {
+            val observe = observations.telemetry.takeIf { observed }
             sql(
                 "INSERT INTO wet_fixture.obligation " +
                     "(id, recipe, run, entity, key, kind, due, state, created_at) VALUES " +
@@ -1188,12 +1322,14 @@ class ApplyComponentSpec :
                     },
                     deployment = "release_native_event",
                 )
-            applyOnce(id)
+            applyOnce(id, observe = observe)
             ledger.closeCommitted(id, subject).batch.state shouldBe "committed"
             rows("SELECT state, held_for FROM public.sales_order WHERE order_number = '4711'") shouldBe
                 listOf(listOf("held", "Sales"))
-            val held = Held(ledger, Apply(door(), clock), contexts, { bundle }, clock)
-            val revert = Revert(ledger, Apply(door(), clock), contexts, held, clock)
+            val held = Held(ledger, Apply(door(), clock, observe), contexts, { bundle }, clock)
+            val revert = Revert(ledger, Apply(door(), clock, observe), contexts, held, clock)
+            val sent = fake.writes.size
+            observations.reset()
             val maya = Caller("sub-maya", "maya", setOf("hartland-sales-managers"), TokenKind.PERSON, "t")
             shouldThrow<AutomationException> { revert.revert(id, maya) }.code shouldBe ErrorCode.IDENTITY
             clock.now = clock.now.plusSeconds(3600)
@@ -1230,9 +1366,37 @@ class ApplyComponentSpec :
                 it["by"] shouldBe JsonPrimitive("olga")
             }
             shouldThrow<AutomationException> { revert.revert(id, ops) }.code shouldBe ErrorCode.BATCH_REVERTED
+            val labels =
+                fake.writes
+                    .drop(
+                        sent,
+                    ).map {
+                        it.context.correlationId
+                            .substringAfter('/')
+                            .substringBefore('/')
+                    }
+            labels shouldBe listOf("apply", "history", "apply", "history")
+            observations.outcomes(id) shouldBe
+                if (observed) {
+                    listOf(
+                        "group/acknowledged",
+                        "history/acknowledged",
+                        "group/acknowledged",
+                        "history/acknowledged",
+                    )
+                } else {
+                    emptyList()
+                }
             // A batch that never committed cannot be reverted.
             val open = prepare({ run -> planned(listOf(verdict(run, "4712", "release"))) }, "release_native_event")
-            shouldThrow<AutomationException> { revert.revert(open, ops) }.code shouldBe ErrorCode.BATCH_NOT_COMMITTED
+            shouldThrow<AutomationException> { revert.revert(open, ops) }.code shouldBe
+                ErrorCode.BATCH_NOT_COMMITTED
+        }
+
+        for (observed in listOf(false, true)) {
+            "revert applies the recorded prior and refuses replay (telemetry = $observed)" {
+                revertWithPrior(observed)
+            }
         }
 
         "S2.3 D-187: a revert's history rows are its own even when its seqs repeat the reverted batch's" {
@@ -1265,9 +1429,9 @@ class ApplyComponentSpec :
         fun reverter() =
             Revert(
                 ledger,
-                Apply(door(), clock),
+                Apply(door(), clock, observations.telemetry),
                 contexts,
-                Held(ledger, Apply(door(), clock), contexts, { bundle }, clock),
+                Held(ledger, Apply(door(), clock, observations.telemetry), contexts, { bundle }, clock),
                 clock,
             )
 
@@ -1371,6 +1535,7 @@ class ApplyComponentSpec :
                 .context.correlationId shouldBe "$id/reconcile/erp_db/1"
             rows("SELECT state, held_for FROM public.sales_order WHERE order_number = '4711'") shouldBe
                 listOf(listOf("held", "Sales"))
+            observations.outcomes(id) shouldBe listOf("group/unknown")
             // The re-read settled the rows as applied, but the set's prior was never read: it cannot be restored.
             ledger.readRunBatch(id, subject).statuses.map { it.status to it.error } shouldBe
                 listOf("applied" to RowOutcome.RECONCILED, "applied" to RowOutcome.RECONCILED)
@@ -1453,6 +1618,7 @@ class ApplyComponentSpec :
             refused.code shouldBe ErrorCode.BATCH_NOT_COMMITTED
             refused.detail!!.jsonObject["reason"] shouldBe JsonPrimitive("unresolved-outcome")
             refused.detail!!.jsonObject["rows"] shouldBe JsonArray(listOf(JsonPrimitive(1)))
+            observations.outcomes(id) shouldBe listOf("group/unknown")
             fake.writes.size shouldBe sent + 1
             rows("SELECT state FROM public.sales_order WHERE order_number = '4711'") shouldBe
                 listOf(listOf("cancelled"))
@@ -1483,7 +1649,7 @@ class ApplyComponentSpec :
             val perform =
                 Perform(
                     ledger,
-                    Apply(door(), clock),
+                    Apply(door(), clock, observations.telemetry),
                     { _, _ -> error("a dry run resolves no context") },
                     { _, b -> b() },
                 )
@@ -1491,6 +1657,7 @@ class ApplyComponentSpec :
             answer.performed shouldBe emptyList()
             answer.skipped shouldBe listOf(SkippedKey(key("4711"), "held"), SkippedKey(key("4712"), "dry-run"))
             fake.writes shouldBe emptyList()
+            observations.outcomes(id) shouldBe emptyList()
         }
 
         "S2.3 T3: perform {keys} applies only those keys' rows of the action; an identical call answers the first" {
@@ -1505,7 +1672,7 @@ class ApplyComponentSpec :
             val perform =
                 Perform(
                     ledger,
-                    Apply(door(), clock),
+                    Apply(door(), clock, observations.telemetry),
                     { _, _ -> contexts.resolve(id, RunNames("", null, null, null, null), identity.caller) },
                     { _, b -> b() },
                 )
@@ -1519,6 +1686,7 @@ class ApplyComponentSpec :
             val sent = fake.writes.size
             perform.perform(id, "hold", PerformRequest(keys = listOf(key("4711"))), identity.caller) shouldBe first
             fake.writes.size shouldBe sent
+            observations.outcomes(id) shouldBe listOf("group/acknowledged", "history/acknowledged")
             // The close applies the rest and never resends the performed key's rows.
             applyOnce(id)
             ledger.closeCommitted(id, subject).status shouldBe "closed"
@@ -1541,7 +1709,8 @@ class ApplyComponentSpec :
                 prepare({ run ->
                     planned(listOf(verdict(run, "4711", "hold_sales")) + hold("4711"), actions = listOf(listOf(1, 2)))
                 })
-            val perform = Perform(ledger, Apply(door(), clock), { _, _ -> null }, { _, b -> b() })
+            val perform =
+                Perform(ledger, Apply(door(), clock, observations.telemetry), { _, _ -> null }, { _, b -> b() })
             perform.outcome(
                 id,
                 "hold",
@@ -1571,6 +1740,7 @@ class ApplyComponentSpec :
                     identity.caller,
                 )
             }.code shouldBe ErrorCode.BAD_REQUEST
+            observations.outcomes(id) shouldBe emptyList()
         }
 
         "B1: a history row that landed unacknowledged is found by the retry's re-read, not inserted again" {
@@ -1594,6 +1764,7 @@ class ApplyComponentSpec :
                 .single()
                 .history shouldBe "pending"
             applyOnce(id)
+            observations.outcomes(id) shouldBe listOf("group/acknowledged", "history/failed", "history/acknowledged")
             fake.writes.map { it.world } shouldBe listOf("w-erp", "w-auto", "w-auto")
             rows("SELECT count(*) FROM wet_fixture.state_history") shouldBe listOf(listOf("1"))
             rows("SELECT state FROM public.sales_order WHERE order_number = '4711'") shouldBe
@@ -1612,6 +1783,7 @@ class ApplyComponentSpec :
             applyOnce(id)
             fake.loseCommit = { false }
             applyOnce(id)
+            observations.outcomes(id) shouldBe listOf("group/acknowledged", "history/unknown")
             fake.writes.map { it.world } shouldBe listOf("w-erp", "w-auto")
             ledger.closeCommitted(id, subject)
             val transition = ledger.readRunBatch(id, subject).of("er.entity.order", "transition").single()
@@ -1681,6 +1853,7 @@ class ApplyComponentSpec :
                         inner.write(write).also { clock.now = clock.now.plusSeconds(6) }
                 }
             shouldThrow<AutomationException> { applyOnce(id, late) }.code shouldBe ErrorCode.CLOSE_DEADLINE_EXCEEDED
+            observations.outcomes(id) shouldBe listOf("group/acknowledged")
             fake.writes.map { it.world } shouldBe listOf("w-erp")
             ledger
                 .readRunBatch(id, subject)
@@ -1726,6 +1899,7 @@ class ApplyComponentSpec :
                     applyOnce(id, afterBegin = { clock.now = clock.now.plus(delay) })
                 }.code shouldBe ErrorCode.CLOSE_DEADLINE_EXCEEDED
                 fake.writes.size shouldBe 0
+                observations.outcomes(id) shouldBe emptyList()
                 ledger.readRunBatch(id, subject).let { batch ->
                     batch.mode shouldBe "preview"
                     batch.statuses.map { it.status to it.error } shouldBe listOf("staged" to null, "staged" to null)
@@ -1737,6 +1911,100 @@ class ApplyComponentSpec :
                 rows("SELECT state FROM public.sales_order WHERE order_number = '4711'") shouldBe
                     listOf(listOf("placed"))
             }
+        }
+
+        for (cancelDuringDoor in listOf(false, true)) {
+            "cancellation during Door = $cancelDuringDoor preserves crash evidence and never resends" {
+                for (observe in listOf(null, observations.telemetry)) {
+                    val id = prepare({ _ -> planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList()) })
+                    val beforeDoor = CompletableDeferred<Unit>()
+                    val inDoor = CompletableDeferred<Unit>()
+                    val inner = door()
+                    val blocking =
+                        object : Door by inner {
+                            override suspend fun write(write: DoorWrite): WriteResult {
+                                currentCoroutineContext().ensureActive()
+                                inDoor.complete(Unit)
+                                awaitCancellation()
+                            }
+                        }
+                    coroutineScope {
+                        val attempt =
+                            async {
+                                val caller = currentCoroutineContext().job
+                                applyOnce(id, blocking, afterBegin = {
+                                    beforeDoor.complete(Unit)
+                                    if (!cancelDuringDoor) caller.cancel()
+                                }, observe = observe)
+                            }
+                        beforeDoor.await()
+                        if (cancelDuringDoor) {
+                            inDoor.await()
+                            attempt.cancel()
+                        }
+                        attempt.join()
+                        inDoor.isCompleted shouldBe cancelDuringDoor
+                    }
+                    ledger
+                        .applyState(id, subject)
+                        .recorded.values
+                        .map { it.error } shouldBe
+                        listOf(RowOutcome.IN_FLIGHT, RowOutcome.IN_FLIGHT)
+                    applyOnce(id, observe = observe)
+                    ledger.readRunBatch(id, subject).statuses.map { it.error } shouldBe
+                        listOf(RowOutcome.UNKNOWN, RowOutcome.UNKNOWN)
+                    fake.writes shouldBe emptyList()
+                    observations.outcomes(id) shouldBe
+                        if (observe != null && cancelDuringDoor) listOf("group/cancelled") else emptyList()
+                }
+            }
+        }
+
+        "a cancelled close waiter still commits and seals the entered writes in the NonCancellable gate" {
+            for ((order, observe) in listOf("4711" to null, "4712" to observations.telemetry)) {
+                val id = prepare({ _ -> planned(hold(order), listOf(listOf(0, 1)), keys = emptyList()) })
+                val context =
+                    RunContext(
+                        id,
+                        bundle.recipes.getValue("release_order"),
+                        "demo",
+                        "model-fp",
+                        identity,
+                        emptyMap(),
+                        startedAt = clock.now,
+                        previewMetadata = PreviewMetadata(emptyMap(), bundle.entities, planSource = source),
+                        dryRun = false,
+                    )
+                val entered = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                val inner = door()
+                val blocking =
+                    object : Door by inner {
+                        override suspend fun write(write: DoorWrite): WriteResult {
+                            entered.complete(Unit)
+                            release.await()
+                            return inner.write(write)
+                        }
+                    }
+                val closer = RunCloser(ledger, Apply(blocking, clock, observe), pinned = { _, _ -> context })
+                coroutineScope {
+                    val closing = async { closer.close(id, identity.caller) }
+                    entered.await()
+                    closing.cancel()
+                    release.complete(Unit)
+                    closing.join()
+                }
+                ledger.findRun(id)?.status shouldBe RunStatus.CLOSED
+                val batch = ledger.readRunBatch(id, subject)
+                batch.mode shouldBe "auto"
+                batch.statuses.map { it.status to it.error } shouldBe listOf("applied" to null, "applied" to null)
+                val writes = fake.writes.map { it.world }
+                closer.close(id, identity.caller).status shouldBe "closed"
+                fake.writes.map { it.world } shouldBe writes
+                observations.outcomes(id) shouldBe
+                    if (observe == null) emptyList() else listOf("group/acknowledged", "history/acknowledged")
+            }
+            fake.writes.map { it.world } shouldBe listOf("w-erp", "w-auto", "w-erp", "w-auto")
         }
 
         "G1: four hundred microseconds left refuses before marking or sending a group" {
@@ -1808,6 +2076,7 @@ class ApplyComponentSpec :
                 Ledger(Duration.ofMinutes(30), ticking).closeCommitted(id, subject)
             }.code shouldBe ErrorCode.CLOSE_DEADLINE_EXCEEDED
             calls.get() shouldBe 3
+            observations.outcomes(id) shouldBe listOf("group/acknowledged", "history/acknowledged")
             ledger.readProtocol(id, subject) shouldBe before
             ledger.readRunBatch(id, subject).mode shouldBe "preview"
             ledger.findRun(id)?.status shouldBe RunStatus.EVALUATED
@@ -1824,6 +2093,7 @@ class ApplyComponentSpec :
                 Triple("applied", "history-failed: connector-unavailable", "failed")
             fake.refuse = { null }
             applyOnce(id)
+            observations.outcomes(id) shouldBe listOf("group/acknowledged", "history/refused")
             fake.writes.map { it.world } shouldBe listOf("w-erp", "w-auto")
             ledger.readRunBatch(id, subject).of("er.entity.order", "transition").single() shouldBe failed
             ledger.closeCommitted(id, subject).status shouldBe "closed"
@@ -2078,7 +2348,12 @@ class ApplyComponentSpec :
         fun window(to: Instant) = Watermark.port(Watermark.EPOCH, to, listOf("day"), watermark = true)
 
         suspend fun closeRun(id: UUID) =
-            RunCloser(ledger, Apply(door(), clock), pinned = { r, _ -> reread(r) }).close(id, identity.caller)
+            RunCloser(ledger, Apply(door(), clock, observations.telemetry), pinned = {
+                r,
+                _,
+                ->
+                reread(r)
+            }).close(id, identity.caller)
 
         /** (entity, order_number, op) → (status, error), in `seq` order. */
         fun outcomes(id: UUID): Map<Triple<String, String, String>, Pair<String, String?>> {
@@ -2298,6 +2573,7 @@ class ApplyComponentSpec :
                     port = window(clock.instant()),
                 )
             closeRun(again)
+            observations.outcomes(again) shouldBe listOf("group/acknowledged")
             val o = outcomes(again)
             // 4711's verdict is found under run 1's key: reconciled, not sent. 4712's is absent: sent.
             o.getValue(Triple("er.entity.release_order_verdict", "4711", "insert")) shouldBe

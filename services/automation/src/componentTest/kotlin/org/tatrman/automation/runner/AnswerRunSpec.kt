@@ -21,6 +21,7 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.*
+import org.tatrman.automation.obs.WriteObservations
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -34,7 +35,12 @@ import java.util.UUID
 class AnswerRunSpec :
     StringSpec({
         LedgerTestDb.ready()
-        beforeEach { LedgerTestDb.reset() }
+        val observations = WriteObservations()
+        beforeEach {
+            LedgerTestDb.reset()
+            observations.reset()
+        }
+        afterSpec { observations.close() }
 
         val engine = Caller("sub-engine", "process-engine", emptySet(), TokenKind.SERVICE, "engine-token")
         val k4711 = buildJsonObject { put("order_number", "4711") }
@@ -76,6 +82,7 @@ class AnswerRunSpec :
                     runAsCaller = false,
                     candidates = candidates,
                     ledgerFor = ledgerFor,
+                    writeTelemetry = observations.telemetry,
                 )
             for (order in keys - "4711") wetSql("INSERT INTO public.sales_order VALUES ('$order', 'placed', NULL)")
             return f to fake
@@ -235,10 +242,27 @@ class AnswerRunSpec :
                 fake.writes.size shouldBe sent
                 f.ledger.findRun(original)!!.status shouldBe RunStatus.WAITING
 
+                observations.outcomes(original) shouldBe
+                    listOf(
+                        "group/acknowledged",
+                        "group/acknowledged",
+                        "history/acknowledged",
+                    )
+                observations.outcomes(answerId) shouldBe emptyList()
+                observations.outcomes(UUID.fromString(late.response.runId)) shouldBe emptyList()
+
                 // (b) The answer for 4712: the original's last held key — it leaves `waiting` (decideHeld's `last`).
                 val second = runtime.sessions.open("release_order", answer(k4712, "task-2", "bob"), engine)
                 second.httpStatus shouldBe 201
                 second.response.answer!!.applied shouldBe 1
+                observations.outcomes(original) shouldBe
+                    listOf(
+                        "group/acknowledged",
+                        "group/acknowledged",
+                        "history/acknowledged",
+                        "group/acknowledged",
+                        "history/acknowledged",
+                    )
                 state("4712") shouldBe "released"
                 f.ledger.findRun(original)!!.status shouldBe RunStatus.CLOSED
                 transaction {
@@ -452,6 +476,15 @@ class AnswerRunSpec :
                     it.original shouldBe original.toString()
                 }
                 fake.writes.size shouldBe sent
+                observations.outcomes(original) shouldBe
+                    listOf(
+                        "group/acknowledged",
+                        "group/acknowledged",
+                        "history/acknowledged",
+                        "group/acknowledged",
+                        "history/acknowledged",
+                    )
+                observations.outcomes(UUID.fromString(late.response.runId)) shouldBe emptyList()
             } finally {
                 runtime.shutdown()
                 f.close()
