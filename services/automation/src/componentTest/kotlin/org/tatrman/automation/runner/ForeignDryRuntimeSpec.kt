@@ -17,6 +17,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
+import io.mockk.mockk
+import io.mockk.verify
+import io.opentelemetry.api.trace.Tracer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +55,8 @@ import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.LedgerBundles
 import org.tatrman.automation.ledger.RunProtocol
 import org.tatrman.automation.ledger.Runs
+import org.slf4j.Logger
+import org.tatrman.automation.obs.NativeStepTelemetry
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.ValuesNode
@@ -93,7 +98,15 @@ class ForeignDryRuntimeSpec :
             val bundle = loadForeign(root)
             val bodyPath = root.resolve(bundlePath).resolve("islands/score.results.py")
             val body = bodyPath.readText()
-            val f = DryForeignFixture(bundle, tempdir().toPath(), realm)
+            val tracer = mockk<Tracer>()
+            val logger = mockk<Logger>()
+            val f =
+                DryForeignFixture(
+                    bundle,
+                    tempdir().toPath(),
+                    realm,
+                    nativeTelemetry = NativeStepTelemetry(tracer, logger),
+                )
             f.approve()
             f.useRuntime(
                 ForeignDryWorker { call ->
@@ -161,6 +174,8 @@ class ForeignDryRuntimeSpec :
                 f.reads.get() shouldBe 1
                 f.calls.get() shouldBe 1
                 f.writes.get() shouldBe 0
+                verify(exactly = 0) { tracer.spanBuilder(any()) }
+                verify(exactly = 0) { logger.atInfo() }
             }
         }
 
@@ -549,6 +564,7 @@ private class DryForeignFixture(
     private val realm: TestRealm,
     sourceWidth: SourceWidth = SourceWidth.BIGINT,
     budget: String = "12s",
+    private val nativeTelemetry: NativeStepTelemetry? = null,
 ) {
     val reads = AtomicInteger()
     val calls = AtomicInteger()
@@ -646,6 +662,7 @@ private class DryForeignFixture(
                 clock,
                 query,
                 LocalStagingStore(staging),
+                nativeTelemetry = nativeTelemetry,
                 foreignWorker =
                     worker?.let { delegate ->
                         ForeignDryWorker { call ->

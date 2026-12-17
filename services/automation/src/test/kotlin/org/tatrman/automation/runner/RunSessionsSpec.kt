@@ -10,6 +10,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.*
 import org.tatrman.automation.identity.*
+import org.tatrman.automation.obs.NativeStepTelemetry
 import org.tatrman.automation.ledger.*
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.Staging
@@ -355,6 +356,7 @@ internal class RunSessionFixture(
     clock: java.time.Clock = BundleFixture.clock,
     private val columns: List<ManifestColumn> =
         listOf(ManifestColumn("order_number", "text"), ManifestColumn("note", "text")),
+    nativeTelemetry: NativeStepTelemetry? = null,
 ) {
     val caller = Caller("subject-maya", "maya", setOf("hartland-sales-managers"), TokenKind.PERSON, "original-token")
     val states = ConcurrentHashMap<UUID, RunStatus>()
@@ -429,6 +431,7 @@ internal class RunSessionFixture(
                         afterEvaluation()
                     },
                     dispatch = workers?.let { it::evaluate },
+                    nativeTelemetry = nativeTelemetry,
                 )
             },
             { id ->

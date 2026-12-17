@@ -179,6 +179,20 @@ rolled-back attempts leave both instruments unchanged.
 Telemetry is recorded after commit and delivery is best effort. A process crash between commit and
 observation can lose a sample. The refresh and abandonment counters continue to report independently.
 
+## Native execution tracing
+
+Each started native storage part or output port has one `automation.island` span when tracing is
+enabled and one outcome log when the logger is enabled. Both carry `step.kind` (`part` or `port`),
+`step.engine` (`query` or `duckdb`), and `step.outcome` (`succeeded`, `refused`, `failed` or
+`cancelled`). Refused and failed spans have error status. The log also carries `runId`.
+These observations exclude authored names, statement text, bindings, data, identity and exceptions.
+
+A storage part succeeds after its journal write and combine load. A port succeeds after its staged
+output is published and recorded. The coroutine that starts shared work supplies the trace parent.
+That context follows the work across suspensions, and additional waiters and cached reads add no
+observation. Cancelling a waiter leaves the shared execution running. Foreign recipes use their
+existing execution path.
+
 ## Build and test
 
 ```bash

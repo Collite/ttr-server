@@ -15,10 +15,13 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.opentelemetry.api.OpenTelemetry
 import kotlinx.serialization.json.*
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.RunStatus
+import org.tatrman.automation.obs.NativeStepProbe
+import org.tatrman.automation.obs.NativeStepTelemetry
 import org.tatrman.automation.runner.*
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
@@ -234,6 +237,64 @@ class OutputRoutesSpec :
                 }
             } finally {
                 fixture.close()
+            }
+        }
+
+        "SDK and no-op tracing serve the same Arrow bytes and refusal envelope" {
+            data class ResponseSnapshot(
+                val arrowStatus: HttpStatusCode,
+                val arrowType: ContentType?,
+                val arrowBytes: List<Byte>,
+                val errorStatus: HttpStatusCode,
+                val errorBody: JsonElement,
+            )
+
+            suspend fun snapshot(telemetry: NativeStepTelemetry): ResponseSnapshot {
+                val fixture =
+                    RunSessionFixture(
+                        door =
+                            Door { read ->
+                                if (read.island == "shortfall") {
+                                    throw AutomationException(
+                                        ErrorCode.OUT_OF_SCOPE_READ,
+                                        "fixture refused",
+                                        buildJsonObject { put("island", "shortfall") },
+                                    )
+                                }
+                                ReadResult(Table(read.columns, listOf(listOf("4711", "fixture"))))
+                            },
+                        nativeTelemetry = telemetry,
+                    )
+                lateinit var result: ResponseSnapshot
+                try {
+                    testApplication {
+                        application { outputTestApi(fixture, realm) }
+                        val token = realm.person("maya", listOf("sales_manager"))
+                        val opened = fixture.open(by = Caller.of(token)!!)
+                        val base = "/automation/runs/${opened.response.runId}/outputs"
+                        val arrow = client.get("$base/placed.orders?format=arrow") { bearerAuth(token) }
+                        val refused = client.get("$base/shortfall.rows") { bearerAuth(token) }
+                        result =
+                            ResponseSnapshot(
+                                arrow.status,
+                                arrow.contentType(),
+                                arrow.body<ByteArray>().toList(),
+                                refused.status,
+                                Json.parseToJsonElement(refused.bodyAsText()),
+                            )
+                    }
+                    return result
+                } finally {
+                    fixture.close()
+                }
+            }
+
+            NativeStepProbe().use { probe ->
+                val baseline = snapshot(NativeStepTelemetry(OpenTelemetry.noop().getTracer("no-op")))
+                baseline.arrowStatus shouldBe HttpStatusCode.OK
+                baseline.errorStatus shouldBe HttpStatusCode.UnprocessableEntity
+                snapshot(probe.telemetry) shouldBe baseline
+                probe.spans.size shouldBe 2
             }
         }
 

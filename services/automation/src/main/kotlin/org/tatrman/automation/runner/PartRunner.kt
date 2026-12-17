@@ -25,6 +25,9 @@ import org.tatrman.automation.apply.PreviewMetadata
 import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.bundle.ManifestOutput
 import org.tatrman.automation.identity.RunIdentity
+import org.tatrman.automation.obs.NativeStepEngine
+import org.tatrman.automation.obs.NativeStepKind
+import org.tatrman.automation.obs.NativeStepTelemetry
 import org.tatrman.automation.protocol.IslandExecution
 import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.staging.StagedOutput
@@ -36,6 +39,7 @@ import java.time.Clock
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** The immutable execution inputs pinned at open. The API/ledger open policy owns their validation. */
 data class RunContext(
@@ -118,6 +122,7 @@ class PartRunner(
     private val recordPreview: ((UUID, EvaluationResult, PreviewPlan, Map<String, List<JsonObject>>) -> Unit)? = null,
     private val foreignWorker: ForeignDryWorker? = null,
     private val clock: Clock = Clock.systemUTC(),
+    nativeTelemetry: NativeStepTelemetry? = null,
 ) : AutoCloseable {
     private val islands =
         context.recipe.manifest.islands
@@ -138,6 +143,7 @@ class PartRunner(
     @Volatile internal var evaluationRecorded = false
         private set
     private val foreign = context.recipe.foreignDry
+    private val nativeSteps = nativeTelemetry.takeIf { foreign == null }
     private val combine = lazy { DuckDbCombiner(localOnly = foreign != null) }
     private val checks = Guards(context)
     val guards: List<GuardResult> get() = checks.results
@@ -420,6 +426,17 @@ class PartRunner(
             .CalendarSnapshot(plan, readStaged(work.await()))
     }
 
+    private fun <T> startStep(
+        kind: NativeStepKind,
+        engine: NativeStepEngine,
+        work: suspend () -> T,
+    ): Deferred<T> =
+        // Bridge only trace context from the creator of this promise. The work keeps its owned Job and dispatcher.
+        scope.async(nativeSteps?.parentContext() ?: EmptyCoroutineContext) {
+            val telemetry = nativeSteps
+            if (telemetry == null) work() else telemetry.observe(context.id, kind, engine, work)
+        }
+
     private suspend fun outputIsland(name: String): List<StagedOutput> =
         kotlinx.coroutines.coroutineScope {
             islands
@@ -437,7 +454,8 @@ class PartRunner(
         val work =
             lock.withLock {
                 outputs.getOrPut(key) {
-                    scope.async {
+                    val engine = if (output.combine == null) NativeStepEngine.QUERY else NativeStepEngine.DUCKDB
+                    startStep(NativeStepKind.PORT, engine) {
                         val started = System.nanoTime()
                         var readWarnings: Set<String> = emptySet()
                         val table =
@@ -655,7 +673,7 @@ class PartRunner(
         val work =
             lock.withLock {
                 partReads.getOrPut(name) {
-                    scope.async {
+                    startStep(NativeStepKind.PART, NativeStepEngine.QUERY) {
                         val part = parts.getValue(name)
                         require(part.schema == "er") { "parts must be SQL over E-R" }
                         val started = System.nanoTime()
