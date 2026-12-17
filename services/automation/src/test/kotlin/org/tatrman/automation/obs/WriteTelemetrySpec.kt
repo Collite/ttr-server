@@ -17,10 +17,14 @@ import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter
 import io.opentelemetry.sdk.trace.SdkTracerProvider
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -29,6 +33,7 @@ import org.slf4j.MDC
 import org.tatrman.automation.runner.DoorWriteFailure
 import org.tatrman.automation.runner.WriteResult
 import java.util.UUID
+import kotlin.coroutines.ContinuationInterceptor
 
 class WriteTelemetrySpec :
     StringSpec({
@@ -140,7 +145,66 @@ class WriteTelemetrySpec :
             }
         }
 
-        "pre-entry cancellation cannot start an observation or the Door" {
+        "a cancelled suspended write keeps the caller Job and restores the parent span" {
+            val exporter = InMemorySpanExporter.create()
+            SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build().use { provider ->
+                val tracer = provider.get("cancelled-write-spec")
+                val parent = tracer.spanBuilder("parent").startSpan()
+                val telemetry = WriteTelemetry(tracer)
+                try {
+                    for (observe in listOf(null, telemetry)) {
+                        val entered = CompletableDeferred<Unit>()
+                        var caught = false
+                        withContext(parent.asContextElement()) {
+                            coroutineScope {
+                                val attempt =
+                                    async {
+                                        val job = currentCoroutineContext().job
+                                        val dispatcher = currentCoroutineContext()[ContinuationInterceptor]
+                                        val write: suspend () -> WriteResult = {
+                                            try {
+                                                currentCoroutineContext().job shouldBe job
+                                                currentCoroutineContext()[ContinuationInterceptor] shouldBe dispatcher
+                                                entered.complete(Unit)
+                                                awaitCancellation()
+                                            } finally {
+                                                val span = Span.current().spanContext
+                                                span.traceId shouldBe parent.spanContext.traceId
+                                                (span.spanId == parent.spanContext.spanId) shouldBe (observe == null)
+                                            }
+                                        }
+                                        try {
+                                            if (observe == null) {
+                                                write()
+                                            } else {
+                                                observe.observe(runId, WriteKind.GROUP, write)
+                                            }
+                                        } catch (e: CancellationException) {
+                                            Span.current().spanContext shouldBe parent.spanContext
+                                            caught = true
+                                            throw e
+                                        }
+                                    }
+                                entered.await()
+                                attempt.cancel()
+                                attempt.join()
+                                attempt.isCancelled shouldBe true
+                            }
+                        }
+                        caught shouldBe true
+                    }
+
+                    val span = exporter.finishedSpanItems.single()
+                    span.parentSpanId shouldBe parent.spanContext.spanId
+                    span.attributes.asMap().mapKeys { it.key.key } shouldBe
+                        mapOf("write.kind" to "group", "write.outcome" to "cancelled")
+                } finally {
+                    parent.end()
+                }
+            }
+        }
+
+        "cancellation before calling the observer starts no observation" {
             val exporter = InMemorySpanExporter.create()
             val logger = mockk<Logger>(relaxed = true)
             SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build().use { provider ->
@@ -150,6 +214,7 @@ class WriteTelemetrySpec :
                     val work =
                         async(start = CoroutineStart.UNDISPATCHED) {
                             coroutineContext.job.cancel()
+                            currentCoroutineContext().ensureActive()
                             telemetry.observe(runId, WriteKind.GROUP) {
                                 entered = true
                                 answer

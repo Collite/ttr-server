@@ -611,6 +611,40 @@ class ApplyComponentSpec :
             observations.outcomes(c.id) shouldBe listOf("group/refused")
         }
 
+        "cancellation after journal begin records the same unmapped refusal with or without telemetry" {
+            for (observe in listOf(null, observations.telemetry)) {
+                val id = prepare({ _ -> planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList()) })
+                coroutineScope {
+                    val attempt =
+                        async {
+                            val caller = currentCoroutineContext().job
+                            applyOnce(
+                                id,
+                                door(emptyMap()),
+                                afterBegin = {
+                                    ledger
+                                        .applyState(id, subject)
+                                        .recorded.values
+                                        .map { it.error } shouldBe listOf(RowOutcome.IN_FLIGHT, RowOutcome.IN_FLIGHT)
+                                    caller.cancel()
+                                },
+                                observe = observe,
+                            )
+                        }
+                    attempt.join()
+                    attempt.isCancelled shouldBe true
+                }
+                val expected = listOf("failed" to "storage-unmapped", "failed" to "storage-unmapped")
+                ledger
+                    .applyState(id, subject)
+                    .recorded.values
+                    .map { it.status to it.error } shouldBe expected
+                ledger.readRunBatch(id, subject).statuses.map { it.status to it.error } shouldBe expected
+                fake.writes shouldBe emptyList()
+                observations.outcomes(id) shouldBe if (observe == null) emptyList() else listOf("group/refused")
+            }
+        }
+
         "mixed lowering preserves the surviving request, journal and close result with or without telemetry" {
             val deadlineInputs = mutableListOf<List<DoorWrite>>()
             val results = mutableListOf<Triple<List<Pair<String, String?>>, Map<String, JsonElement>, String>>()
@@ -1955,7 +1989,7 @@ class ApplyComponentSpec :
                         listOf(RowOutcome.UNKNOWN, RowOutcome.UNKNOWN)
                     fake.writes shouldBe emptyList()
                     observations.outcomes(id) shouldBe
-                        if (observe != null && cancelDuringDoor) listOf("group/cancelled") else emptyList()
+                        if (observe != null) listOf("group/cancelled") else emptyList()
                 }
             }
         }

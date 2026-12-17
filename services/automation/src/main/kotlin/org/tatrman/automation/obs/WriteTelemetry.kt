@@ -8,13 +8,18 @@ import io.opentelemetry.context.Context
 import io.opentelemetry.context.Scope
 import io.opentelemetry.extension.kotlin.asContextElement
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withContext
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.tatrman.automation.runner.DoorWriteFailure
 import org.tatrman.automation.runner.WriteResult
 import java.util.UUID
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
 
 internal enum class WriteKind(
     val label: String,
@@ -34,44 +39,58 @@ class WriteTelemetry(
     ): WriteResult {
         val parent = Context.current()
         val span =
-            lazy {
-                runCatching {
-                    tracer
-                        .spanBuilder(AutomationTelemetry.SPAN_WRITE)
-                        .setParent(parent)
-                        .setAttribute("write.kind", kind.label)
-                        .startSpan()
-                }.getOrNull()
-            }
-        // withContext checks cancellation before installing the context element. Start the span
-        // on installation so callers already cancelled before Door entry produce no observation.
-        val context =
-            object : Context by parent {
-                override fun makeCurrent(): Scope {
-                    val scope =
-                        runCatching { (span.value?.let { parent.with(it) } ?: parent).makeCurrent() }
-                            .getOrElse { Scope.noop() }
-                    return Scope { runCatching { scope.close() } }
-                }
-            }
-        var entered = false
+            runCatching {
+                tracer
+                    .spanBuilder(AutomationTelemetry.SPAN_WRITE)
+                    .setParent(parent)
+                    .setAttribute("write.kind", kind.label)
+                    .startSpan()
+            }.getOrNull()
+        val child = runCatching { span?.let(parent::with) }.getOrNull()
         var failure: Throwable? = null
         try {
-            return withContext(context.asContextElement()) {
-                entered = true
-                try {
-                    write()
-                } catch (cause: Throwable) {
-                    failure = cause
-                    throw cause
-                }
-            }
+            return if (child == null) write() else writeInContext(parent, child, write)
         } catch (cause: Throwable) {
-            // Preserve the actual Door exception if the coroutine boundary recovered its stack.
-            throw failure ?: cause
+            failure = cause
+            throw cause
         } finally {
-            if (entered) finish(span.value, runId, kind, WriteOutcome.of(failure))
+            finish(span, runId, kind, WriteOutcome.of(failure))
         }
+    }
+
+    /**
+     * Start inline with the caller's Job and dispatcher. Door can synchronously refuse even after
+     * cancellation. Its existing suspension points still cooperate with the original Job.
+     * The continuation carries the span across those suspensions.
+     */
+    private suspend fun writeInContext(
+        parent: Context,
+        child: Context,
+        write: suspend () -> WriteResult,
+    ): WriteResult =
+        suspendCoroutine { caller ->
+            val traceContext =
+                object : Context by child {
+                    override fun makeCurrent(): Scope = scope(child)
+                }
+            val completion =
+                object : Continuation<WriteResult> {
+                    override val context = caller.context + traceContext.asContextElement()
+
+                    override fun resumeWith(result: Result<WriteResult>) {
+                        // This callback can run inside the write span on the caller's dispatcher.
+                        scope(parent).use { caller.resumeWith(result) }
+                    }
+                }
+            runCatching { traceContext.makeCurrent().use { write.startCoroutineUninterceptedOrReturn(completion) } }
+                .onSuccess { result ->
+                    if (result !== COROUTINE_SUSPENDED) caller.resume(result as WriteResult)
+                }.onFailure { caller.resumeWithException(it) }
+        }
+
+    private fun scope(context: Context): Scope {
+        val scope = runCatching { context.makeCurrent() }.getOrElse { Scope.noop() }
+        return Scope { runCatching { scope.close() } }
     }
 
     private fun finish(
