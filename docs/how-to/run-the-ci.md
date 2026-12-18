@@ -11,7 +11,8 @@ Monday at 05:00 UTC (the OpenMetadata conformance).
 | Job | What it checks | Reproduce locally |
 |---|---|---|
 | `build` | `./gradlew build`: compile, the mocked unit tests, ktlint and the wire-compatibility gate for every Kotlin unit; then the grounding kernel from a consumer's side | `./gradlew build`; the consumer check: the `publishToMavenLocal` tasks of the job, then `./gradlew -p scripts/verify-grounding-kernel build` |
-| `component-test` | the Testcontainers tier of the Kotlin units | `just test-component` (needs Docker) |
+| `component-test` | the Testcontainers tier of the Kotlin units; the document store's database cases are skipped here and run in `docwh-store-db` | `just test-component` (needs Docker) |
+| `docwh-store-db` | builds `images/docwh-postgres` (amd64, no push) and runs the document store's database cases strictly, so a missing image fails instead of skipping | `docker build -t local-docwh-postgres:dev images/docwh-postgres`, then `just test-docwh-store-db local-docwh-postgres:dev` (needs Docker) |
 | `conformance` | the gating service-level conformance corpora (resolver, fuzzy match, grounding) and their content hashes | `just conformance-service-level` ([run the conformance suite](run-conformance.md)) |
 | `docs-check` | the catalog generator's specs, the generated catalog is current, every unit has `docs/unit.toml`, the docs site builds with `mkdocs build --strict` | `python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py'` and `just docs-check` (needs `uv`) |
 | `golem-py`, `nlp`, `morph-studio`, `ttr-nlp`, `ttr-morph`, `ttr-sqlalchemy`, `worker-docproc` | ruff, mypy where configured, pytest; the two wheels are also built and checked | in the unit's folder: `uv run ruff check .`, `uv run mypy`, `uv run pytest -q`; or `just lint-py <unit>` and `just test-py <unit>` |

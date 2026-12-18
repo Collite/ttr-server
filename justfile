@@ -180,6 +180,15 @@ test-component:
     # first CI run stopped at translate and left the rest of the estate unknown.
     ./gradlew componentTest --continue
 
+# The document store's database cases, strictly: a missing image fails them instead of skipping them. They need a
+# local image of images/docwh-postgres (PostgreSQL with pgvector and Apache AGE); build it first:
+#   docker build -t local-docwh-postgres:dev images/docwh-postgres
+#   just test-docwh-store-db local-docwh-postgres:dev
+# `--rerun`: the image is not a Gradle input (only its tag is), so without it a rebuilt or broken image under the same tag
+# is served the previous result (UP-TO-DATE or from the build cache) and no container starts.
+test-docwh-store-db image:
+    ./gradlew :services:docwh-store:componentTest --rerun -Pdocwh.postgres.image={{ image }} -Pdocwh.store.requireImage=true
+
 # AU debug-run HTTP contract checks (standard-library mocks; no services or network).
 test-automation-debug:
     bash -n scripts/debug-run.sh
