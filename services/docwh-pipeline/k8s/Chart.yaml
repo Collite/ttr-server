@@ -1,0 +1,15 @@
+apiVersion: v2
+name: docwh-pipeline
+description: |
+  The docwh-pipeline service: an env-agnostic Helm chart. Holds no cluster knowledge: image,
+  replicas, resources, telemetry endpoint and downstream/storage wiring are all values.
+  Per-environment values live in the deploying repo. Reuses the tatrman-service library chart,
+  mirroring services/chrono/k8s.
+type: application
+# Chart version: the packaging. appVersion tracks the default image tag.
+version: 0.1.0
+appVersion: "dev"
+dependencies:
+  - name: tatrman-service
+    version: 0.1.0
+    repository: "file://../../../shared/charts/tatrman-service"

@@ -1,0 +1,64 @@
+# Default values for docwh-mcp. Env-agnostic: sane defaults, NO cluster knowledge. Deploying
+# environments (cluster values, or test-context values) override image, telemetry, and the
+# downstream wiring in extraEnv.
+
+replicaCount: 1
+
+# Cluster-hosted MCP uses the chart setting. Local server runs keep the SDK default.
+mcp:
+  dnsRebindingProtection: false
+
+image:
+  repository: docwh-mcp
+  # Defaults to .Chart.appVersion when empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# docwh-mcp serves its MCP tools over a single HTTP port — the container port AND the service
+# port AND the probe target.
+ports:
+  http: 7262
+
+service:
+  type: ClusterIP
+
+resources:
+  requests:
+    memory: 256Mi
+    cpu: 100m
+  limits:
+    memory: 512Mi
+    cpu: 500m
+
+# OpenTelemetry. Reads OTEL_EXPORTER_OTLP_ENDPOINT + the per-service OTEL_ENABLED_DOCWH_MCP
+# flag. Default OFF. Point `endpoint` at a collector and set enabled to turn it on.
+telemetry:
+  enabled: false
+  # e.g. http://alloy.observability.svc.cluster.local:4317
+  endpoint: ""
+  serviceName: docwh-mcp
+
+# Downstream wiring. Defaults match docwh-store's stable in-cluster service name + port and the
+# capabilities-mcp registration endpoint. A deploying env REPLACES this list to retarget.
+extraEnv:
+  - { name: DOCWH_MCP_STORE_HOST, value: "docwh-store" }
+  - { name: DOCWH_MCP_STORE_PORT, value: "7261" }
+  - { name: CAPABILITIES_MCP_URL, value: "http://capabilities-mcp:7501" }
+
+# Probes (HTTP on the http port).
+readinessProbe:
+  path: /ready
+  initialDelaySeconds: 2
+  periodSeconds: 3
+  failureThreshold: 20
+livenessProbe:
+  path: /health
+  initialDelaySeconds: 5
+  periodSeconds: 10
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
