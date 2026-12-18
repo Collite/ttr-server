@@ -104,6 +104,7 @@ include(":shared:libs:kotlin:transfer-core")
 // (statement half) and the query service (plan half).
 include(":shared:libs:kotlin:execution-receipt")
 include(":shared:libs:kotlin:capabilities-client")
+include(":shared:libs:kotlin:doc-parser")
 include(":shared:libs:kotlin:component-testkit")
 include(":shared:libs:kotlin:dx-protocol")
 include(":shared:libs:kotlin:pgmq-client")
