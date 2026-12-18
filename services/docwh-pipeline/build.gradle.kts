@@ -7,10 +7,25 @@ plugins {
     alias(libs.plugins.ktor)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ktlint)
+    alias(libs.plugins.jib)
 }
 
 application {
     mainClass.set("org.tatrman.docwh.pipeline.ApplicationKt")
+}
+
+jib {
+    from {
+        image = "ghcr.io/collite/eclipse-temurin:21-jre" // copied by ttr-server mirror-base-images.yml
+    }
+    to {
+        image = "docwh-pipeline:dev"
+    }
+    container {
+        mainClass = "org.tatrman.docwh.pipeline.ApplicationKt"
+        // HTTP probes (7280) and the gRPC PipelineService (7281)
+        ports = listOf("7280", "7281")
+    }
 }
 
 kotlin {

@@ -4,10 +4,25 @@ plugins {
     alias(libs.plugins.ktor)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ktlint)
+    alias(libs.plugins.jib)
 }
 
 application {
     mainClass.set("org.tatrman.docwh.store.ApplicationKt")
+}
+
+jib {
+    from {
+        image = "ghcr.io/collite/eclipse-temurin:21-jre" // copied by ttr-server mirror-base-images.yml
+    }
+    to {
+        image = "docwh-store:dev"
+    }
+    container {
+        mainClass = "org.tatrman.docwh.store.ApplicationKt"
+        // probes (7260) and the REST API (7261)
+        ports = listOf("7260", "7261")
+    }
 }
 
 val workerFixtures = rootProject.file("workers/worker-docproc/tests/fixtures")
