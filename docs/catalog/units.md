@@ -2,7 +2,7 @@
 
 # Units of Tatrman Server
 
-61 units. Provides and consumes are API names; depends on are component names (`<repo>/<name>` for another repository).
+62 units. Provides and consumes are API names; depends on are component names (`<repo>/<name>` for another repository).
 
 | unit | type | provides | consumes | depends on | README |
 |---|---|---|---|---|---|
