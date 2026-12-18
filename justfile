@@ -756,8 +756,8 @@ publish *args:
         PREFIX=server-libs
         # The set is Gradle-derived (build.gradle.kts `publishableLibs`) — this count is the
         # human echo in the confirm prompt, keep it in sync when publishableLibs changes.
-        # 14 since CH-P2 (+transfer-core; server-proto now also carries transfer.v1+metis.v1).
-        DESC="the 14 org.tatrman:* Maven libs (publishableLibs — incl. server-proto + transfer-core)"
+        # 21 today: publishableLibs in build.gradle.kts, the document warehouse's five included.
+        DESC="the 21 org.tatrman:* Maven libs (publishableLibs — incl. server-proto + transfer-core)"
     elif [ "${WHAT%% *}" = "wheel" ]; then
         WHEEL_NAME="${WHAT#wheel }"
         if ! echo " {{wheel_modules}} " | grep -q " $WHEEL_NAME "; then

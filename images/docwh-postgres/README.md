@@ -54,4 +54,5 @@ Apple-silicon Mac, add `--platform linux/amd64` (slow under emulation: AGE compi
 
 The docwh-store component tests start this image with Testcontainers. Pass the image with
 `-Pdocwh.postgres.image=<image>`: a released tag (`ghcr.io/collite/docwh-postgres:18-<x.y.z>`) or a local build
-(`local-docwh-postgres:dev`). Without the property, the database cases are skipped.
+(`local-docwh-postgres:dev`). Without the property, the database cases are skipped; add
+`-Pdocwh.store.requireImage=true` to make a missing image fail the run instead, as a CI job will want.

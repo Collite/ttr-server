@@ -27,8 +27,8 @@ dependencies {
     testImplementation(libs.mockk)
 }
 
-// Publishing is handled by the root build's publishing convention (S5): publishes
-// org.tatrman:capabilities-client:0.0.1-LOCAL to Maven Local for kantheon to consume.
+// Publishing is handled by the root build's publishing convention: publishes
+// org.tatrman:capabilities-client:0.0.1-LOCAL to Maven Local for a downstream consumer.
 
 tasks.named<Test>("test") {
     useJUnitPlatform()
