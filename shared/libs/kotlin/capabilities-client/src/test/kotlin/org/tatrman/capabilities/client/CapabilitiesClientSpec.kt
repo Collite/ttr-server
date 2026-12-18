@@ -77,6 +77,94 @@ class CapabilitiesClientSpec :
             wm.stop()
         }
 
+        "recovering registration restores the same tool only after a forgotten ID and retries on the next heartbeat" {
+            val register = "/v1/capabilities/register"
+            val old = "/v1/capabilities/old/heartbeat"
+            val fresh = "/v1/capabilities/new/heartbeat"
+
+            fun registration(id: String) =
+                aResponse()
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("""{"registrationId":"$id"}""")
+            wm.stubFor(
+                post(urlPathMatching(register))
+                    .inScenario("restart")
+                    .whenScenarioStateIs(STARTED)
+                    .willReturn(registration("old"))
+                    .willSetStateTo("offline"),
+            )
+            wm.stubFor(
+                post(urlPathMatching(old))
+                    .inScenario("restart")
+                    .whenScenarioStateIs("offline")
+                    .willReturn(aResponse().withStatus(503))
+                    .willSetStateTo("forgotten"),
+            )
+            wm.stubFor(post(urlPathMatching(old)).willReturn(aResponse().withStatus(404)).atPriority(10))
+            wm.stubFor(
+                post(urlPathMatching(register))
+                    .inScenario("restart")
+                    .whenScenarioStateIs("forgotten")
+                    .willReturn(aResponse().withStatus(503))
+                    .willSetStateTo("retry"),
+            )
+            wm.stubFor(
+                post(urlPathMatching(register))
+                    .inScenario("restart")
+                    .whenScenarioStateIs("retry")
+                    .willReturn(registration("new")),
+            )
+            wm.stubFor(post(urlPathMatching(fresh)).willReturn(aResponse().withStatus(200)))
+            val handle =
+                CapabilitiesClient.startupRegisterRecovering(
+                    toolCap("library.getUnit:v1"),
+                    "http://localhost:${wm.port()}",
+                    50,
+                )
+            try {
+                eventually(5.seconds) {
+                    handle.registrationId shouldBe "new"
+                    handle.lastHeartbeatStatus shouldBe HeartbeatStatus.OK
+                    wm.findAll(postRequestedFor(urlPathMatching(fresh))).isNotEmpty() shouldBe true
+                }
+                wm.findAll(postRequestedFor(urlPathMatching(old))).size shouldBe 3
+                val bodies = wm.findAll(postRequestedFor(urlPathMatching(register))).map { it.bodyAsString }
+                bodies.size shouldBe 3
+                bodies.distinct().size shouldBe 1
+                bodies.first().contains("library.getUnit:v1") shouldBe true
+            } finally {
+                handle.shutdown()
+            }
+        }
+
+        "legacy registration keeps its ID on a 404 and shutdown stops the loop" {
+            wm.stubFor(
+                post(urlPathMatching("/v1/capabilities/register")).willReturn(
+                    aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""{"registrationId":"old"}"""),
+                ),
+            )
+            val beats = postRequestedFor(urlPathMatching("/v1/capabilities/old/heartbeat"))
+            val handle =
+                CapabilitiesClient.startupRegister(
+                    toolCap("library.getUnit:v1"),
+                    "http://localhost:${wm.port()}",
+                    50,
+                )
+            try {
+                eventually(5.seconds) { wm.findAll(beats).size shouldBeGreaterThanOrEqual 2 }
+                handle.registrationId shouldBe "old"
+                wm.findAll(postRequestedFor(urlPathMatching("/v1/capabilities/register"))).size shouldBe 1
+            } finally {
+                handle.shutdown()
+            }
+            kotlinx.coroutines.delay(100)
+            val afterStop = wm.findAll(beats).size
+            kotlinx.coroutines.delay(150)
+            wm.findAll(beats).size shouldBe afterStop
+        }
+
         "startupRegister succeeds + schedules heartbeat" {
             wm.stubFor(
                 post(urlPathMatching("/v1/capabilities/register"))
