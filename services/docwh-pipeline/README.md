@@ -15,6 +15,8 @@ The unit and component suites use the existing worker's contract fixtures and ge
 
 Profile, provider and processor compatibility checks are maintained separately from these local suites.
 
+Applied migrations never change, comments included: a fix is a new version. The unit suite's `ReleasedMigrationsSpec` checks each one against the bytes recorded in `src/test/resources/released-migrations.sha256`.
+
 The unsigned operator bearer mode is for isolated fixtures only. Before any use outside isolated tests, set `DOCWH_PIPELINE_AUTH_VERIFY_SIGNATURE=true` and configure the trusted issuer, JWKS and expected audience.
 
 The realm role that sees every mart is `docwh.pipeline.auth.admin-role` (`DOCWH_PIPELINE_AUTH_ADMIN_ROLE`). Its default is `kantheon-admin`. Set it to the role your realm grants its administrators; job reads still require `docwh-operator`.

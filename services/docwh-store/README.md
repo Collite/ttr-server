@@ -34,3 +34,7 @@ must point to the intended development instance.
 Store expects an authenticated gateway to establish the caller's identity.
 Keep the service and its administration routes isolated from untrusted callers.
 The local catalog entry is experimental.
+
+Applied migrations never change, comments included: a fix is a new version. The unit suite's
+`ReleasedMigrationsSpec` checks each one against the bytes recorded in
+`src/test/resources/released-migrations.sha256`.

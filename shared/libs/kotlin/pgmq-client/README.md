@@ -5,6 +5,10 @@ A plain JDBC client for pgmq queues. Consumers supply their JDBC driver and add
 body retains its upstream digest. `LICENSE-pgmq` carries the PostgreSQL License
 and Tembo copyright notice and ships in the JAR as `META-INF/LICENSE-pgmq`.
 
+Applied migrations never change, comments included: a fix is a new version. The
+unit suite's `ReleasedMigrationsSpec` checks the migration against the bytes
+recorded in `src/test/resources/released-migrations.sha256`.
+
 Run the vendor and queue-name checks with
 `./gradlew :shared:libs:kotlin:pgmq-client:test :shared:libs:kotlin:pgmq-client:ktlintCheck`.
 
