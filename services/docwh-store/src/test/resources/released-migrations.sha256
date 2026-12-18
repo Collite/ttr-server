@@ -1,0 +1,24 @@
+# The migrations this module has released, and the SHA-256 of each file's bytes.
+#
+# A migration that has been applied to a database never changes again: Flyway checksums every line, comments
+# included, and an existing database refuses to start a build whose migration no longer matches its history.
+# A fix is a new version, never an edit.
+#
+# ReleasedMigrationsSpec fails when a recorded file's bytes change or a migration is missing from this list.
+# That includes comment text: a later wording or formatting pass must leave these files untouched, and this
+# record is what stops it. Add a line when a new migration is added; never change an existing one.
+#
+# Format: <sha256 of the file's bytes>  <path relative to the module>
+
+db2c8d33e19fa2821dc5c6debd8f0c661ce2d43277f0cf55fd795ecb031ff678  src/main/resources/db/migration/V1__sources_parts_notebooks.sql
+bcc3a0c357c4c015348f9ad254ea24f8b9eb5787bd313df55942e1227087f255  src/main/resources/db/migration/V2__fulltext_tsv.sql
+34e83585e5d13c0d370e5a081e00c2cdb2c70d591a2ccb7a5e932cf7935f81d2  src/main/resources/db/migration/V3__doc_vectors_pgvector.sql
+1d3c60db2b0296eb6abcb4484b1ac94878ebbe82a1f2b093bf659d02cc7eb9e1  src/main/resources/db/migration/V4__graph_edges.sql
+9fb33f5845f8b2eb55008b8b55a29f6991da944e86eae0e2a7cb4535db239e50  src/main/resources/db/migration/V5__units_annotations.sql
+41fe802c70eb011442e9bf326613319b734f02b68a09a4232d48953be64efdda  src/main/resources/db/migration/V6__graph_v2.sql
+c74a95750f08a667d61f66bb1d078c3776df08b3c5c92aa2860f215b9c491ac9  src/main/resources/db/migration/V6_1__age_graph.sql
+941261edebd50b643dadf274e5454ee1edf6af4a49d5d236046b6c16eec74419  src/main/resources/db/migration/V7__planes_v2.sql
+5705eb3a27ae63d2f4b96a5bd9f6b70a6d4498845c965bc92f1251d027009277  src/main/resources/db/migration/V8__cs_text_and_lemmas.sql
+9b84bbdff5abc1a660bc2cfac335c3b938c171108f5780d8bb803ecb4572bce3  src/main/resources/db/migration/V9__vectors_by_run.sql
+dd3a5650805418aa93a1f7d92e06285682a185db8e00a11744820601db1bc596  src/main/resources/db/migration/V10__page_loads.sql
+b0bb9c8974eb0a30f6a2194fc01a25837ca447673a1e95a06517eddfdbed6ae5  src/main/resources/db/migration/V11__unit_word_lemma_alignment.sql

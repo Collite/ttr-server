@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: PostgreSQL
--- pgmq 1.13.0 — the SQL-only install, VENDORED UNCHANGED below this header.
+-- pgmq 1.13.0 — the SQL-only install (D-130 precedent, ⚑DX-P-3), VENDORED UNCHANGED below this header.
 --   source:  https://github.com/pgmq/pgmq/blob/v1.13.0/pgmq-extension/sql/pgmq.sql
 --   sha256:  bf7e66c75ed771df0c5f7cb2b9f0123ca77992daacd56e3911d1894a3efa99de (of the upstream file, without this header)
 --   license: The PostgreSQL License, Copyright (c) 2023, Tembo — see shared/libs/kotlin/pgmq-client/LICENSE-pgmq
