@@ -1,0 +1,556 @@
+// SPDX-License-Identifier: Apache-2.0
+// =============================================================================
+// docwh-store — the corpus warehouse (wiki pages + parts + the four planes).
+//
+// Proto root `org.tatrman.docwh.store.v1`; the Kotlin source root mirrors it (`org.tatrman.docwh.store.*`).
+//
+// The store speaks REST+JSON at its HTTP surface; these
+// messages are the proto truth those JSON shapes are tested against (Wire policy).
+// A READ surface (search/browse/retrieval) is public via `docwh-mcp`;
+// the `LoadApi` write surface is internal, docwh-pipeline-only (cluster-internal, no MCP).
+//
+// Wire-format conventions:
+//   - every response carries `repeated ResponseMessage messages = 99` (Server's common message);
+//   - function-call args ride as JSON string (camelCase keys).
+// =============================================================================
+
+syntax = "proto3";
+
+package org.tatrman.docwh.store.v1;
+
+import "org/tatrman/common/v1/response_message.proto";
+
+option java_package = "org.tatrman.docwh.store.v1";
+option java_multiple_files = true;
+
+// ── Corpus nodes ────────────────────────────────────────────────────────────
+message Source {                         // an ingested document (faithful, citeable)
+  int64 id           = 1;
+  string asset_ref   = 2;                // Seaweed stage key (provenance to the raw asset)
+  string mime_type   = 3;
+  string title       = 4;
+  map<string, MetadataValue> metadata = 5;
+  string created_at  = 6;
+  EmbeddingStatus embedding_status = 7;  // vestigial since docwh-store 0.11.11: nothing keeps it; do not read
+  // Read-only (docwh-store 0.11.13): the mart the source's load bound it into (`notebook_members`) — a
+  // mart caller's own mart; for the service identity the source's one mart, "" when it is a member of none or of more
+  // than one (a scope that is not one mart is no scope). A load never reads it: its mart is LoadSourceRequest's.
+  string notebook_id = 8;
+}
+// DEPRECATED: a v1 part is a SECTION `Unit` since V5. Kept for `GET /sources/{id}`'s `parts`
+// reader; no load writes one since docwh-store 0.11.11. New code reads `Unit`.
+message Part {                           // a chunk of a Source
+  option deprecated = true;
+  int64 id           = 1;
+  int64 source_id    = 2;
+  int32 idx          = 3;
+  string kind        = 4;                // "paragraph" (v1) | "page" | ...
+  string content_text = 5;
+  map<string, MetadataValue> metadata = 6;
+}
+message Page {                           // an LLM-authored wiki page (docwh-pipeline compile)
+  int64 id           = 1;
+  PageKind kind      = 2;                // ENTITY | CONCEPT | SUMMARY | OVERVIEW
+  string title       = 3;
+  string content_md  = 4;                // markdown body
+  optional ConceptRef concept_ref = 5;  // the metadata bridge seam (null in v1)
+  repeated int64 derived_from_parts = 6; // provenance: source parts this page compiled from
+  string updated_at  = 7;
+}
+enum PageKind { PAGE_KIND_UNSPECIFIED = 0; ENTITY = 1; CONCEPT = 2; SUMMARY = 3; OVERVIEW = 4; }
+enum EmbeddingStatus { EMBEDDING_STATUS_UNSPECIFIED = 0; OK = 1; PENDING = 2; }
+
+// Bridge currency. Shaped to align with common/v1.EntityBinding; able to
+// hold a metadata qname later. v1: type+label local to the wiki; metadata_qname empty.
+message ConceptRef {
+  string entity_type   = 1;             // "customer", "concept", ...
+  string entity_id     = 2;             // wiki-local id at v1
+  string display_label = 3;
+  string metadata_qname = 4;             // FILLED by the bridge (v1.x); empty in v1
+}
+
+// ── Wiki edges (AGE) ────────────────────────────────────────────────────────
+enum EdgeKind {
+  EDGE_KIND_UNSPECIFIED = 0;
+  CONTAINS      = 1;   // Source → Part (structural)
+  DERIVED_FROM  = 2;   // Page → Source/Part (provenance)
+  MENTIONS      = 3;   // Page → Entity/Page
+  ABOUT         = 4;   // Page → Concept
+  RELATED       = 5;   // Page ↔ Page
+  SAME_AS       = 6;   // Page ↔ Page (dedupe / cross-graph bridge anchor)
+  CONTRADICTS   = 7;   // Page ↔ Page (compile-flagged)
+  IS_A          = 8;   // Concept → Concept (DX, mirrored from cn)
+  INVOLVES      = 9;   // Concept → Concept (DX, mirrored from cn)
+}
+
+message MetadataValue { oneof kind { string single = 1; StringList list = 2; } }
+message StringList { repeated string values = 1; }
+
+// ── Notebooks (marts) ───────────────────────────────────────────────────────
+message Notebook {
+  string id            = 1;
+  string display_name  = 2;
+  string owner_user_id = 3;
+  repeated string visibility_roles = 4; // empty == owner-only
+  int64 member_count   = 5;             // corpus nodes in this mart
+  string created_at    = 6;
+  // The walk fields: what an outside walker needs to compute the concept signal as
+  // the store does. On GET /notebooks/{id} only with ?reading=walk (the ACL fetch reads the plain record);
+  // on each mart of GET /notebooks always. A reading that cannot be computed leaves them absent (never a failed route).
+  optional int64 node_count = 7;         // the mart's units + its pages when include_pages: the specificity's N
+  optional int32 graph_hops = 8;         // the profile's resolved hop count, the bound of a given signal;
+                                         // 0 = no concept plane — do not walk (POST /graph/reach's hops 0 means 2)
+  optional bool include_pages = 9;       // the profile's resolved include_pages: send it on POST /graph/reach
+  optional double concept_floor = 10;    // docwh.store.retrieval.concept-floor: seed at or above it, corroborate below
+}
+
+// ── Retrieval ───────────────────────────────────────────────────────────────
+message QuerySpec {                      // keyword/metadata search
+  string notebook_id = 1;               // MANDATORY scope (RLS); "*" admin-only
+  optional string text = 2;
+  repeated string keywords = 3;
+  map<string, MetadataValue> metadata_filter = 4;
+  int32 limit = 5;                       // default 10
+}
+message Hit { int64 id = 1; string kind = 2; double score = 3; string snippet = 4;
+              map<string, MetadataValue> metadata = 5; }
+
+// getContext — concept-aware, chunk-grain, citation-bearing retrieval.
+message ContextRequest {
+  string notebook_id = 1;
+  string query       = 2;
+  int32 k            = 3;                // v1: the call's profile.k when the profile does not set it (default 8)
+  int32 graph_hops   = 4;               // v1: the call's profile.graph_hops likewise (default 2)
+  bool vector_boost  = 5;               // recall booster (default true)
+  repeated string concept_ids = 6;       // seeds at Concept nodes (resolved by the caller: lexicon → concept ids)
+  optional bool include_pages = 7;       // pages answer as well as chunks; absent = the profile's (default true)
+  RetrievalProfile profile = 8;          // the call's overrides of the mart's profile
+  // The concept plane computed by the caller (the paid graphrag in front of the
+  // store). Present: it is the concept plane of fusion, concept_ids seed nothing, its nodes outside the mart are
+  // dropped, and so are nodes farther than the mart profile's graph_hops (0 = no concept plane); more than
+  // docwh.store.retrieval.concept-signal.max-nodes nodes (or corroborations) → 400 retrieval/concept-signal-too-large;
+  // a kind that is no graph node kind, a score outside [0, 1] or a distance < 1 → 400 retrieval/concept-signal-invalid. Absent: concept_ids follow docwh.store.retrieval.concept-ids (in-store | ignore).
+  ConceptSignal concept_signal = 9;
+}
+message ConceptSignal {
+  message Node {                         // what seeds: a unit or page the concepts reach
+    string kind  = 1;                    // "unit" | "page" (another graph node kind is dropped, an unknown one refused)
+    int64 id     = 2;
+    double score = 3;                    // the concept's specificity / distance, the best over the concepts; in [0, 1]
+    int32 distance = 4;                  // the least hop count from a concept; ≥ 1
+  }
+  message Corroboration {                // what only boosts a candidate recall found (a hub concept's reach)
+    string kind  = 1;                    // "unit" | "page"
+    int64 id     = 2;
+    double score = 3;                    // in [0, 1]
+  }
+  repeated Node nodes = 1;
+  repeated Corroboration corroboration = 2;
+}
+// The getContext / findSimilar answer. `grounded = false` with no chunks is NO_GROUNDING. `messages` carries e.g.
+// retrieval/concept-plane-off (concept ids arrived without a signal and the store ignores them).
+message ContextResponse {
+  repeated ContextChunk chunks = 1;
+  bool grounded = 2;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+// The retrieval profile: a mart's (`notebooks.retrieval_profile`, `GET|PUT /notebooks/{id}/retrievalProfile`)
+// or a call's; every field optional — an absent one falls back to the mart's, then to docwh.store.retrieval.*.
+// REST JSON accepts `mmr` as a number too (`0.5`); the proto carries it as a string: "off" | λ in [0, 1].
+message RetrievalProfile {
+  string chunking = 1;                   // the Chunk family (producer) retrieval reads; legacy chunks where it has none
+  optional int32 k = 2;                  // 1..50
+  optional int32 graph_hops = 3;         // 0..3
+  RetrievalWeights weights = 4;
+  optional bool parent_return = 5;       // small to big: one chunk per section, the section's text returned
+  string mmr = 6;                        // "off" | λ
+  string rerank = 7;                     // "off" | a reranker family (none registered: 422 retrieval/rerank-unavailable)
+  optional bool include_pages = 8;
+}
+message RetrievalWeights { optional double graph = 1; optional double vector = 2; optional double keyword = 3; }
+// GET|PUT /notebooks/{id}/retrievalProfile: the mart's profile as stored (`mmr` always its string form). PUT takes a
+// bare RetrievalProfile; a `rerank` no reranker is registered for is 422 retrieval/rerank-unavailable at write time.
+message RetrievalProfileResponse {
+  RetrievalProfile profile = 1;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+message ContextChunk {
+  int64 part_id      = 1 [deprecated = true];   // = unit_id, one release
+  int64 source_id    = 2;
+  optional int64 page_id = 3;           // set when the result is a wiki page (no unit, chunk or span then)
+  string text        = 4;               // the chunk's text — with parent_return, its section's
+  double score       = 5;               // findSimilar: the hit's cosine (1 − distance); getContext: the fused score, its
+                                        // planes max-normalized over the answer
+  RetrievalLead lead = 6;               // how it surfaced (graph-led vs boosted)
+  Citation citation  = 7;
+  repeated int64 mention_ids = 8;       // the Mention annotations (MENTIONS edges) inside the chunk's span
+  int64 chunk_id     = 9;               // the Chunk annotation
+  Span span          = 10;              // the chunk in its unit's text, code points (with parent_return: in `text`)
+  int64 unit_id      = 11;              // the section the chunk belongs to (was part_id)
+  repeated ContextMatch matches = 12;   // written or aligned word matches in getContext
+  optional string match_kind = 13;      // "keyword", "vector" or "concept" in getContext
+}
+message ContextMatch {
+  int64 unit_id = 1;
+  int32 start = 2;                      // inclusive code-point offset over the unit's NFC text
+  int32 end = 3;                        // exclusive code-point offset
+  string term = 4;                      // the query word as entered
+}
+enum RetrievalLead { RETRIEVAL_LEAD_UNSPECIFIED = 0; GRAPH = 1; VECTOR = 2; KEYWORD = 3; }
+message Citation {                       // maps 1:1 onto envelope BlockProvenance+Drilldown
+  int64 source_id = 1; int64 part_id = 2 [deprecated = true]; optional int64 page_id = 3;   // part_id = unit_id, one release
+  string title = 4; string locator = 5;          // "¶12" / "page"
+  string source_ref = 6;                          // "docwh://{notebook}/{source}/{unit}#c{start}-{end}" | "docwh://{notebook}/page/{page}"
+  int64 unit_id = 7;
+}
+// findSimilar — vector similarity only, over the node kinds asked.
+message SimilarRequest { string notebook_id = 1; string query = 2; int32 k = 3; repeated string node_kinds = 4; }   // "chunk" | "page"; empty = both
+
+// ── Browse (wiki frontend + agents) ─────────────────────────────────────────
+message GetPageRequest { int64 page_id = 1; string notebook_id = 2; }
+// POST /traverse: start at a node id (a unit, page or source — one id space) or at a concept (`from_qname`);
+// `edges` empty = every kind; `hops` 1..3, 0 = 2. Mart-scoped: the walk never leaves the mart's units and pages.
+// Bounded: a walk the endpoint schema expands into more than 600 labelled paths is a 400
+// `traverse/too-wide` (from a page over every kind: 3 hops); nodes come back nearest first (least hops), at most 500
+// (`traverse/nodes-truncated`), and edges only up to 200 (`traverse/edges-omitted`).
+message TraverseRequest { int64 from_node_id = 1; repeated EdgeKind edges = 2; int32 hops = 3; string notebook_id = 4;
+                          string from_qname = 5; }
+message TraverseResult { repeated GraphNode nodes = 1; repeated GraphEdge edges = 2;
+                         GraphNode start = 3;    // the node the walk started at (not among `nodes`)
+                         repeated org.tatrman.common.v1.ResponseMessage messages = 99; }
+message GraphNode { int64 id = 1; string kind = 2; string title = 3; string qname = 4;    // qname set for Concept nodes (id 0)
+                    int32 distance = 5; }  // the least hop count from the walk's start (the start: 0)
+// POST /graph/reach: what each concept reaches in the mart, in one read; each concept walked as a
+// single traverse from it would be (the same width refusal, at most the nearest 500 nodes, traverse/nodes-truncated).
+// hops 1..3 (0 = 2 — not a reading's graph_hops 0, which means do not walk), edges empty = every kind. The nodes carry
+// no title. include_pages (absent = true) fences the mart's pages as the store's walk does: false walks neither to nor
+// through a page.
+message ReachRequest { string notebook_id = 1; repeated string concepts = 2; repeated EdgeKind edges = 3; int32 hops = 4;
+                       optional bool include_pages = 5; }
+message ConceptReach {
+  string concept = 1;                    // the qname asked for
+  repeated GraphNode nodes = 2;          // nearest first (distance, then kind, id, qname)
+  int32 direct_count = 3;                // its direct (distance 1) non-concept neighbours in the mart, before the cap
+}
+message ReachResult { repeated ConceptReach concepts = 1;
+                      optional int64 node_count = 2;   // the walk's N: the mart's units + its pages when include_pages
+                                                       // (absent for the service identity's corpus walk)
+                      repeated org.tatrman.common.v1.ResponseMessage messages = 99; }
+message GraphEdge { int64 from = 1; int64 to = 2; EdgeKind kind = 3; double weight = 4;
+                    string from_qname = 5; string to_qname = 6; }                       // set for a Concept endpoint (id 0)
+
+// ── Concepts (the mirror) — a READ-ONLY copy of the concept model's concepts; canon is the model text ─────
+message Concept {
+  string qname      = 1;                 // cn concept id, e.g. "cn.NegativeReview"; candidates: "candidate:<id>"
+  string kind       = 2;                 // the cn stereotype: kind | role | event | phase | quality
+  map<string, string> labels = 3;        // "cs" → …, "en" → …
+  ConceptStatus status = 4;
+  string snapshot_id = 5;                // the model snapshot the mirror last wrote it from
+}
+// CONCEPT_-prefixed: RunVisibility already defines CANDIDATE in this package.
+enum ConceptStatus { CONCEPT_STATUS_UNSPECIFIED = 0; CONCEPT_PROMOTED = 1; CONCEPT_CANDIDATE = 2; }
+message GetConceptRequest { string qname = 1; }                     // GET /concepts/{qname} — model-wide, not mart data
+message RefreshConceptsRequest { string snapshot_id = 1; }          // POST /admin/refreshConcepts; empty = the source's current
+message RefreshConceptsResponse {
+  string snapshot_id = 1;
+  bool unchanged = 2;                    // the store already held this snapshot: nothing written
+  int32 upserted = 3;
+  int32 kept = 4;                        // mirrored concepts the snapshot no longer has — kept, never deleted
+  int32 skipped_edges = 5;               // IS_A/INVOLVES to a qname the mirror does not hold
+  int32 removed_edges = 6;               // IS_A/INVOLVES of a concept in the snapshot that it no longer lists
+  int32 linked = 7;                      // MENTIONS/ABOUT written for concepts new to the mirror (loaded before it held them)
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+// POST /admin/migrateGraph?to=age|adjacency: make the standby arm a copy of the live one, idempotent.
+message MigrateGraphRequest { string to = 1; }                      // required: "age" | "adjacency", never the live arm
+message MigrateGraphResponse {
+  string to = 1;
+  int32 nodes = 2;
+  int32 edges = 3;
+  int32 skipped_outside_endpoint_schema = 4;
+  int32 removed = 5;                     // target edges the source does not hold, removed
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+// ── Internal write surface — docwh-pipeline-only (cluster-internal, no MCP) ─────────
+// v2: `units` carry negative local ids (+ local parent ids), the response maps them to real ids. `parts` was the
+// v1 body: since docwh-store 0.11.11 a body without `units` is 410 `load/v1-retired`, so nothing reads
+// it. `notebook_id` binds the source into its mart.
+message LoadSourceRequest { Source source = 1; repeated Part parts = 2; repeated Unit units = 3; string notebook_id = 4; }
+message LoadSourceResponse {
+  int64 source_id = 1;
+  map<int64, int64> unit_ids = 2;        // local id → real id
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+// POST /load/pages (the compile family's one page write — the service identity's). The body as it has always been sent
+// (1 and 2 were a Page/GraphEdge shape never served): pages carry local ids that the links name; a
+// link may name a page already in the corpus by `to_page_id` (the compile's cross-document CONTRADICTS). `load_key`
+// makes the write idempotent by the key alone: the store keeps the pages a key wrote, in load
+// order, and a key that wrote pages writes nothing again — it is answered its first load's page ids, whatever it drafts
+// now (a redelivered or retried compile calls the LLM again), so the answer can differ in length from `pages`, and a
+// repeat with no pages is answered them too.
+message LoadPagesRequest {
+  reserved 1, 2;
+  string notebook_id = 3;
+  int64 source_id = 4;                   // sent by the compile, not read: the pages' sources are their derived_from units
+  repeated LoadPage pages = 5;
+  repeated LoadPageLink links = 6;
+  string load_key = 7;                   // the compile step: one step writes its pages once, whatever its attempt
+                                         // empty = not idempotent (a one-off load)
+}
+message LoadPage {
+  int32 local_id = 1;
+  string kind = 2;                       // a PageKind name: ENTITY | CONCEPT | SUMMARY | OVERVIEW
+  string title = 3;
+  string content_md = 4;
+  repeated int64 derived_from_parts = 5; // the units the page compiled from (DERIVED_FROM)
+  optional ConceptRef concept_ref = 6;
+}
+message LoadPageLink {
+  int32 from_local_id = 1;
+  int32 to_local_id = 2;
+  string edge_kind = 3;                  // an EdgeKind name of a page link
+  optional int64 to_page_id = 4;         // set instead of to_local_id: an existing page (linked only when it exists)
+}
+// POST /load/vectors: the `embed` family's one sink — the service identity's. Each vector is
+// checked (dimension = docwh.store.embed.dimensions → 422 vectors/dimension; a chunk's node is a Chunk annotation, a
+// page's a page → 422 vectors/node; model named → 422 vectors/model; run recorded → 422 run/not-found), then all are
+// upserted by (node_kind, node_id, model_id, model_version, run_id) in one transaction.
+message LoadVectorsRequest { reserved 1; repeated NodeVector vectors = 2; }   // 1 was the v1 PartVector list (never served)
+message NodeVector {
+  string node_kind = 1;                  // "chunk" (node_id = a Chunk annotation id) | "page"
+  int64 node_id = 2;
+  repeated float vector = 3;
+  string model_id = 4;
+  string model_version = 5;
+  string run_id = 6;                     // the embed run; visibility as for annotations (retrieval reads ACTIVE runs)
+}
+message LoadVectorsResponse { int32 upserted = 1; repeated org.tatrman.common.v1.ResponseMessage messages = 99; }
+// DEPRECATED: vectors are keyed (node_kind, node_id, model) since V5 — NodeVector replaces it.
+message PartVector { option deprecated = true; int64 part_id = 1; repeated float vector = 2; string model_id = 3; string model_version = 4; }
+// POST /admin/backfillEmbeddings — the legacy page embed, ops-called: the service identity's, a 401
+// otherwise. It embeds only the pages no keyed /load/pages wrote — a pipeline page is its embed step's
+// — and a call resumes after the pages known to have a vector. It embeds no chunk since docwh-store 0.11.11:
+// every answer carries the WARNING `embed/chunks-not-embedded`.
+message BackfillEmbeddingsResponse {
+  int32 pages_embedded = 1;
+  int32 pages_skipped = 2;               // pages the gateway refused alone (a 4xx): the next backfill asks again
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+// POST /admin/backfillLemmas — the service identity's; 409 lemmas/nlp-unavailable without docwh.store.nlp.grpc.
+message BackfillLemmasRequest {
+  string notebook_id = 1;                // empty = every source
+  int32 limit = 2;                       // 1..10000; 0 = 500
+  string unlabeled_as = 3;               // "cs": take units without a `lang` as Czech; empty = Czech units only
+  bool relemmatize = 4;                  // also the units that have lemmas: each redone once per run
+  string run_id = 5;                     // the run to write under; empty = <backfill-lemmas|relemmatize>-<today>. A
+                                         // relemmatize pages under one named run across days; a new name redoes all
+}
+message BackfillLemmasResponse {
+  string run_id = 1;                     // the request's run_id, or backfill-lemmas-<date> / relemmatize-<date>
+  int32 lemmatized = 2;
+  int32 failed = 3;                      // units of batches nlp failed — left untouched, retried by the next run
+  int32 skipped = 4;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+// ── Units, annotations, the type registry ────────────
+// Additive: `Part` stays (one release, a deprecated alias of a Unit of kind CHUNK); new field numbers only.
+// The REST+JSON surface these mirror (`POST /load/annotations`, `GET /annotations`, `GET /units/{id}`); the
+// Python worker holds the same JSON through the shared fixtures (`shared/proto/fixtures/dx/`).
+message Unit {                           // a node of the unit tree: document → section → chunk
+  int64  id            = 1;
+  int64  source_id     = 2;
+  int32  idx           = 3;              // order among siblings
+  UnitKind kind        = 4;
+  string content_text  = 5;              // NFC; spans are Unicode code points into this text
+  map<string, MetadataValue> metadata = 6; // section title, lang ("cs"|"en"), page, source-format hints
+  optional int64 parent_id = 7;          // null only for the DOCUMENT root
+  string content_lemmas = 8;             // written by the `lemmatize` processor (cs); empty until then
+  string content_hash   = 9;             // sha256 of content_text — plan-time reuse
+}
+enum UnitKind { UNIT_KIND_UNSPECIFIED = 0; DOCUMENT = 1; SECTION = 2; CHUNK = 3; }
+
+message Span { int64 unit_id = 1; int32 start = 2; int32 end = 3; }   // [start, end) code points in the unit's NFC text
+
+message Annotation {                     // immutable; visibility is a property of the run
+  int64  id              = 1;
+  int64  unit_id         = 2;
+  repeated Span spans    = 3;            // empty = unit-level label; several = discontiguous
+  string type            = 4;            // a registry key: "Mention", "Statement[review]", "Record.claim", "Verdict", …
+  string payload_json    = 5;            // a JSON string; validated against the type's JSON schema at load
+  string producer        = 6;            // "<family>" | "import:<connector>" | "human@<user>"
+  string producer_version = 7;           // the processor version hash; "" for import/human
+  string run_id          = 8;            // never empty
+  repeated int64 derived_from = 9;       // lineage: the annotations this one was computed FROM
+  optional double confidence = 10;
+  string created_at      = 11;
+  optional int64 superseded_by = 12;     // set when a re-run's replacement annotation exists
+  optional int64 reused_from   = 13;     // plan-time reuse from a prior version of the same document
+  // lineage inside one LoadAnnotations request — indices into the request's `annotations`, each
+  // strictly less than this annotation's own index. Load-only: the store resolves each to the id it assigns that
+  // earlier annotation and stores it in `derived_from` (after the stored ids given there); never set on a read.
+  repeated int32 derived_from_local = 14;
+}
+
+message AnnotationType {                 // the registry; docwh-store keeps a read copy for validation
+  string key          = 1;               // "Mention" | "Statement[<entity>]" | "Record.<entity>" | …
+  AnnotationTier tier = 2;
+  string schema_json  = 3;               // JSON Schema 2020-12 for payload_json
+  string unit_level   = 4;               // document | section | chunk | subject
+  bool   feeds_records = 5;              // only MODEL types may be true (was feeds_gold, same number)
+  string version      = 6;               // registry version this entry belongs to
+}
+enum AnnotationTier { ANNOTATION_TIER_UNSPECIFIED = 0; STRUCTURAL = 1; MODEL = 2; }
+
+enum RunVisibility { RUN_VISIBILITY_UNSPECIFIED = 0; CANDIDATE = 1; ACTIVE = 2; SHADOW = 3; }
+
+message LoadAnnotationsRequest {
+  string run_id = 1;
+  repeated Annotation annotations = 2;
+  RunVisibility visibility = 3;
+  optional string generation = 4;        // the work item's generation, kept on the run (immutable per run)
+}
+message LoadAnnotationsResponse {
+  repeated int64 ids = 1;
+  int32 mentions_linked = 2;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+message ListAnnotationsRequest {         // GET /annotations — RLS by the unit's source mart
+  string notebook_id = 1;                // MANDATORY
+  optional int64 source_id = 2;
+  optional int64 unit_id = 3;
+  repeated string types = 4;
+  repeated string producers = 5;
+  optional string run_id = 6;
+  optional bool active_only = 7;         // absent = true: annotations whose run is active (`optional`)
+  int32 page_size = 8;
+  string page_token = 9;
+  optional string generation = 10;       // with active_only: the active set OR this generation's runs
+  // With generation: the producers the generation re-runs — their ACTIVE annotations are left out, so a
+  // candidate step reads a re-run family's output from its generation only, never the live output beside it.
+  repeated string generation_producers = 11;
+}
+message ListAnnotationsResponse {
+  repeated Annotation annotations = 1;
+  string next_page_token = 2;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+// ── The rest of the unit/annotation surface, so every REST shape has its proto ─────────────
+message GetUnitRequest  { int64 id = 1; string notebook_id = 2; }
+message GetUnitResponse {                // GET /units/{id}: the unit and its children
+  Unit unit = 1;
+  repeated int64 child_ids = 2;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+message GetAnnotationRequest { int64 id = 1; string notebook_id = 2; }
+
+message UnitSummary {                    // one unit of a tree listing; content_text only when asked for
+  int64 id = 1;
+  UnitKind kind = 2;
+  optional int64 parent_id = 3;
+  int32 idx = 4;
+  string content_hash = 5;
+  int32 code_point_length = 6;
+  string lang = 7;
+  string content_text = 8;
+}
+message ListUnitsRequest  { int64 source_id = 1; string notebook_id = 2; bool text = 3; }   // GET /sources/{id}/units
+message ListUnitsResponse {              // the whole tree in document order
+  int64 source_id = 1;
+  repeated UnitSummary units = 2;
+  // Since docwh-store 0.11.14: the source itself, its mart as GET /sources answers it. A docproc subject step
+  // knows each member only by its source id and reads the subject from Source.metadata.subjectId (split writes it
+  // there, not on the DOCUMENT unit).
+  Source source = 3;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+// GET /sources — two forms. With document_id: a document's versions, newest metadata.recordedAt first
+// (page_token and limit unused). Without it: the mart's sources, ordered title · id (title by code
+// point), `limit` 100 by default and at most 200, paged by `page_token` until `next_page_token` is empty.
+message ListSourcesRequest {
+  string document_id = 1;
+  optional string version = 2;
+  string notebook_id = 3;
+  string page_token = 4;                 // the mart form: the previous answer's next_page_token
+  int32 limit = 5;                       // the mart form: 0 = 100, clamped to 200
+}
+message ListSourcesResponse {
+  repeated Source sources = 1;
+  string next_page_token = 2;            // the mart form: "" = the last page
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+// GET /pages — a mart's compiled wiki pages, for the Studio's Library: ordered kind (the PageKind
+// order: ENTITY, CONCEPT, SUMMARY, OVERVIEW) · title (by code point) · id; `limit` 100 by default and at most 200;
+// paged by `page_token` until `next_page_token` is empty. No content: `GET /pages/{id}` reads one.
+message ListPagesRequest {
+  string notebook_id = 1;                // MANDATORY
+  optional PageKind kind = 2;            // absent = every kind
+  string page_token = 3;
+  int32 limit = 4;                       // 0 = 100, clamped to 200
+}
+message PageSummary {                    // a Page without content_md and derived_from_parts
+  int64 id = 1;
+  PageKind kind = 2;
+  string title = 3;
+  optional ConceptRef concept_ref = 4;
+  string updated_at = 5;
+}
+message ListPagesResponse {
+  repeated PageSummary pages = 1;
+  string next_page_token = 2;            // "" = the last page
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+message SupersedeRunRequest { string old_run_id = 1; string new_run_id = 2; }   // POST /load/supersede; no old = promote only
+message SupersedeRunResponse {           // a SUPERSEDED run is terminal: neither side of a supersede may be one
+  string new_run_id = 1;
+  optional string old_run_id = 2;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+// POST /runs/states — the service identity's: what `runs_visibility` holds for each run id a load recorded
+// (an unknown id is absent). docwh-pipeline reads it to retry a promotion and to rebuild its state.
+message GetRunStatesRequest { repeated string run_ids = 1; }
+message RunStateEntry {
+  string run_id = 1;
+  string state = 2;                      // CANDIDATE | ACTIVE | SHADOW | SUPERSEDED (the store's own state)
+  string generation = 3;                 // "" for registration traffic
+}
+message GetRunStatesResponse {
+  repeated RunStateEntry runs = 1;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+message WordLemmaSlot {
+  int32 start = 1;             // [start, end) code points over the unit's NFC text
+  int32 end = 2;
+  optional string lemma = 3;  // absent for a word without a verified exact-span lemma
+}
+message WordLemmaAlignment {
+  int32 version = 1;          // v1: one slot per NFC run of letters or decimal digits, ordered by start
+  string content_hash = 2;
+  repeated WordLemmaSlot slots = 3;
+}
+message UnitLemmas {
+  int64 unit_id = 1;
+  string content_lemmas = 2;   // raw search input, independent of the companion
+  string lang = 3;
+  string lemmatizer = 4;
+  WordLemmaAlignment word_lemma_alignment = 5;
+}
+message LoadLemmasRequest  { string run_id = 1; repeated UnitLemmas lemmas = 2; }  // POST /load/lemmas (the `lemmatize` family)
+message LoadLemmasResponse {             // idempotent by (run_id, unit_id): a unit the run already wrote is skipped
+  int32 updated = 1;
+  int32 skipped = 2;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+message LoadTypesRequest  { string version = 1; repeated AnnotationType types = 2; }  // POST /load/types (a pack's registry)
+message LoadTypesResponse {
+  string version = 1;
+  int32 count = 2;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
