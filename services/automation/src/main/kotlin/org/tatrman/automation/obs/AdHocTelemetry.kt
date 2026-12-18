@@ -8,13 +8,18 @@ import io.opentelemetry.context.Context
 import io.opentelemetry.context.Scope
 import io.opentelemetry.extension.kotlin.asContextElement
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withContext
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import java.util.UUID
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
 
 internal enum class AdHocLane(
     val kind: String,
@@ -59,49 +64,58 @@ class AdHocTelemetry(
     ): T {
         val fields = mapOf("step.kind" to lane.kind, "step.lane" to lane.label, "step.attempt" to attempt.label)
         val parent = Context.current()
+        // Started before the body: an admitted attempt is observed even when its caller is already cancelled.
         val span =
-            lazy {
-                runCatching {
-                    val builder = tracer.spanBuilder(AutomationTelemetry.SPAN_RUN).setParent(parent)
-                    fields.forEach { (key, value) -> builder.setAttribute(key, value) }
-                    builder.startSpan()
-                }.getOrNull()
-            }
-        // The context element is only installed if withContext enters the body.
-        val context =
-            object : Context by parent {
-                override fun makeCurrent(): Scope {
-                    val scope =
-                        runCatching { (span.value?.let { parent.with(it) } ?: parent).makeCurrent() }
-                            .getOrElse { Scope.noop() }
-                    return Scope { runCatching { scope.close() } }
-                }
-            }
-        var completed: Result<T>? = null
-        val result =
-            try {
-                withContext(context.asContextElement()) {
-                    val result = runCatching { execute() }
-                    completed = result
-                    val outcome =
-                        result.fold(
-                            onSuccess = { runCatching { classify(it) }.getOrDefault(AdHocOutcome.FAILED) },
-                            onFailure = { classifyFailure(lane, it) },
-                        )
-                    finish(span.value, runId, fields, outcome)
-                    result
-                }
-            } catch (cancelled: CancellationException) {
-                // A cancelled coroutine can discard the return from withContext. Preserve the result
-                // the attempt actually returned or threw before the added telemetry boundary.
-                completed?.let { return it.getOrThrow() }
-                // A cancellation before context installation must not bypass the attempt's existing
-                // cancellation handling. Let the original path run under its still-cancelled caller.
-                if (!span.isInitialized()) return execute()
-                throw cancelled
-            }
-        // Rethrow outside the coroutine context boundary to preserve the original exception instance.
+            runCatching {
+                val builder = tracer.spanBuilder(AutomationTelemetry.SPAN_RUN).setParent(parent)
+                fields.forEach { (key, value) -> builder.setAttribute(key, value) }
+                builder.startSpan()
+            }.getOrNull()
+        val child = runCatching { span?.let(parent::with) }.getOrNull()
+        val result = runCatching { if (child == null) execute() else executeInContext(parent, child, execute) }
+        val outcome =
+            result.fold(
+                onSuccess = { runCatching { classify(it) }.getOrDefault(AdHocOutcome.FAILED) },
+                onFailure = { classifyFailure(lane, it) },
+            )
+        finish(span, runId, fields, outcome)
+        // The attempt's own result or exception instance, whatever the caller's Job state.
         return result.getOrThrow()
+    }
+
+    /**
+     * Start the body inline with the caller's Job and dispatcher, as `WriteTelemetry` starts a Door call.
+     * The observer adds no cancellation point: the body meets cancellation only at its own suspension points.
+     * The continuation carries the attempt span across those suspensions and restores the parent on completion.
+     */
+    private suspend fun <T> executeInContext(
+        parent: Context,
+        child: Context,
+        execute: suspend () -> T,
+    ): T =
+        suspendCoroutine { caller ->
+            val traceContext =
+                object : Context by child {
+                    override fun makeCurrent(): Scope = scope(child)
+                }
+            val completion =
+                object : Continuation<T> {
+                    override val context = caller.context + traceContext.asContextElement()
+
+                    override fun resumeWith(result: Result<T>) {
+                        scope(parent).use { caller.resumeWith(result) }
+                    }
+                }
+            runCatching { traceContext.makeCurrent().use { execute.startCoroutineUninterceptedOrReturn(completion) } }
+                .onSuccess { result ->
+                    @Suppress("UNCHECKED_CAST")
+                    if (result !== COROUTINE_SUSPENDED) caller.resume(result as T)
+                }.onFailure { caller.resumeWithException(it) }
+        }
+
+    private fun scope(context: Context): Scope {
+        val scope = runCatching { context.makeCurrent() }.getOrElse { Scope.noop() }
+        return Scope { runCatching { scope.close() } }
     }
 
     private fun classifyFailure(
