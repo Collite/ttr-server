@@ -12,4 +12,40 @@
 #       - pkg:maven/org.example/example-lib
 #     statement: Not reachable; we never call the affected parser. Accepted by <name>, <date>.
 #     expired_at: 2027-03-31
-vulnerabilities: []
+vulnerabilities:
+  # ghcr.io/collite/docwh-postgres (images/docwh-postgres), Debian 12 packages of the CloudNativePG PostgreSQL base image.
+  # Debian lists none of the three as fixed in bookworm. Each entry names one Debian package, so the same CVE id in
+  # any other package type or image stays reported.
+  - id: CVE-2025-7458
+    purls:
+      - pkg:deb/debian/libsqlite3-0
+    statement: >-
+      SQLite integer overflow in sqlite3KeyInfoFromExprList; reaching it needs the ability to run a crafted SELECT
+      with a very large ORDER BY list against SQLite. Debian 12 lists it as vulnerable, marked minor (no-dsa), with no
+      fix in bookworm; later Debian releases have one. libsqlite3-0 comes in through the gpg package of the base
+      image, not through this image's own layers. In the image only /usr/bin/gpg links it, and nothing PostgreSQL
+      runs (the server, its extensions, pgvector, Apache AGE) loads it. Accepted until the base image moves to a
+      release with the fix. Accepted by bora, 2026-12-18.
+    expired_at: 2027-03-31
+  - id: CVE-2026-6653
+    purls:
+      - pkg:deb/debian/libxml2
+    statement: >-
+      Use-after-free in libxml2's xmlParseInternalSubset that allows a denial of service through crafted XML input.
+      Debian 12 marks it postponed as a minor issue (the affected code is present in its 2.9.14 packages through a
+      backport, and upstream's fix is in 2.11.0), so the package has no fix; the scanner reports the status as
+      fix_deferred. PostgreSQL links libxml2 for its XML type and functions (the postgres server, the xml2 extension
+      library pgxml.so and llvmjit.so). The parser is reached only when a client sends XML to the database, and
+      nothing in this repository's document warehouse services uses PostgreSQL's XML type or functions. Accepted
+      until Debian ships a fix or the base image moves. Accepted by bora, 2026-12-18.
+    expired_at: 2027-03-31
+  - id: CVE-2023-45853
+    purls:
+      - pkg:deb/debian/zlib1g
+    statement: >-
+      Integer overflow in zipOpenNewFileInZip4_64, which is part of the MiniZip contrib code in the zlib source;
+      upstream does not support MiniZip as part of zlib. Debian 12 marks the CVE ignored for the zlib source package
+      because contrib/minizip is not built and the zlib source produces no minizip binary package. The image has no
+      minizip package installed and its libz.so.1 does not contain the function. The scanner reports the status as
+      will_not_fix. Accepted by bora, 2026-12-18.
+    expired_at: 2027-03-31
