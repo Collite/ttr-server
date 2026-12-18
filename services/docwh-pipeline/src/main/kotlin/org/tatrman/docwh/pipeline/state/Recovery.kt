@@ -83,7 +83,7 @@ class Recovery(
         if (highest > 0) state.tx { seedSequences(highest) }
         val resent = resendLost()
         val report = RecoveryReport(planned, replayed, dispatched, resent)
-        if (planned + resent > 0) log.info("R-1b recovery: {}", report)
+        if (planned + resent > 0) log.info("recovery: {}", report)
         return report
     }
 

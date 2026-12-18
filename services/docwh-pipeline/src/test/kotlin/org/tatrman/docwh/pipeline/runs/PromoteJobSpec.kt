@@ -280,7 +280,7 @@ class PromoteJobSpec :
             second.generation shouldBe "g2"
             h.runToEnd()
             h.lifecycle.promoteJob(second.jobId).status shouldBe JobStatus.JOB_PROMOTED
-            // g1 is CANDIDATE and DONE — it would promote over g2, out of the number order R-1b ranks live runs by
+            // g1 is CANDIDATE and DONE — it would promote over g2, out of the number order recovery ranks live runs by
             shouldBeAborted(h, stale, first)
             // the age check behind it: g1's job set by hand to one not aborted, its run is still older than the live one
             unAbort(h, first)

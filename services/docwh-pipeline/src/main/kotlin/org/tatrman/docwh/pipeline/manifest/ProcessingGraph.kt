@@ -12,7 +12,7 @@ data class Edge(
 )
 
 /**
- * A feed's processing graph (R-4: edges from `consumes`/`produces`). Built by [of], which
+ * A feed's processing graph (edges from `consumes`/`produces`). Built by [of], which
  * refuses, with the rule's slug:
  * - `graph/unknown-family` — the feed (or a `mirror_of`) names a family the pack has no manifest for;
  * - `manifest/retrieval-kind` — a `kind: rerank` family in a feed (a retrieval-time slot, named in a mart's profile);

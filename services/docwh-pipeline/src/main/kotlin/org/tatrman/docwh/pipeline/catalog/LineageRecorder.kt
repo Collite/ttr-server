@@ -16,7 +16,7 @@ import org.tatrman.dx.protocol.Completion
 /**
  * Lineage v2's writer: after the consumer's transaction applied a completion, the
  * durable catalogue learns the run — under its document's asset, or under every member's asset for a subject run —
- * with the step and generation it answered, the version hash and visibility it ran with (what R-1b recovery rebuilds
+ * with the step and generation it answered, the version hash and visibility it ran with (what recovery rebuilds
  * steps from), its annotation ids, a split's
  * unit ids (the document unit and its sections) and a `record-etl` run's world rows (its artefact's
  * `outputs.recordRows`, docproc's RecordRowRefs). Every write is insert-only; a failure is logged, never thrown: the

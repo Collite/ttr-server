@@ -292,7 +292,7 @@ class PipelineFlowSpec :
                 sql("SELECT state FROM steps WHERE step_id = '$stepId'") { it.getString(1) }
         }
 
-        /** The warehouse holds every run asked about ACTIVE, and split's source (500) and its tree: R-1b's reads. */
+        /** The warehouse holds every run asked about ACTIVE, and split's source (500) and its tree: recovery's reads. */
         fun warehouseHoldsEverything() {
             store.stubFor(
                 post(urlPathEqualTo("/runs/states")).willReturn(
@@ -460,7 +460,7 @@ class PipelineFlowSpec :
             loop.count("SELECT count(*) FROM documents") shouldBe 1
             loop.pgmq.metrics(Queues.work("split", hi = true)).totalMessages shouldBe 1
             loop.catalog.list() shouldHaveSize 1
-            // SC K-1: the asset-content door's by-key read, on the real catalogue
+            // the asset-content door's by-key read, on the real catalogue
             loop.catalog.byRef(first.assetRef)?.id shouldBe first.id
             loop.catalog.byRef("mini-rag/no-such-key") shouldBe null
         }
@@ -932,7 +932,7 @@ class PipelineFlowSpec :
             }
         }
 
-        "K-8 real persistence: whole-job visibility, subject members, filter before limit and unchanged rows" {
+        "real persistence: whole-job visibility, subject members, filter before limit and unchanged rows" {
             val loop = Loop(TestPack.pack)
             val f = JobReadFixture(loop.state, loop.catalog)
             val ops =
@@ -979,7 +979,7 @@ class PipelineFlowSpec :
                 listOf("job-tie", "job-new")
         }
 
-        "K-8: a blocked ACL lookup holds no pipeline connection and does not stall processing" {
+        "a blocked ACL lookup holds no pipeline connection and does not stall processing" {
             val loop = Loop(TestPack.pack)
             val f = JobReadFixture(loop.state, loop.catalog)
             f.document("a", "visible")
@@ -1018,7 +1018,7 @@ class PipelineFlowSpec :
             }
         }
 
-        "K-8: catalogue changes after the pipeline snapshot cannot replace an authorized exact version" {
+        "catalogue changes after the pipeline snapshot cannot replace an authorized exact version" {
             val loop = Loop(TestPack.pack)
             val f = JobReadFixture(loop.state, loop.catalog)
             f.document("a", "visible")
@@ -1063,7 +1063,7 @@ class PipelineFlowSpec :
                 .document.context.martsList shouldBe listOf("hidden")
         }
 
-        "K-8 real persistence: concurrent job and affected changes cannot split authorization from serialization" {
+        "real persistence: concurrent job and affected changes cannot split authorization from serialization" {
             val loop = Loop(TestPack.pack)
             val f = JobReadFixture(loop.state, loop.catalog)
             f.document("a", "visible")

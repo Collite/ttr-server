@@ -79,7 +79,7 @@ class SeaweedAssetStore(
     }
 
     /**
-     * SC K-1: the object as a stream — its length and the stage's ETag come with the response headers, so nothing is
+     * The object as a stream — its length and the stage's ETag come with the response headers, so nothing is
      * buffered here; null when there is no such key. A stream dropped unread is aborted, not drained.
      */
     override fun open(assetRef: String): StageObject? {

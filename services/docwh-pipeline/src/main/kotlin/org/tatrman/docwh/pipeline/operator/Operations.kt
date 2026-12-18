@@ -711,7 +711,7 @@ class Operations(
     }
 
     /**
-     * K-8 / D-54: capture only pipeline-owned state in one snapshot, including every affected subject's members.
+     * Capture only pipeline-owned state in one snapshot, including every affected subject's members.
      * Catalogue document versions are immutable (AssetCatalog.register refuses replacements) and resolved by the
      * captured exact keys after this transaction closes. Store ACLs are checked separately; there is no shared
      * database/ACL snapshot or cross-database transaction.

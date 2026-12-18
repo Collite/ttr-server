@@ -65,7 +65,7 @@ private val log = LoggerFactory.getLogger("org.tatrman.docwh.pipeline.Applicatio
 
 /**
  * Bootstrap: the mounted pack, the durable catalogue, the processing loop on the `pipeline`
- * DB (planner, dispatcher, completion consumer, the hosted kinds split · embed · compile, R-1b recovery, the artefact
+ * DB (planner, dispatcher, completion consumer, the hosted kinds split · embed · compile, recovery of a lost pipeline DB, the artefact
  * sweep), gRPC `PipelineService` on 7281 and Ktor on 7280 (the probes and the operator REST mirror).
  */
 fun main() {
@@ -340,7 +340,7 @@ fun Application.module(
         if (operations != null && auth != null) {
             assetRoutes(operations, auth)
             operatorRoutes(operations, auth)
-            // SC K-1 — the asset's bytes, under the same callers and marts
+            // the asset's bytes, under the same callers and marts
             assetContent?.let { assetContentRoutes(operations, auth, it, meterRegistry) }
         }
         get("/health") { call.respond(buildJsonObject { put("status", "UP") }) }

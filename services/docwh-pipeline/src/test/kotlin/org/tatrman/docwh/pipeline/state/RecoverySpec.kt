@@ -18,7 +18,7 @@ import org.tatrman.docwh.pipeline.v1.StepState
 import org.tatrman.pgmq.Queues
 
 /**
- * R-1b: the pipeline DB is lost; the catalogue (lineage) and the warehouse (runs_visibility) are not.
+ * Recovery: the pipeline DB is lost; the catalogue (lineage) and the warehouse (runs_visibility) are not.
  * The documents are planned again in their live generation, the steps whose run is still live are replayed DONE — not
  * re-run — at the run's own version hash, and only the rest is dispatched; a QUEUED step whose message vanished is
  * sent again.

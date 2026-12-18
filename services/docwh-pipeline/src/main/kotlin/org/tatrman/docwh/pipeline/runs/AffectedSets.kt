@@ -187,7 +187,7 @@ class AffectedSets(
 
         /**
          * The newest registered version of each document (`registered_at`, ties by version): what an affected
-         * set, a detected change and R-1b read — an older version neither gates nor feeds.
+         * set, a detected change and recovery read — an older version neither gates nor feeds.
          */
         fun newestVersions(docs: List<DocumentState>): List<DocumentState> =
             docs

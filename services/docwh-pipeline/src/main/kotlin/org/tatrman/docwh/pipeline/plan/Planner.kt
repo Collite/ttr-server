@@ -270,7 +270,7 @@ class Planner(
      * hide its live output. The split is never re-run: the unit tree belongs to the document version, so a new split
      * is a new document version — a [rerun] naming it is `reprocess/split`; a live plan whose split has
      * not completed is `reprocess/not-split`. The live split is lent whatever its version hash (a split
-     * change — a docwh-pipeline release moves its hash, C-11 — applies to new registrations only), and the REUSED step
+     * change — a docwh-pipeline release moves its hash — applies to new registrations only), and the REUSED step
      * keeps the live split's own hash, so the plan shows what the tree was built with. The sections are the live
      * plan's. A subject's families join the generation's subject plan ([joinSubject]). Idempotent: the plan of
      * this generation, if it exists, is answered as it is. The document's current plan stays [live] until promotion.

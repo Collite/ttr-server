@@ -10,7 +10,7 @@ import org.tatrman.docwh.pipeline.Registrations
 import org.tatrman.docwh.pipeline.v1.PlanStatus
 
 /**
- * C-11's affected set over the PX pack: the families a bump re-runs (the planner's dependency rule,
+ * The affected set over the pack: the families a bump re-runs (the planner's dependency rule,
  * producer selectors honoured) and the documents whose current plans hold them.
  */
 class AffectedSetsSpec :

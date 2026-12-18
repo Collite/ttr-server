@@ -20,7 +20,7 @@ data class PackWarning(
 )
 
 /**
- * A processor's version hash (C-11: the hash of what can change its output): `sha256:` over the canonical JSON
+ * A processor's version hash (the hash of what can change its output): `sha256:` over the canonical JSON
  * (dx-protocol `CanonicalJson`) of
  * `{family, version, kind, graph, engine, postConditions, codeVersion, files}` where
  * - `graph` and `engine` are the parsed manifest's (a YAML reformat is not a version; a changed `consumes`, `unit`

@@ -249,7 +249,7 @@ class OperatorRoutesSpec :
             }
         }
 
-        "K-8: every job HTTP read requires operator and whole-job ACL, with identical absent and denied 404s" {
+        "every job HTTP read requires operator and whole-job ACL, with identical absent and denied 404s" {
             val h = Harness()
             val f =
                 org.tatrman.docwh.pipeline.operator
@@ -298,7 +298,7 @@ class OperatorRoutesSpec :
             }
         }
 
-        "K-8: an unavailable ACL fails closed on every scoped HTTP job read" {
+        "an unavailable ACL fails closed on every scoped HTTP job read" {
             val h = Harness()
             val f =
                 org.tatrman.docwh.pipeline.operator
@@ -322,7 +322,7 @@ class OperatorRoutesSpec :
             }
         }
 
-        "K-8b: hidden, mixed, unresolved and absent jobs answer every write with one 404 and stay intact" {
+        "hidden, mixed, unresolved and absent jobs answer every write with one 404 and stay intact" {
             val h = Harness()
             val f =
                 org.tatrman.docwh.pipeline.operator
@@ -386,7 +386,7 @@ class OperatorRoutesSpec :
             }
         }
 
-        "K-8b: a scoped operator approves, evaluates and promotes a job whose every document it sees" {
+        "a scoped operator approves, evaluates and promotes a job whose every document it sees" {
             val (h1, _) = corpus()
             val h = Harness(Reprocessing.chunkV2, shared = h1)
             val scoped = jwt("op-2", "docwh-operator", "hartland-reader")

@@ -54,7 +54,7 @@ class LifecycleException(
  *   one approval at a time ([StateTx.lockApprovals]).
  * - [approve] — `JOB_APPROVED` with the job's generation `g<n>`, taken now and not at the estimate (the
  *   reservation orders the approvals over a document, so its generations are promoted in number order — the order
- *   R-1b's recovery ranks live runs by). Then [advance] plans the generation per document, one transaction each
+ *   recovery ranks live runs by). Then [advance] plans the generation per document, one transaction each
  *   ([Planner.planGeneration]: the change's families CANDIDATE on the `lo` lane, the rest REUSED by reference, the
  *   split always reused), and the job is `JOB_RUNNING`. A document whose generation plans a subject plan
  *   adds the subject to the job. [advance] runs again on every tick, so an approval interrupted half-way goes on;
@@ -206,7 +206,7 @@ class RunLifecycle(
                     val docs = affected(job.changeId).filter { it.state == AffectedRow.PENDING }.map { it.documentId }
                     refuseOverlap(this, jobId, docs.toSet(), RESERVING)
                     // the generation is the approval's — the reservation orders a document's approvals, so its
-                    // generations are planned and promoted in number order (R-1b's recovery ranks by the number)
+                    // generations are planned and promoted in number order (recovery ranks by the number)
                     putJob(job.copy(status = JobStatus.JOB_APPROVED, generation = nextGeneration(), updatedAt = now))
                 }
                 JobStatus.JOB_ABORTED -> refuse("job/aborted", jobId)

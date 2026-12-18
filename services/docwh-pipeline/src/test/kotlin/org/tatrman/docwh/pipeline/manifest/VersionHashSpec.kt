@@ -133,7 +133,7 @@ class VersionHashSpec :
                 base.getValue("review-extract")
         }
 
-        "a host's code version is part of every family it hosts (C-11: an image bump is a version bump)" {
+        "a host's code version is part of every family it hosts (an image bump is a version bump)" {
             val bumped = hashes(TestPack.dir, mapOf("docproc" to "0.11.1"))
             bumped.getValue("lemmatize") shouldNotBe base.getValue("lemmatize")
             bumped.getValue("split") shouldBe base.getValue("split")

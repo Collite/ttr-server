@@ -118,7 +118,7 @@ class PostgresAssetCatalog(
                 ?.toAsset()
         }
 
-    // SC K-1: a read of the existing column — no index, no migration (a by-id read is the door's common form)
+    // a read of the existing column — no index, no migration (a by-id read is the door's common form)
     override fun byRef(assetRef: String): AssetRecord? =
         transaction(database) {
             Assets

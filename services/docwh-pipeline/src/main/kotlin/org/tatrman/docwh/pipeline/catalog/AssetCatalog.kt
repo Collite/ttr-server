@@ -71,7 +71,7 @@ interface AssetCatalog {
     fun get(id: String): AssetRecord?
 
     /**
-     * The asset staged under [assetRef] (SC K-1: the form a reader holding a store `Source` uses — `Source.assetRef` is
+     * The asset staged under [assetRef] (the form a reader holding a store `Source` uses — `Source.assetRef` is
      * this key), or null. Keys are content-addressed and carry the asset id, so at most one asset holds one.
      */
     fun byRef(assetRef: String): AssetRecord?
@@ -134,7 +134,7 @@ interface AssetCatalog {
     /** The document catalogued with [assetId] (an asset is one document version). */
     fun documentOfAsset(assetId: String): CatalogDocument?
 
-    /** Every catalogued document version (the operator's catalogue, R-1b recovery), by document id and registration. */
+    /** Every catalogued document version (the operator's catalogue, recovery), by document id and registration. */
     fun documents(): List<CatalogDocument>
 }
 

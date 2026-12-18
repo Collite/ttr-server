@@ -296,9 +296,9 @@ internal fun startProcessing(
     val cold = stage.cold(configOr(config, "docwh.pipeline.artefacts.cold-bucket", ArtefactSweeper.DEFAULT_BUCKET))
     val artefacts = ArtefactSweeper(state, cold, hotDays)
     recordVersions(state, pack)
-    // R-1b: a lost (or partly lost) pipeline DB is rebuilt from the catalogue and the warehouse, before the loops start
+    // recovery: a lost (or partly lost) pipeline DB is rebuilt from the catalogue and the warehouse, before the loops start
     runCatching { Recovery(pack, planner, dispatcher, state, store, catalog).run() }
-        .onFailure { log.error("R-1b recovery failed: {}", it.message, it) }
+        .onFailure { log.error("recovery failed: {}", it.message, it) }
     // a pack reload: what changed since the current plans ran becomes a job, JOB_ESTIMATED (never run unapproved)
     runCatching { lifecycle.detectChanges() }.onFailure { log.error("change detection failed: {}", it.message, it) }
     val jobs =
@@ -413,7 +413,7 @@ private const val LLM_REQUEST_TIMEOUT = "docwh.pipeline.llmgateway.request-timeo
 /**
  * The `pipeline` DB's own tables live in schema `pipeline`: a worker host writes `pipeline.run_artefacts` in its
  * `done` transaction (docproc's runner) — and, since V6, stages a run's sections in `pipeline.run_sections`
- * before its warehouse load — and R-1b's loss is a dropped schema. pgmq keeps its `pgmq` schema.
+ * before its warehouse load — and a lost pipeline DB is a dropped schema. pgmq keeps its `pgmq` schema.
  * The pool's connections have `search_path = pipeline` ([DbTarget.pool]).
  */
 const val PIPELINE_SCHEMA = "pipeline"
