@@ -5,7 +5,7 @@
 replicaCount: 1
 
 image:
-  repository: docwh-store
+  repository: ghcr.io/collite/docwh-store
   # Defaults to .Chart.appVersion when empty.
   tag: ""
   pullPolicy: IfNotPresent

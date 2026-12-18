@@ -9,7 +9,7 @@ mcp:
   dnsRebindingProtection: false
 
 image:
-  repository: docwh-mcp
+  repository: ghcr.io/collite/docwh-mcp
   # Defaults to .Chart.appVersion when empty.
   tag: ""
   pullPolicy: IfNotPresent

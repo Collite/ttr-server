@@ -99,6 +99,19 @@ dependencies:
     version: "0.1.0"
     repository: "file://../../services/automation/k8s"
     condition: automation.enabled
+  # ── Document warehouse (opt-in) ─────────────────────────────────────────────
+  - name: docwh-store
+    version: "0.1.0"
+    repository: "file://../../services/docwh-store/k8s"
+    condition: docwh-store.enabled
+  - name: docwh-pipeline
+    version: "0.1.0"
+    repository: "file://../../services/docwh-pipeline/k8s"
+    condition: docwh-pipeline.enabled
+  - name: docwh-mcp
+    version: "0.1.0"
+    repository: "file://../../tools/docwh-mcp/k8s"
+    condition: docwh-mcp.enabled
   # ── MCP doors ───────────────────────────────────────────────────────────────
   - name: query-mcp
     version: "0.1.0"
