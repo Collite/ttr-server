@@ -138,7 +138,8 @@ Package `org.tatrman.dx.protocol`. The JSON work items and completions exchanged
 extraction workers (`WorkItem`, `Completion`, `CanonicalJson`), the structural type registry
 (`dx/types`, `dx/schemas` resources) and the parser for pack YAML (`PackYaml`), which keeps the
 PyYAML-compatible scalar types and refuses duplicate keys and unsafe values. `PackYaml.kt` adapts
-PyYAML resolver patterns under the MIT licence, as `NOTICE` records.
+PyYAML resolver patterns under the MIT licence, as `NOTICE` records: the text ships in the JAR as
+`META-INF/LICENSE-PyYAML`, and the POM lists it after Apache-2.0.
 
 ## execution-receipt
 

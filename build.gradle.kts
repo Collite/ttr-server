@@ -203,6 +203,14 @@ val extraLicences: Map<String, List<Triple<String, String, String>>> =
                     "pgmq 1.13.0 SQL-only install, vendored unchanged; the full text ships as META-INF/LICENSE-pgmq.",
                 ),
             ),
+        ":shared:libs:kotlin:dx-protocol" to
+            listOf(
+                Triple(
+                    "The MIT License",
+                    "https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/dx-protocol/src/main/resources/META-INF/LICENSE-PyYAML",
+                    "PackYaml adapts seven implicit resolver patterns from PyYAML 6.0.3; the full text ships as META-INF/LICENSE-PyYAML.",
+                ),
+            ),
     )
 
 subprojects {
