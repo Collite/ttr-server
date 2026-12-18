@@ -52,3 +52,20 @@ pgmq
 Copyright (c) 2023, Tembo
 Licensed under The PostgreSQL License; see
 `services/automation/src/main/resources/db/LICENSE-pgmq` for the full text.
+
+The pgmq-client library also includes the pgmq 1.13.0 SQL-only install at
+`shared/libs/kotlin/pgmq-client/src/main/resources/db/pgmq/V2__pgmq_1_13_0.sql`.
+The full license is in `shared/libs/kotlin/pgmq-client/LICENSE-pgmq` and is
+packaged as `META-INF/LICENSE-pgmq` in the pgmq-client JAR.
+
+---
+
+The dx-protocol library adapts seven implicit resolver patterns from
+PyYAML 6.0.3 (`yaml/resolver.py`) in `PackYaml.kt`.
+
+Copyright (c) 2017-2021 Ingy döt Net
+Copyright (c) 2006-2016 Kirill Simonov
+
+See `shared/libs/kotlin/dx-protocol/src/main/resources/META-INF/LICENSE-PyYAML`
+for the upstream license, packaged as `META-INF/LICENSE-PyYAML` in the
+dx-protocol JAR.

@@ -59,6 +59,8 @@ typesafe-config           = "1.4.3"
 # databind/yaml under `tools.jackson.*`. Bumping the version alone would break
 # the module coordinates below — treat as a separate migration decision.
 jackson                   = "2.18.1"
+# Match the DocWH pack reader’s existing YAML 1.1 behavior.
+snakeyaml-classic         = "2.4"
 # Match ttr-report YAML 1.2 Core parsing for served template metadata.
 snakeyaml-engine          = "3.0.1"
 
@@ -255,6 +257,7 @@ jackson-databind                    = { module = "com.fasterxml.jackson.core:jac
 jackson-module-kotlin               = { module = "com.fasterxml.jackson.module:jackson-module-kotlin",      version.ref = "jackson" }
 jackson-dataformat-yaml             = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml", version.ref = "jackson" }
 
+snakeyaml-classic                  = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml-classic" }
 snakeyaml-engine                   = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyaml-engine" }
 
 # Kotlin MCP SDK

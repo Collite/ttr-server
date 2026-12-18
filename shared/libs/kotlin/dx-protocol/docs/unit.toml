@@ -1,0 +1,2 @@
+description = "Defines document work items and completion messages and reads pack YAML."
+lifecycle = "experimental"
