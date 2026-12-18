@@ -157,8 +157,8 @@ class ErrorEnvelopeSpec :
                 val warnings = captured.list.filter { it.level == ch.qos.logback.classic.Level.WARN }
                 warnings.map { it.formattedMessage } shouldContainExactly
                     listOf(
-                        "refused 504 budget run $run on POST /automation/runs/$run/perform: the run's sync budget is spent",
-                        "refused 503 paused run - on GET /automation/other: the service is paused",
+                        "refused 504 budget runId=$run method=POST",
+                        "refused 503 paused runId=- method=GET",
                     )
             } finally {
                 logger.detachAppender(captured)

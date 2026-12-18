@@ -103,5 +103,10 @@ class RouteProjectionSpec :
                 kotlinx.serialization.json.JsonObject(
                     mapOf("order_number" to JsonPrimitive("4711"), "verdict_reason" to JsonNull),
                 )
+            val noReason = columns.filter { it.name != "verdict_reason" }
+            io.kotest.assertions.throwables
+                .shouldThrow<IllegalArgumentException> {
+                    RouteProjection(listOf("order_number"), Table(noReason, emptyList()))
+                }.message shouldBe "route output lacks verdict_reason"
         }
     })

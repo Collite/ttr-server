@@ -59,7 +59,7 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/runs/{id}/evaluate` | Evaluate the run: `200 {verdict, guards, mode?}`, or `202 {runId, status: "running", location}` when the sync budget expires first (`Location`, `Retry-After: 15`). Concurrent callers share one evaluation. |
 | POST | `/automation/runs/{id}/parts/{name}` | Preview of a part by role: `candidates`, `decision` or a context name. |
 | POST | `/automation/runs/{id}/islands/{name}` | Preview of an island by its manifest name. |
-| GET | `/automation/runs/{id}/routes/{route}` | Rows of one route after evaluation: key columns, `verdict_reason` and `detail` refs. `offset` (≥ 0) and `limit` (1 to `displayRows`). |
+| GET | `/automation/runs/{id}/routes/{route}` | Rows of one route after evaluation: every column the compiled route selects, in its order (the key columns, the columns an action's wiring names, such as an address, and `verdict_reason`), plus `detail` refs. `offset` (≥ 0) and `limit` (1 to `displayRows`); `rowCount` and `truncated` count the whole route. After close the rows come from the run's captured route history, with the same columns; a run captured before this shape carried only the key and `verdict_reason`, and reads back that way. |
 | GET | `/automation/runs/{id}/routes/{route}/details/{context}` | A route's bounded detail snapshot for one context; `?row=<n>` selects one route row's key. |
 | GET | `/automation/runs/{id}/outputs/{island}.{port}` | One output port. `format=json` (default, paged), `csv` (paged, UTF-8 BOM, formula-safe) or `arrow` (the staged Arrow IPC stream, no paging). Downloads carry `X-Row-Count` and `X-Truncated`. |
 | GET | `/automation/runs/{id}` | Durable status from the ledger: status, verdict, guards, pinned recipe/program/deployment, batch summary, actions, error. `Retry-After: 15` while open or running. Never starts execution. |
@@ -138,7 +138,8 @@ are the `ErrorCode` enum in
 [`api/Errors.kt`](https://github.com/Collite/ttr-server/blob/master/services/automation/src/main/kotlin/org/tatrman/automation/api/Errors.kt);
 common ones: `401 unauthenticated`, `403 identity`, `404 recipe` / `deployment`, `409 recipe-stale`, `409 superseded`,
 `409 close-not-ready`, `409 run-closed`, `410 staging-released`, `501 preview-unsupported`, `503 run-abandoned`,
-`503 paused`, `504 budget`.
+`503 paused`, `504 budget`. A refusal with a 5xx status also leaves one WARN line,
+`refused <status> <code> runId=<id or -> method=<method>`, without the message or any authored name.
 
 ## Configuration
 
