@@ -17,3 +17,6 @@ Authorized authors can load managed Change branches for explicit debug dry runs.
 16 branches per service instance and sweeps entries idle for 24 hours, independently of served-bundle polling.
 At capacity, adding a new branch returns `429 previews-full`. Refreshing an active branch remains available.
 Eviction releases the in-memory registry entry. Already opened runs keep their pinned bundle and ledger history.
+
+Automation emits an `automation.write` span and a structured outcome log for each mutating Door call.
+See [write observations](../../docs/reference/units/automation.md#write-observations) for the fields and how to interpret them.

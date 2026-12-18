@@ -17,6 +17,7 @@ import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.ledger.Ledger
+import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.ledger.RunQueue
 import org.tatrman.automation.ledger.StagingRetention
 import org.tatrman.automation.staging.StagingSweeper
@@ -56,6 +57,7 @@ class RunRuntime(
     previewBundle: ((String, Caller) -> PreviewAccess)? = null,
     foreignWorker: ForeignDryWorker? = null,
     nativeTelemetry: NativeStepTelemetry? = null,
+    writeTelemetry: WriteTelemetry? = null,
 ) {
     private val shutdownLock = Mutex()
     private var shutdownComplete = false
@@ -70,7 +72,7 @@ class RunRuntime(
         RunCloser(
             ledger,
             org.tatrman.automation.writer
-                .Apply(door, clock),
+                .Apply(door, clock, writeTelemetry),
             { id, caller -> sessions.context(id, caller) },
         ) { sessions.release(it) }
 
@@ -83,7 +85,7 @@ class RunRuntime(
         org.tatrman.automation.writer.Held(
             ledger,
             org.tatrman.automation.writer
-                .Apply(door, clock),
+                .Apply(door, clock, writeTelemetry),
             deferred,
             served,
             clock,
@@ -94,7 +96,7 @@ class RunRuntime(
         org.tatrman.automation.writer.Perform(
             ledger,
             org.tatrman.automation.writer
-                .Apply(door, clock),
+                .Apply(door, clock, writeTelemetry),
             { id, caller ->
                 sessions.context(id, caller)?.applyContext()
             },
@@ -104,7 +106,7 @@ class RunRuntime(
         org.tatrman.automation.writer.Revert(
             ledger,
             org.tatrman.automation.writer
-                .Apply(door, clock),
+                .Apply(door, clock, writeTelemetry),
             deferred,
             held,
             clock,
@@ -140,7 +142,7 @@ class RunRuntime(
         org.tatrman.automation.writer.TypedPerform(
             served,
             org.tatrman.automation.writer
-                .Apply(door, clock),
+                .Apply(door, clock, writeTelemetry),
             ledger,
             tokens,
             config.budgets.syncDefault,

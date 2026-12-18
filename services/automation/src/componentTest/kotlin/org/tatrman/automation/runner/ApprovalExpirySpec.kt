@@ -58,6 +58,8 @@ import org.tatrman.automation.ledger.RUN_KIND_PERFORM
 import org.tatrman.automation.ledger.RUN_KIND_RECIPE
 import org.tatrman.automation.ledger.RunStatus
 import org.tatrman.automation.ledger.TerminalRun
+import org.tatrman.automation.obs.WriteObservations
+import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.writer.RowWritesQueryFake
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -75,11 +77,16 @@ private const val PERFORM = "/automation/deployments/$DEPLOYMENT/actions/hold/pe
 
 class ApprovalExpirySpec :
     StringSpec({
-        beforeEach { LedgerTestDb.reset() }
+        val observations = WriteObservations()
+        beforeEach {
+            LedgerTestDb.reset()
+            observations.reset()
+        }
+        afterSpec { observations.close() }
         afterEach { dropWetRuntime() }
 
-        "verified boundary timer expires one original key, links the Sales hold and replays without another write" {
-            expiryFixture { fixture ->
+        suspend fun verifyLinkedHold(observed: Boolean) {
+            expiryFixture(observe = observations.telemetry.takeIf { observed }) { fixture ->
                 val (f, runtime, engine, history, fake) = fixture
                 val original = waiting(f, runtime, engine)
                 val waitingAt = f.base.now
@@ -95,6 +102,7 @@ class ApprovalExpirySpec :
                 history.original = original.toString()
                 val request = expiryRequest(original)
                 val before = fake.writes.size
+                val originalEvents = observations.outcomes(original)
                 val response = perform(engine.token, request)
                 response.status shouldBe HttpStatusCode.OK
                 val result = Json.parseToJsonElement(response.bodyAsText()).jsonObject
@@ -139,16 +147,28 @@ class ApprovalExpirySpec :
                 replay["runId"] shouldBe JsonPrimitive(hold)
                 replay["replayed"] shouldBe JsonPrimitive(true)
                 fake.writes.size shouldBe before + 2
+                val expected = if (observed) listOf("group/acknowledged", "history/acknowledged") else emptyList()
+                observations.outcomes(UUID.fromString(hold)) shouldBe expected
+                observations.outcomes(original) shouldBe originalEvents
+                writes(hold, engine.token).map { it["event"]?.jsonPrimitive?.content } shouldBe
+                    listOf("begin", "outcome", "outcome", "performed")
                 writes(original.toString(), engine.token).count { it["event"] == JsonPrimitive("held-expire") } shouldBe
                     1
             }
         }
 
+        for (observed in listOf(false, true)) {
+            "expiry links and replays one Sales hold (telemetry = $observed)" {
+                verifyLinkedHold(observed)
+            }
+        }
+
         "missing or mismatched trusted evidence refuses before changing the original or dispatching a hold" {
-            expiryFixture { (f, runtime, engine, history, fake, realm) ->
+            expiryFixture(observe = observations.telemetry) { (f, runtime, engine, history, fake, realm) ->
                 val original = waiting(f, runtime, engine)
                 history.original = original.toString()
                 val before = fake.writes.size
+                val observed = observations.outcomes()
                 val cases =
                     listOf(
                         realm.person() to expiryRequest(original),
@@ -179,6 +199,7 @@ class ApprovalExpirySpec :
                         .jsonObject
                 error["code"] shouldBe JsonPrimitive("identity")
                 error.getValue("detail").jsonObject["reason"] shouldBe JsonPrimitive("unverified-expiry")
+                observations.outcomes() shouldBe observed
                 fake.writes.size shouldBe before
                 f.ledger
                     .heldGroup(original, orderKey("4711"))
@@ -229,7 +250,7 @@ class ApprovalExpirySpec :
 
         "retry after the hold committed but before sealing reuses the linked run and journaled writes" {
             var failSeal = true
-            expiryFixture(keys = listOf("4711"), ledgerFor = { ledger ->
+            expiryFixture(keys = listOf("4711"), observe = observations.telemetry, ledgerFor = { ledger ->
                 spyk(ledger).also { spy ->
                     every { spy.finishAdHocRun(any(), any(), any()) } answers {
                         if (failSeal) {
@@ -265,7 +286,11 @@ class ApprovalExpirySpec :
                         .jsonObject
                 val hold = decision.getValue("holdRun").jsonPrimitive.content
                 read("/automation/runs/$hold", engine.token)["status"] shouldBe JsonPrimitive("open")
-                writes(hold, engine.token).none { it["event"] == JsonPrimitive("performed") } shouldBe true
+                val journal = writes(hold, engine.token)
+                journal.map { it["event"]?.jsonPrimitive?.content } shouldBe listOf("begin", "outcome", "outcome")
+                val expected = listOf("group/acknowledged", "history/acknowledged")
+                observations.outcomes(UUID.fromString(hold)) shouldBe expected
+                journal.none { it["event"] == JsonPrimitive("performed") } shouldBe true
                 val beforeHistoricalRead = f.base.now
                 val baseAtDeadline = endedAt.plus(Duration.ofDays(400)).minus(f.config.clockSkew)
                 try {
@@ -294,20 +319,30 @@ class ApprovalExpirySpec :
                 result["runId"] shouldBe JsonPrimitive(hold)
                 result["outcome"] shouldBe JsonPrimitive("applied")
                 read("/automation/runs/$hold", engine.token)["status"] shouldBe JsonPrimitive("closed")
+                fake.writes.size shouldBe before + 2
+                val sealed = writes(hold, engine.token)
+                sealed.dropLast(1) shouldBe journal
+                sealed.last()["event"] shouldBe JsonPrimitive("performed")
+                sealed.count { it["event"] == JsonPrimitive("performed") } shouldBe 1
+                observations.outcomes(UUID.fromString(hold)) shouldBe expected
+                fixture.endings.map { it.kind to it.status } shouldBe
+                    listOf(RUN_KIND_RECIPE to RunStatus.CLOSED, RUN_KIND_PERFORM to RunStatus.CLOSED)
+
                 val replay = perform(engine.token, request)
                 replay.status shouldBe HttpStatusCode.OK
                 val replayed = Json.parseToJsonElement(replay.bodyAsText()).jsonObject
                 replayed["runId"] shouldBe JsonPrimitive(hold)
                 replayed["replayed"] shouldBe JsonPrimitive(true)
+                writes(hold, engine.token) shouldBe sealed
                 fake.writes.size shouldBe before + 2
-                writes(hold, engine.token).count { it["event"] == JsonPrimitive("performed") } shouldBe 1
+                observations.outcomes(UUID.fromString(hold)) shouldBe expected
                 fixture.endings.map { it.kind to it.status } shouldBe
                     listOf(RUN_KIND_RECIPE to RunStatus.CLOSED, RUN_KIND_PERFORM to RunStatus.CLOSED)
             }
         }
 
         "retry stays pending when the hold committed but the Door response was lost" {
-            expiryFixture { (f, runtime, engine, history, fake) ->
+            expiryFixture(observe = observations.telemetry) { (f, runtime, engine, history, fake) ->
                 val original = waiting(f, runtime, engine)
                 history.original = original.toString()
                 val before = fake.writes.size
@@ -323,18 +358,23 @@ class ApprovalExpirySpec :
                 fake.writes.size shouldBe before + 1
                 salesState("4711") shouldBe listOf("held", "Sales")
 
+                val journal = writes(hold, engine.token)
+                journal.map { it["event"]?.jsonPrimitive?.content } shouldBe listOf("begin", "outcome")
+                observations.outcomes(UUID.fromString(hold)) shouldBe listOf("group/unknown")
+
                 fake.loseCommit = { false }
                 val retry = perform(engine.token, request)
                 retry.status shouldBe HttpStatusCode.ServiceUnavailable
                 Json.parseToJsonElement(retry.bodyAsText()).jsonObject["error"] shouldBe error
                 read("/automation/runs/$hold", engine.token)["status"] shouldBe JsonPrimitive("open")
-                writes(hold, engine.token).none { it["event"] == JsonPrimitive("performed") } shouldBe true
+                writes(hold, engine.token) shouldBe journal
+                observations.outcomes(UUID.fromString(hold)) shouldBe listOf("group/unknown")
                 fake.writes.size shouldBe before + 1
             }
         }
 
         "retry cannot attribute a separate Sales hold to the expiry run" {
-            expiryFixture { (f, runtime, engine, history, fake) ->
+            expiryFixture(observe = observations.telemetry) { (f, runtime, engine, history, fake) ->
                 val original = waiting(f, runtime, engine)
                 history.original = original.toString()
                 val request = expiryRequest(original)
@@ -369,6 +409,9 @@ class ApprovalExpirySpec :
                 Json.parseToJsonElement(retry.bodyAsText()).jsonObject["error"] shouldBe error
                 read("/automation/runs/$hold", engine.token)["status"] shouldBe JsonPrimitive("open")
                 writes(hold, engine.token).none { it["event"] == JsonPrimitive("performed") } shouldBe true
+                observations.outcomes(UUID.fromString(hold)) shouldBe listOf("group/unknown")
+                observations.outcomes(UUID.fromString(separateRun)) shouldBe
+                    listOf("group/acknowledged", "history/acknowledged")
                 fake.writes.size shouldBe before + 3
             }
         }
@@ -456,6 +499,7 @@ private fun protocolStorageSnapshot(): Map<String, List<String>> =
 private suspend fun expiryFixture(
     ledgerFor: (Ledger) -> Ledger = { it },
     keys: List<String> = listOf("4711", "4712"),
+    observe: WriteTelemetry? = null,
     test: suspend ApplicationTestBuilder.(ExpiryFixture) -> Unit,
 ) {
     TestRealm().use { realm ->
@@ -481,6 +525,7 @@ private suspend fun expiryFixture(
                     runAsCaller = false,
                     ledgerFor = ledgerFor,
                     terminalRun = { endings.add(it) },
+                    writeTelemetry = observe,
                     afterPrepare = { bundle ->
                         val recipe = bundle.recipes.getValue("release_order")
                         val coverage =

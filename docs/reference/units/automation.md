@@ -193,6 +193,27 @@ That context follows the work across suspensions, and additional waiters and cac
 observation. Cancelling a waiter leaves the shared execution running. Foreign recipes use their
 existing execution path.
 
+## Write observations
+
+Each mutating Door call in Automation produces an `automation.write` span and an outcome log.
+`write.kind` is `group` for a grouped apply request and `history` for a separate state-history write.
+A refused route or identity within the Door counts even when the request never reaches Query.
+Dry runs, replay without a write, journal-only work, and reconciliation readbacks produce no write observation.
+A guarded resend creates a fresh observation. The log adds the `runId` used for the request, including the linked
+hold run for an approval-expiry write. OpenTelemetry export is controlled by `OTEL_ENABLED_AUTOMATION`.
+
+| `write.outcome` | Door result | Span status |
+|---|---|---|
+| `acknowledged` | The Door returned normally, including a reply with zero affected rows. Journal and seal durability are tracked separately. | Unset |
+| `refused` | The Door refused the request. | Error |
+| `rolled_back` | The Door reported a row failure that rolled back the group. | Error |
+| `unknown` | The Door could not confirm what happened. | Error |
+| `cancelled` | Cancellation propagated after entry into the Door. | Unset |
+| `failed` | The Door threw another failure. | Error |
+
+Error status descriptions are empty. These observations omit SQL, row data, caller identity, inherited diagnostic
+context, and exception text and stacks.
+
 ## Build and test
 
 ```bash

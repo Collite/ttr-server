@@ -19,9 +19,12 @@ import org.tatrman.automation.apply.DryRunAction
 import org.tatrman.automation.apply.ObligationKeys
 import org.tatrman.automation.apply.PlanSource
 import org.tatrman.automation.identity.RunIdentity
+import org.tatrman.automation.obs.WriteKind
+import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorWrite
 import org.tatrman.automation.runner.DoorWriteFailure
+import org.tatrman.automation.runner.WriteResult
 import org.tatrman.plan.v1.RowWrites as RowWritesProto
 import org.tatrman.ttr.metadata.model.Entity
 import java.time.Clock
@@ -367,6 +370,7 @@ data class ApplyInput(
 class Apply(
     private val door: Door,
     private val clock: Clock,
+    private val writeTelemetry: WriteTelemetry? = null,
 ) {
     suspend fun apply(
         input: ApplyInput,
@@ -516,7 +520,8 @@ class Apply(
             }
         val answer =
             try {
-                door.write(
+                writeObserved(
+                    WriteKind.GROUP,
                     DoorWrite(
                         input.run,
                         "apply/$storage/${seqs.first()}",
@@ -695,7 +700,8 @@ class Apply(
             }
         val timeout = remaining(input)
         return try {
-            door.write(
+            writeObserved(
+                WriteKind.HISTORY,
                 DoorWrite(
                     input.run,
                     "history/$storage/${histories.first().first.seq}",
@@ -767,6 +773,11 @@ class Apply(
     }
 
     /** The time left before the run's original deadline; none left → `close-deadline-exceeded`, nothing is sent. */
+    private suspend fun writeObserved(
+        kind: WriteKind,
+        request: DoorWrite,
+    ): WriteResult = writeTelemetry?.observe(request.run, kind) { door.write(request) } ?: door.write(request)
+
     private fun remaining(input: ApplyInput): Duration {
         val left = Duration.between(clock.instant(), input.deadline)
         if (left.toMillis() <= 0) {

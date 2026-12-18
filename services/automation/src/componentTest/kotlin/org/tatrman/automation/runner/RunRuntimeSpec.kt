@@ -24,6 +24,8 @@ import org.tatrman.automation.bundle.*
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.*
+import org.tatrman.automation.obs.WriteObservations
+import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.ValuesNode
@@ -55,7 +57,12 @@ import org.tatrman.ttr.metadata.model.RunAsRef as ModelRunAs
 class RunRuntimeComponentSpec :
     StringSpec({
         LedgerTestDb.ready()
-        beforeEach { LedgerTestDb.reset() }
+        val observations = WriteObservations()
+        beforeEach {
+            LedgerTestDb.reset()
+            observations.reset()
+        }
+        afterSpec { observations.close() }
 
         "dry H-1 journals exactly plan() in one preview batch stable across repeated close" {
             val root = ApprovalFixture.copyTo(tempdir().toPath().resolve("ddl-catalog"))
@@ -1482,7 +1489,16 @@ class RunRuntimeComponentSpec :
             initial: String = "held",
             keys: List<String> = listOf("4711"),
             wire: String = "release",
-        ) = wetRuntimeFixture(tempdir(prefix = "automation-bundles-").toPath(), protocol, routed, initial, keys, wire)
+            observe: WriteTelemetry? = null,
+        ) = wetRuntimeFixture(
+            tempdir(prefix = "automation-bundles-").toPath(),
+            protocol,
+            routed,
+            initial,
+            keys,
+            wire,
+            writeTelemetry = observe,
+        )
 
         fun dropWet() = dropWetRuntime()
 
@@ -1561,8 +1577,15 @@ class RunRuntimeComponentSpec :
             }
         }
 
-        "S2.3 T2: approval-required rows are held per key; a decision applies its group; the last one closes" {
-            val (f, fake, _) = wetFixture(keys = listOf("4711", "4712"), wire = "release_confirmed", initial = "placed")
+        suspend fun decideHeldRows(observed: Boolean) {
+            val observe = observations.telemetry.takeIf { observed }
+            val (f, fake, _) =
+                wetFixture(
+                    keys = listOf("4711", "4712"),
+                    wire = "release_confirmed",
+                    initial = "placed",
+                    observe = observe,
+                )
             sqlAuto("INSERT INTO public.sales_order VALUES ('4712', 'placed', NULL)")
             val runtime = f.start()
             try {
@@ -1575,7 +1598,10 @@ class RunRuntimeComponentSpec :
                                     dryRun = null,
                                     port =
                                         buildJsonObject {
-                                            put("keys", JsonArray(listOf(JsonPrimitive("4711"), JsonPrimitive("4712"))))
+                                            put(
+                                                "keys",
+                                                JsonArray(listOf(JsonPrimitive("4711"), JsonPrimitive("4712"))),
+                                            )
                                         },
                                 ),
                                 f.caller,
@@ -1632,7 +1658,7 @@ class RunRuntimeComponentSpec :
                     org.tatrman.automation.writer.Held(
                         f.ledger,
                         org.tatrman.automation.writer
-                            .Apply(door, f.clock),
+                            .Apply(door, f.clock, observe),
                         org.tatrman.automation.writer
                             .BundleDeferredContexts(
                                 { null },
@@ -1641,7 +1667,8 @@ class RunRuntimeComponentSpec :
                         { served },
                         f.clock,
                     )
-                val ops = Caller("sub-olga", "olga", emptySet(), TokenKind.PERSON, "t", groups = setOf("hartland-ops"))
+                val ops =
+                    Caller("sub-olga", "olga", emptySet(), TokenKind.PERSON, "t", groups = setOf("hartland-ops"))
                 val k4711 = buildJsonObject { put("order_number", "4711") }
                 val k4712 = buildJsonObject { put("order_number", "4712") }
                 // role.ops through the world's `def role ops` (hartland-ops); Maya is not in it.
@@ -1650,7 +1677,11 @@ class RunRuntimeComponentSpec :
                 // D-99: a refresh that moved the recipe's text fp supersedes the held group; nothing is applied.
                 val r = f.served.recipes.getValue("release_order")
                 val moved = r.recipe.copy(fingerprints = r.recipe.fingerprints.copy(text = "sha256:moved"))
-                val refreshed = f.served.copy(recipes = f.served.recipes + ("release_order" to r.copy(recipe = moved)))
+                val refreshed =
+                    f.served.copy(
+                        recipes =
+                            f.served.recipes + ("release_order" to r.copy(recipe = moved)),
+                    )
                 val writesBefore = fake.writes.size
                 val superseded = shouldThrow<AutomationException> { decider(refreshed).commitHeld(id, k4711, ops) }
                 superseded.code shouldBe ErrorCode.SUPERSEDED
@@ -1658,6 +1689,7 @@ class RunRuntimeComponentSpec :
                 fake.writes.size shouldBe writesBefore
                 query("SELECT state FROM public.sales_order WHERE order_number = '4711'") shouldBe
                     listOf(listOf("placed"))
+                observations.outcomes(id) shouldBe if (observed) listOf("group/acknowledged") else emptyList()
                 // commitHeld applies that group only.
                 val committed = decider().commitHeld(id, k4711, ops)
                 committed.applied shouldBe 1
@@ -1676,6 +1708,16 @@ class RunRuntimeComponentSpec :
                 rejected.runStatus shouldBe "closed"
                 query("SELECT state FROM public.sales_order WHERE order_number = '4712'") shouldBe
                     listOf(listOf("placed"))
+                observations.outcomes(id) shouldBe
+                    if (observed) {
+                        listOf(
+                            "group/acknowledged",
+                            "group/acknowledged",
+                            "history/acknowledged",
+                        )
+                    } else {
+                        emptyList()
+                    }
                 val after = f.ledger.readRunBatch(id, f.caller.sub)
                 after.mode shouldBe "auto"
                 val row4712 = held.single { it.group == k4712 }.seq
@@ -1699,7 +1741,8 @@ class RunRuntimeComponentSpec :
                         .getValue("writes")
                         .map { it.payload.jsonObject }
                         .filter { it["after_seal"] == JsonPrimitive(true) }
-                entries.map { it["event"] } shouldBe listOf(JsonPrimitive("held-commit"), JsonPrimitive("held-reject"))
+                entries.map { it["event"] } shouldBe
+                    listOf(JsonPrimitive("held-commit"), JsonPrimitive("held-reject"))
                 entries.map { it["by"] } shouldBe listOf(JsonPrimitive("olga"), JsonPrimitive("olga"))
                 entries.last()["last"] shouldBe JsonPrimitive(true)
             } finally {
@@ -1709,8 +1752,20 @@ class RunRuntimeComponentSpec :
             }
         }
 
+        for (observed in listOf(false, true)) {
+            "a held commit and reject settle their keys (telemetry = $observed)" {
+                decideHeldRows(observed)
+            }
+        }
+
         "review-258 B3/B4: an interrupted held commit keeps the run waiting; its retry re-reads, never resends" {
-            val (f, fake, _) = wetFixture(keys = listOf("4711", "4712"), wire = "release_confirmed", initial = "placed")
+            val (f, fake, _) =
+                wetFixture(
+                    keys = listOf("4711", "4712"),
+                    wire = "release_confirmed",
+                    initial = "placed",
+                    observe = observations.telemetry,
+                )
             sqlAuto("INSERT INTO public.sales_order VALUES ('4712', 'placed', NULL)")
             val runtime = f.start()
             try {
@@ -1743,7 +1798,7 @@ class RunRuntimeComponentSpec :
                     org.tatrman.automation.writer.Held(
                         f.ledger,
                         org.tatrman.automation.writer
-                            .Apply(door, f.clock),
+                            .Apply(door, f.clock, observations.telemetry),
                         org.tatrman.automation.writer
                             .BundleDeferredContexts(
                                 { null },
@@ -1789,6 +1844,7 @@ class RunRuntimeComponentSpec :
                 val erpAfter = fake.writes.filter { it.world == "w-erp" }.map { it.context.correlationId }
                 (erpAfter - erpBefore.toSet()).map { it.substringAfter('/').substringBefore('/') } shouldBe
                     listOf("reconcile")
+                observations.outcomes(id) shouldBe listOf("group/acknowledged", "group/unknown")
                 committed.applied shouldBe 1
                 committed.runStatus shouldBe "closed"
                 query("SELECT state FROM public.sales_order WHERE order_number = '4711'") shouldBe
@@ -1808,7 +1864,13 @@ class RunRuntimeComponentSpec :
         }
 
         "review-258 B3 (D-188): a held retry resends only a transition its CAS still guards; a moved row stays held" {
-            val (f, fake, _) = wetFixture(keys = listOf("4711", "4712"), wire = "release_confirmed", initial = "placed")
+            val (f, fake, _) =
+                wetFixture(
+                    keys = listOf("4711", "4712"),
+                    wire = "release_confirmed",
+                    initial = "placed",
+                    observe = observations.telemetry,
+                )
             sqlAuto("INSERT INTO public.sales_order VALUES ('4712', 'placed', NULL)")
             val runtime = f.start()
             try {
@@ -1854,7 +1916,7 @@ class RunRuntimeComponentSpec :
                     org.tatrman.automation.writer.Held(
                         f.ledger,
                         org.tatrman.automation.writer
-                            .Apply(d, f.clock),
+                            .Apply(d, f.clock, observations.telemetry),
                         org.tatrman.automation.writer
                             .BundleDeferredContexts(
                                 { null },
@@ -1899,6 +1961,14 @@ class RunRuntimeComponentSpec :
                 erpLabels().drop(sent) shouldBe listOf("reconcile")
                 query("SELECT state FROM public.sales_order WHERE order_number = '4712'") shouldBe
                     listOf(listOf("cancelled"))
+                observations.outcomes(id) shouldBe
+                    listOf(
+                        "group/acknowledged",
+                        "group/unknown",
+                        "group/acknowledged",
+                        "history/acknowledged",
+                        "group/unknown",
+                    )
                 f.ledger.findRun(id)!!.status shouldBe RunStatus.WAITING
             } finally {
                 runtime.shutdown()
@@ -2235,6 +2305,7 @@ internal class DurableRuntimeFixture(
     /** S3.5 review-354 F2: the ledger the runtime gets (a spy injects faults); the fixture's own [ledger] by default. */
     private val ledgerFor: (Ledger) -> Ledger = { it },
     terminalRun: (TerminalRun) -> Unit = {},
+    private val writeTelemetry: WriteTelemetry? = null,
 ) {
     /** Every row_writes request that reached the door — a dry run must leave it at zero (R217-L5). */
     val rowWrites = AtomicInteger()
@@ -2437,6 +2508,7 @@ internal class DurableRuntimeFixture(
             LocalStagingStore(stagingRoot),
             engineHistory = engineHistory,
             previewBundle = previewBundle,
+            writeTelemetry = writeTelemetry,
         )
 
     fun close() {
