@@ -33,12 +33,13 @@ base tag and the `18-` prefix in `release-image.yml` together.
 
 ## Accepted scan findings
 
-The release scan (`.github/workflows/scan-image.yml`) fails on CRITICAL findings unless `.trivyignore.yaml` lists them
-with a statement. Three CRITICAL findings of the Debian 12 base image are accepted there until 2027-03-31, each scoped
-to its one Debian package: `libsqlite3-0` (CVE-2025-7458), `libxml2` (CVE-2026-6653) and `zlib1g` (CVE-2023-45853).
-Debian has no fixed package for any of them. The statements say why each is accepted, and the report attached to the
-tag's release shows them as suppressed. After the expiry date they fail the scan again, unless the base image has
-moved to a release with the fixes.
+The release scan (`.github/workflows/scan-image.yml`) fails on CRITICAL findings unless an allow-list lists them with a
+statement. Three CRITICAL findings of the Debian 12 base image are accepted in `trivyignore.yaml` in this directory
+until 2027-03-31, each scoped to its one Debian package: `libsqlite3-0` (CVE-2025-7458), `libxml2` (CVE-2026-6653) and
+`zlib1g` (CVE-2023-45853). Debian has no fixed package for any of them. The file is read only by the scan of this
+image, together with the repository-wide `.trivyignore.yaml`, so no other image's scan is affected. The statements say
+why each is accepted, and the report attached to the tag's release shows them as suppressed. After the expiry date they
+fail the scan again, unless the base image has moved to a release with the fixes.
 
 ## Build it locally
 

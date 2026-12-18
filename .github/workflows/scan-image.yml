@@ -8,7 +8,9 @@
 # - A HIGH/CRITICAL report and a CycloneDX SBOM go to the GitHub release of the tag (created, not marked
 #   latest, when the tag has none). Without a tag, for example a dispatched build, they are kept as a workflow
 #   artifact for 90 days.
-# - A CRITICAL finding fails the run unless .trivyignore.yaml lists it with a statement (the reason).
+# - A CRITICAL finding fails the run unless .trivyignore.yaml, or images/<image>/trivyignore.yaml for the image being
+#   scanned, lists it with a statement (the reason). The two files are merged for the report and the gate; the
+#   per-image file is read by that image's scan only.
 # The image is already in the registry when this runs: a red scan means "do not pin this version".
 name: Scan image
 
@@ -82,13 +84,21 @@ jobs:
             echo "BASE=$IMAGE_NAME-$VERSION"
           } >> "$GITHUB_ENV"
 
-      - name: Every allow-listed finding has a reason
+      - name: Every allow-listed finding has a reason, and the allow-lists become one file
         run: |
-          missing=$(yq '[(.vulnerabilities // [])[] | select((.statement // "") == "") | .id] | join(" ")' .trivyignore.yaml)
-          if [ -n "$missing" ]; then
-            echo "::error file=.trivyignore.yaml::entries without a statement: $missing"
-            exit 1
-          fi
+          # The repository-wide file, and the image's own file when it has one.
+          files=(.trivyignore.yaml)
+          [ -f "images/$IMAGE_NAME/trivyignore.yaml" ] && files+=("images/$IMAGE_NAME/trivyignore.yaml")
+          for f in "${files[@]}"; do
+            missing=$(yq '[(.vulnerabilities // [])[] | select((.statement // "") == "") | .id] | join(" ")' "$f")
+            if [ -n "$missing" ]; then
+              echo "::error file=$f::entries without a statement: $missing"
+              exit 1
+            fi
+          done
+          # One file for Trivy: the entries of both, in order.
+          yq eval-all '. as $f ireduce ({}; . *+ $f)' "${files[@]}" > "$RUNNER_TEMP/trivyignore.yaml"
+          echo "ALLOW_LIST=$RUNNER_TEMP/trivyignore.yaml" >> "$GITHUB_ENV"
 
       - name: Install Trivy and its databases
         run: |
@@ -117,7 +127,7 @@ jobs:
           trivy convert --quiet --ignorefile "" --format cyclonedx \
             --output "scan/$BASE.sbom.cdx.json" scan/scan.json
           # The report shows allow-listed findings too, in their own table with the statement.
-          trivy convert --quiet --ignorefile .trivyignore.yaml --show-suppressed --severity HIGH,CRITICAL \
+          trivy convert --quiet --ignorefile "$ALLOW_LIST" --show-suppressed --severity HIGH,CRITICAL \
             --format table --output "scan/$BASE.vulnerabilities.txt" scan/scan.json
           {
             echo "### $IMAGE: HIGH and CRITICAL findings"
@@ -150,5 +160,5 @@ jobs:
 
       - name: A CRITICAL finding fails the run unless allow-listed
         run: |
-          trivy convert --quiet --ignorefile .trivyignore.yaml --severity CRITICAL \
+          trivy convert --quiet --ignorefile "$ALLOW_LIST" --severity CRITICAL \
             --format table --exit-code 1 scan/scan.json
