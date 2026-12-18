@@ -24,9 +24,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
@@ -113,6 +115,81 @@ class RouteHistorySpec :
                     }
                 } finally {
                     restarted.shutdown()
+                }
+            } finally {
+                runtime.shutdown()
+                f.close()
+            }
+        }
+
+        "captured route history carries every projected column; an earlier run's two-key rows still read" {
+            val extra = listOf(ManifestColumn("customer_email", "text"), ManifestColumn("quantity", "bigint"))
+            val f =
+                routeFixture(
+                    linkedMapOf(
+                        "hold_sales" to
+                            listOf(
+                                listOf("219990304", "sales@example.test", 3L, "stock shortfall"),
+                                listOf("219990306", null, 1L, null),
+                            ),
+                        "release" to emptyList(),
+                    ),
+                    extra = extra,
+                )
+            val runtime = f.start()
+            val token = realm.person()
+            try {
+                val id = openRun(runtime, f)
+                val path = "/automation/runs/$id/routes/hold_sales"
+                routeApi(runtime, realm) {
+                    val live = page(path, token)
+                    live.getValue("rows").jsonArray.map { it.jsonObject } shouldBe
+                        listOf(
+                            buildJsonObject {
+                                put("order_number", "219990304")
+                                put("customer_email", "sales@example.test")
+                                put("quantity", 3)
+                                put("verdict_reason", "stock shortfall")
+                                putJsonObject("detail") {}
+                            },
+                            buildJsonObject {
+                                put("order_number", "219990306")
+                                put("customer_email", JsonNull)
+                                put("quantity", 1)
+                                put("verdict_reason", JsonNull)
+                                putJsonObject("detail") {}
+                            },
+                        )
+                    runtime.closer.close(id, f.caller)
+                    f.base.now = f.base.now.plus(Duration.ofHours(2))
+                    runtime.sweeper.sweep()
+                    Files.exists(f.stagingRoot.resolve("runs/$id")) shouldBe false
+                    page(path, token) shouldBe live
+                    transaction {
+                        RunRouteRows
+                            .selectAll()
+                            .where { RunRouteRows.run eq id }
+                            .orderBy(RunRouteRows.ordinal)
+                            .map {
+                                Json
+                                    .parseToJsonElement(it[RunRouteRows.payload])
+                                    .jsonObject.keys
+                                    .toList()
+                            }
+                    } shouldBe List(2) { listOf("order_number", "customer_email", "quantity", "verdict_reason") }
+
+                    // A run captured before route rows carried their columns stored the key and the reason only.
+                    transaction {
+                        RunRouteRows.update({ (RunRouteRows.run eq id) and (RunRouteRows.ordinal eq 0) }) {
+                            it[payload] = """{"order_number":"219990304","verdict_reason":"stock shortfall"}"""
+                        }
+                    }
+                    page("$path?limit=1", token).getValue("rows").jsonArray.single() shouldBe
+                        buildJsonObject {
+                            put("order_number", "219990304")
+                            put("verdict_reason", "stock shortfall")
+                            putJsonObject("detail") {}
+                        }
                 }
             } finally {
                 runtime.shutdown()
@@ -453,12 +530,15 @@ private fun routeFixture(
     policy: String? = null,
     beforeRead: suspend () -> Unit = {},
     restricted: Boolean = false,
+    extra: List<ManifestColumn> = emptyList(),
 ): DurableRuntimeFixture {
     val columns =
         listOf(ManifestColumn("order_number", "text")) +
             listOfNotNull(ManifestColumn("customer", "bigint").takeIf { composite }) +
             ManifestColumn("verdict_reason", "text")
     val keyWidth = columns.size - 1
+    // A route output may project more than the key and the reason; candidates keep the narrow shape.
+    val routeColumns = columns.take(keyWidth) + extra + columns.last()
     val candidates =
         rows.values
             .flatten()
@@ -497,7 +577,11 @@ private fun routeFixture(
                             island.copy(
                                 outputs =
                                     rows.keys.map { name ->
-                                        island.outputs.single().copy(port = name, file = "$name.sql", columns = columns)
+                                        island.outputs.single().copy(
+                                            port = name,
+                                            file = "$name.sql",
+                                            columns = routeColumns,
+                                        )
                                     },
                             )
                         else -> island
@@ -521,7 +605,13 @@ private fun routeFixture(
             )
         },
         queryTable = { request ->
-            Table(columns, if (request.source == "candidates") candidates else rows.getValue(request.source))
+            if (request.source ==
+                "candidates"
+            ) {
+                Table(columns, candidates)
+            } else {
+                Table(routeColumns, rows.getValue(request.source))
+            }
         },
     )
 }
