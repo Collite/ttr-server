@@ -221,6 +221,22 @@ jobs:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # The run's own counts, so a reader sees how many cases ran and that none was skipped silently: the one skipped
+      # case is the in-memory arm of a graph contract spec, which the unit tier covers.
+      - name: counts of the strict run
+        if: always()
+        run: |
+          tests=0; skipped=0; failed=0
+          for x in services/docwh-store/build/test-results/componentTest/*.xml; do
+            [ -e "$x" ] || continue
+            line="$(grep -m1 -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$x")"
+            t="$(sed -E 's/.*tests="([0-9]+)".*/\1/' <<<"$line")"; sk="$(sed -E 's/.*skipped="([0-9]+)".*/\1/' <<<"$line")"
+            fl="$(sed -E 's/.*failures="([0-9]+)".*/\1/' <<<"$line")"; er="$(sed -E 's/.*errors="([0-9]+)".*/\1/' <<<"$line")"
+            tests=$((tests + t)); skipped=$((skipped + sk)); failed=$((failed + fl + er))
+          done
+          echo "docwh-store componentTest (requireImage=true): run=$tests skipped=$skipped failed=$failed"
+          echo "docwh-store componentTest (requireImage=true): run=$tests skipped=$skipped failed=$failed" >> "$GITHUB_STEP_SUMMARY"
+
       - name: test reports
         if: failure()
         uses: actions/upload-artifact@v4
