@@ -1,0 +1,22 @@
+# The migrations this module has released, and the SHA-256 of each file's bytes.
+#
+# A migration that has been applied to a database never changes again: Flyway checksums every line, comments
+# included, and an existing database refuses to start a build whose migration no longer matches its history.
+# A fix is a new version, never an edit.
+#
+# ReleasedMigrationsSpec fails when a recorded file's bytes change or a migration is missing from this list.
+# That includes comment text: a later wording or formatting pass must leave these files untouched, and this
+# record is what stops it. Add a line when a new migration is added; never change an existing one.
+#
+# Format: <sha256 of the file's bytes>  <path relative to the module>
+
+adab51041c1d6b6a9b00289ce511be8c227fba6705a5c1ca932671547120b7a3  src/main/resources/db/catalog/V1__assets.sql
+5e97b25301679d51bde4b774624682915292acb7c89e692f889c15e3cecea5ca  src/main/resources/db/catalog/V2__documents.sql
+ee885437bb6f8cd06f652091b5604dc10d45f00c113cf2519f543117cd192ea6  src/main/resources/db/catalog/V3__lineage_v2.sql
+cf869b6793f2fd0c330e79287f9b3b6bf292e6d44afab7d5316e826220c4676f  src/main/resources/db/catalog/V4__lineage_run_hash.sql
+2c893282609f80827dc787de527f3f0956750746919c36ee9bdb389534d5569f  src/main/resources/db/pipeline/V1__pipeline.sql
+3feff31f18087134d40a0efe6184faf838cb7c8b5625ed2915721f41cd0cd5fe  src/main/resources/db/pipeline/V3__queues.sql
+41df0932f9beb0f94e633ee1b03583f41497db65924c7f26b1810317a280ec29  src/main/resources/db/pipeline/V4__runs_lifecycle.sql
+567679d0ddf8127363d465c6207c764b69749cf224059460cca82be26e7392cb  src/main/resources/db/pipeline/V5__review_197.sql
+d0916f1bf30b20aa53ef4c16e0beaa11591da7cba92e9c85051ed4d514ff4caa  src/main/resources/db/pipeline/V6__run_sections.sql
+ed000806f9b7f61299ee52c5cde37de8db8403260b7fea70dc4a66c5edf9bcd5  src/main/resources/db/pipeline/V7__mentor_attempt_permits.sql
