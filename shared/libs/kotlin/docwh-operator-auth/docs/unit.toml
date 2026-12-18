@@ -1,0 +1,2 @@
+description = "Verifies DocWH Pipeline operator bearer identities and caches their RSA signing keys."
+lifecycle = "experimental"
