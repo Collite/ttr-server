@@ -8,7 +8,11 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.spyk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -33,6 +37,8 @@ import org.tatrman.automation.identity.RunIdentity
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.*
+import org.tatrman.automation.obs.AdHocObservations
+import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.obs.WriteObservations
 import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.runner.Door
@@ -67,6 +73,8 @@ class ApplyComponentSpec :
         val planner = ApplyPlanner(clock)
         val observations = WriteObservations()
         afterSpec { observations.close() }
+        val attempts = AdHocObservations()
+        afterSpec { attempts.close() }
         val subject = "subject-wet"
         val principal = "svc-hartland-automation"
         lateinit var bundle: Bundle
@@ -171,6 +179,7 @@ class ApplyComponentSpec :
         afterSpec { sql("DROP TABLE public.sales_order, public.return_request_line; DROP SCHEMA wet_fixture CASCADE") }
         beforeEach {
             observations.reset()
+            attempts.reset()
             LedgerTestDb.reset()
             clock.now = Instant.parse("2026-11-11T10:00:00Z")
             fake.writes.clear()
@@ -727,7 +736,7 @@ class ApplyComponentSpec :
                 }
         }
 
-        suspend fun verifyTypedPerform(observed: Boolean) {
+        fun typedTarget(): Pair<String, Bundle> {
             val name =
                 bundle.deployments.keys.first {
                     bundle.programs[bundle.deployments.getValue(it).program]?.recipe ==
@@ -745,6 +754,42 @@ class ApplyComponentSpec :
                                         ).copy(runAs = org.tatrman.ttr.metadata.model.RunAsRef.Caller)
                             ),
                 )
+            return name to served
+        }
+
+        fun typedWriter(
+            served: Bundle,
+            door: Door = door(),
+            telemetry: AdHocTelemetry? = attempts.telemetry,
+            observe: WriteTelemetry? = null,
+            paused: () -> Boolean = { false },
+            claims: Ledger = ledger,
+        ) = TypedPerform(
+            { served },
+            Apply(door, clock, observe),
+            claims,
+            ServiceTokens(emptyMap(), { error("unused") }),
+            Duration.ofSeconds(60),
+            clock,
+            paused = paused,
+            attempts = telemetry,
+        )
+
+        fun holdRequest(key: String) =
+            TypedPerformRequest(
+                key = buildJsonObject { put("order", "4711") },
+                params = buildJsonObject { put("department", "Sales") },
+                idempotencyKey = key,
+            )
+
+        /** Each ad hoc and write observer on or off on its own. */
+        val observerPairs: List<Pair<AdHocTelemetry?, WriteTelemetry?>> =
+            listOf(null, attempts.telemetry).flatMap { adHoc ->
+                listOf(null, observations.telemetry).map { write -> adHoc to write }
+            }
+
+        suspend fun verifyTypedPerform(observed: Boolean) {
+            val (name, served) = typedTarget()
             val caller = Caller(subject, principal, emptySet(), TokenKind.SERVICE, "not-stored")
             val observe = observations.telemetry.takeIf { observed }
             val entered = CompletableDeferred<Unit>()
@@ -758,23 +803,8 @@ class ApplyComponentSpec :
                         return inner.write(write)
                     }
                 }
-            val perform =
-                TypedPerform(
-                    {
-                        served
-                    },
-                    Apply(blocking, clock, observe),
-                    ledger,
-                    ServiceTokens(emptyMap(), { error("unused") }),
-                    Duration.ofSeconds(60),
-                    clock,
-                )
-            val request =
-                TypedPerformRequest(
-                    key = buildJsonObject { put("order", "4711") },
-                    params = buildJsonObject { put("department", "Sales") },
-                    idempotencyKey = "timeout:4711",
-                )
+            val perform = typedWriter(served, blocking, observe = observe)
+            val request = holdRequest("timeout:4711")
             val answer =
                 coroutineScope {
                     val running = async { perform.perform(name, "hold", request, caller) }
@@ -791,6 +821,8 @@ class ApplyComponentSpec :
                             ErrorCode.CLOSE_NOT_READY
                         fake.writes shouldBe emptyList()
                         observations.outcomes() shouldBe emptyList()
+                        attempts.outcomes() shouldBe emptyList()
+                        ledger.listRuns(subject).single().status shouldBe RunStatus.OPEN
                     } finally {
                         resume.complete(Unit)
                     }
@@ -817,6 +849,13 @@ class ApplyComponentSpec :
             } shouldBe
                 listOf("begin", "outcome", "outcome", "performed")
             writes.last().payload.jsonObject["outcome"] shouldBe JsonPrimitive("applied")
+            // The ad hoc attempt is the immediate parent of its group and history write spans.
+            val attempt = attempts.spans.single()
+            observations.spans.size shouldBe if (observed) 2 else 0
+            observations.spans.forEach {
+                it.traceId shouldBe attempt.traceId
+                it.parentSpanId shouldBe attempt.spanId
+            }
             // The same key replays the recorded outcome and sends nothing again.
             val completedAt = clock.now
             val ended = Instant.parse(ledger.readRunProgress(run.id, subject).endedAt)
@@ -831,10 +870,13 @@ class ApplyComponentSpec :
             again.runId shouldBe answer.runId
             again.outcome shouldBe answer.outcome
             again.rows shouldBe answer.rows
+            again.copy(replayed = false) shouldBe answer
             ledger.findRun(run.id)?.open?.idempotencyKey shouldBe requireNotNull(run.open.idempotencyKey)
             fake.writes.size shouldBe 2
             val expected = if (observed) listOf("group/acknowledged", "history/acknowledged") else emptyList()
             observations.outcomes(id) shouldBe expected
+            val attempted = listOf("perform/typed/claimed/succeeded")
+            attempts.outcomes(id) shouldBe attempted
             // An action needing approval refuses without `by`; an engine action has no typed perform; unknown columns 400.
             val recipe = served.recipes.getValue("release_order")
             val gated =
@@ -859,17 +901,7 @@ class ApplyComponentSpec :
                                     )
                             ),
                 )
-            val gatedPerform =
-                TypedPerform(
-                    {
-                        gated
-                    },
-                    Apply(door(), clock, observe),
-                    ledger,
-                    ServiceTokens(emptyMap(), { error("unused") }),
-                    Duration.ofSeconds(60),
-                    clock,
-                )
+            val gatedPerform = typedWriter(gated, observe = observe)
             shouldThrow<AutomationException> {
                 gatedPerform.perform(name, "hold", request.copy(idempotencyKey = null), caller)
             }.code shouldBe ErrorCode.APPROVAL_REQUIRED
@@ -891,6 +923,8 @@ class ApplyComponentSpec :
                 ErrorCode.ACTION
             fake.writes.size shouldBe 2
             observations.outcomes() shouldBe expected
+            attempts.outcomes() shouldBe attempted
+            ledger.listRuns(subject).size shouldBe 1
         }
 
         for (observed in listOf(false, true)) {
@@ -900,35 +934,10 @@ class ApplyComponentSpec :
         }
 
         "review-273 F2/F3/F6: key vs params, paused, and a replay answers the key the run performed on" {
-            val name =
-                bundle.deployments.keys.first {
-                    bundle.programs[bundle.deployments.getValue(it).program]?.recipe ==
-                        "release_order"
-                }
-            val served =
-                bundle.copy(
-                    deployments =
-                        bundle.deployments +
-                            (
-                                name to
-                                    bundle.deployments
-                                        .getValue(
-                                            name,
-                                        ).copy(runAs = org.tatrman.ttr.metadata.model.RunAsRef.Caller)
-                            ),
-                )
+            val (name, served) = typedTarget()
             val caller = Caller(subject, principal, emptySet(), TokenKind.SERVICE, "not-stored")
             var paused = false
-            val perform =
-                TypedPerform(
-                    { served },
-                    Apply(door(), clock, observations.telemetry),
-                    ledger,
-                    ServiceTokens(emptyMap(), { error("unused") }),
-                    Duration.ofSeconds(60),
-                    clock,
-                    { paused },
-                )
+            val perform = typedWriter(served, observe = observations.telemetry, paused = { paused })
 
             fun runs() = transaction { Runs.selectAll().count() }
             // F2: a column in both key and params is refused before any run or door call — never overridden.
@@ -948,21 +957,18 @@ class ApplyComponentSpec :
                 )
             }.code shouldBe ErrorCode.BAD_REQUEST
             observations.outcomes() shouldBe emptyList()
+            attempts.outcomes() shouldBe emptyList()
             runs() shouldBe 0L
             fake.writes.size shouldBe 0
             rows("SELECT state FROM public.sales_order WHERE order_number = '4712'") shouldBe
                 listOf(listOf("placed"))
             // F3 (✅R273-A): paused refuses 503 before the claim; unpaused, the same request applies.
-            val request =
-                TypedPerformRequest(
-                    key = buildJsonObject { put("order", "4711") },
-                    params = buildJsonObject { put("department", "Sales") },
-                    idempotencyKey = "timeout:4711",
-                )
+            val request = holdRequest("timeout:4711")
             paused = true
             shouldThrow<AutomationException> { perform.perform(name, "hold", request, caller) }.code shouldBe
                 ErrorCode.PAUSED
             observations.outcomes() shouldBe emptyList()
+            attempts.outcomes() shouldBe emptyList()
             runs() shouldBe 0L
             fake.writes.size shouldBe 0
             paused = false
@@ -980,6 +986,302 @@ class ApplyComponentSpec :
                 listOf("group/acknowledged", "history/acknowledged")
             again.key shouldBe buildJsonObject { put("order", "4711") }
             fake.writes.size shouldBe 2
+            attempts.outcomes(UUID.fromString(again.runId)) shouldBe listOf("perform/typed/claimed/succeeded")
+        }
+
+        for ((reported, written) in listOf("failed" to "group/refused", "unknown" to "group/unknown")) {
+            "typed Perform returning $reported emits its outcome even though it returns a response" {
+                val (name, served) = typedTarget()
+                val perform = typedWriter(served, observe = observations.telemetry)
+                if (reported == "failed") {
+                    fake.refuse = { "connector-unavailable" }
+                } else {
+                    fake.loseCommit = { true }
+                }
+                val result = perform.perform(name, "hold", holdRequest("typed-$reported"), identity.caller)
+                result.outcome shouldBe reported
+                val run = UUID.fromString(result.runId)
+                val journal = ledger.readProtocol(run, subject).sections.getValue("writes")
+                journal.map {
+                    it.payload.jsonObject["event"]
+                        ?.jsonPrimitive
+                        ?.content
+                } shouldBe
+                    listOf("begin", "outcome", "performed")
+                journal.last().payload.jsonObject["outcome"] shouldBe JsonPrimitive(reported)
+                ledger.findRun(run)!!.status shouldBe RunStatus.CLOSED
+                fake.writes.size shouldBe 1
+                attempts.outcomes(run) shouldBe listOf("perform/typed/claimed/$reported")
+                observations.outcomes(run) shouldBe listOf(written)
+            }
+        }
+
+        "an escaping typed writer exception remains original and seals the failed run" {
+            val (name, served) = typedTarget()
+            val failure = IllegalStateException("synthetic Door failure")
+            val inner = door()
+            val broken =
+                object : Door by inner {
+                    override suspend fun write(write: DoorWrite): WriteResult = throw failure
+                }
+            val caught =
+                shouldThrow<IllegalStateException> {
+                    typedWriter(served, broken, observe = observations.telemetry)
+                        .perform(name, "hold", holdRequest("broken"), identity.caller)
+                }
+            (caught === failure) shouldBe true
+            val run = ledger.listRuns(subject).single()
+            run.status shouldBe RunStatus.FAILED
+            val journal = ledger.readProtocol(run.id, subject).sections.getValue("writes")
+            journal.last().payload.jsonObject["error"] shouldBe JsonPrimitive(ErrorCode.INTERNAL.code)
+            fake.writes shouldBe emptyList()
+            attempts.outcomes(run.id) shouldBe listOf("perform/typed/claimed/failed")
+            observations.outcomes(run.id) shouldBe listOf("group/failed")
+        }
+
+        "typed Perform keeps cancellation and its failed journal with each observer on or off" {
+            val (name, served) = typedTarget()
+            for ((telemetry, observe) in observerPairs) {
+                attempts.reset()
+                observations.reset()
+                val entered = CompletableDeferred<Unit>()
+                val original = CompletableDeferred<CancellationException>()
+                val caught = CompletableDeferred<CancellationException>()
+                val inner = door()
+                val suspended =
+                    object : Door by inner {
+                        override suspend fun write(write: DoorWrite): WriteResult {
+                            entered.complete(Unit)
+                            try {
+                                awaitCancellation()
+                            } catch (failure: CancellationException) {
+                                original.complete(failure)
+                                throw failure
+                            }
+                        }
+                    }
+                val perform = typedWriter(served, suspended, telemetry, observe)
+                val attemptKey = "cancel-${telemetry != null}-${observe != null}"
+                val reason = CancellationException("local typed Perform caller disconnected")
+                coroutineScope {
+                    val pending =
+                        async {
+                            try {
+                                perform.perform(name, "hold", holdRequest(attemptKey), identity.caller)
+                            } catch (failure: CancellationException) {
+                                caught.complete(failure)
+                                throw failure
+                            }
+                        }
+                    entered.await()
+                    pending.cancel(reason)
+                    pending.join()
+                }
+                val failure = caught.await()
+                failure.message shouldBe original.await().message
+                failure.message shouldBe reason.message
+                val run = ledger.listRuns(subject).single()
+                run.status shouldBe RunStatus.FAILED
+                val protocol = ledger.readProtocol(run.id, subject).sections
+                protocol.getValue("automation").last().payload shouldBe buildJsonObject { put("sealed", true) }
+                val writes = protocol.getValue("writes").map { it.payload.jsonObject }
+                writes.size shouldBe 2
+                writes.first()["event"] shouldBe JsonPrimitive("begin")
+                writes.last()["error"] shouldBe JsonPrimitive(ErrorCode.INTERNAL.code)
+                attempts.outcomes(run.id) shouldBe
+                    if (telemetry == null) emptyList() else listOf("perform/typed/claimed/cancelled")
+                observations.outcomes(run.id) shouldBe if (observe == null) emptyList() else listOf("group/cancelled")
+                if (telemetry != null && observe != null) {
+                    observations.spans.single().parentSpanId shouldBe attempts.spans.single().spanId
+                }
+                fake.writes shouldBe emptyList()
+                LedgerTestDb.reset()
+            }
+        }
+
+        "a typed Perform whose caller is cancelled after its claim is observed once like the untraced run" {
+            val (name, served) = typedTarget()
+            val evidence = mutableListOf<List<Any?>>()
+            for ((telemetry, observe) in observerPairs) {
+                attempts.reset()
+                observations.reset()
+                var owner: Job? = null
+                val claims =
+                    spyk(ledger).also { spy ->
+                        every { spy.claimRun(any()) } answers {
+                            val claim = callOriginal()
+                            if (claim !is Claim.Claimed) {
+                                claim
+                            } else {
+                                // The first read after the claim resumes cancels the caller before the attempt.
+                                spyk(claim).also { claimed ->
+                                    every { claimed.runId } answers {
+                                        requireNotNull(owner).cancel()
+                                        claim.runId
+                                    }
+                                }
+                            }
+                        }
+                    }
+                val perform = typedWriter(served, telemetry = telemetry, observe = observe, claims = claims)
+                var escaped: Throwable? = null
+                coroutineScope {
+                    val attempt =
+                        async {
+                            owner = currentCoroutineContext().job
+                            try {
+                                perform.perform(name, "hold", holdRequest("cancelled-entry"), identity.caller)
+                            } catch (failure: Throwable) {
+                                escaped = failure
+                                throw failure
+                            }
+                        }
+                    attempt.join()
+                    attempt.isCancelled shouldBe true
+                }
+                val run = ledger.listRuns(subject).single()
+                val journal =
+                    ledger
+                        .readProtocol(run.id, subject)
+                        .sections
+                        .getValue("writes")
+                        .map { it.payload.jsonObject["event"] to it.payload.jsonObject["error"] }
+                attempts.outcomes(run.id) shouldBe
+                    if (telemetry == null) emptyList() else listOf("perform/typed/claimed/cancelled")
+                val written = observations.outcomes(run.id)
+                if (telemetry != null) {
+                    val attemptSpan = attempts.spans.single()
+                    observations.spans.forEach { it.parentSpanId shouldBe attemptSpan.spanId }
+                }
+                evidence +=
+                    listOf(
+                        escaped is CancellationException,
+                        run.status,
+                        journal,
+                        fake.writes.size,
+                        if (observe == null) null else written,
+                    )
+                fake.writes.clear()
+                LedgerTestDb.reset()
+            }
+            evidence.map { it.dropLast(1) }.distinct().size shouldBe 1
+            evidence.mapNotNull { it.last() }.distinct().size shouldBe 1
+            evidence.first()[0] shouldBe true
+        }
+
+        "typed Perform cancelled at Door entry keeps the unmapped refusal with each observer on or off" {
+            val (name, served) = typedTarget()
+            val evidence = mutableListOf<List<Any?>>()
+            for ((telemetry, observe) in observerPairs) {
+                attempts.reset()
+                observations.reset()
+                var caller: Job? = null
+                var entries = 0
+                val unmapped = door(emptyMap())
+                val cancelling =
+                    object : Door by unmapped {
+                        override suspend fun write(write: DoorWrite): WriteResult {
+                            entries++
+                            requireNotNull(caller).cancel()
+                            return unmapped.write(write)
+                        }
+                    }
+                val perform = typedWriter(served, cancelling, telemetry, observe)
+                var returned: TypedPerformResponse? = null
+                var escaped: Throwable? = null
+                coroutineScope {
+                    val attempt =
+                        async {
+                            caller = currentCoroutineContext().job
+                            try {
+                                returned = perform.perform(name, "hold", holdRequest("entry"), identity.caller)
+                            } catch (failure: Throwable) {
+                                escaped = failure
+                                throw failure
+                            }
+                        }
+                    attempt.join()
+                    attempt.isCancelled shouldBe true
+                }
+                entries shouldBe 1
+                fake.writes shouldBe emptyList()
+                val run = ledger.listRuns(subject).single()
+                val journal =
+                    ledger
+                        .readProtocol(run.id, subject)
+                        .sections
+                        .getValue("writes")
+                        .map { it.payload.jsonObject }
+                val recorded = journal.map { listOf(it["event"], it["outcome"], it["error"], it["rows"]) }
+                journal.toString().contains("storage-unmapped") shouldBe true
+                val result = returned
+                val outcome =
+                    when {
+                        result != null -> if (result.outcome == "applied") "succeeded" else result.outcome
+                        escaped is CancellationException -> "cancelled"
+                        else -> "failed"
+                    }
+                attempts.outcomes(run.id) shouldBe
+                    if (telemetry == null) emptyList() else listOf("perform/typed/claimed/$outcome")
+                observations.outcomes(run.id) shouldBe if (observe == null) emptyList() else listOf("group/refused")
+                if (telemetry != null && observe != null) {
+                    observations.spans.single().parentSpanId shouldBe attempts.spans.single().spanId
+                }
+                evidence += listOf(run.status, recorded, result?.outcome, escaped?.let { it::class })
+                LedgerTestDb.reset()
+            }
+            evidence.distinct().size shouldBe 1
+        }
+
+        "typed Perform tracing preserves the returned reply and all dispatched inputs and sealed evidence" {
+            val (name, served) = typedTarget()
+            val snapshots = mutableListOf<List<String>>()
+            for ((telemetry, observe) in observerPairs) {
+                attempts.reset()
+                observations.reset()
+                val perform = typedWriter(served, telemetry = telemetry, observe = observe)
+                val result = perform.perform(name, "hold", holdRequest("same"), identity.caller)
+                val id = UUID.fromString(result.runId)
+                val protocol = ledger.readProtocol(id, subject)
+                val request =
+                    protocol.sections
+                        .getValue("writes")
+                        .first()
+                        .payload.jsonObject
+                        .getValue("request")
+                        .jsonPrimitive.content
+
+                val (historyId, historyRun) = rows("SELECT id, run FROM wet_fixture.state_history").single()
+                historyRun shouldBe result.runId
+
+                fun normalized(text: String): String =
+                    text
+                        .replace(result.runId, "run")
+                        .replace(request, "request")
+                        .replace(requireNotNull(historyId), "history")
+
+                val status = ledger.listRuns(subject).single()
+                snapshots.add(
+                    buildList {
+                        add(normalized(Json.encodeToString(result)))
+                        add(normalized(Json.encodeToString(protocol)))
+                        add(normalized(status.toString()))
+                        addAll(fake.writes.map { normalized(it.toString()) })
+                    },
+                )
+                val expected = if (telemetry == null) emptyList() else listOf("perform/typed/claimed/succeeded")
+                attempts.outcomes(id) shouldBe expected
+                observations.outcomes(id) shouldBe
+                    if (observe == null) emptyList() else listOf("group/acknowledged", "history/acknowledged")
+                fake.writes.size shouldBe 2
+                fake.writes.clear()
+                LedgerTestDb.reset()
+                sql(
+                    "UPDATE public.sales_order SET state = 'placed', held_for = NULL WHERE order_number = '4711'; " +
+                        "TRUNCATE wet_fixture.state_history",
+                )
+            }
+            snapshots.distinct().size shouldBe 1
         }
 
         "a from mismatch answers 0: stale-state, the verdict stands, no history row" {

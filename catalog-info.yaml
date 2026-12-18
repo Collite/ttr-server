@@ -49,6 +49,7 @@ spec:
     - shared/libs/kotlin/db-common/docs/catalog-info.yaml
     - shared/libs/kotlin/diagnostics/docs/catalog-info.yaml
     - shared/libs/kotlin/doc-parser/docs/catalog-info.yaml
+    - shared/libs/kotlin/docwh-operator-auth/docs/catalog-info.yaml
     - shared/libs/kotlin/execution-receipt/docs/catalog-info.yaml
     - shared/libs/kotlin/fuzzy-common/docs/catalog-info.yaml
     - shared/libs/kotlin/grounding-core/docs/catalog-info.yaml

@@ -176,6 +176,8 @@ dependencies {
     "componentTestImplementation"(libs.ktor.server.content.negotiation)
     "componentTestImplementation"(libs.ktor.server.status.pages)
     "componentTestImplementation"(libs.ktor.serialization.kotlinx.json)
+    // Ad hoc attempt spans propagate through the existing Kotlin context extension.
+    "componentTestImplementation"(libs.opentelemetry.extension.kotlin)
     "componentTestImplementation"(project(":shared:libs:kotlin:mcp-identity"))
     "componentTestImplementation"(libs.jgit)
     "componentTestImplementation"(libs.auth0.java.jwt)
