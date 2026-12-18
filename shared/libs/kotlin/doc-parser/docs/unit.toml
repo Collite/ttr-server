@@ -1,0 +1,2 @@
+description = "Parses basic document structures for ingestion."
+lifecycle = "experimental"
