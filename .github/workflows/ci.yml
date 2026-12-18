@@ -147,11 +147,18 @@ jobs:
           java-version: '21'
           cache: gradle
 
+      # pgmq-client's round-trip spec drives the Python worker peer in this checkout through uv;
+      # DX_REQUIRE_PEER makes those legs fail instead of skipping when the peer cannot run.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
       - uses: extractions/setup-just@v2
 
       - name: component tier (Testcontainers)
         run: just test-component
         env:
+          DX_REQUIRE_PEER: 'true'
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

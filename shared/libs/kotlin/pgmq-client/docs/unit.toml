@@ -1,0 +1,2 @@
+description = "Provides a JDBC client for PostgreSQL queues."
+lifecycle = "experimental"

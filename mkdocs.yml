@@ -18,6 +18,7 @@ nav:
       - LLM gateway: overview/llm-gateway.md
   - How-to:
       - Build and test: how-to/build-and-test.md
+      - Verify the document warehouse: how-to/verify-docwh.md
       - Run locally: how-to/run-locally.md
       - Run the CI: how-to/run-the-ci.md
       - Release a unit: how-to/release.md

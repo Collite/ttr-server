@@ -2,7 +2,7 @@
 
 # Units of Tatrman Server
 
-63 units. Provides and consumes are API names; depends on are component names (`<repo>/<name>` for another repository).
+65 units. Provides and consumes are API names; depends on are component names (`<repo>/<name>` for another repository).
 
 | unit | type | provides | consumes | depends on | README |
 |---|---|---|---|---|---|
@@ -35,6 +35,7 @@
 | `shared/libs/kotlin/diagnostics` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/diagnostics/README.md) |
 | `shared/libs/kotlin/doc-parser` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/doc-parser/README.md) |
 | `shared/libs/kotlin/docwh-operator-auth` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/docwh-operator-auth/README.md) |
+| `shared/libs/kotlin/dx-protocol` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/dx-protocol/README.md) |
 | `shared/libs/kotlin/execution-receipt` | library | — | — | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/execution-receipt/README.md) |
 | `shared/libs/kotlin/fuzzy-common` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/fuzzy-common/README.md) |
 | `shared/libs/kotlin/grounding-core` | library | — | — | `server-proto`, `text` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/grounding-core/README.md) |
@@ -49,6 +50,7 @@
 | `shared/libs/kotlin/mcp-identity` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/mcp-identity/README.md) |
 | `shared/libs/kotlin/meta-client` | library | — | `meta-v1` | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/meta-client/README.md) |
 | `shared/libs/kotlin/otel-config` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/otel-config/README.md) |
+| `shared/libs/kotlin/pgmq-client` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/pgmq-client/README.md) |
 | `shared/libs/kotlin/text` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/text/README.md) |
 | `shared/libs/kotlin/transfer-core` | library | — | — | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/transfer-core/README.md) |
 | `shared/libs/kotlin/translate-snapshot` | library | — | — | `server-proto`, `ttr-core/ttr-translator` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/translate-snapshot/README.md) |
