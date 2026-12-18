@@ -130,6 +130,7 @@ include(":services:charon")
 include(":services:grounding-mcp")
 // AU-server — the automation service: run API, the ledger (Flyway + pgmq), the runner and the writer.
 include(":services:automation")
+include(":services:docwh-store")
 
 // Engine workers (JVM; the Polars worker is Python — out of the Gradle build)
 include(":workers:worker-postgres")

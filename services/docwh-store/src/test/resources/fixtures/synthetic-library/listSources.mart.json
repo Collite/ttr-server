@@ -1,0 +1,18 @@
+{
+  "request": {
+    "limit": 1,
+    "notebookId": "fixture-clockwork-gallery"
+  },
+  "response": {
+    "nextPageToken": "eyJpZCI6MiwidGl0bGUiOiJDb3BwZXIgR2xlYW0ifQ",
+    "sources": [
+      {
+        "embeddingStatus": "PENDING",
+        "id": 2,
+        "mimeType": "text/plain",
+        "notebookId": "fixture-clockwork-gallery",
+        "title": "Copper Gleam"
+      }
+    ]
+  }
+}

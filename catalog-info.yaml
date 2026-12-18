@@ -30,6 +30,7 @@ spec:
     - services/charon/docs/catalog-info.yaml
     - services/chrono/docs/catalog-info.yaml
     - services/dispatch/docs/catalog-info.yaml
+    - services/docwh-store/docs/catalog-info.yaml
     - services/geo/docs/catalog-info.yaml
     - services/golem-py/docs/catalog-info.yaml
     - services/grounding-mcp/docs/catalog-info.yaml
