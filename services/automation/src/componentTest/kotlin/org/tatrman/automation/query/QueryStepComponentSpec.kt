@@ -33,10 +33,13 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -650,6 +653,68 @@ class QueryStepComponentSpec :
                 .listRuns(caller.sub)
                 .single()
                 .status shouldBe RunStatus.CLOSED
+        }
+
+        "a Query attempt whose caller is cancelled after its claim is observed once like the untraced run" {
+            val evidence = mutableListOf<List<Any?>>()
+            for (telemetry in listOf(null, attempts.telemetry)) {
+                attempts.reset()
+                var owner: Job? = null
+                val f =
+                    Fixture(telemetry = telemetry, ledgerFor = { ledger ->
+                        spyk(ledger).also { spy ->
+                            every { spy.claimRun(any()) } answers {
+                                val claim = callOriginal()
+                                if (claim !is Claim.Claimed) {
+                                    claim
+                                } else {
+                                    // The first read after the claim resumes cancels the caller before the attempt.
+                                    spyk(claim).also { claimed ->
+                                        every { claimed.runId } answers {
+                                            requireNotNull(owner).cancel()
+                                            claim.runId
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    })
+                var escaped: Throwable? = null
+                coroutineScope {
+                    val attempt =
+                        async {
+                            owner = currentCoroutineContext().job
+                            try {
+                                f.run("""{"query":"orders_of_customer","parameters":{"customer":"C-1"}}""")
+                            } catch (failure: Throwable) {
+                                escaped = failure
+                                throw failure
+                            }
+                        }
+                    attempt.join()
+                    attempt.isCancelled shouldBe true
+                }
+                val run = f.ledger.listRuns(caller.sub).single()
+                val islands =
+                    f.ledger
+                        .readProtocol(run.id, caller.sub)
+                        .sections
+                        .getValue("islands")
+                        .map { it.payload.jsonObject - "ms" }
+                attempts.outcomes(run.id) shouldBe
+                    if (telemetry == null) emptyList() else listOf("query/query/claimed/cancelled")
+                evidence +=
+                    listOf(
+                        escaped is CancellationException,
+                        run.status,
+                        islands,
+                        f.requests.size,
+                        f.endings.map { it.status },
+                    )
+                LedgerTestDb.reset()
+            }
+            evidence.distinct().size shouldBe 1
+            evidence.first()[0] shouldBe true
         }
 
         "Query tracing preserves responses, exact protocol evidence, status and inputs to Door and Golem" {

@@ -8,6 +8,8 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.spyk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -761,10 +763,11 @@ class ApplyComponentSpec :
             telemetry: AdHocTelemetry? = attempts.telemetry,
             observe: WriteTelemetry? = null,
             paused: () -> Boolean = { false },
+            claims: Ledger = ledger,
         ) = TypedPerform(
             { served },
             Apply(door, clock, observe),
-            ledger,
+            claims,
             ServiceTokens(emptyMap(), { error("unused") }),
             Duration.ofSeconds(60),
             clock,
@@ -1094,6 +1097,76 @@ class ApplyComponentSpec :
                 fake.writes shouldBe emptyList()
                 LedgerTestDb.reset()
             }
+        }
+
+        "a typed Perform whose caller is cancelled after its claim is observed once like the untraced run" {
+            val (name, served) = typedTarget()
+            val evidence = mutableListOf<List<Any?>>()
+            for ((telemetry, observe) in observerPairs) {
+                attempts.reset()
+                observations.reset()
+                var owner: Job? = null
+                val claims =
+                    spyk(ledger).also { spy ->
+                        every { spy.claimRun(any()) } answers {
+                            val claim = callOriginal()
+                            if (claim !is Claim.Claimed) {
+                                claim
+                            } else {
+                                // The first read after the claim resumes cancels the caller before the attempt.
+                                spyk(claim).also { claimed ->
+                                    every { claimed.runId } answers {
+                                        requireNotNull(owner).cancel()
+                                        claim.runId
+                                    }
+                                }
+                            }
+                        }
+                    }
+                val perform = typedWriter(served, telemetry = telemetry, observe = observe, claims = claims)
+                var escaped: Throwable? = null
+                coroutineScope {
+                    val attempt =
+                        async {
+                            owner = currentCoroutineContext().job
+                            try {
+                                perform.perform(name, "hold", holdRequest("cancelled-entry"), identity.caller)
+                            } catch (failure: Throwable) {
+                                escaped = failure
+                                throw failure
+                            }
+                        }
+                    attempt.join()
+                    attempt.isCancelled shouldBe true
+                }
+                val run = ledger.listRuns(subject).single()
+                val journal =
+                    ledger
+                        .readProtocol(run.id, subject)
+                        .sections
+                        .getValue("writes")
+                        .map { it.payload.jsonObject["event"] to it.payload.jsonObject["error"] }
+                attempts.outcomes(run.id) shouldBe
+                    if (telemetry == null) emptyList() else listOf("perform/typed/claimed/cancelled")
+                val written = observations.outcomes(run.id)
+                if (telemetry != null) {
+                    val attemptSpan = attempts.spans.single()
+                    observations.spans.forEach { it.parentSpanId shouldBe attemptSpan.spanId }
+                }
+                evidence +=
+                    listOf(
+                        escaped is CancellationException,
+                        run.status,
+                        journal,
+                        fake.writes.size,
+                        if (observe == null) null else written,
+                    )
+                fake.writes.clear()
+                LedgerTestDb.reset()
+            }
+            evidence.map { it.dropLast(1) }.distinct().size shouldBe 1
+            evidence.mapNotNull { it.last() }.distinct().size shouldBe 1
+            evidence.first()[0] shouldBe true
         }
 
         "typed Perform cancelled at Door entry keeps the unmapped refusal with each observer on or off" {

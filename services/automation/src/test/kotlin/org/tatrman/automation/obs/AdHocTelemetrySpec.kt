@@ -10,6 +10,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.opentelemetry.api.trace.Span
+import io.opentelemetry.api.trace.SpanContext
 import io.opentelemetry.api.trace.StatusCode
 import io.opentelemetry.api.trace.Tracer
 import io.opentelemetry.extension.kotlin.asContextElement
@@ -21,9 +22,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.slf4j.Logger
 import org.slf4j.MDC
 import org.tatrman.automation.api.AutomationException
@@ -231,6 +235,81 @@ class AdHocTelemetrySpec :
                 }
                 (caught.await() === original.await()) shouldBe true
                 exporter.finishedSpanItems.single().name shouldBe "automation.run"
+            }
+        }
+
+        "an attempt entered by an already cancelled caller is observed once with its own result" {
+            val exporter = InMemorySpanExporter.create()
+            val logs = ListAppender<ILoggingEvent>().apply { start() }
+            val logging = LoggerContext().apply { mdcAdapter = MDC.getMDCAdapter() }
+            try {
+                val provider =
+                    SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build()
+                provider.use {
+                    val tracer = provider.get("test")
+                    val parent = tracer.spanBuilder("parent").startSpan()
+                    val logger = logging.getLogger("cancelled-entry").apply { addAppender(logs) }
+                    val telemetry = AdHocTelemetry(tracer, logger)
+                    val reply = Any()
+                    val inside = mutableListOf<SpanContext>()
+                    var returned: Any? = null
+                    var escaped: Throwable? = null
+                    val original = CompletableDeferred<CancellationException>()
+                    val reason = CancellationException("cancelled before entry")
+                    try {
+                        coroutineScope {
+                            val attempt =
+                                async(parent.asContextElement()) {
+                                    currentCoroutineContext().job.cancel(reason)
+                                    // A body that ends without reaching a cancellation point keeps its own result.
+                                    returned =
+                                        telemetry.observe(
+                                            runId,
+                                            AdHocLane.TYPED,
+                                            AdHocAttempt.CLAIMED,
+                                            { AdHocOutcome.SUCCEEDED },
+                                        ) {
+                                            inside += Span.current().spanContext
+                                            reply
+                                        }
+                                    Span.current().spanContext shouldBe parent.spanContext
+                                    // A body that reaches one ends with the cancellation it observed there.
+                                    try {
+                                        telemetry.observe<Unit>(
+                                            runId,
+                                            AdHocLane.GOLEM,
+                                            AdHocAttempt.CLAIMED,
+                                            { error("no result") },
+                                        ) {
+                                            inside += Span.current().spanContext
+                                            try {
+                                                yield()
+                                            } catch (failure: CancellationException) {
+                                                original.complete(failure)
+                                                throw failure
+                                            }
+                                        }
+                                    } catch (failure: Throwable) {
+                                        escaped = failure
+                                        throw failure
+                                    }
+                                }
+                            attempt.join()
+                            attempt.isCancelled shouldBe true
+                        }
+                    } finally {
+                        parent.end()
+                    }
+                    (returned === reply) shouldBe true
+                    (escaped === original.await()) shouldBe true
+                    val spans = exporter.finishedSpanItems.filter { it.name == "automation.run" }
+                    spans.map { it.spanContext } shouldBe inside
+                    spans.map { it.parentSpanId } shouldBe List(2) { parent.spanContext.spanId }
+                    logs.list.map { log -> log.keyValuePairs.associate { it.key to it.value }["step.outcome"] } shouldBe
+                        listOf("succeeded", "cancelled")
+                }
+            } finally {
+                logging.stop()
             }
         }
     })
