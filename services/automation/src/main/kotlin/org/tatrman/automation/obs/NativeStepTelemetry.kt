@@ -5,16 +5,22 @@ import io.opentelemetry.api.trace.Span
 import io.opentelemetry.api.trace.StatusCode
 import io.opentelemetry.api.trace.Tracer
 import io.opentelemetry.context.Context
+import io.opentelemetry.context.Scope
 import io.opentelemetry.extension.kotlin.asContextElement
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withContext
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import java.util.UUID
+import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
 
 internal enum class NativeStepKind(
     val label: String,
@@ -47,6 +53,9 @@ class NativeStepTelemetry(
         engine: NativeStepEngine,
         work: suspend () -> T,
     ): T {
+        val parent = Context.current()
+        // Started before the body, under the current context: a step whose caller is already cancelled still runs
+        // and is observed.
         val span =
             runCatching {
                 tracer
@@ -55,40 +64,59 @@ class NativeStepTelemetry(
                     .setAttribute(STEP_ENGINE, engine.label)
                     .startSpan()
             }.getOrNull()
-        val context = runCatching { span?.asContextElement() }.getOrNull()
-        var outcome = Outcome.SUCCEEDED
-        var workFailure: Throwable? = null
-        try {
-            return if (context == null) {
-                work()
-            } else {
-                withContext(context) {
-                    try {
-                        work()
-                    } catch (cause: Throwable) {
-                        workFailure = cause
-                        throw cause
+        val child = runCatching { span?.let(parent::with) }.getOrNull()
+        val completed = runCatching { if (child == null) work() else workInContext(parent, child, work) }
+        val cause = completed.exceptionOrNull()
+        val outcome =
+            when {
+                cause == null -> Outcome.SUCCEEDED
+                cause is CancellationException -> Outcome.CANCELLED
+                cause is AutomationException && cause.code in REFUSALS -> Outcome.REFUSED
+                else -> Outcome.FAILED
+            }
+        runCatching {
+            span?.setAttribute(STEP_OUTCOME, outcome.label)
+            if (outcome == Outcome.REFUSED || outcome == Outcome.FAILED) span?.setStatus(StatusCode.ERROR)
+        }
+        runCatching { logOutcome(span, runId, kind.label, engine.label, outcome.label) }
+        runCatching { span?.end() }
+        // The step's own result or exception instance, whatever the caller's Job state.
+        return completed.getOrThrow()
+    }
+
+    /**
+     * Start the body inline with the caller's Job and dispatcher, as the other observers do.
+     * The observer adds no cancellation point: the body meets cancellation only at its own suspension points.
+     * The continuation carries the island span across those suspensions and restores the parent on completion.
+     */
+    private suspend fun <T> workInContext(
+        parent: Context,
+        child: Context,
+        work: suspend () -> T,
+    ): T =
+        suspendCoroutine { caller ->
+            val traceContext =
+                object : Context by child {
+                    override fun makeCurrent(): Scope = scope(child)
+                }
+            val completion =
+                object : Continuation<T> {
+                    override val context = caller.context + traceContext.asContextElement()
+
+                    override fun resumeWith(result: Result<T>) {
+                        scope(parent).use { caller.resumeWith(result) }
                     }
                 }
-            }
-        } catch (escaped: Throwable) {
-            // Coroutine stack-trace recovery at the added boundary can return a copy of the exception.
-            val cause = workFailure ?: escaped
-            outcome =
-                when {
-                    cause is CancellationException -> Outcome.CANCELLED
-                    cause is AutomationException && cause.code in REFUSALS -> Outcome.REFUSED
-                    else -> Outcome.FAILED
-                }
-            throw cause
-        } finally {
-            runCatching {
-                span?.setAttribute(STEP_OUTCOME, outcome.label)
-                if (outcome == Outcome.REFUSED || outcome == Outcome.FAILED) span?.setStatus(StatusCode.ERROR)
-            }
-            runCatching { logOutcome(span, runId, kind.label, engine.label, outcome.label) }
-            runCatching { span?.end() }
+            runCatching { traceContext.makeCurrent().use { work.startCoroutineUninterceptedOrReturn(completion) } }
+                .onSuccess { result ->
+                    @Suppress("UNCHECKED_CAST")
+                    if (result !== COROUTINE_SUSPENDED) caller.resume(result as T)
+                }.onFailure { caller.resumeWithException(it) }
         }
+
+    private fun scope(context: Context): Scope {
+        val scope = runCatching { context.makeCurrent() }.getOrElse { Scope.noop() }
+        return Scope { runCatching { scope.close() } }
     }
 
     private fun logOutcome(

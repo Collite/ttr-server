@@ -1,0 +1,16 @@
+capability_id: "library.findSimilar:v1"
+category: "library"
+version: "1.0.0"
+description: |
+  Vector similarity within a mart — the chunks and/or compiled pages nearest a text.
+service_endpoint: "http://docwh-mcp:7262"
+search_tags:
+  - library
+  - similar
+  - vector
+  - documents
+cost_hints:
+  typical_latency_ms: 200
+  typical_cost_usd: 0.0
+  is_idempotent: true
+  max_concurrent: 16
