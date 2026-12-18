@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.obs.RecipeEvaluationTelemetry
 import org.tatrman.automation.queue.RunDelivery
 import org.tatrman.automation.queue.RunWorkQueue
 import java.time.Duration
@@ -32,6 +33,7 @@ class RunWorkers(
     private val purgeRefusalLocations: suspend () -> Unit = {},
     private val purgeRouteHistory: suspend () -> Unit = {},
     private val report: (Exception) -> Unit = { log.warn("automation evaluation worker failed", it) },
+    private val recipeEvaluation: RecipeEvaluationTelemetry? = null,
 ) {
     init {
         require(workers in 1..256) { "runner.workers must be in 1..256" }
@@ -145,7 +147,11 @@ class RunWorkers(
             val claimed = withContext(Dispatchers.IO) { queue.claim(delivery) }
             if (!claimed) unavailable()
             // The worker waits on a child of the PINNED run scope. HTTP cancellation is not its parent.
-            val executing = work.scope.async { work.block() }
+            val executing =
+                work.scope.async {
+                    val observer = recipeEvaluation
+                    if (observer == null) work.block() else observer.observe(delivery.run, work.block)
+                }
             try {
                 work.result.complete(executing.await())
             } finally {

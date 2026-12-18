@@ -60,6 +60,7 @@ class RunRuntime(
     nativeTelemetry: NativeStepTelemetry? = null,
     writeTelemetry: WriteTelemetry? = null,
     adHocTelemetry: AdHocTelemetry? = null,
+    recipeEvaluation: org.tatrman.automation.obs.RecipeEvaluationTelemetry? = null,
 ) {
     private val shutdownLock = Mutex()
     private var shutdownComplete = false
@@ -236,6 +237,7 @@ class RunRuntime(
                 },
                 purgeRefusalLocations = { withContext(Dispatchers.IO) { ledger.purgeExpiredRefusalLocations() } },
                 purgeRouteHistory = { withContext(Dispatchers.IO) { ledger.purgeExpiredRouteHistory() } },
+                recipeEvaluation = recipeEvaluation,
             )
     }
 

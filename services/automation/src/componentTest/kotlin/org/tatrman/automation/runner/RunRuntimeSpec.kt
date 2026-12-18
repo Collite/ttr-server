@@ -2493,6 +2493,7 @@ internal class DurableRuntimeFixture(
     fun start(
         previewBundle: ((String, Caller) -> PreviewAccess)? = null,
         adHocTelemetry: AdHocTelemetry? = null,
+        recipeEvaluation: org.tatrman.automation.obs.RecipeEvaluationTelemetry? = null,
     ) = RunRuntime(
         config,
         { refreshed ?: bundle },
@@ -2513,6 +2514,7 @@ internal class DurableRuntimeFixture(
         previewBundle = previewBundle,
         writeTelemetry = writeTelemetry,
         adHocTelemetry = adHocTelemetry,
+        recipeEvaluation = recipeEvaluation,
     )
 
     fun close() {

@@ -49,6 +49,7 @@ import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.obs.AutomationTelemetry
 import org.tatrman.automation.obs.NativeStepTelemetry
 import org.tatrman.automation.obs.WriteTelemetry
+import org.tatrman.automation.obs.RecipeEvaluationTelemetry
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import shared.ktor.KtorConfigFactory
@@ -222,6 +223,7 @@ fun Application.module(config: Config) {
             previewBundle = bundles::previewAccess,
             nativeTelemetry = NativeStepTelemetry(telemetry.tracer),
             writeTelemetry = WriteTelemetry(telemetry.tracer),
+            recipeEvaluation = RecipeEvaluationTelemetry(telemetry.tracer),
         ).also { execution = it }
     // Fence new execution and join its workers/sessions before HTTP drain and dependency cleanup.
     // Use a worker dispatcher: shutdown must not depend on a blocked engine/event-loop thread.
