@@ -16,6 +16,7 @@ round trip uses this checkout's `workers/worker-docproc` and its existing
 ./gradlew :shared:libs:kotlin:pgmq-client:componentTest -Pdx.requirePeer=true
 ```
 
-The strict flag (or `DX_REQUIRE_PEER=true`) makes a missing Python peer fail the
-test. For an offline run, use locally cached container images and Python
+Without the peer or `uv` (on PATH, or named by `UV`), the two cross-language cases are
+reported as skipped. The strict flag (or `DX_REQUIRE_PEER=true`, which CI sets) makes a
+missing peer or a missing `uv` fail the test instead. For an offline run, use locally cached container images and Python
 dependencies and set `UV_OFFLINE=1`.

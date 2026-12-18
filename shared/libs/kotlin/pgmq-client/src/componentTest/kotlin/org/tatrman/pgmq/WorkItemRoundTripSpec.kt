@@ -28,8 +28,9 @@ import java.util.concurrent.TimeUnit
  * transaction. Asserted: exactly one Completion, exactly one row, written by attempt 1.
  *
  * Kotlin ↔ Kotlin always runs. Kotlin → Python and Python → Kotlin drive the
- * worker peer in this Server checkout through `uv`. With `-Pdx.requirePeer=true`
- * or `DX_REQUIRE_PEER=true`, a missing peer fails the spec. Consumers decode with the tolerant
+ * worker peer in this Server checkout through `uv` (`UV`, or `uv` on PATH). Without the peer
+ * or `uv` they are reported as skipped. With `-Pdx.requirePeer=true` or `DX_REQUIRE_PEER=true`,
+ * a missing peer or a missing `uv` fails the spec. Consumers decode with the tolerant
  * reader [DxReadJson]; the fixture comparison stays strict ([DxJson]).
  */
 @Tags("component")
@@ -45,6 +46,9 @@ class WorkItemRoundTripSpec :
         val fixtures = File(requireNotNull(System.getProperty("dx.fixtures")))
         val itemJson = File(fixtures, "workItem.json").readText()
         val peer = System.getProperty("dx.workerDocprocDir")?.let(::File)
+        val requirePeer = System.getProperty("dx.requirePeer") == "true"
+        val uvCommand = uvCommand()
+        val peerLegs = peer != null && uvCommand != null
 
         fun dsn() = "postgresql://${pg.username}:${pg.password}@${pg.host}:${pg.getMappedPort(5432)}/${pg.databaseName}"
 
@@ -114,7 +118,7 @@ class WorkItemRoundTripSpec :
             val log = File.createTempFile("dx-peer", ".log")
             try {
                 val p =
-                    ProcessBuilder(listOf(System.getenv("UV") ?: "uv") + args)
+                    ProcessBuilder(listOf(checkNotNull(uvCommand)) + args)
                         .directory(peer)
                         .redirectErrorStream(true)
                         .redirectOutput(log)
@@ -143,8 +147,11 @@ class WorkItemRoundTripSpec :
         }
 
         beforeSpec {
-            check(peer != null || System.getProperty("dx.requirePeer") != "true") {
+            check(peer != null || !requirePeer) {
                 "dx.requirePeer: workers/worker-docproc/tests/roundtrip_peer.py is missing from this Server checkout"
+            }
+            check(uvCommand != null || !requirePeer) {
+                "dx.requirePeer: uv is not on PATH and UV is not set, so the Python peer cannot run"
             }
             pg.start()
             ds = migratedPool(pg)
@@ -154,9 +161,15 @@ class WorkItemRoundTripSpec :
                 "CREATE TABLE fake_silver (run_id TEXT PRIMARY KEY, writer TEXT NOT NULL, read_ct INT NOT NULL, " +
                     "written_at TIMESTAMPTZ NOT NULL DEFAULT now())",
             )
-            println("pgmq python peer: ${peer?.absolutePath ?: "not found — cross-language legs skipped"}")
+            println(
+                when {
+                    peer == null -> "pgmq python peer: not found — cross-language legs skipped"
+                    uvCommand == null -> "pgmq python peer: uv not found — cross-language legs skipped"
+                    else -> "pgmq python peer: ${peer.absolutePath} (uv: $uvCommand)"
+                },
+            )
             // one sync up front, so no leg's timing includes building the peer's environment
-            if (peer != null) uv(600, "sync", "--locked")
+            if (peerLegs) uv(600, "sync", "--locked")
         }
         beforeEach { sql("TRUNCATE fake_silver") }
         afterSpec {
@@ -176,8 +189,7 @@ class WorkItemRoundTripSpec :
         }
 
         "Kotlin → Python: the Python worker crashes before ack, is redelivered, completes once".config(
-            enabled =
-                peer != null,
+            enabled = peerLegs,
         ) {
             q.send("work_noop_kp", itemJson)
             pyStatus(python("consume", "--queue", "work_noop_kp", "--vt", "$peerVt", "--crash-before-ack")) shouldBe
@@ -192,7 +204,7 @@ class WorkItemRoundTripSpec :
 
         "Python → Kotlin: the mirror — Python produces, the Kotlin consumer crashes, is redelivered, completes once"
             .config(
-                enabled = peer != null,
+                enabled = peerLegs,
             ) {
                 python(
                     "produce",
@@ -213,3 +225,15 @@ class WorkItemRoundTripSpec :
                 silverRows() shouldBe listOf("kotlin" to 2)
             }
     })
+
+/** `UV` if it is set, else the first executable `uv` on PATH; null when neither exists. */
+private fun uvCommand(): String? =
+    System.getenv("UV")?.takeIf { it.isNotBlank() }
+        ?: System
+            .getenv("PATH")
+            .orEmpty()
+            .split(File.pathSeparator)
+            .filter { it.isNotEmpty() }
+            .map { File(it, "uv") }
+            .firstOrNull { it.isFile && it.canExecute() }
+            ?.absolutePath
