@@ -10,4 +10,4 @@ Run `./gradlew :shared:proto-docwh:check :shared:proto-docwh:jar` from the
 repository root. The test compares the generated descriptor set with the
 public surface in `src/test/resources/docwh-public-surface.txt`: every field
 number, name and type, every enum value and every RPC. A difference requires a
-schema review. The module has no publication or consumer cutover configured.
+schema review. The module is published as `org.tatrman:proto-docwh` with the server libraries.

@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **Five document warehouse libraries join the `server-libs` set.** `org.tatrman:proto-docwh` (the Store and Pipeline
+  wire contracts, depending on `server-proto`), `dx-protocol`, `pgmq-client`, `doc-parser` and `docwh-operator-auth`
+  are published with the next `server-libs` tag, so services outside this repository can depend on them by
+  coordinates. `pgmq-client`'s POM lists the PostgreSQL License of the vendored pgmq 1.13.0 SQL after Apache-2.0.
+
 - **metadata 0.12.13 and translate 0.11.42 — a db table's physical schema on the wire (SB P2 S2.1).** At every load,
   Metadata reads the `[schemas.<handle>]` bindings of the `modeler.toml` at each `.ttr` source's checkout root: a git
   source's repository root above its `subdirectory`, or a filesystem source's `path`. `DbTableDetail` now carries the

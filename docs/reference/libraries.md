@@ -1,8 +1,8 @@
 # Shared libraries and protos
 
 The code the units of this repository share: the Kotlin libraries under `shared/libs/kotlin/`, the
-Python `otel-config` under `shared/libs/python/`, and the two proto modules `shared/proto` and
-`shared/proto-llm`. Sixteen of them are published as `org.tatrman:*` artifacts under one tag lane,
+Python `otel-config` under `shared/libs/python/`, and the three proto modules `shared/proto`,
+`shared/proto-docwh` and `shared/proto-llm`. Twenty-one of them are published as `org.tatrman:*` artifacts under one tag lane,
 `server-libs/v<x.y.z>` (see [release lanes](release-lanes.md)). Which unit depends on which library
 is listed in the generated [unit catalog](../catalog/units.md).
 
@@ -13,6 +13,9 @@ is listed in the generated [unit catalog](../catalog/units.md).
 | [data-formatter](#data-formatter) | `org.tatrman:data-formatter` | Turns Arrow IPC or JSON rows into JSON, CSV, TSV, Markdown, XLSX or Parquet. |
 | [db-common](#db-common) | `org.tatrman:db-common` | HikariCP and Exposed bootstrap for Postgres and MSSQL from a HOCON block. |
 | [diagnostics](#diagnostics) | not published | The registry of `RG-*` diagnostics shared by the understanding services. |
+| [doc-parser](#doc-parser) | `org.tatrman:doc-parser` | Parses Markdown, HTML, PDF, plain text and JSON sections into a document node tree. |
+| [docwh-operator-auth](#docwh-operator-auth) | `org.tatrman:docwh-operator-auth` | Resolves operator bearer identities and realm roles for the document warehouse Pipeline. |
+| [dx-protocol](#dx-protocol) | `org.tatrman:dx-protocol` | Document extraction work items and completions, the structural type registry, the pack YAML parser. |
 | [execution-receipt](#execution-receipt) | not published | The one builder of a `worker.v1.ExecutionReceipt`. |
 | [fuzzy-common](#fuzzy-common) | `org.tatrman:fuzzy-common` | The serializable result types of a fuzzy match (the lex-matcher REST shape). |
 | [grounding-core](#grounding-core) | `org.tatrman:grounding-core` | `plan.v1` expression builders and the SQL preview renderer of the grounding kernels. |
@@ -27,12 +30,14 @@ is listed in the generated [unit catalog](../catalog/units.md).
 | [mcp-identity](#mcp-identity) | not published | Caller identity for an MCP door: bearer verification, identity sources, the fail-closed gate. |
 | [meta-client](#meta-client) | `org.tatrman:meta-client` | Suspend gRPC client for the metadata service (`meta.v1`). |
 | [otel-config](#otel-config) | `org.tatrman:otel-config` | Builds the OpenTelemetry SDK (OTLP traces, metrics, logs) and coroutine-safe span helpers. |
+| [pgmq-client](#pgmq-client) | `org.tatrman:pgmq-client` | A plain JDBC client for pgmq queues, with the vendored pgmq SQL install as a Flyway location. |
 | [text](#text) | `org.tatrman:text` | The one text fold (lowercase, NFD, strip marks) every matcher shares. |
 | [transfer-core](#transfer-core) | `org.tatrman:transfer-core` | The Charon transfer seam: `MoveExecutor`, `Plan`, `CharonError` over `transfer.v1`. |
 | [translate-snapshot](#translate-snapshot) | not published | The adapter from a metadata `ModelSnapshot` to the translator's `ModelHandle`. |
 | [whois-common](#whois-common) | `org.tatrman:whois-common` | The serializable user and role records of the identity directory. |
 | [otel-config (Python)](#otel-config-python) | not published | OpenTelemetry setup, logging and FastAPI middleware for the Python units. |
 | [proto](#proto) | `org.tatrman:server-proto` | The gRPC and protobuf wire contracts of the server, with the wire-compatibility gate. |
+| [proto-docwh](#proto-docwh) | `org.tatrman:proto-docwh` | The document warehouse Store and Pipeline wire contracts. |
 | [proto-llm](#proto-llm) | not published | The `llm.v1` wire contract (`LlmGatewayService`). |
 
 Build or test one Kotlin library with its directory name: `just build-kt text`, `just test-kt text`.
@@ -111,6 +116,29 @@ a `Severity`, a message template and a suggestion. `RgDiagnostics[id]` looks one
 `render(id, "name" to value)` fills its `{name}` placeholders, and `RgDiagnosticException` carries
 one so a caller can branch on the id. `RgDiagnosticsSpec` pins the table. Used by
 `services/lex-matcher`, `services/metadata` and `services/resolver`.
+
+## doc-parser
+
+Package `org.tatrman.docparser`. `DocumentParser.parse` returns a tree of `DocNode`s for Markdown
+(flexmark), HTML (jsoup), PDF (PDFBox) and plain text; `parseJsonSections` returns one section per
+object of a JSON object or array, with raw code-point offsets. The paragraph splitter prepares the
+tree for ingestion. The parser opens no network connections.
+
+## docwh-operator-auth
+
+Package `org.tatrman.docwh.pipeline.auth`. `BearerAuthenticator` resolves a bearer to a
+`CallerIdentity` with its realm roles. Signed mode is the default: an RS256 signature checked
+against the keys of an `HttpJwksProvider`, a future expiry, and the configured issuer and audience.
+Fixture mode (`verifySignature = false`) decodes local test bearers and is for tests only.
+`CallerIdentity.toString()` redacts the bearer. The Pipeline owns role checks and visibility.
+
+## dx-protocol
+
+Package `org.tatrman.dx.protocol`. The JSON work items and completions exchanged with document
+extraction workers (`WorkItem`, `Completion`, `CanonicalJson`), the structural type registry
+(`dx/types`, `dx/schemas` resources) and the parser for pack YAML (`PackYaml`), which keeps the
+PyYAML-compatible scalar types and refuses duplicate keys and unsafe values. `PackYaml.kt` adapts
+PyYAML resolver patterns under the MIT licence, as `NOTICE` records.
 
 ## execution-receipt
 
@@ -333,6 +361,13 @@ so logs from [logging-config](#logging-config) are exported.
 dispatch; `Flow.tracedFlow(tracer, name)` does the same for a cold flow. Both record an exception
 and set `ERROR` status.
 
+## pgmq-client
+
+Package `org.tatrman.pgmq`. `Pgmq` sends, reads, archives and deletes messages of pgmq queues over
+plain JDBC; consumers supply the driver. `PgmqMigrations.LOCATION` is a Flyway location holding the
+pgmq 1.13.0 SQL-only install, vendored unchanged. That SQL is under the PostgreSQL License: the
+text ships in the JAR as `META-INF/LICENSE-pgmq`, and the POM lists it after Apache-2.0.
+
 ## text
 
 Package `org.tatrman.text`. `Normalization.fold(text)` is lowercase, then NFD, then strip combining
@@ -406,6 +441,13 @@ RPC, or a changed field number, type, label, or RPC signature. To accept a delib
 run `just proto-baseline` and commit the new baseline with the proto change; see
 [change a wire contract](../how-to/change-a-wire-contract.md). The other two files in `compat/` are
 frozen older shapes for the old-client tests of `resolver.v1` and `fuzzy.v1`.
+
+## proto-docwh
+
+`shared/proto-docwh`, artifact `org.tatrman:proto-docwh`. The `docwh.store.v1` and
+`docwh.pipeline.v1` contracts of the document warehouse Store and Pipeline, with the generated Java,
+Kotlin and gRPC code. Every response carries the common `ResponseMessage` from `server-proto`, its
+one project dependency. A test compares the generated descriptors with the committed public surface.
 
 ## proto-llm
 
