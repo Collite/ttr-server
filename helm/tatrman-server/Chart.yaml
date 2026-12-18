@@ -15,7 +15,7 @@ description: |
   knob) unless a service overrides `<name>.image.tag`.
 type: application
 # Chart version = the PACKAGING (bumped when the chart changes). Finalized at T7.
-version: 0.9.0
+version: 0.10.0
 # appVersion = the PRODUCT version (RO-24: this is where the product version lives).
 appVersion: "0.9.4"
 
