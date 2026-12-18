@@ -206,7 +206,7 @@ object PackLoader {
                         throw PackRefusedException(
                             "registry/feeds-records-structural",
                             "types/registry.yaml",
-                            "${o.str("key")} is structural: only a model type feeds records (DX-D8)",
+                            "${o.str("key")} is structural: only a model type feeds records",
                         )
                     }
                 }

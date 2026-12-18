@@ -414,7 +414,6 @@ fun Application.module(
             call.respond(
                 buildJsonObject {
                     put("status", "UP")
-                    put("stage", "DX-P2")
                     put("pack", packJson(pack, registrySync, martSync))
                 },
             )
@@ -423,7 +422,6 @@ fun Application.module(
             call.respond(
                 buildJsonObject {
                     put("service", "docwh-pipeline")
-                    put("stage", "DX-P2")
                     put("path", "pack + processing loop")
                     put("pack", packJson(pack, registrySync, martSync))
                     stageFailure?.let { put("seaweed", buildJsonObject { put("error", it) }) }

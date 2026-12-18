@@ -174,7 +174,7 @@ class HostedWorker(
         val kind = kinds[item.kind]
         val result =
             try {
-                kind?.run(item, def) ?: failed(item, "kind/not-in-this-release: ${item.kind} (DX-P2 S2.3)")
+                kind?.run(item, def) ?: failed(item, "kind/not-in-this-release: ${item.kind}")
             } catch (e: KindRefusedException) {
                 failed(item, e.message.orEmpty(), permanent = true)
             } catch (e: Exception) {
