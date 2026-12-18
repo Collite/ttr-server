@@ -1,0 +1,47 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# `ghcr.io/collite/docwh-postgres`
+
+The PostgreSQL image of the document warehouse: the CloudNativePG PostgreSQL 18 operand image with pgvector 0.8.7 (from
+PGDG) and Apache AGE 1.8.0 (`PG18/v1.8.0-rc0`, built from source) added, so the relational, full-text, vector and graph
+planes share one database. It keeps the CNPG contract (the postgres uid 26, the entrypoint, barman-cloud), so a
+CloudNativePG `Cluster` can name it in `spec.imageName`.
+
+## Pins
+
+A rebuild produces the same extensions as the deployed image `18-0.11.1`, because three inputs are pinned in the
+`Dockerfile`:
+
+| Pin | Value | Why |
+|---|---|---|
+| `BASE_DIGEST` | the `ghcr.io/cloudnative-pg/postgresql:18-standard-bookworm` index as of 2026-12-18 (PostgreSQL 18.7) | the operand tag floats |
+| `PGVECTOR_VERSION` | `0.8.7-1.pgdg12+2` (pgvector 0.8.7) | the base bundles pgvector and moves it with the base; the pin replaces it |
+| `AGE_REF` | `PG18/v1.8.0-rc0` (AGE 1.8.0) | a git ref, built from source |
+
+To move one, change it in the `Dockerfile`, then check the result in a container (after `CREATE EXTENSION vector, age`):
+`SELECT extname, extversion FROM pg_extension`. Read the new base digest with
+`docker buildx imagetools inspect ghcr.io/cloudnative-pg/postgresql:18-standard-bookworm`, and the pgvector builds
+PGDG still serves with `apt-cache madison postgresql-18-pgvector` inside the image. A pgvector version change needs
+`ALTER EXTENSION vector UPDATE` on existing databases; moving to pgvector 1.0.0 is planned separately.
+
+## Tags
+
+A `docwh-postgres/v<x.y.z>` tag publishes `ghcr.io/collite/docwh-postgres:18-<x.y.z>` for linux/amd64 through
+`.github/workflows/release-image.yml` (the dockerfile lane). The tag always starts with the PostgreSQL major, because
+CloudNativePG reads the major from it and refuses a tag without one. The image has its own version line, so it is
+released by tag only and is not part of an `all` dispatch. When the PostgreSQL major changes, bump `PG_MAJOR`, the
+base tag and the `18-` prefix in `release-image.yml` together.
+
+## Build it locally
+
+```sh
+docker build -t local-docwh-postgres:dev images/docwh-postgres
+```
+
+This builds for the machine's own architecture, which is what local tests need. For an amd64 cluster from an
+Apple-silicon Mac, add `--platform linux/amd64` (slow under emulation: AGE compiles from source).
+
+## Use it in the Store's database tests
+
+The docwh-store component tests start this image with Testcontainers. Pass the image with
+`-Pdocwh.postgres.image=<image>`: a released tag (`ghcr.io/collite/docwh-postgres:18-<x.y.z>`) or a local build
+(`local-docwh-postgres:dev`). Without the property, the database cases are skipped.
