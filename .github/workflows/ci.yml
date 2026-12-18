@@ -147,6 +147,11 @@ jobs:
           java-version: '21'
           cache: gradle
 
+      # pgmq-client's round-trip spec drives the Python worker peer in this checkout through uv.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
       - uses: extractions/setup-just@v2
 
       - name: component tier (Testcontainers)
