@@ -1,0 +1,41 @@
+{
+  "request": {
+    "includePages": false,
+    "k": 3,
+    "notebookId": "fixture-d3-orrery",
+    "query": "lumen"
+  },
+  "response": {
+    "chunks": [
+      {
+        "chunkId": 43401,
+        "citation": {
+          "locator": "¶3",
+          "partId": 43301,
+          "sourceId": 43201,
+          "sourceRef": "docwh://fixture-d3-orrery/43201/43301#c0-44",
+          "title": "Aster Prism Notes"
+        },
+        "lead": "KEYWORD",
+        "matchKind": "keyword",
+        "matches": [
+          {
+            "end": 7,
+            "start": 2,
+            "term": "lumen",
+            "unitId": 43301
+          }
+        ],
+        "partId": 43301,
+        "score": 0.625,
+        "sourceId": 43201,
+        "span": {
+          "end": 44,
+          "unitId": 43301
+        },
+        "text": "🪐 lumen lanterns mark the synthetic gallery."
+      }
+    ],
+    "grounded": true
+  }
+}

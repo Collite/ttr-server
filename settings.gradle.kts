@@ -132,6 +132,7 @@ include(":services:grounding-mcp")
 include(":services:automation")
 // The document warehouse pipeline: catalogues documents, dispatches work over pgmq, records completions and lineage.
 include(":services:docwh-pipeline")
+include(":services:docwh-store")
 
 // Engine workers (JVM; the Polars worker is Python — out of the Gradle build)
 include(":workers:worker-postgres")
