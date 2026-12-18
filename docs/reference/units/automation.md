@@ -71,6 +71,20 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/runs/{id}/revert` | Apply the inverse of a committed batch as a new batch. Needs the world's ops role. |
 | GET | `/automation/runs/{id}/digest` | The run's `notify` entries grouped by `who`, rendered as text and HTML. `?group=`, `?action=` (default `notify`), `?lang=` (default `en`). |
 
+### Recipe evaluation tracing
+
+A worker records one outcome log when a claimed recipe evaluation returns or escapes, before it archives the
+evaluation ticket. With OpenTelemetry enabled, the worker also ends one internal `automation.run` span.
+POST Evaluate, lazy route and detail reads, and decision-output downloads share the same evaluation.
+
+Both signals carry `run.phase=evaluate` and `run.outcome` (`succeeded`, `failed` or `cancelled`).
+The outcome log also carries the server-issued `runId`. Both omit authored names, identities, payloads and
+exception details. The executing coroutine supplies the trace parent when one is present.
+
+Open, queue delivery, passive reads, additional waiters, replay and Close add no evaluation observation.
+A lost worker's observation is never reconstructed. The evaluation outcome describes the worker body.
+Terminal run metrics use the committed ledger status and can include time spent waiting for approval.
+
 **Engine seam, queries and lists**
 
 | Method | Path | Purpose |

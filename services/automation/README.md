@@ -1,6 +1,8 @@
 # automation
 
-The automation service: it runs automation recipes through the governed query path, keeps a ledger and a sealed
+The automation service runs recipes through the governed query path and records
+[traces and outcomes for started evaluations](../../docs/reference/units/automation.md#recipe-evaluation-tracing).
+It keeps a ledger and a sealed
 protocol of every run, and serves the run API under `/automation/...`.
 Query and typed Perform execution attempts emit [ad hoc traces and outcome logs](../../docs/reference/units/automation.md#ad-hoc-attempt-observations).
 
