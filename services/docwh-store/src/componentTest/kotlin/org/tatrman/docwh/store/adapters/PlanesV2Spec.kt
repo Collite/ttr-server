@@ -538,7 +538,7 @@ class PlanesV2Spec :
                 "p-r3.compile.doc",
             ) shouldBe
                 first
-            // R4: the step's next attempt, its drafts all merged: no pages sent, the first load answers
+            // the step's next attempt, its drafts all merged: no pages sent, the first load answers
             pages.loadPages("pages-r3", emptyList(), emptyList(), "p-r3.compile.doc") shouldBe first
             tx.read { relational.pagesOfLoad("p-r3.compile.doc") } shouldBe first
             tx.read { notebooks.memberCount("pages-r3") } shouldBe 2

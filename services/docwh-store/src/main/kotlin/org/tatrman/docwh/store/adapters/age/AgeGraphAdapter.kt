@@ -70,7 +70,7 @@ class AgeGraphAdapter(
         checkEdge(edge)
         // The edge identity is matched on `edge_key` ("" when keyless), so a keyless relate never
         // MERGEs onto a keyed edge; the whole map is written, so a re-relate drops
-        // what it omits (N1).
+        // what it omits.
         val params =
             buildMap<String, Any?> {
                 put("a", keyValue(from))

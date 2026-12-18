@@ -678,7 +678,7 @@ class BrowseRoutesSpec :
                         it.includePages shouldBe false
                         it.nodeCount shouldBe 1 // unitB: its page is not weighed when pages are off
                     }
-                // without the parameter: the record alone, as before G2 (the ACL fetch's cost)
+                // without the parameter: the record alone, as before the walk fields were added (the ACL fetch's cost)
                 Json
                     .parseToJsonElement(
                         client.get("/notebooks/A").bodyAsText(),
@@ -700,7 +700,7 @@ class BrowseRoutesSpec :
                             }
                     }.shouldBe(mapOf("A" to listOf("2", "2", "true"), "B" to listOf("1", "1", "false")))
                 client.get("/notebooks/Z?reading=walk").status shouldBe HttpStatusCode.NotFound
-                // graphHops 0 (no concept plane) and an empty mart's nodeCount 0 are printed, not dropped (F5)
+                // graphHops 0 (no concept plane) and an empty mart's nodeCount 0 are printed, not dropped
                 w.c.notebook("E")
                 w.c.notebooks.setRetrievalProfile("E", """{"graphHops":0}""")
                 val e = client.get("/notebooks/E?reading=walk").bodyAsText()

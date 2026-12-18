@@ -17,7 +17,7 @@ import kotlinx.serialization.Serializable
  * Embeddings via the LLM gateway. The LLM gateway exposes the
  * OpenAI-shaped embeddings surface — `POST /v1/embeddings`, request
  * `{model, input:[...]}` (standard OpenAI: `input` is a string or array — the 1.x
- * `{texts:[...]}` wrapper was dropped, LG-D3), response `{data:[{index, embedding}],
+ * `{texts:[...]}` wrapper was dropped), response `{data:[{index, embedding}],
  * model}` — so this client speaks that wire directly. Batched; one `data` item per input,
  * keyed by `index`, which we sort by to restore submission order.
  *

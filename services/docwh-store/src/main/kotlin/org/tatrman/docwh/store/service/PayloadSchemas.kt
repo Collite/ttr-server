@@ -33,7 +33,7 @@ data class SchemaViolation(
  * 2. [JsonText.compact] parses it again as the writers do. That refuses trailing tokens, which Jackson's first value
  *    ignores, and a number outside `jsonb`'s numeric range.
  * 3. A U+0000, which `jsonb` cannot hold, is refused on the compact text.
- * 4. The schema validates Jackson's tree from step 1, never a re-read of the compact text: F9's plain spelling of a
+ * 4. The schema validates Jackson's tree from step 1, never a re-read of the compact text: a plain spelling of a
  *    number `jsonb` holds (`1e1000`, 1001 digits) can exceed Jackson's number limit. Both trees hold the same values;
  *    a duplicate key is last-wins in Jackson, kotlinx and `jsonb` alike.
  */

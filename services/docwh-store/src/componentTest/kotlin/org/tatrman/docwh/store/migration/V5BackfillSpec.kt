@@ -204,7 +204,7 @@ class V5BackfillSpec :
                             "FROM pg_index i " +
                             "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) " +
                             "WHERE i.indrelid = 'doc_vectors'::regclass AND i.indisprimary",
-                    ).single() shouldBe "node_kind,node_id,model_id,model_version,run_id" // V9 adds the run (F3)
+                    ).single() shouldBe "node_kind,node_id,model_id,model_version,run_id" // V9 adds the run
             }
         }
 

@@ -40,7 +40,7 @@ import org.tatrman.docwh.store.v1.LoadPagesRequest
  *
  * Mart scope is mandatory: `/query` requires `notebookId`.
  */
-private const val FIXTURE_OWNER = "fixture-user" // real OBO principal lands P4
+private const val FIXTURE_OWNER = "fixture-user" // until a real OBO principal is resolved here
 
 /**
  * The v1 load bodies (`POST /documents`, the `parts` body of `POST /load/source`) are retired.
@@ -162,7 +162,7 @@ fun Route.searchRoutes(
 /**
  * The marts. Their writes take the service identity, a 401 otherwise: `POST` (MartSync, and
  * docwh-mcp's `library.createNotebook`, which forwards with the service token once its own admin check passed — the
- * store validates no OBO token before P4) and the profile `PUT` (MartSync writes the pack's `marts.yaml`). A create
+ * store validates no OBO token yet) and the profile `PUT` (MartSync writes the pack's `marts.yaml`). A create
  * never replaces an existing mart: 409 `notebook/exists`.
  */
 fun Route.notebookRoutes(
@@ -277,7 +277,7 @@ fun Route.loadRoutes(
             if (!call.serviceOrRefuse(identity, "POST /load/source (v2)")) return@post
             call.loadSourceV2(ingestion, body)
         }
-        // the body is store.proto's LoadPagesRequest; its load key makes the write idempotent (F13, R3, R4)
+        // the body is store.proto's LoadPagesRequest; its load key makes the write idempotent
         post("/pages") {
             val req = call.protoBody(LoadPagesRequest.newBuilder()) ?: return@post
             val pageIds =

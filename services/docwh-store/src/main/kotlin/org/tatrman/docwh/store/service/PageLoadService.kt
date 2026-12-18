@@ -56,7 +56,7 @@ data class LinkLoad(
  * With a load key the write is **idempotent by the key alone**: the pages are recorded with
  * the key in the same transaction (`page_loads`, in load order), and a key that has recorded pages writes nothing again
  * — it is answered the page ids of its first load, whatever it drafts now. docwh-pipeline keys by the compile step, so a
- * step writes its pages once, whatever its attempt (R4). The repeat is a redelivered or retried compile that called the
+ * step writes its pages once, whatever its attempt. The repeat is a redelivered or retried compile that called the
  * LLM again: a SUMMARY's title or an ungrounded draft's wiki-local entity id can come back worded differently, and must
  * not become a second page. The first load wrote its edges and membership in the same transaction, so nothing is left
  * to write. The answer can therefore differ in length from the repeat's drafts, and a repeat with no pages (its drafts
@@ -104,7 +104,7 @@ class PageLoadService(
             key?.let { k -> ids.forEachIndexed { i, id -> relational.recordPageLoad(k, i, id) } }
             val localToId = pages.mapIndexed { i, p -> p.localId to ids[i] }.toMap()
             val about = pages.mapNotNull { p -> p.conceptRef?.metadataQname?.takeIf { it.isNotBlank() } }
-            // a refresh adding one of these concepts either commits before `existing` or sees these pages (R1)
+            // a refresh adding one of these concepts either commits before `existing` or sees these pages
             if (about.isNotEmpty()) concepts.lockMirror(exclusive = false)
             val mirrored = concepts.existing(about)
 

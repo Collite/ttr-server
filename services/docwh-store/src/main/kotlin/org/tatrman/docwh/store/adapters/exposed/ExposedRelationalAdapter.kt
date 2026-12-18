@@ -250,7 +250,7 @@ class ExposedRelationalAdapter : RelationalPort {
             emptyList()
         } else {
             // left(btrim(…)) counts characters — code points in the UTF8 database — so only the head leaves the server;
-            // btrim takes Kotlin's whitespace, so a head is what the memory profile's trim() and take give (R6)
+            // btrim takes Kotlin's whitespace, so a head is what the memory profile's trim() and take give
             val trimmed = CustomFunction("btrim", TextColumnType(), Units.contentText, stringParam(KOTLIN_WHITESPACE))
             val head = CustomFunction("left", TextColumnType(), trimmed, intParam(codePoints))
             Units

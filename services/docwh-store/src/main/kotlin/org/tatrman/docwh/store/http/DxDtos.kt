@@ -187,7 +187,7 @@ data class LoadSourceV2ResponseDto(
     val unitIds: Map<String, Long> = emptyMap(),
 )
 
-/** proto `SupersedeRunRequest` (`POST /load/supersede`) — without [oldRunId] a promotion only (P2's `PromoteRun`). */
+/** proto `SupersedeRunRequest` (`POST /load/supersede`) — without [oldRunId] a promotion only (the Pipeline's `PromoteRun`). */
 @Serializable
 data class SupersedeRequestDto(
     val oldRunId: String? = null,
@@ -231,7 +231,7 @@ internal fun LemmaDto.toInput(): LemmaInput {
     return LemmaInput(unitId, contentLemmas, lang, lemmatizer, alignment)
 }
 
-/** proto `LoadLemmasRequest` (`POST /load/lemmas`) — the `lemmatize` processor's sink (P3). */
+/** proto `LoadLemmasRequest` (`POST /load/lemmas`) — the `lemmatize` processor's sink. */
 @Serializable
 data class LoadLemmasRequestDto(
     val runId: String = "",

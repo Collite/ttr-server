@@ -172,7 +172,7 @@ class BrowseService(
         scope: ReadScope,
     ): TraverseView =
         transactor.read {
-            // the mart's sources and pages suffice to check the start; its unit ids are read for a walk that runs (R7)
+            // the mart's sources and pages suffice to check the start; its unit ids are read for a walk that runs
             val mart = martOf(scope)
             val start = startOf(input, mart)
             refuseTooWide(start.kind, input.edges, input.hops)
@@ -385,7 +385,7 @@ class BrowseService(
 
         private const val TITLE_CODE_POINTS = 80
 
-        /** The trimmed text a unit title is cut from: one code point past the title says there is more (R6). */
+        /** The trimmed text a unit title is cut from: one code point past the title says there is more. */
         private const val HEAD_CODE_POINTS = TITLE_CODE_POINTS + 1
 
         private val NODE_ORDER = compareBy<GraphNodeRef>({ it.kind }, { it.id }, { it.qname })

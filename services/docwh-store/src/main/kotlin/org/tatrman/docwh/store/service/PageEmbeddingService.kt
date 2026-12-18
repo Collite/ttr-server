@@ -28,7 +28,7 @@ data class PageBackfill(
  *
  * The store embeds no chunks: from 0.11.11 docwh-pipeline's
  * `embed-chunks` family is the only writer of chunk vectors, through `POST /load/vectors`, under its own run,
- * promoted with the chunks it embeds. Before M3 this service embedded every ACTIVE chunk run's sources a second time
+ * promoted with the chunks it embeds. Before the pipeline took this over, this service embedded every ACTIVE chunk run's sources a second time
  * (`/admin/embedSource`, now 410 `embed/retired`). The chunks loaded before 0.11.11 (v1 `legacy-load`, V5 `migration`,
  * chunk runs outside the pipeline's catalogue) keep the vectors they have, and retrieval reads them while they match the
  * query's `(model, version)`; a model change leaves them dark until their documents are registered through the pipeline

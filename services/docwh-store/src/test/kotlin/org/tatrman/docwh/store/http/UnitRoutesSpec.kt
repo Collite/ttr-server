@@ -46,7 +46,7 @@ import org.tatrman.dx.protocol.DxJson
 import java.io.File
 
 /**
- * The load surface v2 (T6) and the read surface (T7) in-process on the memory profile: the v2 tree load
+ * The load surface v2 and the read surface in-process on the memory profile: the v2 tree load
  * and its local ids, the v1 bodies 410, `/load/annotations` +
  * `/annotations` paged and filtered, `/load/supersede`, `/load/lemmas`, `/load/types`; mart scope (outside = 404, an
  * OBO caller without a mart = 400, the service identity across marts); the DX writes are the service identity's
@@ -928,7 +928,7 @@ class UnitRoutesSpec :
         }
 
         test(
-            "M3: the store embeds no chunk — /admin/embedSource is 410 embed/retired, the backfill embeds pages only",
+            "the store embeds no chunk — /admin/embedSource is 410 embed/retired, the backfill embeds pages only",
         ) {
             val c = TestCorpus()
             c.notebook("nb1")
@@ -940,7 +940,7 @@ class UnitRoutesSpec :
                         return oneHot.embed(texts)
                     }
                 }
-            // a pre-0.11.11 v1 load: its section's legacy Chunk is ACTIVE, which the backfill embedded before M3
+            // a pre-0.11.11 v1 load: its section's legacy Chunk is ACTIVE, which the backfill embedded before the pipeline took chunk embedding over
             val sourceId = c.seedV1("nb1", listOf("alpha")).source.id
             c.pageLoad.loadPages("nb1", listOf(PageLoad(0, "SUMMARY", "Page", "body", emptyList())), emptyList())
             app(c, embeddings = recording) {
@@ -979,7 +979,7 @@ class UnitRoutesSpec :
             }
         }
 
-        test("F11: GET /sources/{id}'s units are proto UnitSummary, and /load/supersede answers SupersedeRunResponse") {
+        test("GET /sources/{id}'s units are proto UnitSummary, and /load/supersede answers SupersedeRunResponse") {
             val c = TestCorpus()
             c.notebook("nb1")
             app(c) {

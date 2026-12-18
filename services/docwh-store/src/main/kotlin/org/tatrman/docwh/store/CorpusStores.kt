@@ -53,7 +53,7 @@ import org.tatrman.docwh.store.tx.Transactor
  *
  * Inside `postgres`, `docwh.store.storage.graph = age | adjacency` picks the graph
  * plane (the rollback switch): `adjacency` (default
- * until P1's certification flips it) is `graph_nodes`/`graph_edges`; `age` is
+ * until the AGE arm is certified) is `graph_nodes`/`graph_edges`; `age` is
  * openCypher on `docwh_graph` (needs the AGE extension + graph, Flyway V6_1, and
  * `USAGE` on `ag_catalog` — checked at startup). The pool sets AGE's search path per
  * connection; `docwh.store.storage.age.load-library = true` adds `LOAD 'age'` where

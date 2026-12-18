@@ -38,7 +38,7 @@ interface VectorPort {
 
     /**
      * Which of [nodeIds] of [nodeKind] have a vector of an ACTIVE run under any model (the page backfill's worklist;
-     * a candidate's vector does not count — F3).
+     * a candidate's vector does not count).
      */
     fun embedded(
         nodeKind: String,

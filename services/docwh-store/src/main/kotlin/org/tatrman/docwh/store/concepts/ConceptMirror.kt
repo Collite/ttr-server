@@ -89,7 +89,7 @@ class ConceptMirror(
     /**
      * Refresh at once, then every [interval] until [scope] ends — the poll that follows the mounted archive
      * (lex-matcher's two-clock precedent: the content id moves only when the file does, so most ticks are no-ops). The
-     * first tick is the boot refresh, and it runs in [scope], not in the caller: with F3's late link it
+     * first tick is the boot refresh, and it runs in [scope], not in the caller: with the late link it
      * may scan every active Mention, and the servers answer meanwhile. A failed tick is logged and the mirror keeps
      * what it holds.
      */
@@ -129,7 +129,7 @@ class ConceptMirror(
             val kept = (concepts.all().map { it.qname }.toSet() - incoming).size
             return RefreshResult(snapshot.snapshotId, unchanged = true, upserted = 0, kept = kept, skippedEdges = 0)
         }
-        // before the first read of what the store holds: a writer deciding by `existing` commits first or waits (R1)
+        // before the first read of what the store holds: a writer deciding by `existing` commits first or waits
         concepts.lockMirror(exclusive = true)
         val stored = concepts.all().map { it.qname }.toSet()
         val kept = (stored - incoming).size
@@ -153,7 +153,7 @@ class ConceptMirror(
             present.map { (from, to, kind) ->
                 GraphEdgeRef(GraphNodeRef.concept(from), GraphNodeRef.concept(to), kind)
             }
-        // a concept in the snapshot has exactly the snapshot's edges: what it no longer lists goes (one read, R1)
+        // a concept in the snapshot has exactly the snapshot's edges: what it no longer lists goes (one read)
         val listed = edges.map(EdgeIdentity::of).toSet()
         val stale =
             graph

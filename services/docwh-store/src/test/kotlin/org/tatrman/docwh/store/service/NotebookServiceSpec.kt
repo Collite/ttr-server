@@ -15,7 +15,7 @@ import org.tatrman.docwh.store.retrieval.RetrievalRefusedException
 
 /**
  * Marts (notebooks): create / list / get, owner from a fixture
- * principal, `visibility_roles` stored (enforcement is P4).
+ * principal, `visibility_roles` stored (the store does not enforce them).
  */
 class NotebookServiceSpec :
     StringSpec({
@@ -24,20 +24,20 @@ class NotebookServiceSpec :
             val nb =
                 service.create(
                     displayName = "Finance",
-                    ownerUserId = "bora",
+                    ownerUserId = "user-a",
                     visibilityRoles = listOf("platform-area-finance"),
                 )
 
-            nb.ownerUserId shouldBe "bora"
+            nb.ownerUserId shouldBe "user-a"
             nb.visibilityRoles shouldBe listOf("platform-area-finance")
             service.get(nb.id)!!.displayName shouldBe "Finance"
         }
 
-        "list returns every mart at v1 (visibility predicate is P4)" {
+        "list returns every mart at v1 (the store applies no visibility predicate)" {
             val service = NotebookService(InMemoryNotebookAdapter(), SnapshotTransactor())
-            val a = service.create("A", "bora")
+            val a = service.create("A", "user-a")
             val b = service.create("B", "someone-else")
-            service.list("bora").map { it.id } shouldContainExactlyInAnyOrder listOf(a.id, b.id)
+            service.list("user-a").map { it.id } shouldContainExactlyInAnyOrder listOf(a.id, b.id)
         }
 
         "get of an unknown mart is null" {

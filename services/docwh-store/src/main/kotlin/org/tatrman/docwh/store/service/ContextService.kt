@@ -182,7 +182,7 @@ class ContextService(
     /**
      * A given signal's size cap and the shape a walk yields: a finite score in [0, 1] (the
      * fusion reads the concept plane as already in [0, 1]), a distance ≥ 1, a kind that is a graph node kind (exact
-     * case, F3). Refused before anything is read.
+     * case). Refused before anything is read.
      */
     private fun checkSignal(signal: ConceptSignal) {
         if (signal.nodes.size > maxSignalNodes || signal.corroboration.size > maxSignalNodes) {
@@ -660,7 +660,7 @@ class ContextService(
         /**
          * The default concept floor published in the mart reading: between `cn.Item` in `hartland-mini`'s public mart (0.60, a hub) and a concept two of
          * five nodes name (0.70, the concept-led spec). A dial, not a law: kinds stay hubs until the lexicon names
-         * instances (DH P6).
+         * instances.
          */
         const val DEFAULT_CONCEPT_FLOOR = 0.65
 

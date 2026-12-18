@@ -54,7 +54,7 @@ import org.tatrman.dx.protocol.RunVisibility
  * load links its mentions (with their span), a refused batch and a failing transaction leave the graph as it was, and
  * a promote moves the edges from the old run to the new — `relateAll` and `unrelateAll` on AGE, inside Exposed's
  * transaction. the mirror links a concept it learns late, and `/traverse`'s width bound holds on
- * AGE, where the widest walk it allows runs as one `UNION` query (F4).
+ * AGE, where the widest walk it allows runs as one `UNION` query.
  */
 @ApplyExtension(DocwhImageGate::class)
 @Tags("component")

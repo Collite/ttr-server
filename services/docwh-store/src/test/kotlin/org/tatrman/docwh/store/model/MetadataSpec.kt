@@ -15,7 +15,7 @@ class MetadataSpec :
         "single + list round-trip through the map serializer" {
             val original: Map<String, MetadataValue> =
                 linkedMapOf(
-                    "author" to MetadataSingle("Bora"),
+                    "author" to MetadataSingle("author-a"),
                     "tags" to MetadataList(listOf("erp", "finance")),
                 )
             val json = Json.encodeToString(MetadataMapSerializer, original)
@@ -31,8 +31,8 @@ class MetadataSpec :
         }
 
         "parseMetadataJson leniently accepts primitives and arrays" {
-            val parsed = parseMetadataJson("""{"author":"Bora","tags":["a","b"]}""")
-            parsed["author"] shouldBe MetadataSingle("Bora")
+            val parsed = parseMetadataJson("""{"author":"author-a","tags":["a","b"]}""")
+            parsed["author"] shouldBe MetadataSingle("author-a")
             parsed["tags"] shouldBe MetadataList(listOf("a", "b"))
         }
 

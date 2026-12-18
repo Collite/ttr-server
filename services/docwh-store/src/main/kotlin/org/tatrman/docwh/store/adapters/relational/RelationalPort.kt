@@ -83,7 +83,7 @@ interface RelationalPort {
     /**
      * What a listing titles units by (`POST /traverse`): each unit's metadata `title` and the first [codePoints] code
      * points of its text with the whitespace Kotlin's `trim()` removes cut from both ends first — so a text led by
-     * blank lines heads with its words. Only the head leaves the store, never the whole text (F4).
+     * blank lines heads with its words. Only the head leaves the store, never the whole text.
      * Unknown ids are absent.
      */
     fun unitHeads(

@@ -35,7 +35,7 @@ import org.tatrman.docwh.store.service.AnnotationLoadService
 import org.tatrman.dx.protocol.RunVisibility
 
 /**
- * The mirror's late link (F3) and a writer that decides by `concepts.existing` race at READ
+ * The mirror's late link and a writer that decides by `concepts.existing` race at READ
  * COMMITTED: a refresh adds `cn.X` and lists the active Mentions of it; meanwhile a load (or a promote) of a run that
  * mentions `cn.X` cannot see the uncommitted concept, so it writes no edge, and the refresh's list ran before the load
  * committed. Both commit, `cn.X` is now stored, and no later refresh links it. The mirror's advisory lock makes them

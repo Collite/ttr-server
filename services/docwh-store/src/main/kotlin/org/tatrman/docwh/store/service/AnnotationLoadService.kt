@@ -193,7 +193,7 @@ class AnnotationLoadService(
             // an Import.<name> no pack declared is stored under its own key with Import's schema (annotations.type is a
             // FK), marked `derived:` so it keeps resolving to Import and follows it
             if (derivedTypes.isNotEmpty()) annotations.upsertTypes(derivedTypes.values.toList())
-            // a refresh adding one of these concepts either commits before `existing` or sees this load (R1)
+            // a refresh adding one of these concepts either commits before `existing` or sees this load
             if (mentioned.any { it != null }) concepts.lockMirror(exclusive = false)
             val known = concepts.existing(mentioned.filterNotNull())
             val unknown =
@@ -248,7 +248,7 @@ class AnnotationLoadService(
 
     /**
      * `POST /load/supersede` (`SupersedeRunRequest`): [newRunId] becomes ACTIVE; with [oldRunId]
-     * the old run becomes SUPERSEDED and its annotations point at their replacements. P2's `PromoteRun` uses both
+     * the old run becomes SUPERSEDED and its annotations point at their replacements. the Pipeline's `PromoteRun` uses both
      * forms. One transaction. SUPERSEDED is terminal (`candidate → active → superseded`): a superseded run can be
      * neither promoted again — its rows keep `superseded_by`, so nothing of it would show — nor superseded twice.
      */
@@ -276,7 +276,7 @@ class AnnotationLoadService(
             }
             annotations.supersede(oldRunId, newRunId)
             // the graph follows the visible set: the new run's mentions in, the old run's out — the new run's after
-            // the mirror's lock, so a refresh adding one of their concepts commits first or sees this promote (R1)
+            // the mirror's lock, so a refresh adding one of their concepts commits first or sees this promote
             concepts.lockMirror(exclusive = false)
             graph.relateAll(mentionEdgesOf(newRunId))
             oldRunId?.let { graph.unrelateAll(mentionEdgesOf(it)) }

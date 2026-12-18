@@ -406,7 +406,7 @@ class AnnotationLoadServiceSpec :
 
         // ── Run visibility transitions ──────────────────────────────────────────────────────────────────────────────────────────────
 
-        test("F2: SUPERSEDED is terminal — promoting it again, or superseding it twice, is 422 run/supersede") {
+        test("SUPERSEDED is terminal — promoting it again, or superseding it twice, is 422 run/supersede") {
             val (c, u) = corpus()
             c.annotationLoad.load("A", RunVisibility.ACTIVE, listOf(mention(u)))
             val b = c.annotationLoad.load("B", RunVisibility.CANDIDATE, listOf(mention(u))).ids
@@ -429,7 +429,7 @@ class AnnotationLoadServiceSpec :
                 .map { it.id } shouldBe b
         }
 
-        test("F3: a span stays in its annotation's source; a Chunk spans something, a Mention need not") {
+        test("a span stays in its annotation's source; a Chunk spans something, a Mention need not") {
             val (c, u) = corpus()
             val sibling = c.relational.insertSections(u.sourceId, "sibling section").single()
             val other = c.relational.insertSource(NewSource(title = "other"))
@@ -471,7 +471,7 @@ class AnnotationLoadServiceSpec :
         }
 
         test(
-            "F5: a pack cannot redefine an engine type (Import.<name> is its to declare); an older engine leaves a newer",
+            "a pack cannot redefine an engine type (Import.<name> is its to declare); an older engine leaves a newer",
         ) {
             val c = TestCorpus()
 
@@ -496,7 +496,7 @@ class AnnotationLoadServiceSpec :
             c.annotations.type("Mention") shouldBe newer
         }
 
-        test("F7: a type re-loaded at the same version with a changed schema validates against the new schema") {
+        test("a type re-loaded at the same version with a changed schema validates against the new schema") {
             val (c, u) = corpus()
 
             fun review(required: String) =
@@ -519,7 +519,7 @@ class AnnotationLoadServiceSpec :
                 "annotation/schema"
         }
 
-        test("F8: an undeclared Import.<name> is derived — it follows Import, and a boot refreshes it") {
+        test("an undeclared Import.<name> is derived — it follows Import, and a boot refreshes it") {
             val (c, u) = corpus()
             val facts = """{"recorded":true,"source":"erp"}"""
 
@@ -554,7 +554,7 @@ class AnnotationLoadServiceSpec :
         }
 
         test(
-            "F10: a payload with trailing tokens, or carrying U+0000, is 422 annotation/schema, not a 500 from the write",
+            "a payload with trailing tokens, or carrying U+0000, is 422 annotation/schema, not a 500 from the write",
         ) {
             val (c, u) = corpus()
             refused {
@@ -582,7 +582,7 @@ class AnnotationLoadServiceSpec :
         }
 
         test(
-            "R1: what Jackson's limits, the nesting bound or jsonb's numeric range refuse is 422 annotation/schema, " +
+            "what Jackson's limits, the nesting bound or jsonb's numeric range refuse is 422 annotation/schema, " +
                 "not a 500; jsonb's range loads on both of its sides",
         ) {
             val (c, u) = corpus()

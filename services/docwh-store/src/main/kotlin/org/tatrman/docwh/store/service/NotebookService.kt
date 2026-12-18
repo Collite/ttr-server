@@ -16,7 +16,7 @@ import java.util.UUID
 /**
  * Marts (notebooks) — create / list / get + m:n membership.
  * Owner comes from a fixture principal at v1; the real OBO bearer + the
- * `visibility_roles ∩ caller_roles` predicate are Phase 4. `visibility_roles` is
+ * `visibility_roles ∩ caller_roles` predicate are not enforced here yet. `visibility_roles` is
  * stored now (not yet enforced).
  */
 class NotebookService(
@@ -104,7 +104,7 @@ class NotebookService(
     /**
      * The mart's reading, null when no such mart: its record and, with [walk], the walk fields an
      * outside concept walker needs to compute the signal as the store does ([MartReading]). Without [walk] it is the
-     * record alone, as before G2 — what docwh-mcp's ACL check reads before every mart call.
+     * record alone, as before the walk fields were added — what docwh-mcp's ACL check reads before every mart call.
      */
     fun reading(
         id: String,

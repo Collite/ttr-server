@@ -200,7 +200,7 @@ class PageLoadServiceSpec :
             notebooks.memberCount("nb") shouldBe 2
             graph.neighbors(GraphNodeRef("page", first[0]), setOf(GraphEdgeKind.MENTIONS)).map { it.to.id } shouldBe
                 listOf(first[1])
-            // a repeat that drafts one more page (the LLM's second call) writes nothing: R3; another step writes its own
+            // a repeat that drafts one more page (the LLM's second call) writes nothing; another step writes its own
             val more =
                 pages + PageLoad(2, "ENTITY", "Lidl", "# L", listOf(6), ConceptRefInput("customer", "wiki:l", "L"))
             service.loadPages("nb", more, links, loadKey = "p-1.compile.doc") shouldBe first

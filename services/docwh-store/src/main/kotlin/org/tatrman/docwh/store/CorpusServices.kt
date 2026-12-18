@@ -124,7 +124,7 @@ class CorpusServices(
             return floor
         }
 
-        /** `ignore` is the sole concept-ids mode after G4. */
+        /** `ignore` is the sole concept-ids mode. */
         internal fun checkConceptIdsMode(config: Config) {
             val key = "docwh.store.retrieval.concept-ids"
             require(!config.hasPath(key) || config.getString(key).trim() == "ignore") {

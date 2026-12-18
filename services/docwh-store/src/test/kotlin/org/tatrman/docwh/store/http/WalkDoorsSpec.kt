@@ -62,7 +62,7 @@ import org.tatrman.docwh.store.service.PageLoad
  * direct count, the walk's `nodeCount`), weighs each concept as the store does and sends the signal it computed as
  * `conceptSignal`. It is handed no store setting: everything it weighs by comes through a door.
  *
- * On G1's fixture (`hartland-mini`'s graph arm) plus one wiki page — `ABOUT` a public concept that reaches nothing,
+ * On `hartland-mini`'s graph-arm fixture plus one wiki page — `ABOUT` a public concept that reaches nothing,
  * `DERIVED_FROM` a unit no concept mentions, so that unit is reached **only through a page** — and four copies of the
  * public mart whose stored profiles differ in what the doors must carry (pages off; 1, 3 and 0 hops): every question ×
  * every concept set its mart's questions name × the mart's profile and the benchmark's, on two stores configured at
@@ -335,7 +335,7 @@ class WalkDoorsSpec :
                 nodesIn(public) shouldContain ("unit" to pageUnit)
                 nodesIn("walk-no-pages") shouldNotContain ("unit" to pageUnit)
                 nodesIn("walk-no-pages").map { it.first } shouldNotContain "page"
-                // F4: one hop reaches the page alone, three reach its unit too
+                // one hop reaches the page alone, three reach its unit too
                 nodesIn("walk-hops-1") shouldNotContain ("unit" to pageUnit)
                 nodesIn("walk-hops-3") shouldContain ("unit" to pageUnit)
                 // no plane at 0 hops

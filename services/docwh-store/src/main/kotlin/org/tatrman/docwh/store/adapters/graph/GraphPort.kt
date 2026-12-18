@@ -11,7 +11,7 @@ package org.tatrman.docwh.store.adapters.graph
  * tables `graph_nodes`/`graph_edges` (`ExposedGraphAdapter` — the rollback arm,
  * never dropped) and `InMemoryGraphAdapter` (test/memory). The postgres
  * profile picks one with `docwh.store.storage.graph = age | adjacency` (default
- * `adjacency` until P1's certification flips it); `POST /admin/migrateGraph`
+ * `adjacency` until the AGE arm is certified); `POST /admin/migrateGraph`
  * copies one arm into the other. Writes happen inside the caller's `Transactor`
  * (the four-plane fan-out for `CONTAINS`, the annotation load for `MENTIONS`).
  *
@@ -21,13 +21,13 @@ package org.tatrman.docwh.store.adapters.graph
  * [walk].
  */
 enum class GraphEdgeKind {
-    CONTAINS, // Source → Unit (structural; wired P2)
-    DERIVED_FROM, // Page → Source/Unit (provenance; P3)
-    MENTIONS, // Page → Entity/Page (P3); DX: Unit → Concept {annotation_id, span_unit_id, span_start, span_end, …}
-    ABOUT, // Page → Concept (P3)
-    RELATED, // Page ↔ Page (P3)
-    SAME_AS, // Page ↔ Page (P3)
-    CONTRADICTS, // Page ↔ Page (P3)
+    CONTAINS, // Source → Unit (structural)
+    DERIVED_FROM, // Page → Source/Unit (provenance)
+    MENTIONS, // Page → Entity/Page; DX: Unit → Concept {annotation_id, span_unit_id, span_start, span_end, …}
+    ABOUT, // Page → Concept
+    RELATED, // Page ↔ Page
+    SAME_AS, // Page ↔ Page
+    CONTRADICTS, // Page ↔ Page
     IS_A, // Concept → Concept (DX, mirrored from cn)
     INVOLVES, // Concept → Concept (DX, mirrored from cn)
     ;

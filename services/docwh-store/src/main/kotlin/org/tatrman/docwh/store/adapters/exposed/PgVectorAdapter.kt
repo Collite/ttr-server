@@ -120,7 +120,7 @@ class PgVectorAdapter : VectorPort {
     ): Set<Long> {
         if (nodeIds.isEmpty()) return emptySet()
         require(nodeKind in NodeVectorRecord.KINDS) { "node kind $nodeKind" }
-        // F3: an ACTIVE run's vector only — a candidate's must not stop the backfill from embedding a live node
+        // an ACTIVE run's vector only — a candidate's must not stop the backfill from embedding a live node
         return select(
             "SELECT DISTINCT dv.node_id AS node_id FROM doc_vectors dv " +
                 "JOIN runs_visibility rv ON rv.run_id = dv.run_id AND rv.visibility = 'ACTIVE' " +

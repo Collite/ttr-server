@@ -46,11 +46,11 @@ private val log = LoggerFactory.getLogger("org.tatrman.docwh.store.Application")
  *
  * The corpus planes are selected by `docwh.store.storage.profile` ([CorpusStores]):
  * `memory` (the default — pod runs with no DB; ingest→query round-trips in-process)
- * or `postgres` (deploy, Stage 1.3). `/ready` reports 200 once the stores wire.
+ * or `postgres` (deploy). `/ready` reports 200 once the stores wire.
  *
  * The concept mirror's first refresh is asynchronous: it is the poll's first tick, started after the
  * API server and beside the probe server. Until it commits, the mirror holds what the database held at boot — a load
- * that names a concept it does not hold yet writes no edge, and the refresh links it when the concept arrives (F3).
+ * that names a concept it does not hold yet writes no edge, and the refresh links it when the concept arrives.
  */
 fun main() {
     val config = ConfigFactory.load()
@@ -66,7 +66,7 @@ fun main() {
     embeddedServer(Netty, port = httpPort, host = "0.0.0.0", module = {
         apiModule(services)
     }).start(wait = false)
-    log.info("docwh-store REST API started on :{} (Stage 1.2 — ingest + keyword query + marts)", httpPort)
+    log.info("docwh-store REST API started on :{}", httpPort)
 
     // the concept mirror's poll, its first refresh at once and off this thread: with the late link
     // it may scan every active Mention, so it must not hold back the probe server below — the liveness probe would
@@ -109,7 +109,6 @@ fun Application.probeModule(
             call.respond(
                 buildJsonObject {
                     put("status", "UP")
-                    put("stage", "1.2")
                     put("profile", storageProfile)
                 },
             )
@@ -118,9 +117,8 @@ fun Application.probeModule(
             call.respond(
                 buildJsonObject {
                     put("service", "docwh-store")
-                    put("stage", "1.2")
                     put("profile", storageProfile)
-                    put("planes", "relational + fulltext (vector/graph → P2)")
+                    put("planes", "relational + fulltext + vector + graph")
                 },
             )
         }

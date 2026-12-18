@@ -8,7 +8,7 @@ import org.tatrman.docwh.store.corpus.NotebookRecord
  * The notebooks (marts) plane (`notebooks` + `notebook_members`).
  * A notebook is an m:n curated subset of the corpus; membership is what mart-
  * scoped retrieval filters against ([memberSourceIds]). Owner + `visibility_roles`
- * are stored at v1; OBO/Validate enforcement is P4.
+ * are stored at v1; the store does not enforce them itself (OBO/Validate).
  */
 interface NotebookPort {
     /** A new mart; never a replaced one — an existing id throws [NotebookExistsException], a concurrent create's too. */

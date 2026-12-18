@@ -15,7 +15,7 @@ import java.security.MessageDigest
  * service identity), and with no token configured there is no service identity at all, so every read names a mart
  * and the DX writes are closed.
  *
- * The store validates no OBO token itself yet (the RLS edge is `docwh-mcp`'s, enforcement lands with P4).
+ * The store validates no OBO token itself yet (the RLS edge is `docwh-mcp`'s; the store does not enforce it yet).
  */
 class CallerIdentity(
     serviceToken: String?,
