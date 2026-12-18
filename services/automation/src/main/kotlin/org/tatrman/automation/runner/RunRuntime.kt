@@ -21,6 +21,7 @@ import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.ledger.RunQueue
 import org.tatrman.automation.ledger.StagingRetention
 import org.tatrman.automation.staging.StagingSweeper
+import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.queue.RunWorkQueue
 import org.tatrman.automation.staging.Staging
@@ -58,6 +59,7 @@ class RunRuntime(
     foreignWorker: ForeignDryWorker? = null,
     nativeTelemetry: NativeStepTelemetry? = null,
     writeTelemetry: WriteTelemetry? = null,
+    adHocTelemetry: AdHocTelemetry? = null,
 ) {
     private val shutdownLock = Mutex()
     private var shutdownComplete = false
@@ -131,6 +133,7 @@ class RunRuntime(
                 config.budgets.syncDefault,
             ),
             clock,
+            attempts = adHocTelemetry,
         )
     val ledger: Ledger = ledger
 
@@ -151,6 +154,7 @@ class RunRuntime(
             org.tatrman.automation.writer
                 .ApprovalExpiry(engineHistory, config.engine.clientId),
             held,
+            attempts = adHocTelemetry,
         )
     val served: () -> Bundle? = served
     val approver =

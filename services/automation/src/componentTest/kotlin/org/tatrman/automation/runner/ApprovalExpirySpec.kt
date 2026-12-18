@@ -56,8 +56,11 @@ import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.ProtocolSection
 import org.tatrman.automation.ledger.RUN_KIND_PERFORM
 import org.tatrman.automation.ledger.RUN_KIND_RECIPE
+import org.tatrman.automation.ledger.RunRecord
 import org.tatrman.automation.ledger.RunStatus
 import org.tatrman.automation.ledger.TerminalRun
+import org.tatrman.automation.obs.AdHocObservations
+import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.obs.WriteObservations
 import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.writer.RowWritesQueryFake
@@ -78,15 +81,23 @@ private const val PERFORM = "/automation/deployments/$DEPLOYMENT/actions/hold/pe
 class ApprovalExpirySpec :
     StringSpec({
         val observations = WriteObservations()
+        val attempts = AdHocObservations()
         beforeEach {
             LedgerTestDb.reset()
             observations.reset()
+            attempts.reset()
         }
-        afterSpec { observations.close() }
+        afterSpec {
+            observations.close()
+            attempts.close()
+        }
         afterEach { dropWetRuntime() }
 
         suspend fun verifyLinkedHold(observed: Boolean) {
-            expiryFixture(observe = observations.telemetry.takeIf { observed }) { fixture ->
+            expiryFixture(
+                observe = observations.telemetry.takeIf { observed },
+                telemetry = attempts.telemetry,
+            ) { fixture ->
                 val (f, runtime, engine, history, fake) = fixture
                 val original = waiting(f, runtime, engine)
                 val waitingAt = f.base.now
@@ -150,6 +161,8 @@ class ApprovalExpirySpec :
                 val expected = if (observed) listOf("group/acknowledged", "history/acknowledged") else emptyList()
                 observations.outcomes(UUID.fromString(hold)) shouldBe expected
                 observations.outcomes(original) shouldBe originalEvents
+                attempts.outcomes(UUID.fromString(hold)) shouldBe listOf("perform/verified_expiry/claimed/succeeded")
+                attempts.outcomes(original) shouldBe emptyList()
                 writes(hold, engine.token).map { it["event"]?.jsonPrimitive?.content } shouldBe
                     listOf("begin", "outcome", "outcome", "performed")
                 writes(original.toString(), engine.token).count { it["event"] == JsonPrimitive("held-expire") } shouldBe
@@ -164,7 +177,8 @@ class ApprovalExpirySpec :
         }
 
         "missing or mismatched trusted evidence refuses before changing the original or dispatching a hold" {
-            expiryFixture(observe = observations.telemetry) { (f, runtime, engine, history, fake, realm) ->
+            expiryFixture(observe = observations.telemetry, telemetry = attempts.telemetry) { fixture ->
+                val (f, runtime, engine, history, fake, realm) = fixture
                 val original = waiting(f, runtime, engine)
                 history.original = original.toString()
                 val before = fake.writes.size
@@ -200,6 +214,7 @@ class ApprovalExpirySpec :
                 error["code"] shouldBe JsonPrimitive("identity")
                 error.getValue("detail").jsonObject["reason"] shouldBe JsonPrimitive("unverified-expiry")
                 observations.outcomes() shouldBe observed
+                attempts.outcomes() shouldBe emptyList()
                 fake.writes.size shouldBe before
                 f.ledger
                     .heldGroup(original, orderKey("4711"))
@@ -250,8 +265,17 @@ class ApprovalExpirySpec :
 
         "retry after the hold committed but before sealing reuses the linked run and journaled writes" {
             var failSeal = true
-            expiryFixture(keys = listOf("4711"), observe = observations.telemetry, ledgerFor = { ledger ->
+            var staleHold: UUID? = null
+            val ledgerFor: (Ledger) -> Ledger = { ledger ->
                 spyk(ledger).also { spy ->
+                    every { spy.findRun(any()) } answers {
+                        val record: RunRecord? = callOriginal()
+                        if (record != null && firstArg<UUID>() == staleHold) {
+                            record.copy(open = record.open.copy(modelFp = "synthetic-different-model"))
+                        } else {
+                            record
+                        }
+                    }
                     every { spy.finishAdHocRun(any(), any(), any()) } answers {
                         if (failSeal) {
                             failSeal = false
@@ -260,7 +284,13 @@ class ApprovalExpirySpec :
                         callOriginal()
                     }
                 }
-            }) { fixture ->
+            }
+            expiryFixture(
+                keys = listOf("4711"),
+                observe = observations.telemetry,
+                telemetry = attempts.telemetry,
+                ledgerFor = ledgerFor,
+            ) { fixture ->
                 val (f, runtime, engine, history, fake, realm) = fixture
                 val original = waiting(f, runtime, engine, keys = listOf("4711"))
                 history.original = original.toString()
@@ -309,6 +339,27 @@ class ApprovalExpirySpec :
                 } finally {
                     f.base.now = beforeHistoricalRead
                 }
+                val holdId = UUID.fromString(hold)
+                val claimed = "perform/verified_expiry/claimed/unknown"
+                attempts.outcomes(holdId) shouldBe listOf(claimed)
+                staleHold = holdId
+                try {
+                    val refused = perform(engine.token, request)
+                    refused.status shouldBe HttpStatusCode.Conflict
+                    val error =
+                        Json
+                            .parseToJsonElement(refused.bodyAsText())
+                            .jsonObject
+                            .getValue("error")
+                            .jsonObject
+                    error["code"] shouldBe JsonPrimitive("superseded")
+                } finally {
+                    staleHold = null
+                }
+                attempts.outcomes(holdId) shouldBe listOf(claimed)
+                observations.outcomes(holdId) shouldBe expected
+                writes(hold, engine.token) shouldBe journal
+                fake.writes.size shouldBe before + 2
                 f.base.now = f.base.now.plusSeconds(3600)
                 f.ledger.abandonExpiredRuns() shouldBe emptyList()
                 fixture.endings.map { it.kind to it.status } shouldBe listOf(RUN_KIND_RECIPE to RunStatus.CLOSED)
@@ -324,7 +375,10 @@ class ApprovalExpirySpec :
                 sealed.dropLast(1) shouldBe journal
                 sealed.last()["event"] shouldBe JsonPrimitive("performed")
                 sealed.count { it["event"] == JsonPrimitive("performed") } shouldBe 1
-                observations.outcomes(UUID.fromString(hold)) shouldBe expected
+                observations.outcomes(holdId) shouldBe expected
+                val resumed = listOf(claimed, "perform/verified_expiry/resumed/succeeded")
+                attempts.outcomes(holdId) shouldBe resumed
+                attempts.outcomes(original) shouldBe emptyList()
                 fixture.endings.map { it.kind to it.status } shouldBe
                     listOf(RUN_KIND_RECIPE to RunStatus.CLOSED, RUN_KIND_PERFORM to RunStatus.CLOSED)
 
@@ -335,14 +389,16 @@ class ApprovalExpirySpec :
                 replayed["replayed"] shouldBe JsonPrimitive(true)
                 writes(hold, engine.token) shouldBe sealed
                 fake.writes.size shouldBe before + 2
-                observations.outcomes(UUID.fromString(hold)) shouldBe expected
+                observations.outcomes(holdId) shouldBe expected
+                attempts.outcomes(holdId) shouldBe resumed
                 fixture.endings.map { it.kind to it.status } shouldBe
                     listOf(RUN_KIND_RECIPE to RunStatus.CLOSED, RUN_KIND_PERFORM to RunStatus.CLOSED)
             }
         }
 
         "retry stays pending when the hold committed but the Door response was lost" {
-            expiryFixture(observe = observations.telemetry) { (f, runtime, engine, history, fake) ->
+            expiryFixture(observe = observations.telemetry, telemetry = attempts.telemetry) { fixture ->
+                val (f, runtime, engine, history, fake) = fixture
                 val original = waiting(f, runtime, engine)
                 history.original = original.toString()
                 val before = fake.writes.size
@@ -358,9 +414,11 @@ class ApprovalExpirySpec :
                 fake.writes.size shouldBe before + 1
                 salesState("4711") shouldBe listOf("held", "Sales")
 
+                val holdId = UUID.fromString(hold)
                 val journal = writes(hold, engine.token)
                 journal.map { it["event"]?.jsonPrimitive?.content } shouldBe listOf("begin", "outcome")
-                observations.outcomes(UUID.fromString(hold)) shouldBe listOf("group/unknown")
+                observations.outcomes(holdId) shouldBe listOf("group/unknown")
+                attempts.outcomes(holdId) shouldBe listOf("perform/verified_expiry/claimed/unknown")
 
                 fake.loseCommit = { false }
                 val retry = perform(engine.token, request)
@@ -368,13 +426,20 @@ class ApprovalExpirySpec :
                 Json.parseToJsonElement(retry.bodyAsText()).jsonObject["error"] shouldBe error
                 read("/automation/runs/$hold", engine.token)["status"] shouldBe JsonPrimitive("open")
                 writes(hold, engine.token) shouldBe journal
-                observations.outcomes(UUID.fromString(hold)) shouldBe listOf("group/unknown")
+                observations.outcomes(holdId) shouldBe listOf("group/unknown")
+                attempts.outcomes(holdId) shouldBe
+                    listOf(
+                        "perform/verified_expiry/claimed/unknown",
+                        "perform/verified_expiry/resumed/unknown",
+                    )
+                attempts.outcomes(original) shouldBe emptyList()
                 fake.writes.size shouldBe before + 1
             }
         }
 
         "retry cannot attribute a separate Sales hold to the expiry run" {
-            expiryFixture(observe = observations.telemetry) { (f, runtime, engine, history, fake) ->
+            expiryFixture(observe = observations.telemetry, telemetry = attempts.telemetry) { fixture ->
+                val (f, runtime, engine, history, fake) = fixture
                 val original = waiting(f, runtime, engine)
                 history.original = original.toString()
                 val request = expiryRequest(original)
@@ -403,6 +468,8 @@ class ApprovalExpirySpec :
                 salesState("4711") shouldBe listOf("held", "Sales")
                 wetQuery("SELECT run::text FROM wet_runtime.state_history") shouldBe listOf(listOf(separateRun))
                 fake.writes.size shouldBe before + 3
+
+                attempts.outcomes(UUID.fromString(separateRun)) shouldBe listOf("perform/typed/claimed/succeeded")
 
                 val retry = perform(engine.token, request)
                 retry.status shouldBe HttpStatusCode.ServiceUnavailable
@@ -500,6 +567,7 @@ private suspend fun expiryFixture(
     ledgerFor: (Ledger) -> Ledger = { it },
     keys: List<String> = listOf("4711", "4712"),
     observe: WriteTelemetry? = null,
+    telemetry: AdHocTelemetry? = null,
     test: suspend ApplicationTestBuilder.(ExpiryFixture) -> Unit,
 ) {
     TestRealm().use { realm ->
@@ -537,7 +605,7 @@ private suspend fun expiryFixture(
                     },
                 )
             wetSql("INSERT INTO public.sales_order VALUES ('4712', 'placed', 'AR')")
-            val runtime = f.start()
+            val runtime = f.start(adHocTelemetry = telemetry)
             try {
                 testApplication {
                     application {

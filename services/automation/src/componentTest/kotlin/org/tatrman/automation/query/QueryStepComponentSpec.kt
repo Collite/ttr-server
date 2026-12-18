@@ -7,12 +7,18 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.mockk.every
+import io.mockk.spyk
+import io.opentelemetry.api.trace.Span
+import io.opentelemetry.api.trace.SpanContext
+import io.opentelemetry.extension.kotlin.asContextElement
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
@@ -22,12 +28,17 @@ import io.ktor.server.auth.authenticate
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonArray
@@ -52,9 +63,12 @@ import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.ledger.Claim
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.RunStatus
 import org.tatrman.automation.ledger.TerminalRun
+import org.tatrman.automation.obs.AdHocObservations
+import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.QueryDoor
 import org.tatrman.automation.runner.QueryRun
@@ -72,14 +86,22 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** S3.1 T1: `POST /automation/query` + `variables`, the queries and runs lists, the templates route — real ledger. */
 class QueryStepComponentSpec :
     StringSpec({
         LedgerTestDb.ready()
-        beforeEach { LedgerTestDb.reset() }
+        val attempts = AdHocObservations()
+        beforeEach {
+            LedgerTestDb.reset()
+            attempts.reset()
+        }
+        afterSpec { attempts.close() }
 
         val loaded =
             BundleLoader(AuthorMap(emptyMap())).load(
@@ -123,7 +145,11 @@ class QueryStepComponentSpec :
             var refuse: (RunRequest) -> ResponseMessage? = { null },
             var golemAnswer: GolemAnswer = GolemAnswer(QueryVerdict.ANSWERED),
             val served: Bundle = bundle,
-            ledgerClock: Clock = Clock.systemUTC(),
+            telemetry: AdHocTelemetry? = attempts.telemetry,
+            private val beforeAsk: suspend (String) -> Unit = {},
+            clock: Clock = Clock.systemUTC(),
+            ledgerClock: Clock = clock,
+            ledgerFor: (Ledger) -> Ledger = { it },
         ) {
             /** review-273 F7: the sweep abandons the run while the Golem is still answering. */
             var abandonDuringAsk = false
@@ -131,14 +157,18 @@ class QueryStepComponentSpec :
             val asked: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
             var beforeGolem: suspend () -> Unit = {}
             val endings = Collections.synchronizedList(mutableListOf<TerminalRun>())
-            val ledger = Ledger(Duration.ofMinutes(30), ledgerClock, terminalRun = { endings += it })
+            val compiled: MutableList<RunRequest> = Collections.synchronizedList(mutableListOf())
+            val askBudgets: MutableList<Duration> = Collections.synchronizedList(mutableListOf())
+            val ledger = ledgerFor(Ledger(Duration.ofMinutes(30), ledgerClock, terminalRun = { endings += it }))
             private val query =
                 object : QueryRun {
                     override suspend fun compile(request: RunRequest): CompileResponse =
                         CompileResponse
                             .newBuilder()
-                            .apply { refuse(request)?.let { addMessages(it) } }
-                            .build()
+                            .apply {
+                                compiled += request
+                                refuse(request)?.let { addMessages(it) }
+                            }.build()
 
                     override fun run(request: RunRequest): Flow<ResultBatch> =
                         flow {
@@ -154,9 +184,11 @@ class QueryStepComponentSpec :
                         }
                 }
             val golem =
-                Golem { bearer, agent, question, originRef, _ ->
+                Golem { bearer, agent, question, originRef, budget ->
                     asked += listOf(bearer, agent, question, originRef)
+                    askBudgets += budget
                     beforeGolem()
+                    beforeAsk(question)
                     if (abandonDuringAsk) ledger.markStatus(UUID.fromString(originRef), RunStatus.ABANDONED)
                     golemAnswer
                 }
@@ -179,9 +211,31 @@ class QueryStepComponentSpec :
                     setOf("demo/erp_db", "demo/automation_db"),
                     { false },
                     QueryLimits(defaultLimit = 1000, maxLimit = 10_000, maxTableRows = 500),
+                    clock = clock,
+                    attempts = telemetry,
                 )
 
             suspend fun run(json: String) = step.run(Json.decodeFromString(QueryRequest.serializer(), json), caller)
+        }
+
+        fun ApplicationTestBuilder.mount(
+            f: Fixture,
+            realm: TestRealm,
+        ) {
+            application {
+                install(ContentNegotiation) { json() }
+                install(StatusPages) { installAutomationErrors() }
+                val verifier =
+                    CallerVerifier(
+                        JwksBearerVerifier(
+                            HttpJwksKeySource(realm.jwksUrl),
+                            TestRealm.ISSUER,
+                            TestRealm.AUDIENCE,
+                        ),
+                    )
+                install(Authentication) { AutomationBearerProvider.register(this, verifier) }
+                routing { authenticate(AUTOMATION_AUTH) { queryRoutes(f.step, { bundle }, f.ledger) } }
+            }
         }
 
         fun code(block: suspend () -> Unit) =
@@ -215,6 +269,7 @@ class QueryStepComponentSpec :
             // The run is a closed `query` run with a sealed one-shot protocol record.
             val run = UUID.fromString(r.run.id)
             f.ledger.findRun(run)!!.status shouldBe RunStatus.CLOSED
+            attempts.outcomes(run) shouldBe listOf("query/query/claimed/succeeded")
             val islands =
                 f.ledger
                     .readProtocol(run, caller.sub)
@@ -294,6 +349,8 @@ class QueryStepComponentSpec :
                 ErrorCode.STATEMENT
             code { f.run("""{"statement":"SELECT 1","asOf":"2026-11-02T05:00:00Z"}""") } shouldBe ErrorCode.AS_OF
             f.endings.map { it.status } shouldBe listOf(RunStatus.FAILED, RunStatus.CLOSED)
+            attempts.outcomes() shouldBe listOf("query/statement/claimed/refused", "query/statement/claimed/succeeded")
+            f.ledger.listRuns(caller.sub).size shouldBe 2
         }
 
         "a Golem question runs the headless turn as the caller; TABLE → frame, refusal/clarify → verdict, others null" {
@@ -312,6 +369,8 @@ class QueryStepComponentSpec :
                     """{"golem":{"agent":"sales","question":"revenue of {customer}?"},"parameters":{"customer":"C-1"},$spec}""",
                 )
             out.response.variables.toString() shouldBe """{"r":120.5,"v":"answered"}"""
+            out.status shouldBe 200
+            attempts.outcomes(UUID.fromString(out.response.run.id)) shouldBe listOf("query/golem/claimed/succeeded")
             val (bearer, agent, question, originRef) = f.asked.single()
             bearer shouldBe "maya-bearer" // ✅AU-P3-2: the caller's bearer, no service identity
             agent shouldBe "sales"
@@ -330,6 +389,9 @@ class QueryStepComponentSpec :
             for (verdict in listOf(QueryVerdict.REFUSED, QueryVerdict.CLARIFY)) {
                 f.golemAnswer = GolemAnswer(verdict, code = "REFUSE")
                 val other = f.run("""{"golem":{"agent":"sales","question":"why?"},$spec}""")
+                other.status shouldBe 200
+                attempts.outcomes(UUID.fromString(other.response.run.id)) shouldBe
+                    listOf("query/golem/claimed/${verdict.wire}")
                 other.response.verdict shouldBe verdict.wire
                 other.response.variables.toString() shouldBe """{"r":null,"v":"${verdict.wire}"}"""
                 other.response.rows.shouldBeEmpty()
@@ -362,6 +424,7 @@ class QueryStepComponentSpec :
                 it.recipe shouldBe ordersOf.qname.dotted()
                 it.status shouldBe RunStatus.CLOSED
             }
+            attempts.outcomes(UUID.fromString(first.response.run.id)) shouldBe listOf("query/query/claimed/succeeded")
         }
 
         "a running query returns its handle and clarification counts only when the query closes" {
@@ -387,6 +450,252 @@ class QueryStepComponentSpec :
             f.run(body).response.replayed shouldBe true
             f.asked.size shouldBe 1
             f.endings.single().status shouldBe RunStatus.CLOSED
+        }
+
+        "the mounted Query route returns one active handle and then replays without another attempt" {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val f =
+                Fixture(beforeAsk = {
+                    entered.complete(Unit)
+                    release.await()
+                })
+            val body =
+                """{"golem":{"agent":"sales","question":"q"},"idempotencyKey":"same","variables":{"v":"verdict"}}"""
+            TestRealm().use { realm ->
+                val token = realm.person("maya", listOf("hartland-sales-managers"))
+                testApplication {
+                    mount(f, realm)
+
+                    suspend fun request() =
+                        client.post("/automation/query") {
+                            bearerAuth(token)
+                            contentType(ContentType.Application.Json)
+                            setBody(body)
+                        }
+                    coroutineScope {
+                        val running = async { request() }
+                        entered.await()
+                        val id = f.asked.single().last()
+                        try {
+                            val active = request()
+                            active.status shouldBe HttpStatusCode.Accepted
+                            active.headers[HttpHeaders.Location] shouldBe "/automation/runs/$id"
+                            active.headers[HttpHeaders.RetryAfter] shouldBe "5"
+                            val handle = Json.decodeFromString<QueryResponse>(active.bodyAsText())
+                            handle.verdict shouldBe "running"
+                            handle.run.id shouldBe id
+                            attempts.outcomes() shouldBe emptyList()
+                            f.ledger.findRun(UUID.fromString(id))!!.status shouldBe RunStatus.OPEN
+                        } finally {
+                            release.complete(Unit)
+                        }
+                        val done = running.await()
+                        done.status shouldBe HttpStatusCode.OK
+                        val replay = request()
+                        replay.status shouldBe HttpStatusCode.OK
+                        val reply = Json.decodeFromString<QueryResponse>(replay.bodyAsText())
+                        reply.replayed shouldBe true
+                        val answer = Json.decodeFromString<QueryResponse>(done.bodyAsText())
+                        reply.run shouldBe answer.run
+                        reply.variables shouldBe answer.variables
+                        attempts.outcomes(UUID.fromString(id)) shouldBe listOf("query/golem/claimed/succeeded")
+                    }
+                }
+            }
+            f.requests.shouldBeEmpty()
+            f.asked.size shouldBe 1
+        }
+
+        "pre-claim input and route refusals leave both the ledger and the observers empty" {
+            val f = Fixture()
+            code { f.run("""{"statement":"SELECT 1","query":"orders_of_customer"}""") } shouldBe ErrorCode.STATEMENT
+            code { f.run("""{"statement":"SELECT 1","storage":"unrouted"}""") } shouldBe ErrorCode.DOOR_REFUSED
+            f.ledger.listRuns(caller.sub).shouldBeEmpty()
+            f.requests.shouldBeEmpty()
+            f.asked.shouldBeEmpty()
+            attempts.outcomes() shouldBe emptyList()
+        }
+
+        "parallel Query attempts keep distinct parent contexts across IO and preserve cancellation" {
+            val one = CompletableDeferred<SpanContext>()
+            val two = CompletableDeferred<SpanContext>()
+            val release = CompletableDeferred<Unit>()
+            val original = CompletableDeferred<CancellationException>()
+            val cancelled = CompletableDeferred<CancellationException>()
+            val firstParent = attempts.tracer.spanBuilder("first-parent").startSpan()
+            val secondParent = attempts.tracer.spanBuilder("second-parent").startSpan()
+            val f =
+                Fixture(beforeAsk = { question ->
+                    val active = withContext(Dispatchers.IO) { Span.current().spanContext }
+                    if (question == "first") {
+                        one.complete(active)
+                        try {
+                            awaitCancellation()
+                        } catch (failure: CancellationException) {
+                            original.complete(failure)
+                            throw failure
+                        }
+                    } else {
+                        two.complete(active)
+                        release.await()
+                    }
+                })
+            val reason = CancellationException("local Query caller disconnected")
+            try {
+                coroutineScope {
+                    val first =
+                        async(firstParent.asContextElement()) {
+                            try {
+                                f.run("""{"golem":{"agent":"sales","question":"first"}}""")
+                            } catch (failure: CancellationException) {
+                                cancelled.complete(failure)
+                                throw failure
+                            }
+                        }
+                    val second =
+                        async(secondParent.asContextElement()) {
+                            f.run("""{"golem":{"agent":"sales","question":"second"}}""")
+                        }
+                    val firstSpan = one.await()
+                    val secondSpan = two.await()
+                    // Let both children finish before comparing so a failed assertion cannot strand either caller.
+                    first.cancel(reason)
+                    release.complete(Unit)
+                    first.join()
+                    val observed = cancelled.await()
+                    observed.message shouldBe original.await().message
+                    observed.message shouldBe reason.message
+                    second.await().status shouldBe 200
+                    firstSpan.traceId shouldBe firstParent.spanContext.traceId
+                    secondSpan.traceId shouldBe secondParent.spanContext.traceId
+                    attempts.spans.associate { it.spanId to it.parentSpanId } shouldBe
+                        mapOf(
+                            firstSpan.spanId to firstParent.spanContext.spanId,
+                            secondSpan.spanId to secondParent.spanContext.spanId,
+                        )
+                }
+            } finally {
+                firstParent.end()
+                secondParent.end()
+            }
+            val (firstId, secondId) =
+                listOf("first", "second").map { question ->
+                    UUID.fromString(f.asked.single { it[2] == question }.last())
+                }
+            attempts.outcomes(firstId) shouldBe listOf("query/golem/claimed/cancelled")
+            attempts.outcomes(secondId) shouldBe listOf("query/golem/claimed/succeeded")
+            f.ledger.findRun(firstId)!!.status shouldBe RunStatus.FAILED
+            f.ledger.findRun(secondId)!!.status shouldBe RunStatus.CLOSED
+            val document = f.ledger.readProtocol(firstId, caller.sub)
+            val failed =
+                document.sections
+                    .getValue("islands")
+                    .single()
+                    .payload.jsonObject
+            failed["error"]!!.jsonPrimitive.content shouldBe "cancelled"
+            f.requests.shouldBeEmpty()
+        }
+
+        "cancelling a caller as it receives an active Query claim adds no attempt" {
+            val executing = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val receiving = CompletableDeferred<Unit>()
+            val returnClaim = CountDownLatch(1)
+            val f =
+                Fixture(
+                    beforeAsk = {
+                        executing.complete(Unit)
+                        finish.await()
+                    },
+                    ledgerFor = { ledger ->
+                        spyk(ledger).also { spy ->
+                            every { spy.claimRun(any()) } answers {
+                                callOriginal().also { claim ->
+                                    if (claim is Claim.Running) {
+                                        receiving.complete(Unit)
+                                        check(
+                                            returnClaim.await(10, TimeUnit.SECONDS),
+                                        ) { "active claim barrier expired" }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                )
+            val body = """{"golem":{"agent":"sales","question":"q"},"idempotencyKey":"active-cancel"}"""
+            coroutineScope {
+                val owner = async { f.run(body) }
+                try {
+                    executing.await()
+                    val waiter = async { f.run(body) }
+                    try {
+                        receiving.await()
+                        waiter.cancel()
+                        returnClaim.countDown()
+                        waiter.join()
+                        waiter.isCancelled shouldBe true
+                        attempts.outcomes() shouldBe emptyList()
+                        f.asked.size shouldBe 1
+                    } finally {
+                        returnClaim.countDown()
+                    }
+                } finally {
+                    finish.complete(Unit)
+                }
+                owner.await().status shouldBe 200
+            }
+            attempts.outcomes() shouldBe listOf("query/golem/claimed/succeeded")
+            f.ledger
+                .listRuns(caller.sub)
+                .single()
+                .status shouldBe RunStatus.CLOSED
+        }
+
+        "Query tracing preserves responses, exact protocol evidence, status and inputs to Door and Golem" {
+            val clock = Clock.fixed(Instant.parse("2026-11-11T10:00:00Z"), ZoneOffset.UTC)
+            val snapshots = mutableListOf<List<String>>()
+            for (telemetry in listOf(null, attempts.telemetry)) {
+                val f = Fixture(telemetry = telemetry, clock = clock)
+                val named =
+                    f.run(
+                        """{"query":"orders_of_customer","parameters":{"customer":"C-1"},"variables":
+                        {"total":{"kind":"aggregate","column":"amount","agg":"sum"}}}""",
+                    )
+                val agent = f.run("""{"golem":{"agent":"sales","question":"why?"},"variables":{"v":"verdict"}}""")
+                val ids = listOf(named, agent).map { it.response.run.id }
+
+                fun normalized(text: String): String =
+                    ids.withIndex().fold(text) { current, (i, id) -> current.replace(id, "run-$i") }
+
+                val evidence =
+                    buildList {
+                        for (response in listOf(named, agent)) {
+                            val id = UUID.fromString(response.response.run.id)
+                            add(response.status.toString())
+                            add(normalized(Json.encodeToString(response.response)))
+                            add(normalized(Json.encodeToString(f.ledger.readProtocol(id, caller.sub))))
+                            val progress = f.ledger.listRuns(caller.sub).single { it.id == id }
+                            add(normalized(progress.toString()))
+                        }
+                        add(normalized(f.requests.single().toString()))
+                        add(normalized(f.compiled.single().toString()))
+                        add(normalized(f.asked.single().toString()))
+                        add(f.askBudgets.single().toString())
+                    }
+                snapshots += evidence
+                val expected =
+                    if (telemetry == null) {
+                        emptyList()
+                    } else {
+                        listOf(
+                            "query/query/claimed/succeeded",
+                            "query/golem/claimed/succeeded",
+                        )
+                    }
+                attempts.outcomes() shouldBe expected
+            }
+            snapshots[0] shouldBe snapshots[1]
         }
 
         "review-273 F6: one caller key under two deployments is two runs, never the other deployment's answer" {
@@ -433,6 +742,8 @@ class QueryStepComponentSpec :
                 )
             f.abandonDuringAsk = true
             code { f.run("""{"golem":{"agent":"sales","question":"q"}}""") } shouldBe ErrorCode.BUDGET
+            attempts.outcomes() shouldBe listOf("query/golem/claimed/failed")
+            f.ledger.findRun(UUID.fromString(f.asked.single().last()))!!.status shouldBe RunStatus.ABANDONED
         }
 
         "review-273 F1: the runs list pages at its documented maximum (500); 501 is 400" {

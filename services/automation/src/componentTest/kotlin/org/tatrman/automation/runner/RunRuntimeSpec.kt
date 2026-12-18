@@ -24,6 +24,7 @@ import org.tatrman.automation.bundle.*
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.*
+import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.obs.WriteObservations
 import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.staging.LocalStagingStore
@@ -2489,27 +2490,30 @@ internal class DurableRuntimeFixture(
             }
         }
 
-    fun start(previewBundle: ((String, Caller) -> PreviewAccess)? = null) =
-        RunRuntime(
-            config,
-            { refreshed ?: bundle },
-            approvalReader ?: ApprovalReader {
-                _,
-                _,
-                _,
-                ->
-                true
-            },
-            tokens,
-            ledgerFor(ledger),
-            scope,
-            clock,
-            query,
-            LocalStagingStore(stagingRoot),
-            engineHistory = engineHistory,
-            previewBundle = previewBundle,
-            writeTelemetry = writeTelemetry,
-        )
+    fun start(
+        previewBundle: ((String, Caller) -> PreviewAccess)? = null,
+        adHocTelemetry: AdHocTelemetry? = null,
+    ) = RunRuntime(
+        config,
+        { refreshed ?: bundle },
+        approvalReader ?: ApprovalReader {
+            _,
+            _,
+            _,
+            ->
+            true
+        },
+        tokens,
+        ledgerFor(ledger),
+        scope,
+        clock,
+        query,
+        LocalStagingStore(stagingRoot),
+        engineHistory = engineHistory,
+        previewBundle = previewBundle,
+        writeTelemetry = writeTelemetry,
+        adHocTelemetry = adHocTelemetry,
+    )
 
     fun close() {
         scope.cancel()
