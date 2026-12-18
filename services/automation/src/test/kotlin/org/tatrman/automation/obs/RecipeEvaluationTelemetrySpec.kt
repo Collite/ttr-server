@@ -20,8 +20,14 @@ import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter
 import io.opentelemetry.sdk.trace.SdkTracerProvider
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.slf4j.Logger
 import org.slf4j.MDC
 import java.util.UUID
@@ -113,6 +119,59 @@ class RecipeEvaluationTelemetrySpec :
                 } finally {
                     parent.end()
                 }
+            }
+        }
+
+        "an evaluation entered by an already cancelled owner is observed once with its own result" {
+            RecipeObservationFixture().use { f ->
+                val parent = f.tracer.spanBuilder("parent").startSpan()
+                val reply = Any()
+                val inside = mutableListOf<io.opentelemetry.api.trace.SpanContext>()
+                var returned: Any? = null
+                var escaped: Throwable? = null
+                val original = CompletableDeferred<CancellationException>()
+                val reason = CancellationException("cancelled before entry")
+                try {
+                    coroutineScope {
+                        val evaluation =
+                            async(Context.root().with(parent).asContextElement()) {
+                                currentCoroutineContext().job.cancel(reason)
+                                // A body that ends without reaching a cancellation point keeps its own result.
+                                returned =
+                                    f.telemetry.observe(runId) {
+                                        inside += Span.current().spanContext
+                                        reply
+                                    }
+                                Span.current().spanContext shouldBe parent.spanContext
+                                // A body that reaches one ends with the cancellation it observed there.
+                                try {
+                                    f.telemetry.observe(runId) {
+                                        inside += Span.current().spanContext
+                                        try {
+                                            yield()
+                                        } catch (failure: CancellationException) {
+                                            original.complete(failure)
+                                            throw failure
+                                        }
+                                    }
+                                } catch (failure: Throwable) {
+                                    escaped = failure
+                                    throw failure
+                                }
+                            }
+                        evaluation.join()
+                        evaluation.isCancelled shouldBe true
+                    }
+                } finally {
+                    parent.end()
+                }
+                (returned === reply) shouldBe true
+                (escaped === original.await()) shouldBe true
+                val spans = f.spans.filter { it.name == "automation.run" }
+                spans.map { it.spanContext } shouldBe inside
+                spans.map { it.parentSpanId } shouldBe List(2) { parent.spanContext.spanId }
+                f.logs.map { log -> log.keyValuePairs.associate { it.key to it.value }["run.outcome"] } shouldBe
+                    listOf("succeeded", "cancelled")
             }
         }
 

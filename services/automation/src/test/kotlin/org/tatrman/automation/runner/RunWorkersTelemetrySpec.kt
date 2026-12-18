@@ -4,6 +4,9 @@ package org.tatrman.automation.runner
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.spyk
+import io.opentelemetry.api.common.AttributeKey
 import kotlinx.coroutines.*
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
@@ -17,6 +20,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class RunWorkersTelemetrySpec :
     StringSpec({
@@ -157,6 +161,52 @@ class RunWorkersTelemetrySpec :
                 }
             }
         }
+
+        "a worker cancelled after its claim, before the evaluation installs, still runs and observes the body" {
+            val armed = AtomicBoolean()
+            val owned = AtomicReference<CoroutineScope>()
+            val archived = CompletableDeferred<Unit>()
+            val bodies = AtomicInteger()
+            RecipeObservationFixture().use { observations ->
+                val queue =
+                    ObservationQueue(
+                        onClaim = {
+                            armed.set(true)
+                            true
+                        },
+                        onArchive = { archived.complete(Unit) },
+                        deliver = { delivery ->
+                            spyk(delivery).also { spy ->
+                                // The first read after the claim is the observer call inside the owned body:
+                                // the untraced worker calls the body there with no cancellation check.
+                                every { spy.run } answers {
+                                    if (armed.getAndSet(false)) owned.get().cancel()
+                                    callOriginal()
+                                }
+                            }
+                        },
+                    )
+                withWorkers(queue, observations) { workers, run ->
+                    owned.set(run)
+                    coroutineScope {
+                        val work =
+                            async {
+                                workers.evaluate(UUID.randomUUID(), run) {
+                                    bodies.incrementAndGet()
+                                    result
+                                }
+                            }
+                        withTimeout(5000) { work.join() }
+                        work.isCancelled shouldBe true
+                        withTimeout(5000) { archived.await() }
+                        bodies.get() shouldBe 1
+                        observations.logs.size shouldBe 1
+                        val outcome = AttributeKey.stringKey("run.outcome")
+                        observations.spans.map { it.attributes.get(outcome) } shouldBe listOf("succeeded")
+                    }
+                }
+            }
+        }
     })
 
 private suspend fun withWorkers(
@@ -190,6 +240,7 @@ private class ObservationQueue(
     private val onClaim: (RunDelivery) -> Boolean,
     private val onArchive: () -> Unit,
     private val onArchiveFinished: () -> Int = { 0 },
+    private val deliver: (RunDelivery) -> RunDelivery = { it },
 ) : RunWorkQueue {
     val tickets = ConcurrentLinkedQueue<RunDelivery>()
     val reads = AtomicInteger()
@@ -205,7 +256,7 @@ private class ObservationQueue(
     override fun read(
         owner: UUID,
         visibilitySeconds: Int,
-    ) = tickets.poll()?.also { reads.incrementAndGet() }
+    ) = tickets.poll()?.also { reads.incrementAndGet() }?.let(deliver)
 
     override fun claim(delivery: RunDelivery): Boolean {
         claims.incrementAndGet()
