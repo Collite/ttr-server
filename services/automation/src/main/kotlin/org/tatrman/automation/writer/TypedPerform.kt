@@ -34,6 +34,10 @@ import org.tatrman.automation.identity.GrantMap
 import org.tatrman.automation.identity.RunAs
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.ledger.Claim
+import org.tatrman.automation.obs.AdHocAttempt
+import org.tatrman.automation.obs.AdHocLane
+import org.tatrman.automation.obs.AdHocOutcome
+import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.ProtocolSection
 import org.tatrman.automation.ledger.RUN_KIND_PERFORM
@@ -100,6 +104,7 @@ class TypedPerform(
     private val paused: () -> Boolean = { false },
     private val expiryVerifier: ApprovalExpiry? = null,
     private val held: Held? = null,
+    private val attempts: AdHocTelemetry? = null,
 ) {
     suspend fun perform(
         deploymentName: String,
@@ -300,6 +305,31 @@ class TypedPerform(
             }
             is Claim.Claimed -> Unit
         }
+        val observer = attempts ?: return executeAttempt(claim, input, key, caller, action, expiry, ref)
+        return observer.observe(
+            run,
+            if (expiry == null) AdHocLane.TYPED else AdHocLane.VERIFIED_EXPIRY,
+            if (claim is Claim.Running) AdHocAttempt.RESUMED else AdHocAttempt.CLAIMED,
+            classify = { answer ->
+                when (answer.outcome) {
+                    "applied" -> AdHocOutcome.SUCCEEDED
+                    "unknown" -> AdHocOutcome.UNKNOWN
+                    else -> AdHocOutcome.FAILED
+                }
+            },
+        ) { executeAttempt(claim, input, key, caller, action, expiry, ref) }
+    }
+
+    private suspend fun executeAttempt(
+        claim: Claim,
+        input: ApplyInput,
+        key: JsonObject,
+        caller: Caller,
+        action: String,
+        expiry: JsonObject?,
+        ref: String,
+    ): TypedPerformResponse {
+        val run = claim.runId
         val journal = ProtocolJournal(ledger, run, recoverable = expiry != null)
         val outcomes =
             try {

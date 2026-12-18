@@ -45,6 +45,7 @@ import org.tatrman.automation.runner.GrpcQueryRun
 import org.tatrman.automation.runner.RunRuntime
 import org.tatrman.automation.staging.StagingStores
 import org.tatrman.automation.ledger.LedgerBundles
+import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.obs.AutomationTelemetry
 import org.tatrman.automation.obs.NativeStepTelemetry
 import org.tatrman.automation.obs.WriteTelemetry
@@ -205,6 +206,7 @@ fun Application.module(config: Config) {
             clock,
             query,
             staging,
+            adHocTelemetry = AdHocTelemetry(telemetry.tracer),
             golem =
                 automation.door.irisUrl?.let {
                     org.tatrman.automation.query
