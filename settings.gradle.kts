@@ -88,6 +88,7 @@ include(":shared:libs:kotlin:fuzzy-common")
 include(":shared:libs:kotlin:lexicon-transport")
 include(":shared:libs:kotlin:whois-common")
 include(":shared:libs:kotlin:keycloak-auth")
+include(":shared:libs:kotlin:docwh-operator-auth")
 include(":shared:libs:kotlin:meta-client")
 // MV-T1 — the metadata-snapshot → translator ModelHandle adapter, shared by translate + metadata.
 include(":shared:libs:kotlin:translate-snapshot")
