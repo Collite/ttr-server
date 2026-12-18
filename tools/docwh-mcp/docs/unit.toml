@@ -1,0 +1,2 @@
+description = "Provides scoped document retrieval and browsing tools over MCP."
+lifecycle = "experimental"

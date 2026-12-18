@@ -2,7 +2,7 @@
 
 # Units of Tatrman Server
 
-66 units. Provides and consumes are API names; depends on are component names (`<repo>/<name>` for another repository).
+67 units. Provides and consumes are API names; depends on are component names (`<repo>/<name>` for another repository).
 
 | unit | type | provides | consumes | depends on | README |
 |---|---|---|---|---|---|
@@ -64,6 +64,7 @@
 | `shared/proto-docwh` | library | — | — | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/proto-docwh/README.md) |
 | `shared/proto-llm` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/proto-llm/README.md) |
 | `tools/_smoke-test` | tool | — | — | — | none |
+| `tools/docwh-mcp` | tool | `docwh-mcp` | — | `capabilities-client`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/tools/docwh-mcp/README.md) |
 | `tools/lex-matcher-mcp` | tool | `lex-matcher-mcp` | `fuzzy-v1` | `capabilities-client`, `fuzzy-common`, `ktor-configurator`, `lex-matcher`, `logging-config`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/tools/lex-matcher-mcp/README.md) |
 | `tools/meta-mcp` | tool | `meta-mcp` | — | `capabilities-client`, `ktor-configurator`, `logging-config`, `meta-client`, `metadata`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/tools/meta-mcp/README.md) |
 | `tools/nlp-mcp` | tool | `nlp-mcp` | `nlp-v1` | `capabilities-client`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/tools/nlp-mcp/README.md) |

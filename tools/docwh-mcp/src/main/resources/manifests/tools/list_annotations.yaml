@@ -1,0 +1,15 @@
+capability_id: "library.listAnnotations:v1"
+category: "library"
+version: "1.0.0"
+description: |
+  A mart's annotations — Mention, Statement, Chunk and the rest, of active runs unless asked otherwise — filtered by source, unit, type, producer or run, paged.
+service_endpoint: "http://docwh-mcp:7262"
+search_tags:
+  - library
+  - annotations
+  - documents
+cost_hints:
+  typical_latency_ms: 40
+  typical_cost_usd: 0.0
+  is_idempotent: true
+  max_concurrent: 16

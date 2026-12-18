@@ -1,0 +1,22 @@
+# Document Warehouse MCP
+
+This adapter exposes fourteen Library tools on port 7262. It forwards calls
+to Store (default `docwh-store:7261`) under the caller's mart scope. The optional
+retrieval upstream applies only to `library.getContext`. A failed upstream
+request can fall back to Store once. The service token for notebook creation
+is used only after the administrator check. The administrator role is
+`docwh.mcp.auth.admin-role` (`DOCWH_MCP_AUTH_ADMIN_ROLE`), default `kantheon-admin`;
+set it to the role your realm grants its administrators.
+
+Run the isolated tests from the Server root with
+`./gradlew :tools:docwh-mcp:test :tools:docwh-mcp:ktlintCheck`. They use
+synthetic callers and simulated peers. The module uses Server's capabilities
+client, shared protobufs, Ktor, logging and telemetry libraries.
+
+Registration is disabled unless `CAPABILITIES_MCP_URL` is set. Use the
+exploded resources layout, as in Gradle's run task. The manifest loader
+enumerates a directory and does not discover tools inside a standalone JAR.
+By default the tools advertise `http://docwh-mcp:7262`. Set
+`DOCWH_MCP_SERVICE_ENDPOINT` when the registry needs another address.
+A heartbeat 404 restores the same tool registration. Other errors leave its ID
+unchanged.
