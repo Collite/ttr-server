@@ -30,8 +30,9 @@ import org.tatrman.capabilities.v1.Capability
 private val logger = KotlinLogging.logger {}
 
 /**
- * Drop-in startup hook for any service to register itself with kantheon's
- * capabilities-mcp. See `docs/architecture/themis/contracts.md` §4.
+ * Startup registration and periodic heartbeats for a capabilities registry.
+ * See the capabilities-client section of the Server library reference
+ * (`docs/reference/libraries.md#capabilities-client`).
  */
 object CapabilitiesClient {
     /**
@@ -51,7 +52,36 @@ object CapabilitiesClient {
         otelTracer: Tracer? = null,
         scope: CoroutineScope? = null,
         httpClient: HttpClient? = null,
-        backoffSequence: LongArray = longArrayOf(1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000),
+        backoffSequence: LongArray = defaultBackoff(),
+    ): CapabilitiesClientHandle =
+        start(capability, endpoint, heartbeatIntervalMs, scope, httpClient, backoffSequence, false)
+
+    /**
+     * Register at startup and opt in to recovery on a heartbeat HTTP 404.
+     *
+     * After startup registration, a 404 resubmits [capability]. Subsequent heartbeats
+     * use the returned ID. If resubmission fails, the next heartbeat uses the old ID.
+     * Another 404 triggers another resubmission.
+     *
+     * [heartbeatIntervalMs] defaults to 30 seconds. [startupRegister] keeps sending
+     * heartbeats with the current ID after a 404.
+     */
+    fun startupRegisterRecovering(
+        capability: Capability,
+        endpoint: String,
+        heartbeatIntervalMs: Long = 30_000,
+    ): CapabilitiesClientHandle = start(capability, endpoint, heartbeatIntervalMs, null, null, defaultBackoff(), true)
+
+    private fun defaultBackoff() = longArrayOf(1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000)
+
+    private fun start(
+        capability: Capability,
+        endpoint: String,
+        heartbeatIntervalMs: Long,
+        scope: CoroutineScope?,
+        httpClient: HttpClient?,
+        backoffSequence: LongArray,
+        recover: Boolean,
     ): CapabilitiesClientHandle {
         val ownsScope = scope == null
         val activeScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -74,7 +104,7 @@ object CapabilitiesClient {
                 )
                 if (handle.registrationId != null) {
                     launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                        heartbeatLoop(endpoint, client, handle, heartbeatIntervalMs)
+                        heartbeatLoop(endpoint, client, handle, heartbeatIntervalMs, if (recover) capability else null)
                     }
                 }
             }
@@ -118,12 +148,19 @@ object CapabilitiesClient {
         client: HttpClient,
         handle: CapabilitiesClientHandle,
         intervalMs: Long,
+        recoverWith: Capability?,
     ) {
         while (coroutineScopeStillActive()) {
             delay(intervalMs)
             val rid = handle.registrationId ?: continue
             try {
-                postHeartbeat(client, endpoint, rid)
+                val status = postHeartbeat(client, endpoint, rid)
+                if (status == HttpStatusCode.NotFound && recoverWith != null) {
+                    if (!coroutineScopeStillActive()) return
+                    handle.registrationId = postRegister(client, endpoint, recoverWith)
+                } else {
+                    check(status == HttpStatusCode.OK) { "heartbeat returned $status" }
+                }
                 handle.lastHeartbeatStatus = HeartbeatStatus.OK
             } catch (e: Throwable) {
                 handle.lastHeartbeatStatus = HeartbeatStatus.STALE
@@ -155,10 +192,10 @@ object CapabilitiesClient {
         client: HttpClient,
         endpoint: String,
         registrationId: String,
-    ) {
+    ): HttpStatusCode {
         val resp: HttpResponse =
             client.post("${endpoint.trimEnd('/')}/v1/capabilities/$registrationId/heartbeat")
-        check(resp.status == HttpStatusCode.OK) { "heartbeat returned ${resp.status}" }
+        return resp.status
     }
 
     private fun closeOnCancel(

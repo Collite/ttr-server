@@ -82,6 +82,26 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/automation/templates/{target}` | Engine templates for `camunda-7`, `camunda-8` or `n8n`. Not served yet: answers a `templates` error naming the reason. |
 | POST | `/automation/runs/import` | Import offline (ungoverned) run evidence from a service subject allowed by `ops.importDeployments`. JSON body up to 1 MiB, at most 64 runs. |
 
+### Ad hoc attempt observations
+
+Each started Query or typed Perform execution emits one internal `automation.run` span and one outcome log.
+A verified approval-expiry resume emits an observation on the linked hold run, even when it only seals the journal.
+Requests refused before admission, active-handle responses and sealed replays produce no attempt observation.
+
+| Field | Values |
+|---|---|
+| `step.kind` | `query`, `perform` |
+| `step.lane` | `query`, `statement`, `golem`, `typed`, `verified_expiry` |
+| `step.attempt` | `claimed`, `resumed` |
+| `step.outcome` | `succeeded`, `clarify`, `refused`, `failed`, `unknown`, `cancelled` |
+
+The outcome follows the execution result. A Golem clarification or refusal can return HTTP 200, and a typed Perform
+response can be failed or unknown. A verified hold that stays pending after admission reports unknown.
+Refused, failed and unknown outcomes set span status to Error with an empty description.
+The `automation.write` spans of a typed Perform attempt are children of its `automation.run` span.
+The log adds the server-issued `runId`. Both signals omit authored names, identities, request and response data,
+exception details and inherited diagnostic context.
+
 **Ops artefacts**
 
 | Method | Path | Purpose |

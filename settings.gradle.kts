@@ -70,6 +70,8 @@ include(":shared:proto")
 // LLM gateway wire contract — split out of :shared:proto so its gRPC stub does
 // not reach zero-LLM services (RS-23). Only the llm-gateway server depends on it.
 include(":shared:proto-llm")
+// Separate artifact to avoid bundling the DocWH wire types into server-proto.
+include(":shared:proto-docwh")
 include(":shared:libs:kotlin:otel-config")
 include(":shared:libs:kotlin:logging-config")
 include(":shared:libs:kotlin:ktor-configurator")

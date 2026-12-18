@@ -31,6 +31,10 @@ import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.ledger.Claim
 import org.tatrman.automation.ledger.IllegalRunTransition
 import org.tatrman.automation.ledger.Ledger
+import org.tatrman.automation.obs.AdHocAttempt
+import org.tatrman.automation.obs.AdHocLane
+import org.tatrman.automation.obs.AdHocOutcome
+import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.ledger.ProtocolSection
 import org.tatrman.automation.ledger.RUN_KIND_QUERY
 import org.tatrman.automation.ledger.RunOpen
@@ -129,6 +133,7 @@ class QueryStep(
     private val paused: () -> Boolean,
     private val limits: QueryLimits = QueryLimits(),
     private val clock: Clock = Clock.systemUTC(),
+    private val attempts: AdHocTelemetry? = null,
 ) {
     suspend fun run(
         request: QueryRequest,
@@ -214,63 +219,91 @@ class QueryStep(
                 )
             is Claim.Claimed -> Unit
         }
-        val started = clock.millis()
-        try {
-            val answer = execute(lane, run, world, storage, bundle, identity, caller, limit, budget)
-            val derived = Variables.derive(specs, answer.table, answer.truncated, answer.verdict, limits.maxTableRows)
-            val table = answer.table
-            val rows = table?.let(::rows).orEmpty()
-            val islands =
-                buildJsonObject {
-                    put("lane", lane.name)
-                    lane.describe(this)
-                    put("parameters", request.parameters)
-                    answer.executed?.let { put("statement", it) }
-                    answer.route?.let { put("route", it) }
-                    put("verdict", answer.verdict.wire)
-                    put("rowCount", rows.size)
-                    put("truncated", answer.truncated)
-                    put("ms", clock.millis() - started)
-                    putJsonArray("warnings") { answer.warnings.sorted().forEach { add(JsonPrimitive(it)) } }
-                    put("variables", derived.exact)
-                    put("answer", derived.values)
-                    table?.let { t -> putJsonArray("columns") { t.columns.forEach { add(column(it.name, it.type)) } } }
-                }
-            val entries =
-                buildList {
-                    add(ProtocolSection.ISLANDS to islands)
-                    answer.turn?.let { add(ProtocolSection.TURNS to it) }
-                }
+
+        suspend fun executeClaimed(): QueryOutcome {
+            val started = clock.millis()
             try {
-                withContext(Dispatchers.IO) { ledger.finishAdHocRun(run, entries) }
-            } catch (_: IllegalRunTransition) {
-                // review-273 F7: the sweep abandoned the run while the lane was still answering — its budget ran out.
-                throw AutomationException(ErrorCode.BUDGET, "the query outlived its budget; its run was abandoned")
+                val answer = execute(lane, run, world, storage, bundle, identity, caller, limit, budget)
+                val derived =
+                    Variables.derive(
+                        specs,
+                        answer.table,
+                        answer.truncated,
+                        answer.verdict,
+                        limits.maxTableRows,
+                    )
+                val table = answer.table
+                val rows = table?.let(::rows).orEmpty()
+                val islands =
+                    buildJsonObject {
+                        put("lane", lane.name)
+                        lane.describe(this)
+                        put("parameters", request.parameters)
+                        answer.executed?.let { put("statement", it) }
+                        answer.route?.let { put("route", it) }
+                        put("verdict", answer.verdict.wire)
+                        put("rowCount", rows.size)
+                        put("truncated", answer.truncated)
+                        put("ms", clock.millis() - started)
+                        putJsonArray("warnings") { answer.warnings.sorted().forEach { add(JsonPrimitive(it)) } }
+                        put("variables", derived.exact)
+                        put("answer", derived.values)
+                        table?.let { t ->
+                            putJsonArray("columns") { t.columns.forEach { add(column(it.name, it.type)) } }
+                        }
+                    }
+                val entries =
+                    buildList {
+                        add(ProtocolSection.ISLANDS to islands)
+                        answer.turn?.let { add(ProtocolSection.TURNS to it) }
+                    }
+                try {
+                    withContext(Dispatchers.IO) { ledger.finishAdHocRun(run, entries) }
+                } catch (_: IllegalRunTransition) {
+                    // review-273 F7: the sweep abandoned the run while the lane was still answering — its budget ran out.
+                    throw AutomationException(ErrorCode.BUDGET, "the query outlived its budget; its run was abandoned")
+                }
+                return QueryOutcome(
+                    200,
+                    QueryResponse(
+                        table?.columns?.map { QueryColumn(it.name, it.type) }.orEmpty(),
+                        rows,
+                        rows.size,
+                        answer.truncated,
+                        derived.values,
+                        answer.verdict.wire,
+                        ref,
+                        answer.warnings.sorted(),
+                        text = answer.text,
+                    ),
+                )
+            } catch (e: AutomationException) {
+                fail(run, lane, e.code.code, clock.millis() - started)
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                fail(run, lane, "cancelled", clock.millis() - started)
+                throw e
+            } catch (e: Exception) {
+                fail(run, lane, ErrorCode.INTERNAL.code, clock.millis() - started)
+                throw e
             }
-            return QueryOutcome(
-                200,
-                QueryResponse(
-                    table?.columns?.map { QueryColumn(it.name, it.type) }.orEmpty(),
-                    rows,
-                    rows.size,
-                    answer.truncated,
-                    derived.values,
-                    answer.verdict.wire,
-                    ref,
-                    answer.warnings.sorted(),
-                    text = answer.text,
-                ),
-            )
-        } catch (e: AutomationException) {
-            fail(run, lane, e.code.code, clock.millis() - started)
-            throw e
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            fail(run, lane, "cancelled", clock.millis() - started)
-            throw e
-        } catch (e: Exception) {
-            fail(run, lane, ErrorCode.INTERNAL.code, clock.millis() - started)
-            throw e
         }
+
+        val observer = attempts ?: return executeClaimed()
+        return observer.observe(
+            run,
+            lane.observation,
+            AdHocAttempt.CLAIMED,
+            classify = { answer ->
+                when (answer.response.verdict) {
+                    QueryVerdict.ANSWERED.wire -> AdHocOutcome.SUCCEEDED
+                    QueryVerdict.CLARIFY.wire -> AdHocOutcome.CLARIFY
+                    QueryVerdict.REFUSED.wire -> AdHocOutcome.REFUSED
+                    else -> AdHocOutcome.FAILED
+                }
+            },
+            execute = ::executeClaimed,
+        )
     }
 
     private suspend fun fail(
@@ -395,13 +428,14 @@ class QueryStep(
         }
 
     private sealed interface Lane {
-        val name: String
+        val observation: AdHocLane
+        val name: String get() = observation.label
         val subject: String
 
         fun describe(into: kotlinx.serialization.json.JsonObjectBuilder)
 
         data class Sql(
-            override val name: String,
+            override val observation: AdHocLane,
             override val subject: String,
             val sql: String,
             val bindings: Map<String, BoundValue>,
@@ -416,7 +450,7 @@ class QueryStep(
             val agent: String,
             val question: String,
         ) : Lane {
-            override val name = "golem"
+            override val observation = AdHocLane.GOLEM
             override val subject = "golem:$agent"
 
             override fun describe(into: kotlinx.serialization.json.JsonObjectBuilder) {
@@ -435,7 +469,7 @@ class QueryStep(
                 statement("query ${query.qname.dotted()} is ${query.sourceLanguage}, not SQL over entities")
             }
             return Lane.Sql(
-                "query",
+                AdHocLane.QUERY,
                 query.qname.dotted(),
                 query.sourceText,
                 bind(query, request.parameters),
@@ -445,7 +479,7 @@ class QueryStep(
         request.statement?.let { sql ->
             if (sql.isBlank()) statement("the statement is empty")
             return Lane.Sql(
-                "statement",
+                AdHocLane.STATEMENT,
                 "statement",
                 sql,
                 request.parameters.mapValues { (n, v) ->

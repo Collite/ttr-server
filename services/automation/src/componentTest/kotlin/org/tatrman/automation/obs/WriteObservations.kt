@@ -20,6 +20,7 @@ internal class WriteObservations : AutoCloseable {
     private val log = ListAppender<ILoggingEvent>().apply { start() }
     val telemetry =
         WriteTelemetry(provider.get("write-component"), context.getLogger("write-component").apply { addAppender(log) })
+    val spans get() = exporter.finishedSpanItems
 
     fun outcomes(run: UUID? = null): List<String> {
         val fields = log.list.map { event -> event.keyValuePairs.associate { it.key to it.value } }

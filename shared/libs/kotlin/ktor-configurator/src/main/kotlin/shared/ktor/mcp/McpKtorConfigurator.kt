@@ -33,10 +33,21 @@ private fun jsonRpcErrorBody(cause: Throwable) =
         put("type", cause::class.simpleName ?: "Unknown")
     }
 
+private const val MAX_CAUSE_DEPTH = 8
+
+/**
+ * True for the cancellation `HttpRequestLifecycle` raises when the peer disconnects. The disconnect is not always the
+ * direct cause: when the cancellation resumes a suspended call, coroutine stack-trace recovery hands StatusPages a
+ * copy of it, so the [ConnectionClosedException] sits one or more causes down.
+ */
+internal fun Throwable.isPeerDisconnectCancellation(): Boolean =
+    this is CancellationException &&
+        generateSequence(cause) { it.cause }.take(MAX_CAUSE_DEPTH).any { it is ConnectionClosedException }
+
 internal fun StatusPagesConfig.onUnhandledMcpCall(handler: suspend (ApplicationCall, Throwable) -> Unit) {
     exception<Throwable> { call, cause ->
         // Let the engine finish a call cancelled by HttpRequestLifecycle on peer disconnect.
-        if (cause is CancellationException && cause.cause is ConnectionClosedException) throw cause
+        if (cause.isPeerDisconnectCancellation()) throw cause
         handler(call, cause)
     }
 }

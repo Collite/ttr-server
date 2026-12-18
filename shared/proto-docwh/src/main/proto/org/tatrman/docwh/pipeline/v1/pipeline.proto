@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: Apache-2.0
+// =============================================================================
+// docwh-pipeline — the manager of the DX processing engine: documents in, the pack's processors and graphs,
+// plans and runs, the runs lifecycle (reprocessing, promotion), lineage and the operator's catalogue.
+//
+// Proto root `org.tatrman.docwh.pipeline.v1`; the Kotlin source root mirrors it (`org.tatrman.docwh.pipeline.*`).
+//
+// Wire-format conventions:
+//   - every response carries `repeated ResponseMessage messages = 99` (Server's common message);
+//   - free-form parameters ride as JSON strings (`scope_json`; camelCase keys).
+// The operator REST mirror (`/v1/…`) answers these messages as proto JSON with int64 as numbers.
+// =============================================================================
+
+syntax = "proto3";
+
+package org.tatrman.docwh.pipeline.v1;
+
+import "org/tatrman/common/v1/response_message.proto";
+// The initial bundle is the warehouse's own `Annotation`, and a run's visibility its `RunVisibility` —
+// imported, never redefined.
+import "org/tatrman/docwh/store/v1/store.proto";
+
+option java_package = "org.tatrman.docwh.pipeline.v1";
+option java_multiple_files = true;
+
+service PipelineService {
+  // Documents in: the ONLY connector entry — stage the bytes, catalogue the document,
+  // plan the feed's graph for it. The same (document_id, version) with the same bytes answers the existing Asset.
+  rpc RegisterAsset (RegisterAssetRequest) returns (Asset);
+  rpc ListAssets    (ListAssetsRequest)    returns (ListAssetsResponse);
+  // Processors and graphs: the loaded pack's manifests and a feed's graph.
+  rpc ListProcessors (ListProcessorsRequest) returns (ListProcessorsResponse);   // replaces ListPipelines/GetPipeline
+  rpc GetGraph       (GetGraphRequest)       returns (Graph);                    // the feed's graph + its render plan
+  // Plans and runs, read from the `pipeline` DB.
+  rpc GetPlan        (GetPlanRequest)        returns (Plan);                     // a document's plan with its step states
+  rpc ListRuns       (ListRunsRequest)       returns (ListRunsResponse);
+  rpc GetRun         (GetRunRequest)         returns (Run);                      // v2 (was PipelineRun)
+  // Runs lifecycle: a version bump → its affected set → a reprocessing job
+  // (JOB_ESTIMATED, never run unapproved); approved, the affected documents run again as a CANDIDATE generation, the
+  // unaffected steps reused; promoted per document (the warehouse's supersede, then one pipeline transaction).
+  rpc Reprocess      (ReprocessRequest)      returns (ReprocessingJob);
+  rpc ApproveJob     (JobRequest)            returns (ReprocessingJob);           // ESTIMATED → APPROVED (an operator)
+  rpc EvaluateJob    (EvaluateJobRequest)    returns (ReprocessingJob);           // the gate's verdict → EVALUATED
+  rpc PromoteJob     (PromoteJobRequest)     returns (ReprocessingJob);           // per document; resumable
+  rpc AbortJob       (JobRequest)            returns (ReprocessingJob);
+  rpc GetJob         (JobRequest)            returns (ReprocessingJob);
+  rpc ListJobs       (ListJobsRequest)       returns (ListJobsResponse);
+  rpc GetAffectedSet (JobRequest)            returns (AffectedSet);               // the job's change
+  rpc PromoteRun     (PromoteRunRequest)     returns (Run);                       // one candidate run → active,
+                                                                                  // with its promotion set
+  // The v1 ListPipelines / GetPipeline / RunPipeline are removed: the feed's graph runs on RegisterAsset;
+  // Reprocess is the explicit re-run.
+  // Lineage / catalogue
+  rpc GetLineage    (GetLineageRequest)    returns (Lineage);       // v2: asset → runs → units → annotations → pages → rows
+  rpc GetCatalogue  (GetCatalogueRequest)  returns (GetCatalogueResponse);   // feeds · documents · versions · plan states
+  rpc RetryStep     (RetryStepRequest)     returns (Plan);                   // docwh-operator
+  rpc RetryPlan     (RetryPlanRequest)     returns (Plan);
+}
+
+// A staged, catalogued document version (field numbers kept from v1 so a v1 message still decodes —
+// its feed, mime type and name now live in `document`).
+message Asset {
+  string id          = 1;
+  string asset_ref   = 2;               // the stage key in SeaweedFS `docwh-stage`
+  reserved 3, 4, 5;
+  reserved "source_feed", "mime_type", "original_name";
+  string staged_at   = 6;
+  SourceDocument document = 7;
+  string plan_id     = 8;               // the plan RegisterAsset made for it
+  // Messages: `asset/existing` (INFO — this version was registered already, its asset and plan answered) and
+  // `asset/registry-pending` (WARNING — families producing pack types are held until the warehouse has them) and
+  // `asset/marts-pending` (WARNING — the warehouse's marts are not synced yet: split is held).
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+// ── Documents in ───────────
+message SourceDocument {
+  string document_id   = 1;             // the source system's id, stable across versions
+  string version       = 2;             // the source system's version; a new version = a new asset + plan
+  string status        = 3;             // "final" | "draft" | "amended" | "withdrawn" (pack vocabulary)
+  string created_at    = 4;
+  string recorded_at   = 5;
+  string received_at   = 6;
+  string subject_id    = 7;             // the consolidation unit; "" when the pack has no subjects
+  string feed          = 8;             // binds the processing graph
+  string mime_type     = 9;
+  string original_name = 10;
+  string lang          = 11;            // "cs" | "en" | ""
+  Context context      = 12;
+}
+// Entitlement, never content. `marts` names the warehouse mart(s) the document is loaded into.
+message Context {
+  string legal_entity = 1;
+  repeated string marts = 2;
+  repeated string confidentiality_flags = 3;
+  repeated string exclusions = 4;
+}
+
+// v1's Pipeline, Stage, StageKind, EmbedConfig, PipelineRun, RunStatus and StageRecord are removed.
+
+// Lineage v2 (v1's field numbers 1–4 kept): asset → runs → units →
+// annotations → pages → record rows, ids only, from the durable catalogue. record_rows stay empty until the
+// record-etl reports its rows (an `outputs.recordRows` artefact section the consumer copies).
+message Lineage {
+  string asset_id = 1;
+  repeated string run_ids = 2;
+  repeated int64 source_ids = 3;        // docwh-store Sources produced
+  repeated int64 page_ids = 4;          // wiki Pages touched
+  SourceDocument document = 5;
+  repeated int64 unit_ids = 6;
+  repeated int64 annotation_ids = 7;
+  repeated RecordRowRef record_rows = 8;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+message RecordRowRef { string entity = 1; string row_id = 2; string consolidation_run = 3; }
+
+// ── Processors and graphs ──────────────────
+// A processor family as the loaded pack declares it. `version` is the manifest's integer as text (docproc compares
+// it with `str(manifest["version"])`); `version_hash` is the hash of what can change its output (the parsed
+// manifest, the files its engine block names, the host's image tag); `manifest_yaml` is the file's text, which
+// docproc parses itself. `consumes`/`produces`/`unit`/`when` are as written in the manifest.
+message Processor {
+  string family        = 1;
+  string version       = 2;
+  string version_hash  = 3;
+  string kind          = 4;
+  string host          = 5;               // pipeline | docproc | docproc-llm; "" for a rerank
+  ProcessorRole role   = 6;
+  string manifest_yaml = 7;
+  repeated string consumes = 8;
+  repeated string produces = 9;
+  string unit          = 10;              // document | section | chunk | annotation[<type>] | subject
+  string when          = 11;              // the manifest's `when` predicate; "" = always
+  optional string mirror_of = 12;
+}
+// Values carry the enum's prefix: proto3 enum values are package-scoped, and FAILED/RUNNING/… are taken.
+enum ProcessorRole {
+  PROCESSOR_ROLE_UNSPECIFIED = 0;
+  ROLE_PRIMARY  = 1;
+  ROLE_MENTOR   = 2;                      // planned SHADOW, gates nobody
+  ROLE_AUDITOR  = 3;                      // planned SHADOW, gates nobody
+  ROLE_RESIDUAL = 4;
+  ROLE_RETIRED  = 5;                      // listed, never planned
+}
+// A feed's processing graph: its processors in topological order (ties in the feed's order), the edges `consumes`
+// and `produces` make, the render plan an operator reads, and the registry version a plan pins.
+message Graph {
+  string feed = 1;
+  repeated Processor processors = 2;
+  repeated GraphEdge edges = 3;
+  string render_plan = 4;
+  string registry_version = 5;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;   // the pack's load warnings
+}
+message GraphEdge {
+  string from_family = 1;
+  string to_family   = 2;
+  string type        = 3;                 // the consumed type that connects them, as the consumer writes it
+}
+message ListProcessorsRequest  { string feed = 1; }   // "" = every processor of the pack
+message ListProcessorsResponse { repeated Processor processors = 1;
+                                 repeated org.tatrman.common.v1.ResponseMessage messages = 99; }
+message GetGraphRequest        { string feed = 1; }
+
+// ── Plans ────────────────────────────────
+// A plan instantiates a feed's graph for one document (`kind` "document") or one subject (`kind` "subject", the
+// consolidation steps of every document of the subject). `plan_hash` = SHA-256 over the ordered
+// (family, version_hash, unit_scope) list; `registry_version` is the Graph's, pinned when the plan was made.
+message Plan {
+  string plan_id     = 1;
+  string document_id = 2;               // "" for a subject plan
+  string version     = 3;
+  string plan_hash   = 4;
+  string generation  = 5;
+  repeated Step steps = 6;
+  PlanStatus status  = 7;
+  string kind        = 8;               // "document" | "subject"
+  string subject_id  = 9;
+  string feed        = 10;
+  string registry_version = 11;
+  repeated string rerun = 12;           // the families a reprocessing generation re-runs (empty for g0)
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+message Step {
+  string step_id      = 1;
+  string family       = 2;
+  string version_hash = 3;
+  string unit_scope   = 4;              // "document" | "section:<unit_id>" | "subject:<id>"
+  StepState state     = 5;
+  repeated string depends_on = 6;       // the families it reads from (ProcessingGraph.sourcesOf)
+  int32 remaining     = 7;              // the barrier: source steps not yet DONE or SKIPPED
+  optional string run_id = 8;           // the current attempt's run
+  string when         = 9;
+  int32 attempt       = 10;
+  org.tatrman.docwh.store.v1.RunVisibility visibility = 11;   // SHADOW for a shadow reader or an auditor
+  string not_before   = 12;             // a subject step's debounce; "" = none
+  bool reused         = 13;             // a reprocessing generation's step that reuses the live run (run_id)
+}
+// Values carry the prefix: READY/RUNNING/FAILED/… would collide inside the package.
+enum StepState {
+  STEP_STATE_UNSPECIFIED = 0;
+  STEP_WAITING    = 1;
+  STEP_READY      = 2;
+  STEP_QUEUED     = 3;
+  STEP_RUNNING    = 4;
+  STEP_DONE       = 5;
+  STEP_SKIPPED    = 6;                  // its `when:` was false — an answer: successors go on
+  STEP_FAILED     = 7;                  // beyond its retries
+  STEP_SUPERSEDED = 8;
+}
+enum PlanStatus {
+  PLAN_STATUS_UNSPECIFIED = 0;
+  PLAN_PLANNING = 1;
+  PLAN_RUNNING  = 2;
+  PLAN_COMPLETE = 3;
+  PLAN_PARTIAL  = 4;                    // a step failed; the branches that did not need it ran
+  PLAN_FAILED   = 5;
+}
+
+// ── Work items and completions ─────────────────
+// They ride pgmq as JSON, camelCase, every default absent — `dx-protocol`'s `WorkItem`/`Completion`
+// print the same text (PipelineProtoSpec holds the fixtures to both). Pointers only, ≤ 4 KB.
+message WorkItem {
+  string step_id      = 1;
+  int32  attempt      = 2;
+  string run_id       = 3;              // "<step_id>/<attempt>" — every write of the step is idempotent by it
+  string family       = 4;
+  string version_hash = 5;
+  string kind         = 6;
+  string document_id  = 7;
+  string version      = 8;
+  string plan_id      = 9;
+  string generation   = 10;
+  repeated int64 unit_ids = 11;         // the unit(s) the step reads
+  InputSelector consume = 12;           // which annotations to fetch (α) …
+  optional string bundle_ref = 13;      // … or the materialized bundle (δ)
+  org.tatrman.docwh.store.v1.RunVisibility visibility = 14;
+  string priority     = 15;             // "hi" | "lo"
+  string deadline_at  = 16;
+}
+message InputSelector {
+  repeated string types = 1;
+  string visibility = 2;                // "active" | "active+generation"
+  // In a reprocessing generation, the families it re-runs — read from the generation only, their live output left
+  // out (docwh-store `GET /annotations?generationProducers=`); empty for registration traffic.
+  repeated string generation_producers = 3;
+}
+message Completion {                    // the `done` queue message
+  string run_id = 1;
+  string step_id = 2;
+  CompletionStatus status = 3;
+  repeated int64 annotation_ids = 4;
+  repeated int64 child_unit_ids = 5;    // split steps
+  string artefact_ref = 6;
+  Usage usage = 7;
+  optional string error = 8;
+  repeated string verdict_ids = 9;
+  // A FAILED that no next attempt can change, a kind's deterministic refusal: docproc's KindRefused and
+  // the pipeline's own KindRefusedException. The planner fails the step at once instead of
+  // spending budget.retries on it. Absent = false: retried as before.
+  bool permanent = 10;
+}
+// Unprefixed: already on the wire (the worker fixtures, docproc). The v1 RunStatus took the prefix instead.
+enum CompletionStatus {
+  COMPLETION_STATUS_UNSPECIFIED = 0;
+  SUCCEEDED = 1;
+  FAILED    = 2;
+  ABSTAINED = 3;                        // an abstention is an answer
+  REUSED    = 4;
+}
+message Usage {
+  int64 latency_ms = 1;
+  int64 tokens_in = 2;
+  int64 tokens_out = 3;
+  double cost_usd = 4;
+  string model_echo = 5;
+  int32 llm_calls = 6;
+  int32 nlp_calls = 7;
+}
+// A run = one attempt of one step. The warehouse's `runs_visibility` is the semantic truth of
+// candidate/active/superseded; this is the operational copy.
+message Run {
+  string run_id = 1;
+  string step_id = 2;
+  string family = 3;
+  string version_hash = 4;
+  string document_id = 5;
+  org.tatrman.docwh.store.v1.RunVisibility visibility = 6;
+  CompletionStatus status = 7;          // UNSPECIFIED while the run is in flight
+  string worker = 8;                    // the host that ran it
+  string started_at = 9;
+  string finished_at = 10;
+  Usage usage = 11;
+  string artefact_ref = 12;
+  int32 annotations = 13;               // how many annotations it wrote
+  string generation = 14;
+  optional string error = 15;
+  string plan_id = 16;
+  optional string superseded_by = 17;   // the run a promotion replaced this one with
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+// ── Reprocessing ───────────────────────────────
+// `version` = the manifest version the pack has loaded ("" = the loaded one; another is `reprocess/version-not-loaded`).
+// `scope_json` narrows the affected set: {"feed": "...", "documentIds": [...], "subjectIds": [...]} (absent = all).
+// `priority` "lo" (default) or "hi".
+message ReprocessRequest { string family = 1; string version = 2; optional string scope_json = 3; string priority = 4; }
+message ReprocessingJob {
+  string job_id = 1;
+  string family = 2;
+  string version_hash = 3;
+  string generation = 4;                // the candidate generation, g<n>; empty until approved
+  int64 documents = 5;
+  int64 done = 6;                       // documents promoted
+  double cost_estimate_usd = 7;         // Σ affected steps × their budget.max_cost_per_run_usd
+  JobStatus status = 8;
+  string change_id = 9;
+  string created_at = 10;
+  string verdict = 11;                  // EvaluateJob's (the gate)
+  string report_ref = 12;
+  string priority = 13;
+  repeated string families = 14;        // the change's families_transitive
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+// Values carry the prefix.
+enum JobStatus {
+  JOB_STATUS_UNSPECIFIED = 0;
+  JOB_ESTIMATED = 1;
+  JOB_APPROVED  = 2;
+  JOB_RUNNING   = 3;
+  JOB_EVALUATED = 4;
+  JOB_PROMOTED  = 5;
+  JOB_ABORTED   = 6;
+}
+message AffectedSet {
+  string change_id = 1;
+  string family = 2;
+  string version_hash = 3;
+  repeated string document_ids = 4;     // the newest registered version of each document
+  repeated string families_transitive = 5;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+message JobRequest         { string job_id = 1; }
+message PromoteJobRequest  { string job_id = 1; }
+message PromoteRunRequest  { string run_id = 1; }
+message EvaluateJobRequest { string job_id = 1; string verdict = 2; string report_ref = 3; }  // verdict "go" | "no-go"
+message ListJobsRequest    { int32 limit = 1; }                                                // 0 = 100
+message ListJobsResponse   { repeated ReprocessingJob jobs = 1;
+                             repeated org.tatrman.common.v1.ResponseMessage messages = 99; }
+message GetPlanRequest {                // by plan_id, or by document_id + version (that version's document plan)
+  string plan_id = 1;
+  string document_id = 2;
+  string version = 3;
+}
+message ListRunsRequest {
+  string document_id = 1;
+  string family = 2;
+  org.tatrman.docwh.store.v1.RunVisibility visibility = 3;   // UNSPECIFIED = any
+  int32 page_size = 4;                  // 0 = 100
+  string page_token = 5;
+}
+message ListRunsResponse {
+  repeated Run runs = 1;
+  string next_page_token = 2;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+
+// ── RPC request/response envelopes ──────────────────────────────────────────
+// v2, with the v1 field numbers kept (`content` keeps 4). `content` XOR `content_ref`.
+message RegisterAssetRequest {
+  reserved 1, 2, 3;
+  reserved "source_feed", "mime_type", "original_name";
+  bytes  content       = 4;             // the raw bytes, staged to SeaweedFS `docwh-stage`; OR
+  SourceDocument document = 5;
+  string content_ref   = 6;             // an already-staged key in `docwh-stage` (large files)
+  // Recorded facts: `import` annotations (producer "import:<connector>@<version>", type Import.* or a Section
+  // hint). Spans are `{unit_id: -1, start, end}` over the raw text; `split` re-anchors them to its sections.
+  repeated org.tatrman.docwh.store.v1.Annotation initial_bundle = 7;
+}
+message ListAssetsRequest  { string source_feed = 1; int32 limit = 2; }   // source_feed = the document's feed
+message ListAssetsResponse { repeated Asset assets = 1;
+                             repeated org.tatrman.common.v1.ResponseMessage messages = 99; }
+message GetRunRequest      { string run_id = 1; }
+message GetLineageRequest  { string asset_id = 1; }
+
+// ── The operator's views ────────────────────
+// GetCatalogue: feeds → documents → versions → plan state, the caller's marts only.
+message GetCatalogueRequest  { string feed = 1; int32 limit = 2; }   // feed "" = every feed; limit 0 = 1000 documents
+message GetCatalogueResponse {
+  repeated CatalogueFeed feeds = 1;
+  repeated org.tatrman.common.v1.ResponseMessage messages = 99;
+}
+message CatalogueFeed { string feed = 1; repeated CatalogueDocument documents = 2; }
+message CatalogueDocument { string document_id = 1; string subject_id = 2; repeated CatalogueVersion versions = 3; }
+message CatalogueVersion {
+  string version = 1;
+  string asset_id = 2;
+  string registered_at = 3;
+  string status = 4;                    // the source system's ("final" | …)
+  string plan_id = 5;                   // the current plan ("" when the pipeline DB holds none)
+  PlanStatus plan_status = 6;
+  string generation = 7;
+  repeated string marts = 8;
+}
+// Retry: a FAILED step — or every FAILED step of a plan — runs again as its next attempt.
+message RetryStepRequest { string step_id = 1; }
+message RetryPlanRequest { string plan_id = 1; }

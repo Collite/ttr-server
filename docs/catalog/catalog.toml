@@ -11,7 +11,7 @@ lifecycle = "production"
 
 [units]
 roots = ["services/*", "workers/*", "tools/*", "connectors/*", "infra/*",
-         "shared/libs/kotlin/*", "shared/libs/python/*", "shared/proto", "shared/proto-llm"]
+         "shared/libs/kotlin/*", "shared/libs/python/*", "shared/proto", "shared/proto-llm", "shared/proto-docwh"]
 exclude = ["infra/backstage"]
 types = { "services/*" = "service", "workers/*" = "service", "tools/*" = "tool", "infra/*" = "service", "connectors/*" = "connector", "shared/**" = "library" }
 
@@ -19,7 +19,7 @@ types = { "services/*" = "service", "workers/*" = "service", "tools/*" = "tool",
 pom_meta = "build.gradle.kts"
 
 [proto]
-roots = ["shared/proto/src/main/proto", "shared/proto-llm/src/main/proto"]
+roots = ["shared/proto/src/main/proto", "shared/proto-llm/src/main/proto", "shared/proto-docwh/src/main/proto"]
 
 [pins]
 file = "gradle/libs.versions.toml"
