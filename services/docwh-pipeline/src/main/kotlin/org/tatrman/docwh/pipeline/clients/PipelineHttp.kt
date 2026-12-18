@@ -13,7 +13,7 @@ import kotlin.time.Duration.Companion.seconds
 val CALL_TIMEOUT: Duration = 15.seconds
 
 /**
- * The pipeline's one HTTP client (T8f W5-3): docwh-store, the gateway's embeddings and the compile's chat share it.
+ * The pipeline's one HTTP client: docwh-store, the gateway's embeddings and the compile's chat share it.
  * [HttpTimeout] bounds every call at [CALL_TIMEOUT], so a hung store or embed call never holds a worker longer than it
  * did. Once the plugin is installed CIO's own request timeout no longer applies to any call, so this bound is the only
  * one: never install the plugin without it. The compile's chat call alone raises it, per request

@@ -31,7 +31,7 @@ data class RecoveryReport(
  *    records one only when it loaded output: `lemmatize`, `record-etl`, a run that found nothing), the lineage says
  *    it ran ACTIVE (SHADOW). Runs of any generation count, newest generation first, so a promoted generation is the
  *    plan again and a step it reused lends the older run that is still live; the plan's generation is the newest
- *    among them. A replayed step is DONE under that run **at the run's own version hash** (F6: a pack change across
+ *    among them. A replayed step is DONE under that run **at the run's own version hash** (a pack change across
  *    the loss stays visible to [org.tatrman.docwh.pipeline.runs.RunLifecycle.detectChanges], which opens its job — a
  *    fresh dispatch would bypass the approval and its estimate; a lineage row with no hash matches nothing). A split
  *    is replayed with the source and tree the warehouse holds, and what a replay releases is replayed in turn; every
@@ -156,7 +156,7 @@ class Recovery(
     }
 
     /**
-     * [s] answered by [run] before the loss: its run row back, the step DONE at the run's own version hash (F6; none
+     * [s] answered by [run] before the loss: its run row back, the step DONE at the run's own version hash (none
      * recorded = [UNKNOWN_HASH], which matches no pack); answers what that made READY.
      */
     private fun replay(

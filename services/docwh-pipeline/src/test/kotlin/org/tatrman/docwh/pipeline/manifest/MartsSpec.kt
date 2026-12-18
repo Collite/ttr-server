@@ -13,7 +13,7 @@ import org.tatrman.docwh.pipeline.manifest.TestPack.edit
 /**
  * `marts.yaml` is read strictly: what the pipeline creates in the warehouse is what it says.
  * a profile the store would refuse, and a `chunking` no embed step embeds, are refused at pack load;
- * only an embed family that writes live vectors counts; N11 — a null is absent, the hint quotes the value.
+ * only an embed family that writes live vectors counts; a null is absent, the hint quotes the value.
  */
 class MartsSpec :
     StringSpec({

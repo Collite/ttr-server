@@ -259,7 +259,7 @@ class CompletionConsumer(
             when (c.status) {
                 CompletionStatus.SUCCEEDED, CompletionStatus.ABSTAINED, CompletionStatus.REUSED -> {
                     metrics?.steps("done")
-                    // N2/R2: an earlier attempt may have loaded output before it failed: retired first, so a throw
+                    // an earlier attempt may have loaded output before it failed: retired first, so a throw
                     // here rolls this back and the redelivery retries it (idempotent by the run states)
                     retireEarlier(step, run)
                     planner.onStepFinished(tx, step, StepState.STEP_DONE, c.childUnitIds)
@@ -313,7 +313,7 @@ class CompletionConsumer(
         )
 
     /**
-     * N2/R2: the attempts 1 to *n*−1 of [step], an ACTIVE step at attempt *n* > 1, that the warehouse holds ACTIVE —
+     * The attempts 1 to *n*−1 of [step], an ACTIVE step at attempt *n* > 1, that the warehouse holds ACTIVE —
      * they loaded output before they failed — superseded by [run]; [run] is registered empty first, at its generation
      * if the warehouse does not know it (it loaded nothing). An attempt the warehouse does not hold live needs
      * nothing. A CANDIDATE or SHADOW step's attempts are never ACTIVE: nothing to ask.

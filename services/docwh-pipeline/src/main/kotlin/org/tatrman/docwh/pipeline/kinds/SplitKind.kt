@@ -60,7 +60,7 @@ class SplitRefusedException(
  * 2. the unit tree to the warehouse (`POST /load/source`): a DOCUMENT root (empty text; `title`, `lang`) and one
  *    SECTION per section (NFC text; `title`, `lang`, `page`, `sectionPath`, `headings`, `pageBreaks`, `tables`), into the
  *    document's mart (`Context.marts`), with `documentId`, `version`, `recordedAt`, `feed`, `subjectId` in
- *    `Source.metadata` (what P3's `diff` finds the previous version by). **Idempotent**: when the warehouse already
+ *    `Source.metadata` (what the version `diff` finds the previous version by). **Idempotent**: when the warehouse already
  *    holds a source for this `(documentId, version)` (a redelivery after the load), its tree is reused;
  * 3. one `Section{title}` annotation per section, under the work item's run (`produces: [Section]`);
  * 4. the connector's initial bundle re-anchored onto the sections ([BundleAnchor]) — **not loaded**: staged

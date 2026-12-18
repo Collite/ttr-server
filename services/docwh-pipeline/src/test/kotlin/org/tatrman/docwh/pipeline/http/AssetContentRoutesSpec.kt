@@ -114,7 +114,7 @@ class AssetContentRoutesSpec :
 
         fun byRef(a: Asset) = "/v1/assets/content?assetRef=${a.assetRef.encodeURLParameter()}"
 
-        // ── T1 (a) ──────────────────────────────────────────────────────────────────────────────────────────────────
+        // ── reads (a) ──────────────────────────────────────────────────────────────────────────────────────────────────
 
         "(a) a caller who sees one of the asset's marts gets the exact bytes, its type, length, tag and name" {
             val (h, _, cs) = corpus()
@@ -137,7 +137,7 @@ class AssetContentRoutesSpec :
             }
         }
 
-        // ── T1 (b) ──────────────────────────────────────────────────────────────────────────────────────────────────
+        // ── reads (b) ──────────────────────────────────────────────────────────────────────────────────────────────────
 
         "(b) out of every mart, an unknown id and an unknown assetRef are the same 404; no bearer is a 401" {
             val (h, en, _) = corpus()
@@ -159,7 +159,7 @@ class AssetContentRoutesSpec :
             }
         }
 
-        // ── T1 (c) ──────────────────────────────────────────────────────────────────────────────────────────────────
+        // ── reads (c) ──────────────────────────────────────────────────────────────────────────────────────────────────
 
         "(c) both address forms answer the same; neither or both parameters on the query form is a 400" {
             val (h, en, cs) = corpus()
@@ -197,7 +197,7 @@ class AssetContentRoutesSpec :
             }
         }
 
-        // ── T1 (d) ──────────────────────────────────────────────────────────────────────────────────────────────────
+        // ── reads (d) ──────────────────────────────────────────────────────────────────────────────────────────────────
 
         "(d) If-None-Match with the served tag is a 304 without a body" {
             val (h, en, _) = corpus()
@@ -217,7 +217,7 @@ class AssetContentRoutesSpec :
             }
         }
 
-        // ── T1 (e) ──────────────────────────────────────────────────────────────────────────────────────────────────
+        // ── reads (e) ──────────────────────────────────────────────────────────────────────────────────────────────────
 
         "(e) the admin role and the service token read any asset" {
             val (h, en, cs) = corpus()
@@ -252,7 +252,7 @@ class AssetContentRoutesSpec :
             }
         }
 
-        // ── T4 ──────────────────────────────────────────────────────────────────────────────────────────────────────
+        // ── streaming ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
         "a 16 MiB object streams through, in reads no larger than the buffer" {
             val (h, en, _) = corpus()
@@ -328,7 +328,7 @@ class AssetContentRoutesSpec :
             meters.scrape() shouldNotContain "stage_unavailable"
         }
 
-        // ── T5 ──────────────────────────────────────────────────────────────────────────────────────────────────────
+        // ── metrics ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
         "docwh_pipeline_asset_content_total counts each outcome" {
             val (h, en, cs) = corpus()

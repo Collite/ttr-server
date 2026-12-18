@@ -81,7 +81,7 @@ fun main() {
 
     val storeBase =
         "http://${config.getString("docwh.pipeline.store.host")}:${config.getInt("docwh.pipeline.store.port")}"
-    // T8f W5-3: every call bounded at 15 s, the compile chat alone at docwh.pipeline.llmgateway.request-timeout
+    // every call bounded at 15 s, the compile chat alone at docwh.pipeline.llmgateway.request-timeout
     val http = pipelineHttpClient()
     Runtime.getRuntime().addShutdownHook(Thread { http.close() })
 

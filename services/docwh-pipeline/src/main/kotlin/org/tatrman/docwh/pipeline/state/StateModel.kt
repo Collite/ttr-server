@@ -136,7 +136,7 @@ data class RunQuery(
  * A change (`AffectedSet`): one family at a version hash and visibility (a
  * role change is a change), and every family whose output follows from it ([familiesTransitive], the family first).
  * [roots] are the changed families as `family@hash/visibility` keys (a boot folds every family it finds
- * changed into one change; F8: an aborted change's roots are not detected again).
+ * changed into one change; an aborted change's roots are not detected again).
  */
 data class ChangeRow(
     val changeId: String,

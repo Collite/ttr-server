@@ -123,7 +123,7 @@ class CompletionConsumerSpec :
             h.plan(planId).status shouldBe PlanStatus.PLAN_PARTIAL
         }
 
-        "W5-4: a permanent FAILED fails the step at its first attempt, whatever budget.retries — no next attempt" {
+        "a permanent FAILED fails the step at its first attempt, whatever budget.retries — no next attempt" {
             val h = Harness()
             val planId = h.split()
             val item = h.firstChunk()
@@ -494,7 +494,7 @@ class CompletionConsumerSpec :
                 h.split()
                 val item = h.firstChunk()
                 val unit = item.unitIds.single()
-                // attempt 1 loaded its chunk ACTIVE, then failed for good (N1, an undecodable completion, a post())
+                // attempt 1 loaded its chunk ACTIVE, then failed for good (an undecodable completion, a post())
                 if (loaded) {
                     h.store.loadAnnotations(
                         item.runId,
@@ -638,7 +638,7 @@ class CompletionConsumerSpec :
             h.drain()
             h.state.tx { step(item.stepId)!!.state } shouldBe StepState.STEP_DONE
             h.store.superseded shouldBe listOf<Pair<String?, String>>(item.runId to second.runId)
-            // M5: registered at its generation, the live g0
+            // registered at its generation, the live g0
             h.store.runState.getValue(second.runId) shouldBe ("ACTIVE" to "g0")
         }
 

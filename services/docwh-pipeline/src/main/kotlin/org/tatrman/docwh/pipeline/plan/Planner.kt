@@ -815,7 +815,7 @@ class Planner(
                 rerun = if (liveSteps == null) emptyList() else rerun.sorted(),
             )
         if (!tx.insertPlan(plan)) {
-            // N6: a concurrent registration opened this round first (the insert waited for its commit): join it
+            // a concurrent registration opened this round first (the insert waited for its commit): join it
             tx.lockPlan(plan.planId)?.let { joinOpen(tx, it, notBefore) }
             return
         }

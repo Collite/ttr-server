@@ -373,7 +373,7 @@ internal fun compileKind(
 
 /**
  * The compile's chat client: the gateway's tier, its key, and the call's own request timeout
- * (`docwh.pipeline.llmgateway.request-timeout`, default 120 s; T8f W5-3), which [http]'s 15 s bound would otherwise cap.
+ * (`docwh.pipeline.llmgateway.request-timeout`, default 120 s), which [http]'s 15 s bound would otherwise cap.
  */
 internal fun llmGatewayOf(
     config: Config,
@@ -395,7 +395,7 @@ internal fun llmGatewayOf(
  * The request timeout must be written with its unit. HOCON reads a bare number as milliseconds, both a
  * NUMBER (`= 1200`) and a STRING (`= "1200"`, and so every value from the environment:
  * `DOCWH_PIPELINE_LLM_GATEWAY_REQUEST_TIMEOUT=1200`), so `1200` meant as seconds is 1.2 s and every compile degrades
- * (W5-3 again). A floor cannot tell the two apart; only the missing unit can.
+ * (the same failure as a missing timeout). A floor cannot tell the two apart; only the missing unit can.
  */
 private fun requestTimeoutOf(config: Config): kotlin.time.Duration {
     val value = config.getValue(LLM_REQUEST_TIMEOUT)

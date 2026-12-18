@@ -53,7 +53,7 @@ import java.util.HexFormat
 
 /**
  * `RegisterAsset` v2: document identity, idempotency, version conflicts, the content and bundle rules;
- * the same handler behind gRPC and the REST mirror (`POST /v1/assets`, multipart); T8 — `GetPlan`, `ListRuns`,
+ * the same handler behind gRPC and the REST mirror (`POST /v1/assets`, multipart); `GetPlan`, `ListRuns`,
  * `GetRun` served from the processing state.
  */
 class RegisterAssetSpec :

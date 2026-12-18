@@ -114,7 +114,7 @@ class PromoteJobSpec :
                 .first shouldBe "CANDIDATE"
         }
 
-        /** [jobId]'s row set back by hand to one not aborted (as F7's case sets the warehouse): L6 alone stands. */
+        /** [jobId]'s row set back by hand to one not aborted (as the reused-run case sets the warehouse): the age check alone stands. */
         fun unAbort(
             h: Harness,
             jobId: String,
@@ -282,7 +282,7 @@ class PromoteJobSpec :
             h.lifecycle.promoteJob(second.jobId).status shouldBe JobStatus.JOB_PROMOTED
             // g1 is CANDIDATE and DONE — it would promote over g2, out of the number order R-1b ranks live runs by
             shouldBeAborted(h, stale, first)
-            // L6 behind it: g1's job set by hand to one not aborted, its run is still older than the live one
+            // the age check behind it: g1's job set by hand to one not aborted, its run is still older than the live one
             unAbort(h, first)
             shouldThrow<LifecycleException> { h.lifecycle.promoteRun(stale.runId!!) }.let {
                 it.slug shouldBe "run/stale"
@@ -872,7 +872,7 @@ class PromoteJobSpec :
 
         "an embed-only g2 live by PromoteJob — PromoteRun of the aborted g1 is job/aborted" {
             abortedG1ThenEmbedOnly(byPromoteJob = true).run {
-                // its chunk step's live run is g0's (g2 lent it): L6 alone would let it over g2's embed run
+                // its chunk step's live run is g0's (g2 lent it): the age check alone would let it over g2's embed run
                 shouldBeAborted(h, g1chunk, job1)
                 activeAt(h, g2embed) shouldBe listOf(g2embed.runId)
                 h.state.tx { run(g2embed.runId!!)!!.supersededBy } shouldBe null
@@ -1012,7 +1012,7 @@ class PromoteJobSpec :
             h.runToEnd()
             val (promoted, warns) = lifecycleWarns { h.lifecycle.promoteJob(job.jobId) }
             promoted.status shouldBe JobStatus.JOB_PROMOTED
-            // one step at the scope, at its finished attempt: not two live runs (R4's WARN)
+            // one step at the scope, at its finished attempt: not two live runs (the WARN)
             warns.filter { "live runs" in it }.shouldBeEmpty()
             val g1 = counterpartIn(h, job.jobId, step)
             h.store.runState
@@ -1142,7 +1142,7 @@ class PromoteJobSpec :
                 }.toSet() shouldBe setOf("SUPERSEDED")
         }
 
-        // ── S1 ───────────────────────────────────────────────────────────────────
+        // ── go / no-go ───────────────────────────────────────────────────────────────────
 
         "a no-go job's run is job/no-go; evaluated go, the same run promotes" {
             val (_, h, jobId) = candidate()

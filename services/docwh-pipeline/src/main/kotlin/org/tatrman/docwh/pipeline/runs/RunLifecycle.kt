@@ -65,7 +65,7 @@ class LifecycleException(
  *   for every pair of a re-run step and the live step it replaces (a pair the warehouse already flipped — read through
  *   `POST /runs/states` — is not sent again, so a retry never supersedes twice; a run the warehouse never recorded —
  *   docproc records one only when it loaded output — is registered empty first, and an unrecorded old run has nothing
- *   visible to retire, F1), then ONE pipeline transaction: the runs flipped (`superseded_by`), the live steps
+ *   visible to retire), then ONE pipeline transaction: the runs flipped (`superseded_by`), the live steps
  *   SUPERSEDED, the document's current plan the candidate one, the job's `done` advanced, and the steps of
  *   [Planner.ACTIVE_ONLY_KINDS] (`record-etl`, `lemmatize`, `compile` — their sinks are not run-versioned, so a
  *   candidate wrote only its artefact, and the warehouse has nothing of theirs to flip) re-dispatched at ACTIVE. A
@@ -199,13 +199,13 @@ class RunLifecycle(
 
     fun approve(jobId: String): JobRow {
         state.tx {
-            lockApprovals() // L3: two approvals over one document would each read the other ESTIMATED
+            lockApprovals() // two approvals over one document would each read the other ESTIMATED
             val job = lockJob(jobId) ?: notFound(jobId)
             when (job.status) {
                 JobStatus.JOB_ESTIMATED -> {
                     val docs = affected(job.changeId).filter { it.state == AffectedRow.PENDING }.map { it.documentId }
                     refuseOverlap(this, jobId, docs.toSet(), RESERVING)
-                    // R5: the generation is the approval's — the reservation orders a document's approvals, so its
+                    // the generation is the approval's — the reservation orders a document's approvals, so its
                     // generations are planned and promoted in number order (R-1b's recovery ranks by the number)
                     putJob(job.copy(status = JobStatus.JOB_APPROVED, generation = nextGeneration(), updatedAt = now))
                 }
@@ -287,7 +287,7 @@ class RunLifecycle(
         val r = planner.planGeneration(tx, doc, live, graph, job.generation, change.familiesTransitive.toSet())
         dispatcher.dispatch(tx, r.ready)
         tx.putAffected(row.copy(planId = r.plan.planId, state = AffectedRow.PLANNED))
-        // F4: the generation planned the subject's candidate plan — the job is not promoted before it is
+        // the generation planned the subject's candidate plan — the job is not promoted before it is
         if (doc.subjectId.isNotEmpty()) {
             val subjectPlan = tx.plansOfSubject(doc.subjectId, job.generation, PlanRow.KIND_SUBJECT).lastOrNull()
             val key = AffectedRow.subjectKey(doc.subjectId)
@@ -441,7 +441,7 @@ class RunLifecycle(
                 }
                 val partners = promotionSet(this, plan, step)
                 val live = liveSteps(this, plan, listOf(step) + partners)
-                // a document's generations are promoted in number order (R5; R-1b ranks live
+                // a document's generations are promoted in number order (recovery ranks live
                 // runs by it), so a run of an older generation than its step's live run is stale. The live run, not the
                 // document's plan: a PromoteRun leaves that behind. The backstop behind job/aborted
                 live[step.stepId]?.runId?.let { run(it) }?.let { liveRun ->
@@ -726,7 +726,7 @@ class RunLifecycle(
     }
 
     /**
-     * F7's backstop: a run [candidate] reuses that the warehouse has superseded since it was planned (another job's
+     * The backstop for a reused run: a run [candidate] reuses that the warehouse has superseded since it was planned (another job's
      * promotion replaced it) — the candidate would put superseded output back as the current plan: `job/stale`.
      */
     private fun refuseStale(
@@ -880,8 +880,8 @@ class RunLifecycle(
 
     /**
      * The warehouse half: each pair not flipped yet is superseded. A SHADOW run is not sent (the warehouse would make
-     * it ACTIVE), nor a run of [Planner.ACTIVE_ONLY_KINDS] (its candidate wrote only its artefact: nothing to flip —
-     * F1). The warehouse records a run only when it loaded something (docproc's `if output:`), so a new run it does not
+     * it ACTIVE), nor a run of [Planner.ACTIVE_ONLY_KINDS] (its candidate wrote only its artefact: nothing to flip).
+     * The warehouse records a run only when it loaded something (docproc's `if output:`), so a new run it does not
      * know is registered empty first (CANDIDATE, in [generation]), and an old run it does not know has nothing visible
      * to retire: `supersede(null, new)`.
      */
@@ -964,7 +964,7 @@ class RunLifecycle(
             )
         }
 
-        // F15: a present key that is not an array of strings is refused — never read as "no narrowing"
+        // a present key that is not an array of strings is refused — never read as "no narrowing"
         fun list(k: String): Set<String> {
             val v = o[k] ?: return emptySet()
             val items = (v as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }

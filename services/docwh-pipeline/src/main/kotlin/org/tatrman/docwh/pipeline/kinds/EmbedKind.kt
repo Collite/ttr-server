@@ -97,7 +97,7 @@ class EmbedKind(
     ): HostedResult {
         val started = System.nanoTime()
         val engine = EmbedEngine.of(def.manifest.engine)
-        // M5: the run records its plan's generation, g0 included; a read adds a candidate generation only
+        // the run records its plan's generation, g0 included; a read adds a candidate generation only
         store.loadAnnotations(item.runId, item.visibility, emptyList(), item.generation.ifEmpty { null })
         val generation = item.generation.takeIf { it.isNotEmpty() && it != Planner.LIVE_GENERATION }
         val inputs = mutableListOf<Input>()

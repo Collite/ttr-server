@@ -105,7 +105,7 @@ class CompileOutcome(
  * either. The run's artefact does: `llm-calls[]` holds one entry per call as it went ([CompileCall]):
  * `compile` is `ok` or `degraded` (one entry, also when the token budget degraded it without a call), and
  * each `contradiction` is `ok` or `failed` (the call threw, or its answer was not pairs). Evaluate a compile job by
- * reading those (T8f W5-3: a 15 s client timeout degraded every live compile of a generation, and every run was
+ * reading those (a 15 s client timeout degraded every live compile of a generation, and every run was
  * SUCCEEDED). A compile answered from an earlier attempt's pages (a redelivery, or the step's retry at ACTIVE) records
  * no `llm-calls` entry: it compiled nothing, and its pages are that attempt's, degraded or not.
  */
@@ -169,7 +169,7 @@ class CompileKind(
         val notebook =
             doc.document.context.martsList
                 .singleOrNull() ?: throw KindRefusedException("compile/marts", "one mart")
-        // M5: the run records its plan's generation, g0 included; a read adds a candidate generation only
+        // the run records its plan's generation, g0 included; a read adds a candidate generation only
         store.loadAnnotations(item.runId, item.visibility, emptyList(), item.generation.ifEmpty { null })
         val generation = item.generation.takeIf { it.isNotEmpty() && it != Planner.LIVE_GENERATION }
         val recorded = catalog.pagesOfRun(item.runId)
@@ -358,7 +358,7 @@ class CompileKind(
             )
             return notWritten(resolved, edges, result.degraded, calls, mentions)
         }
-        // F13/R3/R4: idempotent by the step — a redelivery, or the step's next attempt, after the store committed is
+        // idempotent by the step — a redelivery, or the step's next attempt, after the store committed is
         // answered the step's first load, whatever this call drafted (the LLM's second answer can differ): they are the
         // step's pages. With nothing fresh the store is still asked: the drafts may have merged into those very pages
         val pageIds = runBlocking { writer.writePages(notebook, sourceId, fresh, edges, item.stepId) }

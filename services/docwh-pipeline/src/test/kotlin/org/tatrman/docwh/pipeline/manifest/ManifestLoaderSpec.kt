@@ -64,7 +64,7 @@ class ManifestLoaderSpec :
                 .manifest.mirrorOf shouldBe "llm-mentions"
         }
 
-        "the PX P4 prompts load without warnings and their bytes affect each family version hash" {
+        "the pack's prompts load without warnings and their bytes affect each family version hash" {
             TestPack.pack.warnings shouldBe emptyList()
             for ((family, prompt) in mapOf(
                 "llm-mentions" to "prompts/llm-mentions.v1.md.j2",

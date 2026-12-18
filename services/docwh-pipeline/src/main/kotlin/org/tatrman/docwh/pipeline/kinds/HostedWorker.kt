@@ -83,7 +83,7 @@ fun SplitKind.hosted(): HostedKind =
  * Two bounds, as docproc's runner: an **infrastructure** failure ([isTransient] — the warehouse
  * unreachable, a 5xx/401/429, the transport, PostgreSQL's operational failures) leaves the message for redelivery
  * after its vt while it was read at most [maxDeliveries] times (`docwh.pipeline.max-deliveries`, default 10), then
- * posts FAILED `deliveries exhausted: …`; a work item with an `*_UNSPECIFIED` field (N3: a newer producer — another
+ * posts FAILED `deliveries exhausted: …`; a work item with an `*_UNSPECIFIED` field (a newer producer — another
  * pod may know it) is never run and bounded the same way. A **kind's own** failure (any other exception) is
  * redelivered while read at most `budget.retries + 1` times, then FAILED. A deterministic refusal is
  * FAILED at once: a [KindRefusedException] is posted **permanent** (the step fails without a retry); a warehouse 400/404/409/422 is not, and the planner's retry rule decides. A kind

@@ -61,7 +61,7 @@ private data class ChatReply(
 
 /**
  * The chat call's own request timeout is [requestTimeout] (`docwh.pipeline.llmgateway.request-timeout`, default
- * [DEFAULT_REQUEST_TIMEOUT]; T8f W5-3): a compile prompt outlives [CALL_TIMEOUT], the bound the other calls of the
+ * [DEFAULT_REQUEST_TIMEOUT]): a compile prompt outlives [CALL_TIMEOUT], the bound the other calls of the
  * pipeline's client keep. [http] must have [HttpTimeout] installed ([pipelineHttpClient]): a per-request timeout on a
  * client without the plugin switches CIO's own bound off and leaves the call unbounded, so such a client is refused.
  */
@@ -117,7 +117,7 @@ class HttpLlmGatewayClient(
     }
 
     companion object {
-        /** A compile prompt's answer; CIO's 15 s default degraded every live compile (T8f W5-3). */
+        /** A compile prompt's answer; CIO's 15 s default degraded every live compile. */
         val DEFAULT_REQUEST_TIMEOUT: Duration = 120.seconds
 
         /** Below it a value is a unit slip, not a timeout. */

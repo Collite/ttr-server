@@ -71,7 +71,7 @@ class SeaweedAssetStoreSpec :
             String(store.get(loser)) shouldBe "other"
         }
 
-        "SC K-1 T2: open streams the object with its length and the stage's tag; no such key is null" {
+        "open streams the object with its length and the stage's tag; no such key is null" {
             val s3 = mockk<S3Client>()
             val body = AbortableInputStream.create("hello".toByteArray().inputStream())
             every { s3.getObject(match<GetObjectRequest> { it.key() == "erp/a1" }) } returns
@@ -97,7 +97,7 @@ class SeaweedAssetStoreSpec :
             verify(exactly = 0) { s3.getObjectAsBytes(any<GetObjectRequest>()) }
         }
 
-        "SC K-1 T2: a strong tag — the stage's quoted, a bare or weak one quoted, none made from the key" {
+        "a strong tag — the stage's quoted, a bare or weak one quoted, none made from the key" {
             SeaweedAssetStore.strongTag("\"abc\"", "k") shouldBe "\"abc\""
             SeaweedAssetStore.strongTag("abc", "k") shouldBe "\"abc\""
             SeaweedAssetStore.strongTag("W/\"abc\"", "k") shouldBe "\"abc\""
@@ -106,14 +106,14 @@ class SeaweedAssetStoreSpec :
             (made.length == 34 && made.startsWith('"') && made.endsWith('"')) shouldBe true
         }
 
-        "SC K-1 T2: an object dropped unread is aborted, not drained" {
+        "an object dropped unread is aborted, not drained" {
             var aborted = false
             val o = StageObject("x".toByteArray().inputStream(), 1, "\"t\"") { aborted = true }
             o.abort()
             aborted shouldBe true
         }
 
-        "SC K-1 T2: the stage with no S3 client refuses open as it refuses get" {
+        "the stage with no S3 client refuses open as it refuses get" {
             val stage = UnavailableStage("one Seaweed key without the other")
             val e = shouldThrow<AssetRefusedException> { stage.open("erp/a1") }
             e.slug shouldBe UnavailableStage.SLUG

@@ -29,7 +29,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * T8f W5-3 — compile's chat call to the gateway died at CIO's 15 s default request timeout, so every live compile
+ * Compile's chat call to the gateway died at CIO's 15 s default request timeout, so every live compile
  * degraded to its mechanical summary. Here the call runs on `main`'s own client ([pipelineHttpClient]) with the timeout
  * `application.conf` gives it, against a reply slower than 15 s, and must complete. The store and embeddings calls on
  * the same client stay bounded at [CALL_TIMEOUT].
@@ -61,7 +61,7 @@ class LlmGatewayTimeoutSpec :
             .withHeader("Content-Type", "application/json")
             .withBody(body)
 
-        "W5-3: a chat reply slower than 15 s completes; the store and embed calls on its client are cut at 15 s" {
+        "a chat reply slower than 15 s completes; the store and embed calls on its client are cut at 15 s" {
             wm.stubFor(
                 post(urlPathEqualTo("/v1/chat/completions"))
                     .willReturn(reply("""{"choices":[{"message":{"content":"compiled"}}]}""", slowMs)),
@@ -91,7 +91,7 @@ class LlmGatewayTimeoutSpec :
             }
         }
 
-        "W5-3: the chat call is still bounded, by its own timeout" {
+        "the chat call is still bounded, by its own timeout" {
             wm.stubFor(
                 post(urlPathEqualTo("/v1/chat/completions"))
                     .willReturn(reply("""{"choices":[{"message":{"content":"late"}}]}""", 3_000)),
@@ -102,13 +102,13 @@ class LlmGatewayTimeoutSpec :
                 .message shouldContain "request_timeout=1000 ms"
         }
 
-        "W5-3: docwh.pipeline.llmgateway.request-timeout is read; absent, it is 120 s" {
+        "docwh.pipeline.llmgateway.request-timeout is read; absent, it is 120 s" {
             llmGatewayOf(config("docwh.pipeline.llmgateway.request-timeout = 300s"), http).requestTimeout shouldBe
                 300.seconds
             llmGatewayOf(ConfigFactory.empty(), http).requestTimeout shouldBe 120.seconds
         }
 
-        "W5-3: a client without HttpTimeout is refused: a per-request timeout there would leave the chat unbounded" {
+        "a client without HttpTimeout is refused: a per-request timeout there would leave the chat unbounded" {
             HttpClient(CIO).use { plain ->
                 shouldThrow<IllegalArgumentException> { HttpLlmGatewayClient(plain, "http://localhost:1", "fast") }
                     .message shouldContain "HttpTimeout"

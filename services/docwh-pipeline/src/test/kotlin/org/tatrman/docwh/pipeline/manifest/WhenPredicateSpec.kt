@@ -61,7 +61,7 @@ class WhenPredicateSpec :
             }
         }
 
-        "the S2.1 T1 shapes: a kind list, a field and a negated exists, a model key" {
+        "the predicate shapes: a kind list, a field and a negated exists, a model key" {
             val review =
                 listOf(
                     ann("SectionKind", """{"kind":"review_body"}"""),

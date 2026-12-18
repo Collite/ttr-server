@@ -363,7 +363,7 @@ class ReprocessSpec :
             val j2 = h.lifecycle.detectChanges().single()
             j1.generation shouldBe ""
             j2.generation shouldBe ""
-            // R1: an ESTIMATED job holds nothing — the operator approves J2 first, and J1 after J2 is promoted
+            // an ESTIMATED job holds nothing — the operator approves J2 first, and J1 after J2 is promoted
             h.lifecycle.approve(j2.jobId).generation shouldBe "g1"
             h.runToEnd()
             h.lifecycle.promoteJob(j2.jobId).status shouldBe JobStatus.JOB_PROMOTED
