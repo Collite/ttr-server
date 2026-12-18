@@ -150,6 +150,14 @@ val publishableLibs =
         // The time service in ttr-platform builds on both as published artefacts (OL-C28).
         ":shared:libs:kotlin:grounding-core",
         ":shared:libs:kotlin:grounding-lexicon",
+        // The document warehouse: its wire contracts, the extraction work-item protocol, the pgmq
+        // queue client, the document parser and the operator bearer adapter, so services built
+        // outside this repository can depend on them. proto-docwh's one project edge is server-proto.
+        ":shared:proto-docwh",
+        ":shared:libs:kotlin:dx-protocol",
+        ":shared:libs:kotlin:pgmq-client",
+        ":shared:libs:kotlin:doc-parser",
+        ":shared:libs:kotlin:docwh-operator-auth",
         // capabilities-client TRIMMED at SV-P1 S2 (2026-07-11): no external consumer
         // (kantheon keeps its own copy; nothing published depends on it). Publishing it
         // would be a maintenance promise with no taker — re-add here if a consumer appears.
@@ -176,6 +184,25 @@ val pomMeta: Map<String, Triple<String, String, String>> =
         ":shared:libs:kotlin:transfer-core" to Triple("transfer-core", "TTR Transfer Core", "The Charon transfer seam (MoveExecutor + Plan + CharonError over transfer.v1) for in-process embedding behind a TransferMover."),
         ":shared:libs:kotlin:grounding-core" to Triple("grounding-core", "TTR Grounding Core", "The grounding kernel's plan.v1 recipe scaffolding: Expression builders (PlanExpr) and the derived SQL preview (SqlRenderer)."),
         ":shared:libs:kotlin:grounding-lexicon" to Triple("grounding-lexicon", "TTR Grounding Lexicon", "The ground:<kind> trigger slice read from the compiled lexicon archive (GroundingSlice, GroundingSliceSource)."),
+        ":shared:proto-docwh" to Triple("proto-docwh", "TTR Document Warehouse Proto", "gRPC/protobuf wire contracts of the document warehouse Store and Pipeline services (docwh.store.v1, docwh.pipeline.v1)."),
+        ":shared:libs:kotlin:dx-protocol" to Triple("dx-protocol", "TTR Document Extraction Protocol", "Document extraction work-item and completion JSON, the structural type registry and the pack YAML parser."),
+        ":shared:libs:kotlin:pgmq-client" to Triple("pgmq-client", "TTR pgmq Client", "A plain JDBC client for pgmq queues, with the pgmq 1.13.0 SQL-only install as a Flyway migration location."),
+        ":shared:libs:kotlin:doc-parser" to Triple("doc-parser", "TTR Document Parser", "Parses Markdown, HTML, PDF, plain text and JSON sections into a document node tree for ingestion."),
+        ":shared:libs:kotlin:docwh-operator-auth" to Triple("docwh-operator-auth", "TTR Document Warehouse Operator Auth", "Resolves operator bearer identities and realm roles (RS256 over JWKS) for the document warehouse Pipeline."),
+    )
+
+// Licences of third-party material a published library ships besides its Apache-2.0 code, as NOTICE
+// records them: Triple(name, url, comments), added to that library's POM after Apache-2.0.
+val extraLicences: Map<String, List<Triple<String, String, String>>> =
+    mapOf(
+        ":shared:libs:kotlin:pgmq-client" to
+            listOf(
+                Triple(
+                    "The PostgreSQL License",
+                    "https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/pgmq-client/LICENSE-pgmq",
+                    "pgmq 1.13.0 SQL-only install, vendored unchanged; the full text ships as META-INF/LICENSE-pgmq.",
+                ),
+            ),
     )
 
 subprojects {
@@ -208,6 +235,14 @@ subprojects {
                     name.set("The Apache License, Version 2.0")
                     url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
                     distribution.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
+                }
+                extraLicences[path].orEmpty().forEach { (licenceName, licenceUrl, licenceComments) ->
+                    license {
+                        name.set(licenceName)
+                        url.set(licenceUrl)
+                        distribution.set("repo")
+                        comments.set(licenceComments)
+                    }
                 }
             }
             developers {
