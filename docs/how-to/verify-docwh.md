@@ -22,6 +22,16 @@ services and local mock endpoints.
   :services:docwh-store:test
 ```
 
+Build the three images as tarballs without pushing them, then render the three charts:
+
+```sh
+./gradlew --max-workers=2 \
+  :services:docwh-store:jibBuildTar :services:docwh-pipeline:jibBuildTar :tools:docwh-mcp:jibBuildTar
+for chart in services/docwh-store services/docwh-pipeline tools/docwh-mcp; do
+  helm dependency build "$chart/k8s" && helm lint "$chart/k8s" && helm template check "$chart/k8s" > /dev/null
+done
+```
+
 The strict queue check needs the Python worker environment and a disposable
 PostgreSQL instance.
 
