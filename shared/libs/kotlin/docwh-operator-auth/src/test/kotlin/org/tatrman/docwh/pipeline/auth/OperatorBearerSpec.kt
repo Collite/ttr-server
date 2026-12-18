@@ -2,7 +2,10 @@
 package org.tatrman.docwh.pipeline.auth
 
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
 import java.security.Signature
@@ -27,7 +30,29 @@ class OperatorBearerSpec :
                 now = { Instant.ofEpochSecond(NOW) },
             )
         val local =
-            BearerAuthenticator(tenantClaim = "group", defaultTenant = "local", now = { Instant.ofEpochSecond(NOW) })
+            BearerAuthenticator(
+                tenantClaim = "group",
+                defaultTenant = "local",
+                verifySignature = false,
+                now = { Instant.ofEpochSecond(NOW) },
+            )
+
+        "a default-constructed authenticator verifies: it refuses unsigned and signed bearers without a verifier" {
+            val unsigned = "fixture.${base64("""{"sub":"local-user","exp":${NOW + 60}}""".toByteArray())}"
+            BearerAuthenticator(now = { Instant.ofEpochSecond(NOW) }).authenticate("Bearer $unsigned") shouldBe null
+            BearerAuthenticator().authenticate("Bearer $unsigned") shouldBe null
+            BearerAuthenticator().authenticate("Bearer ${sign(claims(), signer.private)}") shouldBe null
+        }
+
+        "an identity's text form carries no token text" {
+            val token = sign(claims(), signer.private)
+            val identity = authenticate.authenticate("Bearer $token").shouldNotBeNull()
+            val text = identity.toString()
+            text shouldNotContain token
+            token.split('.').forEach { segment -> text shouldNotContain segment }
+            text shouldContain "bearer=<redacted>"
+            text shouldContain "userId=fixture-user"
+        }
 
         "signed identity retains subject, tenant, bearer and realm roles in their original order" {
             val payload = claims(audience = """["other", "$AUDIENCE"]""")

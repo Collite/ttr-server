@@ -9,18 +9,28 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.time.Instant
 
+/** A resolved bearer identity. [toString] never prints [bearer], so logging an identity does not leak the token. */
 data class CallerIdentity(
     val userId: String,
     val tenantId: String,
     val bearer: String,
     val roles: List<String> = emptyList(),
-)
+) {
+    override fun toString(): String =
+        "CallerIdentity(userId=$userId, tenantId=$tenantId, bearer=<redacted>, roles=$roles)"
+}
 
-/** Resolve only the bearer identity. The Pipeline operator routes enforce roles and mart visibility. */
+/**
+ * Resolve only the bearer identity. The Pipeline operator routes enforce roles and mart visibility.
+ *
+ * Signed mode is the default: a token is accepted only when [signatureVerifier] verifies it, and without a verifier
+ * every bearer is refused. Fixture mode (`verifySignature = false`) decodes bearers without verifying them. It must be
+ * chosen explicitly and is meant for local tests only.
+ */
 class BearerAuthenticator(
     private val tenantClaim: String = "tenant",
     private val defaultTenant: String = "default",
-    private val verifySignature: Boolean = false,
+    private val verifySignature: Boolean = true,
     private val signatureVerifier: JwtSignatureVerifier? = null,
     private val now: () -> Instant = Instant::now,
 ) {
