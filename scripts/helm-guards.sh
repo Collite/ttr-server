@@ -90,4 +90,30 @@ expect_refusal "metadata: CN DB Secret without a key" "CN Secret key is required
 expect_refusal "metadata: CN PR Secret without a key" "CN Secret key is required for METADATA_CN_PR_TOKEN" \
   --set metadata.cn.promotion.github.tokenSecret.name=cn-pr --set metadata.cn.promotion.github.tokenSecret.key=
 
+# A define name is global to an umbrella render: a chart that redefines a `tatrman-service.*` name replaces the
+# library's block for EVERY subchart. The init containers are composed by the library, so no chart may redefine them.
+if git grep -n 'define "tatrman-service.initContainers"' -- 'services' 'tools' 'workers' 'infra' 'connectors' | grep -q .; then
+  echo "✗ a chart redefines tatrman-service.initContainers:" >&2
+  git grep -n 'define "tatrman-service.initContainers"' -- 'services' 'tools' 'workers' 'infra' 'connectors' >&2
+  rc=1
+else
+  echo "✓ no chart redefines tatrman-service.initContainers"
+fi
+# …and the two contributors reach their own pods in one umbrella render: charon's plugin init container and another
+# unit's pack init container (fixtures/values-init-containers.yaml).
+init_render=$(helm template tatrman-server "$CHART" --namespace ttr-server -f "$CHART/fixtures/values-init-containers.yaml")
+init_names() { # <subchart> → the init container names of its Deployment
+  awk -v src="# Source: tatrman-server/charts/$1/templates/deployment.yaml" '
+    $0 == src { on = 1; next } /^---$/ { on = 0 }
+    on && /^      initContainers:$/ { ic = 1; next }
+    on && ic && /^        - name: / { print $3; next }
+    on && ic && /^      [a-z]/ { ic = 0 }' <<<"$init_render"
+}
+if [ "$(init_names charon)" = "secret-resolver-plugin" ] && [ "$(init_names chrono)" = "pack" ]; then
+  echo "✓ umbrella: charon's plugin init container and chrono's pack init container both render"
+else
+  echo "✗ umbrella: init containers lost (charon: '$(init_names charon)', chrono: '$(init_names chrono)')" >&2
+  rc=1
+fi
+
 exit $rc

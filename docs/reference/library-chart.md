@@ -93,10 +93,16 @@ volumes.
 | `configFragment.content`, `configFragment.mountPath` (default `/etc/tatrman/conf.d`), `configFragment.key` (default `overlay.conf`) | A HOCON fragment for a JVM service. The ConfigMap starts with `include classpath("application.conf")` followed by `content`; the container gets `JAVA_TOOL_OPTIONS=-Dconfig.file=<path>`, and a checksum annotation rolls the pods when the content changes. |
 | `previewAuthorityCa.configMapName`, `.authorityKey`, `.tokenKey` | A CA bundle mounted at `/etc/tatrman/preview-ca` (`authority.pem`, `token.pem`). |
 
-A chart can add its own items through the `tatrman-service.extraVolumes` and
-`tatrman-service.extraVolumeMounts` hooks (list items only, indented 8 and 12 spaces), or replace
-the whole `initContainers:` block through `tatrman-service.initContainers`. Only one chart in an
-umbrella render may override a given hook.
+The library also owns `initContainers:`. It renders the `pack.image` init container above, and the
+secret-resolver plugin's (`pluginDir.image`, `pluginDir.mountPath`): an init container copies the jars
+of a separately published image into an `emptyDir` that the service reads as its plugin directory.
+No chart redefines `tatrman-service.initContainers`: a redefinition replaces the block for every
+subchart of an umbrella render, and `scripts/helm-guards.sh` refuses it. A chart that needs another
+init container adds a contributor to the library, behind values that are off by default.
+
+A chart can add its own volume items through the `tatrman-service.extraVolumes` and
+`tatrman-service.extraVolumeMounts` hooks (list items only, indented 8 and 12 spaces). Only one chart
+in an umbrella render may override a given one of these two hooks.
 
 ## Render and check
 
