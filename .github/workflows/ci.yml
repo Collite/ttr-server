@@ -132,6 +132,8 @@ jobs:
   # pull with a 5-minute startup allowance. That one image is most of the budget
   # below. `just test-component` is the same command a developer runs locally, where
   # the MSSQL spec reports *skipped* rather than failing on Apple Silicon.
+  # The document store's database cases are skipped here for the same reason (no PostgreSQL image on the runner);
+  # the `docwh-store-db` job below builds it and runs them strictly.
   component-test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -172,6 +174,61 @@ jobs:
           path: |
             **/build/reports/tests/componentTest/
             **/build/test-results/componentTest/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The document store's database cases. They need PostgreSQL with pgvector and Apache AGE, which is the image
+  # built from `images/docwh-postgres`, and that image is not on a runner: in `component-test` above the cases are
+  # reported as skipped, never as passed. This job builds the image from the repository's own Dockerfile (amd64,
+  # layer cache in the Actions cache, no push, no registry login: the base image is public) and runs the Store's
+  # component tests strictly, so a missing image fails the job instead of skipping the cases. The same command
+  # runs locally: `docker build -t local-docwh-postgres:dev images/docwh-postgres`, then
+  # `just test-docwh-store-db local-docwh-postgres:dev`.
+  docwh-store-db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      # The TTR toolchain is resolved from `Collite/ttr-core` on GitHub Packages (settings.gradle.kts), as in `build`.
+      packages: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - uses: extractions/setup-just@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: build images/docwh-postgres (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: images/docwh-postgres
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: local-docwh-postgres:ci
+          cache-from: type=gha,scope=docwh-postgres
+          cache-to: type=gha,scope=docwh-postgres,mode=max
+
+      - name: the Store's database cases (strict)
+        run: just test-docwh-store-db local-docwh-postgres:ci
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docwh-store-db-reports
+          path: |
+            services/docwh-store/build/reports/tests/componentTest/
+            services/docwh-store/build/test-results/componentTest/
           retention-days: 7
           if-no-files-found: ignore
 
