@@ -2,7 +2,7 @@
 
 # Units of Tatrman Server
 
-67 units. Provides and consumes are API names; depends on are component names (`<repo>/<name>` for another repository).
+68 units. Provides and consumes are API names; depends on are component names (`<repo>/<name>` for another repository).
 
 | unit | type | provides | consumes | depends on | README |
 |---|---|---|---|---|---|
@@ -15,6 +15,7 @@
 | `services/charon` | service | `transfer-v1` | `metis-v1`, `worker-v1` | `ktor-configurator`, `server-proto`, `transfer-core` | [README](https://github.com/Collite/ttr-server/blob/master/services/charon/README.md) |
 | `services/chrono` | service | `grounding-v1` | `meta-v1` | `grounding-core`, `grounding-lexicon`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto`, `ttr-core/ttr-translator` | [README](https://github.com/Collite/ttr-server/blob/master/services/chrono/README.md) |
 | `services/dispatch` | service | `dispatch-v1` | `worker-v1` | `execution-receipt`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/services/dispatch/README.md) |
+| `services/docwh-pipeline` | service | `docwh-pipeline-v1` | — | `doc-parser`, `docwh-operator-auth`, `dx-protocol`, `ktor-configurator`, `logging-config`, `otel-config`, `pgmq-client`, `proto-docwh` | [README](https://github.com/Collite/ttr-server/blob/master/services/docwh-pipeline/README.md) |
 | `services/docwh-store` | service | — | — | `dx-protocol`, `ktor-configurator`, `logging-config`, `otel-config`, `proto-docwh`, `server-proto`, `ttr-core/ttr-lexicon`, `ttr-core/ttr-snapshot` | [README](https://github.com/Collite/ttr-server/blob/master/services/docwh-store/README.md) |
 | `services/geo` | service | `grounding-v1` | `meta-v1` | `db-common`, `grounding-core`, `grounding-lexicon`, `ktor-configurator`, `logging-config`, `otel-config`, `server-proto`, `text`, `ttr-core/ttr-translator` | [README](https://github.com/Collite/ttr-server/blob/master/services/geo/README.md) |
 | `services/golem-py` | service | — | `meta-v1`, `query-v1`, `resolver-v1` | — | [README](https://github.com/Collite/ttr-server/blob/master/services/golem-py/README.md) |
