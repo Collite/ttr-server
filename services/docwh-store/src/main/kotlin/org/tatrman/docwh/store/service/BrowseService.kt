@@ -145,7 +145,7 @@ class BrowseService(
         }
 
     /**
-     * SC K-3 — one page of the mart's wiki pages, of [kind] when given, after [after]: at most
+     * One page of the mart's wiki pages, of [kind] when given, after [after]: at most
      * [MartLists.limitOf] of [limit], in kind · title · id order, with the key the next page resumes after (null on
      * the last). A listing is always one mart's — the service identity names one too; a mart that does not exist is
      * [NotebookNotFoundException].

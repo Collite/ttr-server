@@ -136,7 +136,7 @@ interface RelationalPort {
     ): List<UnitRecord>
 
     /**
-     * SC K-3 — up to [limit] of the mart [notebookId]'s pages (its PAGE memberships), of [kind] when given,
+     * Up to [limit] of the mart [notebookId]'s pages (its PAGE memberships), of [kind] when given,
      * after [after], in [MartListing.pageOrder]: kind rank · title by code point · id. No content is read.
      */
     fun pagesOfMart(
@@ -147,7 +147,7 @@ interface RelationalPort {
     ): List<PageSummary>
 
     /**
-     * SC K-3 — up to [limit] of the mart [notebookId]'s sources (its SOURCE memberships), after [after], in
+     * Up to [limit] of the mart [notebookId]'s sources (its SOURCE memberships), after [after], in
      * [MartListing.sourceOrder]: title by code point · id. No unit is read.
      */
     fun sourcesOfMart(

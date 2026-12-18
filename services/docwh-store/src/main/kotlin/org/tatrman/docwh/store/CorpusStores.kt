@@ -144,7 +144,7 @@ class CorpusStores(
         ): String = if (config.hasPath(path)) config.getString(path) else default
 
         fun memory(config: Config): CorpusStores {
-            // the mart listings read membership from the notebooks plane (SC K-3)
+            // the mart listings read membership from the notebooks plane
             val notebooks = InMemoryNotebookAdapter()
             val relational = InMemoryRelationalAdapter(notebooks = notebooks)
             // one id counter for units and annotations, as the shared corpus_node_id sequence

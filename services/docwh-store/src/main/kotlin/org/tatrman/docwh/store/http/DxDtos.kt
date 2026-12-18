@@ -164,7 +164,7 @@ data class SourceMsgDto(
     val notebookId: String = "",
 )
 
-/** proto `ListSourcesResponse`; [nextPageToken] only in the mart form (SC K-3), "" on its last page. */
+/** proto `ListSourcesResponse`; [nextPageToken] only in the mart form, "" on its last page. */
 @Serializable
 data class SourcesDto(
     val sources: List<SourceMsgDto> = emptyList(),
@@ -421,7 +421,7 @@ internal fun MartSource.toDxDto() = source.toDxDto(notebookId)
 
 /**
  * The opaque page tokens: base64url (no padding) of a JSON object — `GET /annotations`' `{"after":<last id>}` (the
- * fixtures' form), and the mart listings' keyset (SC K-3): `{"id":…,"kind":"…","title":"…"}` for `GET /pages`,
+ * fixtures' form), and the mart listings' keyset: `{"id":…,"kind":"…","title":"…"}` for `GET /pages`,
  * `{"id":…,"title":"…"}` for `GET /sources`. Each list takes only its own form.
  */
 internal object PageTokens {
@@ -628,7 +628,7 @@ data class ConceptRefDto(
     val metadataQname: String = "",
 )
 
-/** proto `PageSummary` — one page of `GET /pages` (SC K-3): a page without its content or provenance. */
+/** proto `PageSummary` — one page of `GET /pages`: a page without its content or provenance. */
 @Serializable
 data class PageSummaryDto(
     val id: Long = 0,

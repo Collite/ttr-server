@@ -44,7 +44,7 @@ fun Route.browseRoutes(
     browse: BrowseService,
     identity: CallerIdentity,
 ) {
-    // SC K-3: the mart's pages, kind · title · id, paged — always one mart's, the service identity's too
+    // the mart's pages, kind · title · id, paged — always one mart's, the service identity's too
     get("/pages") {
         val p = call.request.queryParameters
         val notebookId = call.martOfListOrRefuse() ?: return@get
@@ -264,7 +264,7 @@ private const val DEFAULT_HOPS = 2
 private val PAGE_KINDS = MartListing.PAGE_KINDS.toSet()
 
 /**
- * A mart listing's mart (SC K-3): `notebookId`, mandatory for every caller — a list is one mart's, never the corpus —
+ * A mart listing's mart: `notebookId`, mandatory for every caller — a list is one mart's, never the corpus —
  * or null after a 400.
  */
 internal suspend fun ApplicationCall.martOfListOrRefuse(): String? =

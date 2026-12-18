@@ -589,7 +589,7 @@ class ContextServiceV2Spec :
             hit.wire()["matches"] shouldBe JsonArray(listOf(match(s1.id, 6, 16, "headphones")))
         }
 
-        test("SC-C52 limits matches to the first 64 code-point word occurrences, with the term as entered") {
+        test("limits matches to the first 64 code-point word occurrences, with the term as entered") {
             val f = Fx()
             f.mart("A")
             val (unit) = f.doc("A", "𝟡 " + List(70) { "Lamp" }.joinToString(" "))
@@ -605,7 +605,7 @@ class ContextServiceV2Spec :
                 )
         }
 
-        test("SC-C52 uses one aligned query RPC and literal fallback for unknown slots and old rows") {
+        test("uses one aligned query RPC and literal fallback for unknown slots and old rows") {
             val query = "PSY 4 2"
             val requests = mutableListOf<BatchLemmatizeRequest>()
             val name = InProcessServerBuilder.generateName()
@@ -691,7 +691,7 @@ class ContextServiceV2Spec :
             }
         }
 
-        test("SC-C52 folds a written match without changing its unit offsets or query spelling") {
+        test("folds a written match without changing its unit offsets or query spelling") {
             val f = Fx()
             f.mart("A")
             val (unit) = f.doc("A", "😀 Straße Lamp")
@@ -702,7 +702,7 @@ class ContextServiceV2Spec :
                 JsonArray(listOf(match(unit.id, 2, 8, "STRASSE"), match(unit.id, 9, 13, "lamp")))
         }
 
-        test("SC-C52 keeps unrelated format characters outside the written query term") {
+        test("keeps unrelated format characters outside the written query term") {
             val f = Fx()
             f.mart("A")
             val (unit) = f.doc("A", "😀 12 lamp")

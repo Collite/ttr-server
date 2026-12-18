@@ -368,7 +368,7 @@ class ExposedRelationalAdapter : RelationalPort {
     }
 
     /*
-     * The mart listings (SC K-3): the mart's members through `notebook_members`' primary key (notebook_id, node_kind,
+     * The mart listings: the mart's members through `notebook_members`' primary key (notebook_id, node_kind,
      * node_id), each joined to its row by the row's primary key, sorted and cut in the database — no new index. The
      * order is MartListing's: titles `COLLATE "C"` (code point order over UTF-8, whatever the database's locale), a
      * page's kind by its PageKind rank. The keyset is one row comparison; the rows are then read by id.

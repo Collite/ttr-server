@@ -84,7 +84,7 @@ class DxRestFixturesSpec :
         // the request half is GET query parameters
         pair("listSources.json", null, SourcesDto.serializer())
         pair("page.json", null, PageDto.serializer())
-        // SC K-3 — the Library's list doors (request halves are query parameters)
+        // the Library's list doors (request halves are query parameters)
         pair("library/listPages.json", null, ListPagesResponseDto.serializer())
         pair("library/listSources.mart.json", null, SourcesDto.serializer())
         pair("library/getContext.matches.json", ContextRequestDto.serializer(), ContextResponseDto.serializer())

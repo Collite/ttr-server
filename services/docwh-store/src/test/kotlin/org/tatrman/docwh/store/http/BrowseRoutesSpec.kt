@@ -60,7 +60,7 @@ import org.tatrman.docwh.store.v1.TraverseResult
 import org.tatrman.dx.protocol.RunVisibility
 
 /**
- * The browse surface (DH G-1): `GET /pages/{id}`, `POST /traverse`, `GET /concepts/{qname}`, and the
+ * The browse surface: `GET /pages/{id}`, `POST /traverse`, `GET /concepts/{qname}`, and the
  * graph's admin writes. Two marts mention one concept and each compiled a page about it: every read stays inside its
  * mart (outside = 404, an OBO caller without a mart = 400), and every answer parses strictly as its proto message.
  */

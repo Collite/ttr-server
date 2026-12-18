@@ -156,8 +156,8 @@ internal suspend fun ApplicationCall.respondRunStates(response: GetRunStatesResp
 
 /**
  * The read surface of the unit tree and the annotation plane: `GET /units/{id}`,
- * `GET /sources/{id}/units`, `GET /sources?documentId=&version=`, its mart form `GET /sources?notebookId=&pageToken=&limit=`
- * (SC K-3), `GET /annotations`, `GET /annotations/{id}`.
+ * `GET /sources/{id}/units`, `GET /sources?documentId=&version=`, its mart form `GET /sources?notebookId=&pageToken=&limit=`,
+ * `GET /annotations`, `GET /annotations/{id}`.
  * `notebookId` scopes every read; an OBO caller that omits it gets a 400, the service identity may ([CallerIdentity]).
  * Outside the mart is a 404, as a missing id is.
  */
@@ -193,7 +193,7 @@ fun Route.unitRoutes(
     get("/sources") {
         val documentId = call.request.queryParameters["documentId"]
         if (documentId.isNullOrBlank()) {
-            // SC K-3: no document = the mart form, the mart's sources title · id, paged
+            // no document = the mart form, the mart's sources title · id, paged
             if (call.request.queryParameters["notebookId"].isNullOrBlank()) {
                 call.respond(
                     HttpStatusCode.BadRequest,

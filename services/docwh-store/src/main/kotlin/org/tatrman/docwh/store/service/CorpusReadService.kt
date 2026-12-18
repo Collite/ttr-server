@@ -71,7 +71,7 @@ data class AnnotationQuery(
 )
 
 /**
- * The read surface of the unit tree and the annotation plane. Mart scope is P-8's: a unit, its source's
+ * The read surface of the unit tree and the annotation plane. Mart scope: a unit, its source's
  * tree and an annotation are visible iff the unit's source is a member of the caller's mart; anything else is
  * [NotVisibleException] — a 404, never a 403, as `GET /sources/{id}` does. A [ReadScope.Mart] naming no notebook is
  * [NotebookNotFoundException]. Every read runs in one [Transactor.read].
@@ -127,7 +127,7 @@ class CorpusReadService(
         }
 
     /**
-     * SC K-3 — one page of the mart's sources after [after]: at most [MartLists.limitOf] of [limit], in title
+     * One page of the mart's sources after [after]: at most [MartLists.limitOf] of [limit], in title
      * · id order, each with the mart, and the key the next page resumes after (null on the last). No unit is read. A
      * mart that does not exist is [NotebookNotFoundException].
      */

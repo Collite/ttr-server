@@ -9,7 +9,7 @@ import org.tatrman.docwh.store.corpus.SpanRecord
 /**
  * The annotation plane (`annotations`, `annotation_types`, `runs_visibility`). Annotations are
  * immutable: a re-run writes new rows, [supersede] links the old ones to them and flips the runs' visibility, nothing
- * is updated in place or deleted (P-2). `LoadApi` is the single writer (P-7). Whether an annotation is visible is a
+ * is updated in place or deleted. `LoadApi` is the single writer. Whether an annotation is visible is a
  * property of its run, not of the row.
  *
  * Writes run inside the caller's [org.tatrman.docwh.store.tx.Transactor] boundary, so a load joins the same
@@ -116,7 +116,7 @@ data class TypeSelector(
 
 /**
  * `ListAnnotationsRequest` after the mart is resolved: [allowedSourceIds] is the mart's member sources
- * (P-8 — an annotation is visible iff its unit's source is in the mart), null for the pipeline's service identity.
+ * (an annotation is visible iff its unit's source is in the mart), null for the pipeline's service identity.
  * [activeOnly] keeps the annotations of ACTIVE runs that nothing superseded — plus, with [generation], every
  * annotation of the runs of that generation (`consume.visibility: active+generation`, a step reads
  * its own plan's candidates, never another generation's). [concepts] keeps the annotations whose payload `concept` is
