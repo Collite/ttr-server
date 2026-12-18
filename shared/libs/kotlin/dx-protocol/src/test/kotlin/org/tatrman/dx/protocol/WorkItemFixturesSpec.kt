@@ -43,7 +43,7 @@ class WorkItemFixturesSpec :
             }
         }
 
-        "completion.refused.json (W5-4): a permanent FAILED round-trips byte-equal; absent, permanent is false" {
+        "completion.refused.json: a permanent FAILED round-trips byte-equal; absent, permanent is false" {
             roundTrip("completion.refused.json") { text ->
                 val c = DxJson.decodeFromString(Completion.serializer(), text)
                 c.status shouldBe CompletionStatus.FAILED

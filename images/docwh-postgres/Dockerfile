@@ -12,7 +12,7 @@
 #   2. the image is built for the cluster's architecture (linux/amd64). A plain `docker build` on an Apple-silicon
 #      Mac produces arm64 only, which an amd64 node refuses with "no match for platform".
 #
-# Three pins keep a rebuild identical to the deployed image, 18-0.11.1 (the README says how to move each):
+# Three pins keep a rebuild's extensions the same as the deployed image's, 18-0.11.1 (the README says how to move each):
 #   - the base by digest: CNPG operand tags float. `18-standard-bookworm` is the PostgreSQL 18 line;
 #   - pgvector by its exact PGDG package version: the apt package floats too;
 #   - Apache AGE by its release ref.

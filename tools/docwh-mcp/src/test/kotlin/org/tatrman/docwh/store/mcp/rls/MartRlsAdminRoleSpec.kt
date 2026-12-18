@@ -14,7 +14,7 @@ import java.util.Base64
 
 /**
  * The role for the `"*"` admin scope and the mart writes comes from `docwh.mcp.auth.admin-role`. Its default stays
- * `kantheon-admin`, so an estate's realm mapping and the refusal text read as before; an override replaces it, and the
+ * `kantheon-admin`, so a deployment's realm mapping and the refusal text read as before; an override replaces it, and the
  * old name is then an ordinary role. Neither check reaches the store.
  */
 class MartRlsAdminRoleSpec :

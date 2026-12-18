@@ -50,7 +50,7 @@ class PackYamlSpec :
             shouldThrow<PackYaml.YamlReadException> { json("a: 1\n---\nb: 2") }
         }
 
-        "F21: !!omap is refused — SnakeYAML would read an object where PyYAML reads a list of pairs" {
+        "an !!omap tag is refused — SnakeYAML would read an object where PyYAML reads a list of pairs" {
             shouldThrow<PackYaml.YamlReadException> { json("a: !!omap [ {x: 1} ]") }.message!! shouldContain
                 "!!omap is not JSON"
         }
