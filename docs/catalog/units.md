@@ -2,7 +2,7 @@
 
 # Units of Tatrman Server
 
-62 units. Provides and consumes are API names; depends on are component names (`<repo>/<name>` for another repository).
+63 units. Provides and consumes are API names; depends on are component names (`<repo>/<name>` for another repository).
 
 | unit | type | provides | consumes | depends on | README |
 |---|---|---|---|---|---|
@@ -33,6 +33,7 @@
 | `shared/libs/kotlin/data-formatter` | library | — | — | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/data-formatter/README.md) |
 | `shared/libs/kotlin/db-common` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/db-common/README.md) |
 | `shared/libs/kotlin/diagnostics` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/diagnostics/README.md) |
+| `shared/libs/kotlin/doc-parser` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/doc-parser/README.md) |
 | `shared/libs/kotlin/docwh-operator-auth` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/docwh-operator-auth/README.md) |
 | `shared/libs/kotlin/execution-receipt` | library | — | — | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/execution-receipt/README.md) |
 | `shared/libs/kotlin/fuzzy-common` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/kotlin/fuzzy-common/README.md) |
