@@ -3,6 +3,7 @@
 # https://docs.gradle.org/current/userguide/version_catalogs.html
 
 [versions]
+json-schema-validator = "1.5.9"
 # MW S4.4p: adopt the YAML procedure and filter binding ingestion repair (Core #444).
 # SB P2 S2.0: 0.22.20 carries `[schemas]` bindings (SB S1.1) and is cut against translator 0.14.5 (SB-C9).
 tatrman-grammar           = "0.22.21"
@@ -188,6 +189,7 @@ pgvector                  = "0.1.6"
 
 
 [libraries]
+json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
 # Kotlin
 kotlin-stdlib                       = { module = "org.jetbrains.kotlin:kotlin-stdlib",                      version.ref = "kotlin" }
 kotlin-reflect                      = { module = "org.jetbrains.kotlin:kotlin-reflect",                     version.ref = "kotlin" }

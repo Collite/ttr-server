@@ -1,0 +1,25 @@
+{
+  "request": {
+    "limit": 2,
+    "notebookId": "fixture-d3-orrery"
+  },
+  "response": {
+    "nextPageToken": "eyJpZCI6NDMyMDIsInRpdGxlIjoiVmlvbGV0IEdlYXIgTGVkZ2VyIn0",
+    "sources": [
+      {
+        "assetRef": "urn:synthetic:d3:asset:prism-notes",
+        "id": 43201,
+        "mimeType": "text/plain",
+        "notebookId": "fixture-d3-orrery",
+        "title": "Aster Prism Notes"
+      },
+      {
+        "assetRef": "urn:synthetic:d3:asset:gear-ledger",
+        "id": 43202,
+        "mimeType": "text/markdown",
+        "notebookId": "fixture-d3-orrery",
+        "title": "Violet Gear Ledger"
+      }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "request": {
+    "limit": 1,
+    "notebookId": "fixture-clockwork-gallery"
+  },
+  "response": {
+    "nextPageToken": "eyJpZCI6Miwia2luZCI6IkVOVElUWSIsInRpdGxlIjoiQ29iYWx0IFplcGh5ciJ9",
+    "pages": [
+      {
+        "id": 2,
+        "kind": "ENTITY",
+        "title": "Cobalt Zephyr"
+      }
+    ]
+  }
+}
