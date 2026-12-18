@@ -9,11 +9,28 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.opentelemetry.api.common.AttributeKey
+import io.opentelemetry.api.trace.Span
+import io.opentelemetry.api.trace.SpanContext
 import io.opentelemetry.api.trace.StatusCode
 import io.opentelemetry.api.trace.Tracer
+import io.opentelemetry.context.Context
+import io.opentelemetry.extension.kotlin.asContextElement
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter
 import io.opentelemetry.sdk.trace.SdkTracerProvider
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.slf4j.Logger
 import org.slf4j.MDC
 import org.tatrman.automation.api.AutomationException
@@ -110,6 +127,89 @@ class NativeStepTelemetrySpec :
                     }
                 (thrown === failed) shouldBe true
                 exporter.finishedSpanItems.single().name shouldBe "automation.island"
+            }
+        }
+
+        "a step entered by an already cancelled caller is observed once with its own result" {
+            RecipeObservationFixture().use { f ->
+                val telemetry = NativeStepTelemetry(f.tracer, f.logger)
+                val parent = f.tracer.spanBuilder("parent").startSpan()
+                val reply = Any()
+                val inside = mutableListOf<SpanContext>()
+                var returned: Any? = null
+                var escaped: Throwable? = null
+                val original = CompletableDeferred<CancellationException>()
+                val reason = CancellationException("cancelled before entry")
+                try {
+                    coroutineScope {
+                        val step =
+                            async(Context.root().with(parent).asContextElement()) {
+                                currentCoroutineContext().job.cancel(reason)
+                                // A body that ends without reaching a cancellation point keeps its own result.
+                                returned =
+                                    telemetry.observe(runId, NativeStepKind.PART, NativeStepEngine.QUERY) {
+                                        inside += Span.current().spanContext
+                                        reply
+                                    }
+                                Span.current().spanContext shouldBe parent.spanContext
+                                // A body that reaches one ends with the cancellation it observed there.
+                                try {
+                                    telemetry.observe(runId, NativeStepKind.PORT, NativeStepEngine.DUCKDB) {
+                                        inside += Span.current().spanContext
+                                        try {
+                                            yield()
+                                        } catch (failure: CancellationException) {
+                                            original.complete(failure)
+                                            throw failure
+                                        }
+                                    }
+                                } catch (failure: Throwable) {
+                                    escaped = failure
+                                    throw failure
+                                }
+                            }
+                        step.join()
+                        step.isCancelled shouldBe true
+                    }
+                } finally {
+                    parent.end()
+                }
+                (returned === reply) shouldBe true
+                (escaped === original.await()) shouldBe true
+                val spans = f.spans.filter { it.name == "automation.island" }
+                spans.map { it.spanContext } shouldBe inside
+                spans.map { it.parentSpanId } shouldBe List(2) { parent.spanContext.spanId }
+                f.logs.map { log -> log.keyValuePairs.associate { it.key to it.value }["step.outcome"] } shouldBe
+                    listOf("succeeded", "cancelled")
+            }
+        }
+
+        "a step of a traced recipe evaluation is one island span under the evaluation span" {
+            RecipeObservationFixture().use { f ->
+                val native = NativeStepTelemetry(f.tracer, f.logger)
+                val runScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                try {
+                    // The runner's shape: the evaluation hops to IO, starts the step's promise with the native parent
+                    // context, and the step hops to IO again inside its observation.
+                    f.telemetry.observe(runId) {
+                        withContext(Dispatchers.IO) { Span.current().spanContext.isValid shouldBe true }
+                        runScope
+                            .async(native.parentContext()) {
+                                native.observe(runId, NativeStepKind.PART, NativeStepEngine.QUERY) {
+                                    withContext(Dispatchers.IO) { 42 }
+                                }
+                            }.await()
+                    } shouldBe 42
+                } finally {
+                    runScope.cancel()
+                }
+                val spans = f.spans
+                spans.map { it.name }.sorted() shouldBe listOf("automation.island", "automation.run")
+                val run = spans.single { it.name == "automation.run" }
+                val island = spans.single { it.name == "automation.island" }
+                island.parentSpanId shouldBe run.spanId
+                island.traceId shouldBe run.traceId
+                island.attributes.get(AttributeKey.stringKey("step.outcome")) shouldBe "succeeded"
             }
         }
     })

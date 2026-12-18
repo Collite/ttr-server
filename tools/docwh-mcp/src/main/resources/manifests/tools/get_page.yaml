@@ -1,0 +1,16 @@
+capability_id: "library.getPage:v1"
+category: "library"
+version: "1.0.0"
+description: |
+  A compiled wiki page (markdown + concept_ref) by id.
+service_endpoint: "http://docwh-mcp:7262"
+search_tags:
+  - library
+  - page
+  - wiki
+  - browse
+cost_hints:
+  typical_latency_ms: 50
+  typical_cost_usd: 0.0
+  is_idempotent: true
+  max_concurrent: 16

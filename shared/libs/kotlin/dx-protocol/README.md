@@ -17,4 +17,4 @@ with `workers/worker-docproc/src/docproc/_data`. This module packages only
 `dx/types` and `dx/schemas` as production resources.
 
 Run `./gradlew :shared:libs:kotlin:dx-protocol:test :shared:libs:kotlin:dx-protocol:ktlintCheck`.
-Publication and consumer adoption require their own release decisions.
+The module is published as `org.tatrman:dx-protocol` with the server libraries.

@@ -1,0 +1,19 @@
+capability_id: "library.traverse:v1"
+category: "library"
+version: "1.0.0"
+description: |
+  Walk the mart's graph from a node (a unit, page or source) or a concept, over chosen edge kinds, 1–3 hops.
+  Limits: a walk the graph's schema expands into more than 600 labelled paths is refused (traverse/too-wide —
+  narrow the edges or hops rather than retrying); the answer lists the 500 nearest nodes and the edges among
+  them only up to 200 nodes.
+service_endpoint: "http://docwh-mcp:7262"
+search_tags:
+  - library
+  - traverse
+  - graph
+  - browse
+cost_hints:
+  typical_latency_ms: 80
+  typical_cost_usd: 0.0
+  is_idempotent: true
+  max_concurrent: 16
