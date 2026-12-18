@@ -145,17 +145,18 @@ object NamedMembers {
     }
 
     /**
-     * I-13 — the rows that may decide a NAMED_MEMBER reading, MEMBER rows of the vocabularies it was
-     * scoped to only (the category is checked HERE as well as asked for, as in `MemberPhrases`: a
-     * matcher that ignored the filter must not turn a place into another vocabulary's member):
+     * I-13 — the rows that may decide a NAMED_MEMBER reading, MEMBER rows and declared ER value
+     * labels ([DeclaredMembers.of]) of the vocabularies it was scoped to only (the category is
+     * checked HERE as well as asked for, as in `MemberPhrases`: a matcher that ignored the filter
+     * must not turn a place into another vocabulary's member):
      *  - the value IS the span, verbatim modulo case, diacritics and spacing (Stage 1);
      *  - the value is the span's dictionary form, when the question names no model object or one it
      *    names reaches the row's entity (Stage 2);
      *  - the span's dictionary form is a whole-word run inside the value, when a model object the
      *    question names reaches the row's entity (Stage 2, ⚑UD-12 (a)).
-     * Any other hit — a TOKENS or TYPOS row that matches none of these, a declared row — is not a reading
-     * of the name, and a reading left with none is withdrawn. When some admitted row's entity is reached,
-     * only reached rows stay: the sentence scoped them.
+     * Any other hit — a TOKENS or TYPOS row that matches none of these, or a non-member declared
+     * model-object row — is not a reading of the name, and a reading left with none is withdrawn.
+     * When some admitted row's entity is reached, only reached rows stay: the sentence scoped them.
      *
      * The reach is A-UD-7's predicate over [DomainSpanCandidate.dualReadingScope] (the question's model
      * objects and their owners): the object itself, its entity, or an entity that declares a relation
@@ -186,7 +187,8 @@ object NamedMembers {
 
         val admitted =
             matches.filter { m ->
-                if (m.source != SourceTag.MEMBER || m.category.lowercase() !in categories) return@filter false
+                val isMemberRow = m.source == SourceTag.MEMBER || DeclaredMembers.of(m) != null
+                if (!isMemberRow || m.category.lowercase() !in categories) return@filter false
                 val value = key(m.candidate)
                 when {
                     value == name -> true
@@ -207,7 +209,7 @@ object NamedMembers {
     ): Boolean = run.isNotEmpty() && run.size < words.size && words.windowed(run.size).any { it == run }
 
     /** The dictionary form of a token run: each word's lemma, joined as the text joins the words. */
-    private fun lemmaSurface(
+    internal fun lemmaSurface(
         run: List<Int>,
         tokens: List<org.tatrman.nlp.v1.Token>,
     ): String {
