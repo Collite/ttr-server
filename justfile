@@ -184,8 +184,10 @@ test-component:
 # local image of images/docwh-postgres (PostgreSQL with pgvector and Apache AGE); build it first:
 #   docker build -t local-docwh-postgres:dev images/docwh-postgres
 #   just test-docwh-store-db local-docwh-postgres:dev
+# `--rerun`: the image is not a Gradle input (only its tag is), so without it a rebuilt or broken image under the same tag
+# is served the previous result (UP-TO-DATE or from the build cache) and no container starts.
 test-docwh-store-db image:
-    ./gradlew :services:docwh-store:componentTest -Pdocwh.postgres.image={{ image }} -Pdocwh.store.requireImage=true
+    ./gradlew :services:docwh-store:componentTest --rerun -Pdocwh.postgres.image={{ image }} -Pdocwh.store.requireImage=true
 
 # AU debug-run HTTP contract checks (standard-library mocks; no services or network).
 test-automation-debug:
