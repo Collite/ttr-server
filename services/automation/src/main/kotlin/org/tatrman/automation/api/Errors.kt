@@ -148,6 +148,8 @@ open class AutomationException(
 
 private val log = LoggerFactory.getLogger("org.tatrman.automation.api.Errors")
 
+private val RUN_PATH = Regex("^/automation/(?:dev/)?runs/([0-9A-Fa-f-]{36})(?:/|$)")
+
 /**
  * One StatusPages handler, so every route renders a failure the same way. Ktor's own client errors stay client
  * errors in the envelope — a malformed body is 400, a content type no route reads 415 (Ktor's engine answers that
@@ -170,6 +172,25 @@ fun StatusPagesConfig.installAutomationErrors() {
 }
 
 internal suspend fun ApplicationCall.respondAutomationError(error: AutomationException) {
+    if (error.code.status.value >= 500) {
+        // A refusal the caller may retry (a spent budget, a paused service, an unreachable peer) leaves one line,
+        // so a run's 504 shows in the service's log and not only in the caller's incident. Like the outcome logs,
+        // it omits authored names, payloads and the refusal's text: the status, the code, the run and the method.
+        // The status handler sees no route parameters: the run is the UUID after `/automation/(dev/)runs/`.
+        val run =
+            RUN_PATH
+                .find(request.path())
+                ?.groupValues
+                ?.get(1)
+                ?.takeIf { id -> runCatching { java.util.UUID.fromString(id) }.isSuccess } ?: "-"
+        log.warn(
+            "refused {} {} runId={} method={}",
+            error.code.status.value,
+            error.code.code,
+            run,
+            request.local.method.value,
+        )
+    }
     if (request.path() == OPS_PACKAGE_PATH) {
         // Metadata requests an archive on success; refusals still use the Automation JSON envelope.
         respondText(Json.encodeToString(error.envelope()), ContentType.Application.Json, error.code.status)

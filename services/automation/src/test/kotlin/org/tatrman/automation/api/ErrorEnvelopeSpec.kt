@@ -122,6 +122,49 @@ class ErrorEnvelopeSpec :
             }
         }
 
+        "a 5xx refusal is logged once at WARN with its run id and code; a 4xx refusal is not" {
+            val logger =
+                org.slf4j.LoggerFactory.getLogger(
+                    "org.tatrman.automation.api.Errors",
+                ) as ch.qos.logback.classic.Logger
+            val captured =
+                ch.qos.logback.core.read
+                    .ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>()
+                    .apply { start() }
+            logger.addAppender(captured)
+            val run = "0f4f7c8e-3b1a-4c55-9d2e-6a7b8c9d0e1f"
+            try {
+                testApplication {
+                    application {
+                        install(ContentNegotiation) { json() }
+                        install(StatusPages) { installAutomationErrors() }
+                        routing {
+                            post("/automation/runs/{id}/perform") {
+                                throw AutomationException(ErrorCode.BUDGET, "the run's sync budget is spent")
+                            }
+                            get("/automation/runs/{id}") {
+                                throw AutomationException(ErrorCode.RUN_CLOSED, "the run is closed")
+                            }
+                            get("/automation/other") {
+                                throw AutomationException(ErrorCode.PAUSED, "the service is paused")
+                            }
+                        }
+                    }
+                    client.post("/automation/runs/$run/perform").status shouldBe HttpStatusCode.GatewayTimeout
+                    client.get("/automation/runs/$run").status shouldBe HttpStatusCode.Conflict
+                    client.get("/automation/other").status shouldBe HttpStatusCode.ServiceUnavailable
+                }
+                val warnings = captured.list.filter { it.level == ch.qos.logback.classic.Level.WARN }
+                warnings.map { it.formattedMessage } shouldContainExactly
+                    listOf(
+                        "refused 504 budget runId=$run method=POST",
+                        "refused 503 paused runId=- method=GET",
+                    )
+            } finally {
+                logger.detachAppender(captured)
+            }
+        }
+
         "anything unexpected answers 500 `internal` in the same envelope, without the exception's text" {
             testApplication {
                 application {
