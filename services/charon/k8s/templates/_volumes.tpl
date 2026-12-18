@@ -20,25 +20,11 @@ EITHER is on:
      shared emptyDir, which the main container reads as CHARON_PLUGIN_DIR. Optionally a
      secret volume (the FileSecretStore material) and a refs ConfigMap ride alongside.
      Gated on pluginDir.image; empty ⇒ no initContainer, no mount, env-default resolver.
+     The initContainer itself is the library's (`tatrman-service.initContainers` composes
+     it): this chart must not redefine that name, because a define is global to an umbrella
+     render and the redefinition would replace the block for every subchart. Only the volume
+     and mount it uses, `charon-plugins`, are declared here.
 */}}
-{{- define "tatrman-service.initContainers" -}}
-{{- with .Values.pluginDir }}
-{{- if .image }}
-      initContainers:
-        - name: secret-resolver-plugin
-          image: {{ .image | quote }}
-          imagePullPolicy: {{ .pullPolicy | default "IfNotPresent" }}
-          # Jib (packaged mode) lays the module + its deps down as separate *.jar files
-          # under /app; the open loader globs *.jar in the plugin dir, so copy them all
-          # (parent-first delegation dedupes the charon-provided ones). GNU cp -t = the
-          # eclipse-temurin base is Ubuntu, so no `\;` escaping in YAML.
-          command: ["sh", "-c", "find /app -name '*.jar' -exec cp -t {{ .mountPath }} {} +"]
-          volumeMounts:
-            - name: charon-plugins
-              mountPath: {{ .mountPath }}
-{{- end }}
-{{- end }}
-{{- end -}}
 {{- define "tatrman-service.extraVolumeMounts" -}}
 {{- $conn := and .Values.connections .Values.connections.configMapName }}
 {{- $plugin := and .Values.pluginDir .Values.pluginDir.image }}

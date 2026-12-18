@@ -1,0 +1,12 @@
+# Golden fixture: TWO UNITS WITH INIT CONTAINERS IN ONE RENDER. Charon's secret-resolver plugin (`pluginDir.image`) and
+# another unit's domain pack (`pack.image`, a library feature any unit can switch on; chrono stands in for one here).
+# Both init containers must reach their own pod: the library composes `initContainers:` and no chart redefines
+# `tatrman-service.initContainers` (a define is global to an umbrella render, so a redefinition would replace the
+# block for every subchart). Everything else keeps its values.yaml default, so the diff against `full.yaml` is exactly
+# the two init containers and the volumes that go with them.
+charon:
+  pluginDir:
+    image: registry.example/secret-resolver:1.0.0
+chrono:
+  pack:
+    image: registry.example/pack:1.0.0

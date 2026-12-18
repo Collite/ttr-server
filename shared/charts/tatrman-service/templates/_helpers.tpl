@@ -74,8 +74,8 @@ So the library now OWNS the `volumes:` / `volumeMounts:` keys and composes two c
      `.extraVolumeMounts` — ITEM-level hooks (list entries only, never the parent key), so
      two charts contributing in one render compose instead of one erasing the other.
 
-`initContainers` stays a whole-block hook: nothing here contributes one, so there is no
-composition to do and charon's plugin-dir override remains correct as written.
+`initContainers:` is composed the same way, further down: the library owns the key and
+contributes the pack and the secret-resolver plugin; no chart redefines it.
 
 Item indentation belongs to the hook (8 spaces for volumes, 12 for volumeMounts) — the
 library emits the key at the right depth and interpolates the items verbatim.
@@ -328,11 +328,28 @@ first element is always `lexiconPath`.
 {{- with $extra }}{{ . }}{{- end }}
 {{- end }}
 {{- end -}}
-{{/* Optional pod initContainers override (renders the whole `initContainers:` block, or nothing). The library's
-own is the domain pack's copy (packEnabled above); a chart that overrides this define renders its own block instead. */}}
+{{/*
+Pod initContainers. Like `volumes:`, the library OWNS the `initContainers:` key and composes the contributors under
+it. ⚑ A define name is global to a release, so a chart that redefined `tatrman-service.initContainers` replaced the
+library's block for EVERY subchart of an umbrella: a unit that relied on the library's own init container rendered
+its volume, mount and environment variable with nothing to fill the volume. No chart redefines a
+`tatrman-service.*` name any more; a contributor is implemented here, behind a values contract that is OFF unless set,
+so a chart that has never heard of it renders byte-identically to before:
+
+  1. the domain pack (`pack.image`, above);
+  2. the secret-resolver plugin (`pluginDir.image`): an init container copies the adapter's jar(s) out of a
+     separately published image into a shared emptyDir, which the main container reads as its plugin directory.
+     The `charon-plugins` volume it mounts comes from the chart's `extraVolumes` hook.
+*/}}
+{{- define "tatrman-service.pluginDirEnabled" -}}
+{{- if and .Values.pluginDir .Values.pluginDir.image }}true{{- end -}}
+{{- end -}}
 {{- define "tatrman-service.initContainers" -}}
-{{- if include "tatrman-service.packEnabled" . }}
+{{- $pack := include "tatrman-service.packEnabled" . }}
+{{- $plugin := include "tatrman-service.pluginDirEnabled" . }}
+{{- if or $pack $plugin }}
       initContainers:
+{{- if $pack }}
         - name: pack
           image: {{ .Values.pack.image | quote }}
           imagePullPolicy: {{ .Values.pack.pullPolicy | default "IfNotPresent" }}
@@ -343,5 +360,21 @@ own is the domain pack's copy (packEnabled above); a chart that overrides this d
           resources:
             requests: { cpu: 10m, memory: 16Mi }
             limits: { cpu: 100m, memory: 64Mi }
+{{- end }}
+{{- if $plugin }}
+{{- with .Values.pluginDir }}
+        - name: secret-resolver-plugin
+          image: {{ .image | quote }}
+          imagePullPolicy: {{ .pullPolicy | default "IfNotPresent" }}
+          # Jib (packaged mode) lays the module + its deps down as separate *.jar files
+          # under /app; the open loader globs *.jar in the plugin dir, so copy them all
+          # (parent-first delegation dedupes the charon-provided ones). GNU cp -t = the
+          # eclipse-temurin base is Ubuntu, so no `\;` escaping in YAML.
+          command: ["sh", "-c", "find /app -name '*.jar' -exec cp -t {{ .mountPath }} {} +"]
+          volumeMounts:
+            - name: charon-plugins
+              mountPath: {{ .mountPath }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end -}}
