@@ -137,6 +137,11 @@ jobs:
             # tag-only — deliberately absent from ALL, which would stamp it with a ttr module version. A Dockerfile
             # with a local context: the dockerfile lane below.
             [superset]=images/superset
+            # The document warehouse's PostgreSQL (CNPG PostgreSQL 18 + pgvector + Apache AGE). Its own version line,
+            # so tag-only and absent from ALL like superset; the image tag carries the PostgreSQL major in front
+            # (`docwh-postgres/v0.12.0` → `docwh-postgres:18-0.12.0`), which CloudNativePG parses. A Dockerfile with a
+            # local context: the dockerfile lane below.
+            [docwh-postgres]=images/docwh-postgres
           )
           ALL="connect-openmetadata metadata query translate validate dispatch charon lex-matcher llm-gateway nlp nlp-stanza nlp-spacy golem-py morph-studio chrono geo money grounding-mcp resolver automation meta-mcp query-mcp lex-matcher-mcp nlp-mcp worker-postgres worker-mssql worker-polars worker-docproc identity health"
 
@@ -175,7 +180,17 @@ jobs:
               echo "::error::superset's version is <superset version>-ttr<N> (e.g. 6.1.0-ttr2), not '$VERSION'"
               exit 1
             fi
-            ENTRIES+=("{\"name\":\"$n\",\"path\":\"$P\",\"version\":\"$VERSION\"}")
+            IMAGE_VERSION="$VERSION"
+            # docwh-postgres's image tag is `18-<x.y.z>`: CloudNativePG reads the PostgreSQL major from the tag and
+            # refuses one without it. The prefix follows PG_MAJOR in images/docwh-postgres/Dockerfile; bump both together.
+            if [ "$n" = docwh-postgres ]; then
+              if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "::error::docwh-postgres's version is <x.y.z> (the image is tagged 18-<x.y.z>), not '$VERSION'"
+                exit 1
+              fi
+              IMAGE_VERSION="18-$VERSION"
+            fi
+            ENTRIES+=("{\"name\":\"$n\",\"path\":\"$P\",\"version\":\"$IMAGE_VERSION\"}")
           done
 
           MATRIX="{\"include\":[$(IFS=,; echo "${ENTRIES[*]}")]}"
@@ -203,8 +218,8 @@ jobs:
           # Order matters, and the two existing tests come FIRST so no module that
           # builds today can change lane: every mapped path carries either a
           # build.gradle.kts or a pyproject.toml. The third lane is for a module
-          # that is only a Dockerfile with a LOCAL context — the NLP backends and
-          # images/superset — which the kotlin default would have sent to Jib.
+          # that is only a Dockerfile with a LOCAL context — the NLP backends,
+          # images/superset and images/docwh-postgres — which the kotlin default would have sent to Jib.
           if [ -f "$P/pyproject.toml" ]; then LANE=python
           elif [ -f "$P/build.gradle.kts" ]; then LANE=kotlin
           elif [ -f "$P/Dockerfile" ]; then LANE=dockerfile

@@ -11,6 +11,7 @@ from a branch. `just publish` cuts the tags (see [release a unit](../how-to/rele
 | `server-libs/v<x.y.z>-RELEASE` | the same set | GitHub Packages and Maven Central | `publish.yml` | the `-RELEASE` marker |
 | `<module>/v<x.y.z>` | one container image | `ghcr.io/collite/<module>` | `release-image.yml` | every tag |
 | `superset/v<superset>-ttr<N>` | the Superset image with `ttr-sqlalchemy` | `ghcr.io/collite/superset` | `release-image.yml` | every tag; the version must be `<x.y.z>-ttr<N>` |
+| `docwh-postgres/v<x.y.z>` | the document warehouse's PostgreSQL 18 image with pgvector and Apache AGE, tagged `18-<x.y.z>` | `ghcr.io/collite/docwh-postgres` | `release-image.yml` | every tag; the version must be `<x.y.z>` |
 | *(manual dispatch)* | the four `nlp-<backend>` images | `ghcr.io/collite/nlp-*` | `release-nlp-backends.yml` | a person dispatches it |
 | `python-nlp/v<x.y.z>[-RELEASE]` | the `ttr-nlp` wheel | build artifact; PyPI on `-RELEASE` | `publish-python.yml` | `-RELEASE` and the `pypi` environment |
 | `python-sqlalchemy/v<x.y.z>[-RELEASE]` | the `ttr-sqlalchemy` wheel | build artifact; PyPI on `-RELEASE` | `publish-python.yml` | as `python-nlp` |
@@ -21,7 +22,11 @@ from a branch. `just publish` cuts the tags (see [release a unit](../how-to/rele
 | *(recipe, no tag)* | the umbrella chart `tatrman-server` | `oci://ghcr.io/collite/charts` | `just charts-publish` | lint and golden output; master only |
 
 The image modules `release-image.yml` builds are the `image_modules` list at the top of the `justfile`; the two lists
-are kept in step. Kotlin images are built with Jib, Python images from their `Dockerfile`.
+are kept in step. Kotlin images are built with Jib, Python images from their `Dockerfile`. `superset` and
+`docwh-postgres` are released by tag only and are in neither list. The `docwh-postgres` image tag carries the PostgreSQL
+major, which CloudNativePG reads: `docwh-postgres/v0.12.0` publishes `docwh-postgres:18-0.12.0`. To build it locally, or
+to give it to the Store's database tests, see [its
+README](https://github.com/Collite/ttr-server/tree/master/images/docwh-postgres).
 
 ## The `-RELEASE` marker
 
