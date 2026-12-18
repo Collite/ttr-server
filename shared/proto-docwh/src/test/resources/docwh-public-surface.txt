@@ -1,0 +1,808 @@
+# The public surface of the DocWH wire (Store and Pipeline schemas), as WireSpec reads it from the
+# generated descriptor set: every file, message, field (number, name, label, type, type name, oneof),
+# enum value and RPC of the org.tatrman.docwh.* packages, in declaration order.
+#
+# Derived from the frozen descriptor of the migrated schemas (SHA-256
+# 29a75ad0932eda1cbd5767e844141ccb6e369db1c6cc09b76ce520c8f10e5dc5) with exactly two changes:
+#   (a) field 99 (`messages`) has the type of Server's own .org.tatrman.common.v1.ResponseMessage;
+#   (b) four declarations of the original Pipeline schema are not part of this module.
+# Any other difference is a wire change and needs a schema review before this file changes.
+file org/tatrman/docwh/store/v1/store.proto package org.tatrman.docwh.store.v1
+message .org.tatrman.docwh.store.v1.Source
+  field 1 id optional int64 -
+  field 2 asset_ref optional string -
+  field 3 mime_type optional string -
+  field 4 title optional string -
+  field 5 metadata repeated message .org.tatrman.docwh.store.v1.Source.MetadataEntry
+  field 6 created_at optional string -
+  field 7 embedding_status optional enum .org.tatrman.docwh.store.v1.EmbeddingStatus
+  field 8 notebook_id optional string -
+message .org.tatrman.docwh.store.v1.Source.MetadataEntry
+  field 1 key optional string -
+  field 2 value optional message .org.tatrman.docwh.store.v1.MetadataValue
+message .org.tatrman.docwh.store.v1.Part
+  field 1 id optional int64 -
+  field 2 source_id optional int64 -
+  field 3 idx optional int32 -
+  field 4 kind optional string -
+  field 5 content_text optional string -
+  field 6 metadata repeated message .org.tatrman.docwh.store.v1.Part.MetadataEntry
+message .org.tatrman.docwh.store.v1.Part.MetadataEntry
+  field 1 key optional string -
+  field 2 value optional message .org.tatrman.docwh.store.v1.MetadataValue
+message .org.tatrman.docwh.store.v1.Page
+  field 1 id optional int64 -
+  field 2 kind optional enum .org.tatrman.docwh.store.v1.PageKind
+  field 3 title optional string -
+  field 4 content_md optional string -
+  field 5 concept_ref optional message .org.tatrman.docwh.store.v1.ConceptRef oneof=_concept_ref proto3_optional
+  field 6 derived_from_parts repeated int64 -
+  field 7 updated_at optional string -
+message .org.tatrman.docwh.store.v1.ConceptRef
+  field 1 entity_type optional string -
+  field 2 entity_id optional string -
+  field 3 display_label optional string -
+  field 4 metadata_qname optional string -
+message .org.tatrman.docwh.store.v1.MetadataValue
+  field 1 single optional string - oneof=kind
+  field 2 list optional message .org.tatrman.docwh.store.v1.StringList oneof=kind
+message .org.tatrman.docwh.store.v1.StringList
+  field 1 values repeated string -
+message .org.tatrman.docwh.store.v1.Notebook
+  field 1 id optional string -
+  field 2 display_name optional string -
+  field 3 owner_user_id optional string -
+  field 4 visibility_roles repeated string -
+  field 5 member_count optional int64 -
+  field 6 created_at optional string -
+  field 7 node_count optional int64 - oneof=_node_count proto3_optional
+  field 8 graph_hops optional int32 - oneof=_graph_hops proto3_optional
+  field 9 include_pages optional bool - oneof=_include_pages proto3_optional
+  field 10 concept_floor optional double - oneof=_concept_floor proto3_optional
+message .org.tatrman.docwh.store.v1.QuerySpec
+  field 1 notebook_id optional string -
+  field 2 text optional string - oneof=_text proto3_optional
+  field 3 keywords repeated string -
+  field 4 metadata_filter repeated message .org.tatrman.docwh.store.v1.QuerySpec.MetadataFilterEntry
+  field 5 limit optional int32 -
+message .org.tatrman.docwh.store.v1.QuerySpec.MetadataFilterEntry
+  field 1 key optional string -
+  field 2 value optional message .org.tatrman.docwh.store.v1.MetadataValue
+message .org.tatrman.docwh.store.v1.Hit
+  field 1 id optional int64 -
+  field 2 kind optional string -
+  field 3 score optional double -
+  field 4 snippet optional string -
+  field 5 metadata repeated message .org.tatrman.docwh.store.v1.Hit.MetadataEntry
+message .org.tatrman.docwh.store.v1.Hit.MetadataEntry
+  field 1 key optional string -
+  field 2 value optional message .org.tatrman.docwh.store.v1.MetadataValue
+message .org.tatrman.docwh.store.v1.ContextRequest
+  field 1 notebook_id optional string -
+  field 2 query optional string -
+  field 3 k optional int32 -
+  field 4 graph_hops optional int32 -
+  field 5 vector_boost optional bool -
+  field 6 concept_ids repeated string -
+  field 7 include_pages optional bool - oneof=_include_pages proto3_optional
+  field 8 profile optional message .org.tatrman.docwh.store.v1.RetrievalProfile
+  field 9 concept_signal optional message .org.tatrman.docwh.store.v1.ConceptSignal
+message .org.tatrman.docwh.store.v1.ConceptSignal
+  field 1 nodes repeated message .org.tatrman.docwh.store.v1.ConceptSignal.Node
+  field 2 corroboration repeated message .org.tatrman.docwh.store.v1.ConceptSignal.Corroboration
+message .org.tatrman.docwh.store.v1.ConceptSignal.Node
+  field 1 kind optional string -
+  field 2 id optional int64 -
+  field 3 score optional double -
+  field 4 distance optional int32 -
+message .org.tatrman.docwh.store.v1.ConceptSignal.Corroboration
+  field 1 kind optional string -
+  field 2 id optional int64 -
+  field 3 score optional double -
+message .org.tatrman.docwh.store.v1.ContextResponse
+  field 1 chunks repeated message .org.tatrman.docwh.store.v1.ContextChunk
+  field 2 grounded optional bool -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.RetrievalProfile
+  field 1 chunking optional string -
+  field 2 k optional int32 - oneof=_k proto3_optional
+  field 3 graph_hops optional int32 - oneof=_graph_hops proto3_optional
+  field 4 weights optional message .org.tatrman.docwh.store.v1.RetrievalWeights
+  field 5 parent_return optional bool - oneof=_parent_return proto3_optional
+  field 6 mmr optional string -
+  field 7 rerank optional string -
+  field 8 include_pages optional bool - oneof=_include_pages proto3_optional
+message .org.tatrman.docwh.store.v1.RetrievalWeights
+  field 1 graph optional double - oneof=_graph proto3_optional
+  field 2 vector optional double - oneof=_vector proto3_optional
+  field 3 keyword optional double - oneof=_keyword proto3_optional
+message .org.tatrman.docwh.store.v1.RetrievalProfileResponse
+  field 1 profile optional message .org.tatrman.docwh.store.v1.RetrievalProfile
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.ContextChunk
+  field 1 part_id optional int64 -
+  field 2 source_id optional int64 -
+  field 3 page_id optional int64 - oneof=_page_id proto3_optional
+  field 4 text optional string -
+  field 5 score optional double -
+  field 6 lead optional enum .org.tatrman.docwh.store.v1.RetrievalLead
+  field 7 citation optional message .org.tatrman.docwh.store.v1.Citation
+  field 8 mention_ids repeated int64 -
+  field 9 chunk_id optional int64 -
+  field 10 span optional message .org.tatrman.docwh.store.v1.Span
+  field 11 unit_id optional int64 -
+  field 12 matches repeated message .org.tatrman.docwh.store.v1.ContextMatch
+  field 13 match_kind optional string - oneof=_match_kind proto3_optional
+message .org.tatrman.docwh.store.v1.ContextMatch
+  field 1 unit_id optional int64 -
+  field 2 start optional int32 -
+  field 3 end optional int32 -
+  field 4 term optional string -
+message .org.tatrman.docwh.store.v1.Citation
+  field 1 source_id optional int64 -
+  field 2 part_id optional int64 -
+  field 3 page_id optional int64 - oneof=_page_id proto3_optional
+  field 4 title optional string -
+  field 5 locator optional string -
+  field 6 source_ref optional string -
+  field 7 unit_id optional int64 -
+message .org.tatrman.docwh.store.v1.SimilarRequest
+  field 1 notebook_id optional string -
+  field 2 query optional string -
+  field 3 k optional int32 -
+  field 4 node_kinds repeated string -
+message .org.tatrman.docwh.store.v1.GetPageRequest
+  field 1 page_id optional int64 -
+  field 2 notebook_id optional string -
+message .org.tatrman.docwh.store.v1.TraverseRequest
+  field 1 from_node_id optional int64 -
+  field 2 edges repeated enum .org.tatrman.docwh.store.v1.EdgeKind
+  field 3 hops optional int32 -
+  field 4 notebook_id optional string -
+  field 5 from_qname optional string -
+message .org.tatrman.docwh.store.v1.TraverseResult
+  field 1 nodes repeated message .org.tatrman.docwh.store.v1.GraphNode
+  field 2 edges repeated message .org.tatrman.docwh.store.v1.GraphEdge
+  field 3 start optional message .org.tatrman.docwh.store.v1.GraphNode
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.GraphNode
+  field 1 id optional int64 -
+  field 2 kind optional string -
+  field 3 title optional string -
+  field 4 qname optional string -
+  field 5 distance optional int32 -
+message .org.tatrman.docwh.store.v1.ReachRequest
+  field 1 notebook_id optional string -
+  field 2 concepts repeated string -
+  field 3 edges repeated enum .org.tatrman.docwh.store.v1.EdgeKind
+  field 4 hops optional int32 -
+  field 5 include_pages optional bool - oneof=_include_pages proto3_optional
+message .org.tatrman.docwh.store.v1.ConceptReach
+  field 1 concept optional string -
+  field 2 nodes repeated message .org.tatrman.docwh.store.v1.GraphNode
+  field 3 direct_count optional int32 -
+message .org.tatrman.docwh.store.v1.ReachResult
+  field 1 concepts repeated message .org.tatrman.docwh.store.v1.ConceptReach
+  field 2 node_count optional int64 - oneof=_node_count proto3_optional
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.GraphEdge
+  field 1 from optional int64 -
+  field 2 to optional int64 -
+  field 3 kind optional enum .org.tatrman.docwh.store.v1.EdgeKind
+  field 4 weight optional double -
+  field 5 from_qname optional string -
+  field 6 to_qname optional string -
+message .org.tatrman.docwh.store.v1.Concept
+  field 1 qname optional string -
+  field 2 kind optional string -
+  field 3 labels repeated message .org.tatrman.docwh.store.v1.Concept.LabelsEntry
+  field 4 status optional enum .org.tatrman.docwh.store.v1.ConceptStatus
+  field 5 snapshot_id optional string -
+message .org.tatrman.docwh.store.v1.Concept.LabelsEntry
+  field 1 key optional string -
+  field 2 value optional string -
+message .org.tatrman.docwh.store.v1.GetConceptRequest
+  field 1 qname optional string -
+message .org.tatrman.docwh.store.v1.RefreshConceptsRequest
+  field 1 snapshot_id optional string -
+message .org.tatrman.docwh.store.v1.RefreshConceptsResponse
+  field 1 snapshot_id optional string -
+  field 2 unchanged optional bool -
+  field 3 upserted optional int32 -
+  field 4 kept optional int32 -
+  field 5 skipped_edges optional int32 -
+  field 6 removed_edges optional int32 -
+  field 7 linked optional int32 -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.MigrateGraphRequest
+  field 1 to optional string -
+message .org.tatrman.docwh.store.v1.MigrateGraphResponse
+  field 1 to optional string -
+  field 2 nodes optional int32 -
+  field 3 edges optional int32 -
+  field 4 skipped_outside_endpoint_schema optional int32 -
+  field 5 removed optional int32 -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.LoadSourceRequest
+  field 1 source optional message .org.tatrman.docwh.store.v1.Source
+  field 2 parts repeated message .org.tatrman.docwh.store.v1.Part
+  field 3 units repeated message .org.tatrman.docwh.store.v1.Unit
+  field 4 notebook_id optional string -
+message .org.tatrman.docwh.store.v1.LoadSourceResponse
+  field 1 source_id optional int64 -
+  field 2 unit_ids repeated message .org.tatrman.docwh.store.v1.LoadSourceResponse.UnitIdsEntry
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.LoadSourceResponse.UnitIdsEntry
+  field 1 key optional int64 -
+  field 2 value optional int64 -
+message .org.tatrman.docwh.store.v1.LoadPagesRequest
+  field 3 notebook_id optional string -
+  field 4 source_id optional int64 -
+  field 5 pages repeated message .org.tatrman.docwh.store.v1.LoadPage
+  field 6 links repeated message .org.tatrman.docwh.store.v1.LoadPageLink
+  field 7 load_key optional string -
+message .org.tatrman.docwh.store.v1.LoadPage
+  field 1 local_id optional int32 -
+  field 2 kind optional string -
+  field 3 title optional string -
+  field 4 content_md optional string -
+  field 5 derived_from_parts repeated int64 -
+  field 6 concept_ref optional message .org.tatrman.docwh.store.v1.ConceptRef oneof=_concept_ref proto3_optional
+message .org.tatrman.docwh.store.v1.LoadPageLink
+  field 1 from_local_id optional int32 -
+  field 2 to_local_id optional int32 -
+  field 3 edge_kind optional string -
+  field 4 to_page_id optional int64 - oneof=_to_page_id proto3_optional
+message .org.tatrman.docwh.store.v1.LoadVectorsRequest
+  field 2 vectors repeated message .org.tatrman.docwh.store.v1.NodeVector
+message .org.tatrman.docwh.store.v1.NodeVector
+  field 1 node_kind optional string -
+  field 2 node_id optional int64 -
+  field 3 vector repeated float -
+  field 4 model_id optional string -
+  field 5 model_version optional string -
+  field 6 run_id optional string -
+message .org.tatrman.docwh.store.v1.LoadVectorsResponse
+  field 1 upserted optional int32 -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.PartVector
+  field 1 part_id optional int64 -
+  field 2 vector repeated float -
+  field 3 model_id optional string -
+  field 4 model_version optional string -
+message .org.tatrman.docwh.store.v1.BackfillEmbeddingsResponse
+  field 1 pages_embedded optional int32 -
+  field 2 pages_skipped optional int32 -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.BackfillLemmasRequest
+  field 1 notebook_id optional string -
+  field 2 limit optional int32 -
+  field 3 unlabeled_as optional string -
+  field 4 relemmatize optional bool -
+  field 5 run_id optional string -
+message .org.tatrman.docwh.store.v1.BackfillLemmasResponse
+  field 1 run_id optional string -
+  field 2 lemmatized optional int32 -
+  field 3 failed optional int32 -
+  field 4 skipped optional int32 -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.Unit
+  field 1 id optional int64 -
+  field 2 source_id optional int64 -
+  field 3 idx optional int32 -
+  field 4 kind optional enum .org.tatrman.docwh.store.v1.UnitKind
+  field 5 content_text optional string -
+  field 6 metadata repeated message .org.tatrman.docwh.store.v1.Unit.MetadataEntry
+  field 7 parent_id optional int64 - oneof=_parent_id proto3_optional
+  field 8 content_lemmas optional string -
+  field 9 content_hash optional string -
+message .org.tatrman.docwh.store.v1.Unit.MetadataEntry
+  field 1 key optional string -
+  field 2 value optional message .org.tatrman.docwh.store.v1.MetadataValue
+message .org.tatrman.docwh.store.v1.Span
+  field 1 unit_id optional int64 -
+  field 2 start optional int32 -
+  field 3 end optional int32 -
+message .org.tatrman.docwh.store.v1.Annotation
+  field 1 id optional int64 -
+  field 2 unit_id optional int64 -
+  field 3 spans repeated message .org.tatrman.docwh.store.v1.Span
+  field 4 type optional string -
+  field 5 payload_json optional string -
+  field 6 producer optional string -
+  field 7 producer_version optional string -
+  field 8 run_id optional string -
+  field 9 derived_from repeated int64 -
+  field 10 confidence optional double - oneof=_confidence proto3_optional
+  field 11 created_at optional string -
+  field 12 superseded_by optional int64 - oneof=_superseded_by proto3_optional
+  field 13 reused_from optional int64 - oneof=_reused_from proto3_optional
+  field 14 derived_from_local repeated int32 -
+message .org.tatrman.docwh.store.v1.AnnotationType
+  field 1 key optional string -
+  field 2 tier optional enum .org.tatrman.docwh.store.v1.AnnotationTier
+  field 3 schema_json optional string -
+  field 4 unit_level optional string -
+  field 5 feeds_records optional bool -
+  field 6 version optional string -
+message .org.tatrman.docwh.store.v1.LoadAnnotationsRequest
+  field 1 run_id optional string -
+  field 2 annotations repeated message .org.tatrman.docwh.store.v1.Annotation
+  field 3 visibility optional enum .org.tatrman.docwh.store.v1.RunVisibility
+  field 4 generation optional string - oneof=_generation proto3_optional
+message .org.tatrman.docwh.store.v1.LoadAnnotationsResponse
+  field 1 ids repeated int64 -
+  field 2 mentions_linked optional int32 -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.ListAnnotationsRequest
+  field 1 notebook_id optional string -
+  field 2 source_id optional int64 - oneof=_source_id proto3_optional
+  field 3 unit_id optional int64 - oneof=_unit_id proto3_optional
+  field 4 types repeated string -
+  field 5 producers repeated string -
+  field 6 run_id optional string - oneof=_run_id proto3_optional
+  field 7 active_only optional bool - oneof=_active_only proto3_optional
+  field 8 page_size optional int32 -
+  field 9 page_token optional string -
+  field 10 generation optional string - oneof=_generation proto3_optional
+  field 11 generation_producers repeated string -
+message .org.tatrman.docwh.store.v1.ListAnnotationsResponse
+  field 1 annotations repeated message .org.tatrman.docwh.store.v1.Annotation
+  field 2 next_page_token optional string -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.GetUnitRequest
+  field 1 id optional int64 -
+  field 2 notebook_id optional string -
+message .org.tatrman.docwh.store.v1.GetUnitResponse
+  field 1 unit optional message .org.tatrman.docwh.store.v1.Unit
+  field 2 child_ids repeated int64 -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.GetAnnotationRequest
+  field 1 id optional int64 -
+  field 2 notebook_id optional string -
+message .org.tatrman.docwh.store.v1.UnitSummary
+  field 1 id optional int64 -
+  field 2 kind optional enum .org.tatrman.docwh.store.v1.UnitKind
+  field 3 parent_id optional int64 - oneof=_parent_id proto3_optional
+  field 4 idx optional int32 -
+  field 5 content_hash optional string -
+  field 6 code_point_length optional int32 -
+  field 7 lang optional string -
+  field 8 content_text optional string -
+message .org.tatrman.docwh.store.v1.ListUnitsRequest
+  field 1 source_id optional int64 -
+  field 2 notebook_id optional string -
+  field 3 text optional bool -
+message .org.tatrman.docwh.store.v1.ListUnitsResponse
+  field 1 source_id optional int64 -
+  field 2 units repeated message .org.tatrman.docwh.store.v1.UnitSummary
+  field 3 source optional message .org.tatrman.docwh.store.v1.Source
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.ListSourcesRequest
+  field 1 document_id optional string -
+  field 2 version optional string - oneof=_version proto3_optional
+  field 3 notebook_id optional string -
+  field 4 page_token optional string -
+  field 5 limit optional int32 -
+message .org.tatrman.docwh.store.v1.ListSourcesResponse
+  field 1 sources repeated message .org.tatrman.docwh.store.v1.Source
+  field 2 next_page_token optional string -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.ListPagesRequest
+  field 1 notebook_id optional string -
+  field 2 kind optional enum .org.tatrman.docwh.store.v1.PageKind oneof=_kind proto3_optional
+  field 3 page_token optional string -
+  field 4 limit optional int32 -
+message .org.tatrman.docwh.store.v1.PageSummary
+  field 1 id optional int64 -
+  field 2 kind optional enum .org.tatrman.docwh.store.v1.PageKind
+  field 3 title optional string -
+  field 4 concept_ref optional message .org.tatrman.docwh.store.v1.ConceptRef oneof=_concept_ref proto3_optional
+  field 5 updated_at optional string -
+message .org.tatrman.docwh.store.v1.ListPagesResponse
+  field 1 pages repeated message .org.tatrman.docwh.store.v1.PageSummary
+  field 2 next_page_token optional string -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.SupersedeRunRequest
+  field 1 old_run_id optional string -
+  field 2 new_run_id optional string -
+message .org.tatrman.docwh.store.v1.SupersedeRunResponse
+  field 1 new_run_id optional string -
+  field 2 old_run_id optional string - oneof=_old_run_id proto3_optional
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.GetRunStatesRequest
+  field 1 run_ids repeated string -
+message .org.tatrman.docwh.store.v1.RunStateEntry
+  field 1 run_id optional string -
+  field 2 state optional string -
+  field 3 generation optional string -
+message .org.tatrman.docwh.store.v1.GetRunStatesResponse
+  field 1 runs repeated message .org.tatrman.docwh.store.v1.RunStateEntry
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.WordLemmaSlot
+  field 1 start optional int32 -
+  field 2 end optional int32 -
+  field 3 lemma optional string - oneof=_lemma proto3_optional
+message .org.tatrman.docwh.store.v1.WordLemmaAlignment
+  field 1 version optional int32 -
+  field 2 content_hash optional string -
+  field 3 slots repeated message .org.tatrman.docwh.store.v1.WordLemmaSlot
+message .org.tatrman.docwh.store.v1.UnitLemmas
+  field 1 unit_id optional int64 -
+  field 2 content_lemmas optional string -
+  field 3 lang optional string -
+  field 4 lemmatizer optional string -
+  field 5 word_lemma_alignment optional message .org.tatrman.docwh.store.v1.WordLemmaAlignment
+message .org.tatrman.docwh.store.v1.LoadLemmasRequest
+  field 1 run_id optional string -
+  field 2 lemmas repeated message .org.tatrman.docwh.store.v1.UnitLemmas
+message .org.tatrman.docwh.store.v1.LoadLemmasResponse
+  field 1 updated optional int32 -
+  field 2 skipped optional int32 -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.store.v1.LoadTypesRequest
+  field 1 version optional string -
+  field 2 types repeated message .org.tatrman.docwh.store.v1.AnnotationType
+message .org.tatrman.docwh.store.v1.LoadTypesResponse
+  field 1 version optional string -
+  field 2 count optional int32 -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+enum .org.tatrman.docwh.store.v1.PageKind
+  value 0 PAGE_KIND_UNSPECIFIED
+  value 1 ENTITY
+  value 2 CONCEPT
+  value 3 SUMMARY
+  value 4 OVERVIEW
+enum .org.tatrman.docwh.store.v1.EmbeddingStatus
+  value 0 EMBEDDING_STATUS_UNSPECIFIED
+  value 1 OK
+  value 2 PENDING
+enum .org.tatrman.docwh.store.v1.EdgeKind
+  value 0 EDGE_KIND_UNSPECIFIED
+  value 1 CONTAINS
+  value 2 DERIVED_FROM
+  value 3 MENTIONS
+  value 4 ABOUT
+  value 5 RELATED
+  value 6 SAME_AS
+  value 7 CONTRADICTS
+  value 8 IS_A
+  value 9 INVOLVES
+enum .org.tatrman.docwh.store.v1.RetrievalLead
+  value 0 RETRIEVAL_LEAD_UNSPECIFIED
+  value 1 GRAPH
+  value 2 VECTOR
+  value 3 KEYWORD
+enum .org.tatrman.docwh.store.v1.ConceptStatus
+  value 0 CONCEPT_STATUS_UNSPECIFIED
+  value 1 CONCEPT_PROMOTED
+  value 2 CONCEPT_CANDIDATE
+enum .org.tatrman.docwh.store.v1.UnitKind
+  value 0 UNIT_KIND_UNSPECIFIED
+  value 1 DOCUMENT
+  value 2 SECTION
+  value 3 CHUNK
+enum .org.tatrman.docwh.store.v1.AnnotationTier
+  value 0 ANNOTATION_TIER_UNSPECIFIED
+  value 1 STRUCTURAL
+  value 2 MODEL
+enum .org.tatrman.docwh.store.v1.RunVisibility
+  value 0 RUN_VISIBILITY_UNSPECIFIED
+  value 1 CANDIDATE
+  value 2 ACTIVE
+  value 3 SHADOW
+file org/tatrman/docwh/pipeline/v1/pipeline.proto package org.tatrman.docwh.pipeline.v1
+message .org.tatrman.docwh.pipeline.v1.Asset
+  field 1 id optional string -
+  field 2 asset_ref optional string -
+  field 6 staged_at optional string -
+  field 7 document optional message .org.tatrman.docwh.pipeline.v1.SourceDocument
+  field 8 plan_id optional string -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.SourceDocument
+  field 1 document_id optional string -
+  field 2 version optional string -
+  field 3 status optional string -
+  field 4 created_at optional string -
+  field 5 recorded_at optional string -
+  field 6 received_at optional string -
+  field 7 subject_id optional string -
+  field 8 feed optional string -
+  field 9 mime_type optional string -
+  field 10 original_name optional string -
+  field 11 lang optional string -
+  field 12 context optional message .org.tatrman.docwh.pipeline.v1.Context
+message .org.tatrman.docwh.pipeline.v1.Context
+  field 1 legal_entity optional string -
+  field 2 marts repeated string -
+  field 3 confidentiality_flags repeated string -
+  field 4 exclusions repeated string -
+message .org.tatrman.docwh.pipeline.v1.Lineage
+  field 1 asset_id optional string -
+  field 2 run_ids repeated string -
+  field 3 source_ids repeated int64 -
+  field 4 page_ids repeated int64 -
+  field 5 document optional message .org.tatrman.docwh.pipeline.v1.SourceDocument
+  field 6 unit_ids repeated int64 -
+  field 7 annotation_ids repeated int64 -
+  field 8 record_rows repeated message .org.tatrman.docwh.pipeline.v1.RecordRowRef
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.RecordRowRef
+  field 1 entity optional string -
+  field 2 row_id optional string -
+  field 3 consolidation_run optional string -
+message .org.tatrman.docwh.pipeline.v1.Processor
+  field 1 family optional string -
+  field 2 version optional string -
+  field 3 version_hash optional string -
+  field 4 kind optional string -
+  field 5 host optional string -
+  field 6 role optional enum .org.tatrman.docwh.pipeline.v1.ProcessorRole
+  field 7 manifest_yaml optional string -
+  field 8 consumes repeated string -
+  field 9 produces repeated string -
+  field 10 unit optional string -
+  field 11 when optional string -
+  field 12 mirror_of optional string - oneof=_mirror_of proto3_optional
+message .org.tatrman.docwh.pipeline.v1.Graph
+  field 1 feed optional string -
+  field 2 processors repeated message .org.tatrman.docwh.pipeline.v1.Processor
+  field 3 edges repeated message .org.tatrman.docwh.pipeline.v1.GraphEdge
+  field 4 render_plan optional string -
+  field 5 registry_version optional string -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.GraphEdge
+  field 1 from_family optional string -
+  field 2 to_family optional string -
+  field 3 type optional string -
+message .org.tatrman.docwh.pipeline.v1.ListProcessorsRequest
+  field 1 feed optional string -
+message .org.tatrman.docwh.pipeline.v1.ListProcessorsResponse
+  field 1 processors repeated message .org.tatrman.docwh.pipeline.v1.Processor
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.GetGraphRequest
+  field 1 feed optional string -
+message .org.tatrman.docwh.pipeline.v1.Plan
+  field 1 plan_id optional string -
+  field 2 document_id optional string -
+  field 3 version optional string -
+  field 4 plan_hash optional string -
+  field 5 generation optional string -
+  field 6 steps repeated message .org.tatrman.docwh.pipeline.v1.Step
+  field 7 status optional enum .org.tatrman.docwh.pipeline.v1.PlanStatus
+  field 8 kind optional string -
+  field 9 subject_id optional string -
+  field 10 feed optional string -
+  field 11 registry_version optional string -
+  field 12 rerun repeated string -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.Step
+  field 1 step_id optional string -
+  field 2 family optional string -
+  field 3 version_hash optional string -
+  field 4 unit_scope optional string -
+  field 5 state optional enum .org.tatrman.docwh.pipeline.v1.StepState
+  field 6 depends_on repeated string -
+  field 7 remaining optional int32 -
+  field 8 run_id optional string - oneof=_run_id proto3_optional
+  field 9 when optional string -
+  field 10 attempt optional int32 -
+  field 11 visibility optional enum .org.tatrman.docwh.store.v1.RunVisibility
+  field 12 not_before optional string -
+  field 13 reused optional bool -
+message .org.tatrman.docwh.pipeline.v1.WorkItem
+  field 1 step_id optional string -
+  field 2 attempt optional int32 -
+  field 3 run_id optional string -
+  field 4 family optional string -
+  field 5 version_hash optional string -
+  field 6 kind optional string -
+  field 7 document_id optional string -
+  field 8 version optional string -
+  field 9 plan_id optional string -
+  field 10 generation optional string -
+  field 11 unit_ids repeated int64 -
+  field 12 consume optional message .org.tatrman.docwh.pipeline.v1.InputSelector
+  field 13 bundle_ref optional string - oneof=_bundle_ref proto3_optional
+  field 14 visibility optional enum .org.tatrman.docwh.store.v1.RunVisibility
+  field 15 priority optional string -
+  field 16 deadline_at optional string -
+message .org.tatrman.docwh.pipeline.v1.InputSelector
+  field 1 types repeated string -
+  field 2 visibility optional string -
+  field 3 generation_producers repeated string -
+message .org.tatrman.docwh.pipeline.v1.Completion
+  field 1 run_id optional string -
+  field 2 step_id optional string -
+  field 3 status optional enum .org.tatrman.docwh.pipeline.v1.CompletionStatus
+  field 4 annotation_ids repeated int64 -
+  field 5 child_unit_ids repeated int64 -
+  field 6 artefact_ref optional string -
+  field 7 usage optional message .org.tatrman.docwh.pipeline.v1.Usage
+  field 8 error optional string - oneof=_error proto3_optional
+  field 9 verdict_ids repeated string -
+  field 10 permanent optional bool -
+message .org.tatrman.docwh.pipeline.v1.Usage
+  field 1 latency_ms optional int64 -
+  field 2 tokens_in optional int64 -
+  field 3 tokens_out optional int64 -
+  field 4 cost_usd optional double -
+  field 5 model_echo optional string -
+  field 6 llm_calls optional int32 -
+  field 7 nlp_calls optional int32 -
+message .org.tatrman.docwh.pipeline.v1.Run
+  field 1 run_id optional string -
+  field 2 step_id optional string -
+  field 3 family optional string -
+  field 4 version_hash optional string -
+  field 5 document_id optional string -
+  field 6 visibility optional enum .org.tatrman.docwh.store.v1.RunVisibility
+  field 7 status optional enum .org.tatrman.docwh.pipeline.v1.CompletionStatus
+  field 8 worker optional string -
+  field 9 started_at optional string -
+  field 10 finished_at optional string -
+  field 11 usage optional message .org.tatrman.docwh.pipeline.v1.Usage
+  field 12 artefact_ref optional string -
+  field 13 annotations optional int32 -
+  field 14 generation optional string -
+  field 15 error optional string - oneof=_error proto3_optional
+  field 16 plan_id optional string -
+  field 17 superseded_by optional string - oneof=_superseded_by proto3_optional
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.ReprocessRequest
+  field 1 family optional string -
+  field 2 version optional string -
+  field 3 scope_json optional string - oneof=_scope_json proto3_optional
+  field 4 priority optional string -
+message .org.tatrman.docwh.pipeline.v1.ReprocessingJob
+  field 1 job_id optional string -
+  field 2 family optional string -
+  field 3 version_hash optional string -
+  field 4 generation optional string -
+  field 5 documents optional int64 -
+  field 6 done optional int64 -
+  field 7 cost_estimate_usd optional double -
+  field 8 status optional enum .org.tatrman.docwh.pipeline.v1.JobStatus
+  field 9 change_id optional string -
+  field 10 created_at optional string -
+  field 11 verdict optional string -
+  field 12 report_ref optional string -
+  field 13 priority optional string -
+  field 14 families repeated string -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.AffectedSet
+  field 1 change_id optional string -
+  field 2 family optional string -
+  field 3 version_hash optional string -
+  field 4 document_ids repeated string -
+  field 5 families_transitive repeated string -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.JobRequest
+  field 1 job_id optional string -
+message .org.tatrman.docwh.pipeline.v1.PromoteJobRequest
+  field 1 job_id optional string -
+message .org.tatrman.docwh.pipeline.v1.PromoteRunRequest
+  field 1 run_id optional string -
+message .org.tatrman.docwh.pipeline.v1.EvaluateJobRequest
+  field 1 job_id optional string -
+  field 2 verdict optional string -
+  field 3 report_ref optional string -
+message .org.tatrman.docwh.pipeline.v1.ListJobsRequest
+  field 1 limit optional int32 -
+message .org.tatrman.docwh.pipeline.v1.ListJobsResponse
+  field 1 jobs repeated message .org.tatrman.docwh.pipeline.v1.ReprocessingJob
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.GetPlanRequest
+  field 1 plan_id optional string -
+  field 2 document_id optional string -
+  field 3 version optional string -
+message .org.tatrman.docwh.pipeline.v1.ListRunsRequest
+  field 1 document_id optional string -
+  field 2 family optional string -
+  field 3 visibility optional enum .org.tatrman.docwh.store.v1.RunVisibility
+  field 4 page_size optional int32 -
+  field 5 page_token optional string -
+message .org.tatrman.docwh.pipeline.v1.ListRunsResponse
+  field 1 runs repeated message .org.tatrman.docwh.pipeline.v1.Run
+  field 2 next_page_token optional string -
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.RegisterAssetRequest
+  field 4 content optional bytes -
+  field 5 document optional message .org.tatrman.docwh.pipeline.v1.SourceDocument
+  field 6 content_ref optional string -
+  field 7 initial_bundle repeated message .org.tatrman.docwh.store.v1.Annotation
+message .org.tatrman.docwh.pipeline.v1.ListAssetsRequest
+  field 1 source_feed optional string -
+  field 2 limit optional int32 -
+message .org.tatrman.docwh.pipeline.v1.ListAssetsResponse
+  field 1 assets repeated message .org.tatrman.docwh.pipeline.v1.Asset
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.GetRunRequest
+  field 1 run_id optional string -
+message .org.tatrman.docwh.pipeline.v1.GetLineageRequest
+  field 1 asset_id optional string -
+message .org.tatrman.docwh.pipeline.v1.GetCatalogueRequest
+  field 1 feed optional string -
+  field 2 limit optional int32 -
+message .org.tatrman.docwh.pipeline.v1.GetCatalogueResponse
+  field 1 feeds repeated message .org.tatrman.docwh.pipeline.v1.CatalogueFeed
+  field 99 messages repeated message .org.tatrman.common.v1.ResponseMessage
+message .org.tatrman.docwh.pipeline.v1.CatalogueFeed
+  field 1 feed optional string -
+  field 2 documents repeated message .org.tatrman.docwh.pipeline.v1.CatalogueDocument
+message .org.tatrman.docwh.pipeline.v1.CatalogueDocument
+  field 1 document_id optional string -
+  field 2 subject_id optional string -
+  field 3 versions repeated message .org.tatrman.docwh.pipeline.v1.CatalogueVersion
+message .org.tatrman.docwh.pipeline.v1.CatalogueVersion
+  field 1 version optional string -
+  field 2 asset_id optional string -
+  field 3 registered_at optional string -
+  field 4 status optional string -
+  field 5 plan_id optional string -
+  field 6 plan_status optional enum .org.tatrman.docwh.pipeline.v1.PlanStatus
+  field 7 generation optional string -
+  field 8 marts repeated string -
+message .org.tatrman.docwh.pipeline.v1.RetryStepRequest
+  field 1 step_id optional string -
+message .org.tatrman.docwh.pipeline.v1.RetryPlanRequest
+  field 1 plan_id optional string -
+enum .org.tatrman.docwh.pipeline.v1.ProcessorRole
+  value 0 PROCESSOR_ROLE_UNSPECIFIED
+  value 1 ROLE_PRIMARY
+  value 2 ROLE_MENTOR
+  value 3 ROLE_AUDITOR
+  value 4 ROLE_RESIDUAL
+  value 5 ROLE_RETIRED
+enum .org.tatrman.docwh.pipeline.v1.StepState
+  value 0 STEP_STATE_UNSPECIFIED
+  value 1 STEP_WAITING
+  value 2 STEP_READY
+  value 3 STEP_QUEUED
+  value 4 STEP_RUNNING
+  value 5 STEP_DONE
+  value 6 STEP_SKIPPED
+  value 7 STEP_FAILED
+  value 8 STEP_SUPERSEDED
+enum .org.tatrman.docwh.pipeline.v1.PlanStatus
+  value 0 PLAN_STATUS_UNSPECIFIED
+  value 1 PLAN_PLANNING
+  value 2 PLAN_RUNNING
+  value 3 PLAN_COMPLETE
+  value 4 PLAN_PARTIAL
+  value 5 PLAN_FAILED
+enum .org.tatrman.docwh.pipeline.v1.CompletionStatus
+  value 0 COMPLETION_STATUS_UNSPECIFIED
+  value 1 SUCCEEDED
+  value 2 FAILED
+  value 3 ABSTAINED
+  value 4 REUSED
+enum .org.tatrman.docwh.pipeline.v1.JobStatus
+  value 0 JOB_STATUS_UNSPECIFIED
+  value 1 JOB_ESTIMATED
+  value 2 JOB_APPROVED
+  value 3 JOB_RUNNING
+  value 4 JOB_EVALUATED
+  value 5 JOB_PROMOTED
+  value 6 JOB_ABORTED
+service .org.tatrman.docwh.pipeline.v1.PipelineService
+  rpc RegisterAsset .org.tatrman.docwh.pipeline.v1.RegisterAssetRequest .org.tatrman.docwh.pipeline.v1.Asset client_streaming=false server_streaming=false
+  rpc ListAssets .org.tatrman.docwh.pipeline.v1.ListAssetsRequest .org.tatrman.docwh.pipeline.v1.ListAssetsResponse client_streaming=false server_streaming=false
+  rpc ListProcessors .org.tatrman.docwh.pipeline.v1.ListProcessorsRequest .org.tatrman.docwh.pipeline.v1.ListProcessorsResponse client_streaming=false server_streaming=false
+  rpc GetGraph .org.tatrman.docwh.pipeline.v1.GetGraphRequest .org.tatrman.docwh.pipeline.v1.Graph client_streaming=false server_streaming=false
+  rpc GetPlan .org.tatrman.docwh.pipeline.v1.GetPlanRequest .org.tatrman.docwh.pipeline.v1.Plan client_streaming=false server_streaming=false
+  rpc ListRuns .org.tatrman.docwh.pipeline.v1.ListRunsRequest .org.tatrman.docwh.pipeline.v1.ListRunsResponse client_streaming=false server_streaming=false
+  rpc GetRun .org.tatrman.docwh.pipeline.v1.GetRunRequest .org.tatrman.docwh.pipeline.v1.Run client_streaming=false server_streaming=false
+  rpc Reprocess .org.tatrman.docwh.pipeline.v1.ReprocessRequest .org.tatrman.docwh.pipeline.v1.ReprocessingJob client_streaming=false server_streaming=false
+  rpc ApproveJob .org.tatrman.docwh.pipeline.v1.JobRequest .org.tatrman.docwh.pipeline.v1.ReprocessingJob client_streaming=false server_streaming=false
+  rpc EvaluateJob .org.tatrman.docwh.pipeline.v1.EvaluateJobRequest .org.tatrman.docwh.pipeline.v1.ReprocessingJob client_streaming=false server_streaming=false
+  rpc PromoteJob .org.tatrman.docwh.pipeline.v1.PromoteJobRequest .org.tatrman.docwh.pipeline.v1.ReprocessingJob client_streaming=false server_streaming=false
+  rpc AbortJob .org.tatrman.docwh.pipeline.v1.JobRequest .org.tatrman.docwh.pipeline.v1.ReprocessingJob client_streaming=false server_streaming=false
+  rpc GetJob .org.tatrman.docwh.pipeline.v1.JobRequest .org.tatrman.docwh.pipeline.v1.ReprocessingJob client_streaming=false server_streaming=false
+  rpc ListJobs .org.tatrman.docwh.pipeline.v1.ListJobsRequest .org.tatrman.docwh.pipeline.v1.ListJobsResponse client_streaming=false server_streaming=false
+  rpc GetAffectedSet .org.tatrman.docwh.pipeline.v1.JobRequest .org.tatrman.docwh.pipeline.v1.AffectedSet client_streaming=false server_streaming=false
+  rpc PromoteRun .org.tatrman.docwh.pipeline.v1.PromoteRunRequest .org.tatrman.docwh.pipeline.v1.Run client_streaming=false server_streaming=false
+  rpc GetLineage .org.tatrman.docwh.pipeline.v1.GetLineageRequest .org.tatrman.docwh.pipeline.v1.Lineage client_streaming=false server_streaming=false
+  rpc GetCatalogue .org.tatrman.docwh.pipeline.v1.GetCatalogueRequest .org.tatrman.docwh.pipeline.v1.GetCatalogueResponse client_streaming=false server_streaming=false
+  rpc RetryStep .org.tatrman.docwh.pipeline.v1.RetryStepRequest .org.tatrman.docwh.pipeline.v1.Plan client_streaming=false server_streaming=false
+  rpc RetryPlan .org.tatrman.docwh.pipeline.v1.RetryPlanRequest .org.tatrman.docwh.pipeline.v1.Plan client_streaming=false server_streaming=false

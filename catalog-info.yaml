@@ -71,6 +71,7 @@ spec:
     - shared/libs/python/ttr-morph/docs/catalog-info.yaml
     - shared/libs/python/ttr-nlp/docs/catalog-info.yaml
     - shared/libs/python/ttr-sqlalchemy/docs/catalog-info.yaml
+    - shared/proto-docwh/docs/catalog-info.yaml
     - shared/proto-llm/docs/catalog-info.yaml
     - shared/proto/docs/catalog-info.yaml
     - tools/_smoke-test/docs/catalog-info.yaml

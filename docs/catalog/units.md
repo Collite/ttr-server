@@ -57,6 +57,7 @@
 | `shared/libs/python/ttr-nlp` | library | — | `nlp-v1` | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/python/ttr-nlp/README.md) |
 | `shared/libs/python/ttr-sqlalchemy` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/libs/python/ttr-sqlalchemy/README.md) |
 | `shared/proto` | library | — | — | `ttr-core/ttr-plan-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/proto/README.md) |
+| `shared/proto-docwh` | library | — | — | `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/shared/proto-docwh/README.md) |
 | `shared/proto-llm` | library | — | — | — | [README](https://github.com/Collite/ttr-server/blob/master/shared/proto-llm/README.md) |
 | `tools/_smoke-test` | tool | — | — | — | none |
 | `tools/lex-matcher-mcp` | tool | `lex-matcher-mcp` | `fuzzy-v1` | `capabilities-client`, `fuzzy-common`, `ktor-configurator`, `lex-matcher`, `logging-config`, `otel-config`, `server-proto` | [README](https://github.com/Collite/ttr-server/blob/master/tools/lex-matcher-mcp/README.md) |
