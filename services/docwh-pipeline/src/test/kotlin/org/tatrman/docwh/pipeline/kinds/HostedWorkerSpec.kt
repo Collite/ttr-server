@@ -93,7 +93,7 @@ class HostedWorkerSpec :
                             .RunQuery(family = "embed-chunks"),
                     )
                 }
-            runs.first().error!! shouldStartWith "kind/not-in-this-release"
+            runs.first().error shouldBe "kind/not-in-this-release: embed"
         }
 
         "a work item carrying a value this release does not know is not run; FAILED once past max-deliveries" {

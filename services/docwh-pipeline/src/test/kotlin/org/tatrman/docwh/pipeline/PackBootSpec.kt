@@ -5,6 +5,7 @@ import com.typesafe.config.ConfigFactory
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
@@ -159,10 +160,13 @@ class PackBootSpec :
                 application { module(meters, loaded, types, martSync = marts(HttpStatusCode.OK)) }
                 val ready = client.get("/ready")
                 ready.status shouldBe HttpStatusCode.OK
-                ready.bodyAsText() shouldContain "\"stage\":\"DX-P2\""
+                ready.bodyAsText() shouldNotContain "\"stage\""
                 ready.bodyAsText() shouldContain "\"warehouseMarts\":\"synced\""
-                // /status names the marts' sync too
-                client.get("/status").bodyAsText() shouldContain "\"warehouseMarts\":\"synced\""
+                // /status names the marts' sync too, and neither answer carries a build-stage field
+                client.get("/status").bodyAsText().also {
+                    it shouldContain "\"warehouseMarts\":\"synced\""
+                    it shouldNotContain "\"stage\""
+                }
             }
             // a 503 for a refused registry shows the marts' state as well
             val refused = sync(HttpStatusCode.BadRequest).also { runBlocking { it.syncOnce(loaded.pack.registry) } }

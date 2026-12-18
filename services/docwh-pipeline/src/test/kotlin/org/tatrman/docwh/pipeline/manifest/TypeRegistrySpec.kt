@@ -101,7 +101,8 @@ class TypeRegistrySpec :
                     "$it  - key: Import.review\n    tier: structural\n    unit_level: section\n" +
                         "    feeds_records: true\n    schema: schemas/X.schema.json\n"
                 }
-            TestPack.refused(root, "registry/feeds-records-structural", "types/registry.yaml")
+            TestPack.refused(root, "registry/feeds-records-structural", "types/registry.yaml").detail shouldBe
+                "Import.review is structural: only a model type feeds records"
         }
 
         "registry/index-mismatch — a declared model type the index lacks, or one that disagrees with it" {
