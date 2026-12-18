@@ -2,7 +2,12 @@
 # Copyright 2026 Collite
 # Allow-list of the image scan (.github/workflows/scan-image.yml; docs/reference/release-lanes.md, "Image scan and SBOM").
 #
-# A CRITICAL finding fails a release unless it is listed here. Every entry needs a statement: why the
+# This file applies to EVERY image the release lane scans: Trivy's ignore entries carry no image scope, so an entry
+# here silences that finding in all of them. List a finding here only when the statement is true for every image that
+# carries it. A finding that is accepted for one image goes in that image's own file, images/<image>/trivyignore.yaml,
+# which the scan of that image alone reads together with this file (an example is images/docwh-postgres/).
+#
+# A CRITICAL finding fails a release unless it is listed in one of the two files. Every entry needs a statement: why the
 # finding does not apply or why it is accepted, and who decided. Give an expiry date so the
 # acceptance is reviewed; after it the finding fails releases again.
 #

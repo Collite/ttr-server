@@ -80,6 +80,13 @@ Every image `release-image.yml` pushes is scanned right after by `scan-image.yml
 - A tag push attaches a report of the HIGH and CRITICAL findings (`<module>-<version>.vulnerabilities.txt`) and a
   CycloneDX SBOM (`<module>-<version>.sbom.cdx.json`) to the tag's GitHub release, creating the release (not marked
   latest) if needed. A dispatched build keeps both as a run artifact for 90 days.
-- A CRITICAL finding turns the run red unless `.trivyignore.yaml` lists it with a `statement` (the reason and who
-  accepted it) and preferably an `expired_at`. The image is already pushed: red means "do not pin this version".
+- A CRITICAL finding turns the run red unless an allow-list lists it with a `statement` (the reason and who accepted
+  it) and preferably an `expired_at`. The image is already pushed: red means "do not pin this version".
+- There are two allow-lists. `.trivyignore.yaml` at the repository root applies to every image the lane scans, because
+  Trivy's entries have no image scope: list a finding there only when its statement is true for every image that
+  carries it. `images/<image>/trivyignore.yaml` applies to the scan of that one image, together with the root file; use
+  it for a finding accepted for one image, and scope an entry to its package with `purls`. The scan merges the two
+  files for the report and the gate, and fails when an entry in either has no statement. The directory is named after
+  the image (`docwh-postgres`, `superset`); an image built from a module (`services/nlp`, `workers/worker-docproc`) has
+  no such directory until one is added on purpose, so it uses the root file only.
 - Any image in GHCR can be scanned by hand: Actions, *Scan image*, *Run workflow*, with the image name and version.
