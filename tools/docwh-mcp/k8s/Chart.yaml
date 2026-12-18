@@ -1,0 +1,15 @@
+apiVersion: v2
+name: docwh-mcp
+description: |
+  The docwh-mcp wrapper: the MCP edge over docwh-store. An env-agnostic Helm chart: image,
+  replicas, resources, telemetry endpoint and the downstream wiring to docwh-store (plus the
+  optional capabilities-mcp registration) are all values. Per-environment values live in the
+  deploying repo. Reuses the tatrman-service library chart, mirroring tools/query-mcp/k8s.
+type: application
+# Chart version: the packaging. appVersion tracks the default image tag.
+version: 0.1.0
+appVersion: "dev"
+dependencies:
+  - name: tatrman-service
+    version: 0.1.0
+    repository: "file://../../../shared/charts/tatrman-service"

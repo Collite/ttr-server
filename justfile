@@ -20,7 +20,7 @@ set shell := ["bash", "-uc"]
 # released by tag only — `superset/v6.1.0-ttr1` (docs/how-to/connect-superset.md).
 # `docwh-postgres` (images/docwh-postgres) neither: it has its own version line and its image tag carries the PostgreSQL
 # major (`docwh-postgres/v0.12.0` → `docwh-postgres:18-0.12.0`), so it is released by tag only (its README).
-image_modules := "connect-openmetadata metadata query translate validate dispatch charon lex-matcher llm-gateway nlp nlp-stanza nlp-spacy golem-py morph-studio chrono geo money grounding-mcp resolver automation meta-mcp query-mcp lex-matcher-mcp nlp-mcp worker-postgres worker-mssql worker-polars worker-docproc identity health"
+image_modules := "connect-openmetadata metadata query translate validate dispatch charon lex-matcher llm-gateway nlp nlp-stanza nlp-spacy golem-py morph-studio chrono geo money grounding-mcp resolver automation meta-mcp query-mcp lex-matcher-mcp nlp-mcp worker-postgres worker-mssql worker-polars worker-docproc docwh-store docwh-pipeline docwh-mcp identity health"
 
 # The pure-Python wheels publish-python.yml builds (`python-<lane>/v*` tag →
 # PyPI). Kept in lockstep with that workflow's tag map — the wheel-name → tag-

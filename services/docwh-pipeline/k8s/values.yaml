@@ -1,0 +1,83 @@
+# Default values for docwh-pipeline. Env-agnostic: sane defaults, NO cluster knowledge. Deploying
+# environments (cluster values, or test-context values) override image, telemetry, and the
+# downstream/storage wiring in extraEnv.
+
+replicaCount: 1
+
+image:
+  repository: ghcr.io/collite/docwh-pipeline
+  # Defaults to .Chart.appVersion when empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# docwh-pipeline listens on an HTTP port and a gRPC port. These are the container ports AND the service
+# ports AND the probe target (http).
+ports:
+  http: 7280
+  grpc: 7281
+
+service:
+  type: ClusterIP
+
+resources:
+  requests:
+    memory: 512Mi
+    cpu: 250m
+  limits:
+    memory: 1Gi
+    cpu: 1000m
+
+# OpenTelemetry. docwh-pipeline reads a single OTLP endpoint URL (OTEL_EXPORTER_OTLP_ENDPOINT) plus the
+# OTEL_ENABLED_DOCWH_PIPELINE flag. Point `endpoint` at a collector (e.g. the cluster's Alloy) and set
+# enabled; leave disabled where no collector exists (e.g. test runs).
+telemetry:
+  enabled: false
+  # e.g. http://alloy.observability.svc.cluster.local:4317
+  endpoint: ""
+  serviceName: docwh-pipeline
+
+# Downstream / storage wiring. Defaults match the platform's stable in-cluster names (Seaweed S3
+# gateway + the docwh-store service) — env-agnostic. A deploying env REPLACES this list to retarget.
+extraEnv:
+  - { name: DOCWH_PIPELINE_SEAWEED_ENDPOINT, value: "http://data-seaweedfs:8333" }
+  - { name: DOCWH_PIPELINE_SEAWEED_BUCKET, value: "docwh-stage" }
+  - { name: DOCWH_PIPELINE_STORE_HOST, value: "docwh-store" }
+  - { name: DOCWH_PIPELINE_STORE_PORT, value: "7261" }
+
+# The processing loop's two databases, each from a Secret the deploying context provides (the full JDBC URL,
+# credentials included, under key `url`).
+#   pipelineDb: docwh-pipeline-pg (disposable, rebuildable). Unset = a pack is served, nothing is planned.
+#   catalogDb:  `docwh_catalogue` on docwh-pg (durable). Unset = an in-memory catalogue (lost on restart, a WARN).
+pipelineDb:
+  urlSecret: ""
+  urlKey: url
+catalogDb:
+  urlSecret: ""
+  urlKey: url
+
+# The mounted domain pack: an image holding /pack (manifests + model + types, megabytes at most) is copied by an
+# initContainer into an emptyDir, mounted read-only at `pack.path` (DOCWH_PIPELINE_PACK_PATH). The initContainer and
+# the mount come from the tatrman-service library chart. A refused pack keeps /ready 503, so a bad pack image never
+# replaces a serving pod. Unset = no pack.
+pack:
+  image: ""          # e.g. registry.example/docwh-pack:1.0.0
+  pullPolicy: IfNotPresent
+  path: /pack
+
+# Probes (HTTP on the http port).
+readinessProbe:
+  path: /ready
+  initialDelaySeconds: 2
+  periodSeconds: 3
+  failureThreshold: 20
+livenessProbe:
+  path: /health
+  initialDelaySeconds: 5
+  periodSeconds: 10
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

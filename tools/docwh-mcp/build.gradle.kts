@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import org.apache.tools.ant.taskdefs.condition.Os
+
 plugins {
     base
     alias(libs.plugins.kotlin.jvm)
@@ -12,12 +14,47 @@ application {
     mainClass.set("org.tatrman.docwh.store.mcp.ApplicationKt")
 }
 
+val osArch = System.getProperty("os.arch").lowercase()
+val isArm64 = osArch.contains("aarch64") || osArch.contains("arm64")
+val isCi = System.getenv("CI") != null
+
 jib {
-    from { image = "ghcr.io/collite/eclipse-temurin:21-jre" } // copied by ttr-server mirror-base-images.yml
-    to { image = "docwh-mcp:dev" }
+    from {
+        image = "ghcr.io/collite/eclipse-temurin:21-jre" // mirror of the Docker official image (mirror-base-images.yml)
+        platforms {
+            if (isCi) {
+                platform {
+                    architecture = "arm64"
+                    os = "linux"
+                }
+                platform {
+                    architecture = "amd64"
+                    os = "linux"
+                }
+            } else {
+                platform {
+                    architecture = if (isArm64) "arm64" else "amd64"
+                    os = "linux"
+                }
+            }
+        }
+    }
+    to {
+        image = "docwh-mcp:dev"
+    }
     container {
         mainClass = "org.tatrman.docwh.store.mcp.ApplicationKt"
         ports = listOf("7262")
+    }
+    dockerClient {
+        executable = "docker"
+        val targetSocket =
+            System.getenv("DOCKER_HOST") ?: if (Os.isFamily(Os.FAMILY_MAC)) {
+                "unix://${System.getProperty("user.home")}/.rd/docker.sock"
+            } else {
+                "npipe:////./pipe/docker_engine"
+            }
+        environment = mapOf("DOCKER_HOST" to targetSocket)
     }
 }
 

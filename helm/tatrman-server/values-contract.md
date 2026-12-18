@@ -55,6 +55,9 @@ directory names for several services. Use the key in the left column in your val
 | `grounding-mcp` | `grounding-mcp` | `services/grounding-mcp` | grounding MCP door |
 | `resolver` | `resolver` | `services/resolver` | resolve core + `resolve.bind:v1` door + the cn doors (CN-P5) |
 | `automation` | `automation` | `services/automation` | the automation service — run API, ledger, protocol (AU; opt-in) |
+| `docwh-store` | `docwh-store` | `services/docwh-store` | document warehouse — corpus store (opt-in, §5.6) |
+| `docwh-pipeline` | `docwh-pipeline` | `services/docwh-pipeline` | document warehouse — pipeline (opt-in, §5.6) |
+| `docwh-mcp` | `docwh-mcp` | `tools/docwh-mcp` | document warehouse — MCP adapter over the store (opt-in, §5.6) |
 | `backstage` | `backstage` (upstream) | `infra/backstage` | developer portal (RO-22, opt-in) |
 
 > **Designer viewer (RO-9):** ships in-chart but is **not yet a subchart** — its Metadata
@@ -84,19 +87,20 @@ Image pull secrets: set per service (`<name>.imagePullSecrets`), or supply clust
 
 ## 3. Enable toggles
 
-Every service defaults **on** except `backstage`, `devIdp` and `automation`. `<name>.enabled: false` drops it.
+Every service defaults **on** except `backstage`, `devIdp`, `automation` and the three `docwh-*` units. `<name>.enabled: false` drops it.
 
 | Group | Keys (all `.enabled`) | Default |
 |---|---|---|
 | Query spine | `metadata`, `query`, `translate`, `validate`, `dispatch`, `llm-gateway`, `mssql`, `postgres`, `polars`, `whois`, `health`, `query-mcp`, `meta-mcp` | `true` |
 | Understanding layer | `fuzzy`, `fuzzy-mcp`, `nlp`, `nlp-mcp`, `chrono`, `geo`, `money`, `grounding-mcp`, `resolver` | `true` |
 | Automation | `automation` | `false` (pre-release, opt-in; §5.4) |
+| Document warehouse | `docwh-store`, `docwh-pipeline`, `docwh-mcp` | `false` (opt-in; §5.6) |
 | Developer portal | `backstage` | `false` (upstream image, opt-in) |
 | Dev IdP | `devIdp` | `false` (quickstart only, §4.2) |
 
 The reference fixtures: `fixtures/values-minimal.yaml` (spine only), `fixtures/values-full.yaml`
 (everything + opt-ins), `fixtures/values-dark-geo.yaml` (honest degrade), `fixtures/values-automation.yaml`
-(the automation service, every key of §5.4 set).
+(the automation service, every key of §5.4 set), `fixtures/values-docwh.yaml` (the three document-warehouse units on).
 
 ---
 
@@ -252,6 +256,25 @@ The BI row ceiling is validate's, set through `validate.extraEnv` (no chart key)
 (`role:rows,…`, e.g. `kantheon-bi-reader:10000`) raises `VALIDATE_MAX_TOP_N` for callers holding the role.
 
 ---
+
+### 5.6 Document warehouse (`docwh-store.*`, `docwh-pipeline.*`, `docwh-mcp.*`) — opt-in
+
+Three units, each off by default and each its own standalone chart under `<module>/k8s` too. They need what the default
+install does not carry: a Postgres database (pgvector and Apache AGE for the store), a queue, an object store and the
+secrets that go with them. No key fails the render when unset; the database URL, the service token and the other
+wiring ride `extraEnv` (a list that **replaces** the chart's default list) with Secret refs.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `docwh-store.extraEnv` | list | the storage profile, `DOCWH_STORE_DB_URL`, `DOCWH_STORE_DB_USER` | The database wiring. The URL carries the credentials: supply it by Secret ref. |
+| `docwh-store.lexicon.{configMapName,key,mountPath}` | | `""` / `lexicon.tar.zst` / `/etc/tatrman/lexicon` | A ConfigMap name turns on the read-only mount and `DOCWH_STORE_CONCEPTS_ARCHIVE_PATH` together. Empty = no concept mirror. |
+| `docwh-store.ports.{http,grpc}` | int | `7260` / `7261` | The probe port and the REST API port. |
+| `docwh-pipeline.extraEnv` | list | the object-store endpoint and bucket, the store host and port | The downstream wiring, the service token, the caller-verification settings. |
+| `docwh-pipeline.{pipelineDb,catalogDb}.{urlSecret,urlKey}` | | `""` / `url` | Each database's URL by Secret ref. Unset: no planning (`pipelineDb`), an in-memory catalogue (`catalogDb`). |
+| `docwh-pipeline.pack.{image,pullPolicy,path}` | | `""` / `IfNotPresent` / `/pack` | An image holding `/pack` is copied into an emptyDir and mounted read-only; `DOCWH_PIPELINE_PACK_PATH` follows the same switch. |
+| `docwh-pipeline.ports.{http,grpc}` | int | `7280` / `7281` | The HTTP and gRPC ports. |
+| `docwh-mcp.extraEnv` | list | the store host and port, `CAPABILITIES_MCP_URL` | The downstream wiring. |
+| `docwh-mcp.mcp.dnsRebindingProtection` | bool | `false` | The cluster default; local server runs keep the SDK's own default. |
 
 ## 6. Model source (`metadata.metadata.*`)
 

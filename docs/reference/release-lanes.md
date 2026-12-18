@@ -28,6 +28,16 @@ major, which CloudNativePG reads: `docwh-postgres/v0.12.0` publishes `docwh-post
 to give it to the Store's database tests, see [its
 README](https://github.com/Collite/ttr-server/tree/master/images/docwh-postgres).
 
+The document-warehouse services release as three images: `docwh-store` (`services/docwh-store`, ports 7260 and 7261),
+`docwh-pipeline` (`services/docwh-pipeline`, 7280 and 7281) and `docwh-mcp` (`tools/docwh-mcp`, 7262). Each module
+carries its Helm chart in `<module>/k8s` on the `tatrman-service` library chart, read by git tag
+`<module>/v<x.y.z>`. The database image and the domain-pack images are not built here.
+
+Their first release from this repository is `0.12.0`, set explicitly for each module:
+`just publish docwh-store set 0.12.0`, and the same for `docwh-pipeline` and `docwh-mcp`. The three image packages
+already hold `0.11` versions from an earlier build, while this repository has no tag for them yet, so the default
+patch bump would cut `0.0.1`: a version below the ones the packages hold.
+
 ## The `-RELEASE` marker
 
 A public registry (Maven Central, PyPI) is reached only by a tag that carries `-RELEASE`. The marker is stripped

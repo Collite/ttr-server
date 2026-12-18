@@ -130,6 +130,9 @@ jobs:
             [worker-mssql]=workers/worker-mssql
             [worker-polars]=workers/worker-polars
             [worker-docproc]=workers/worker-docproc
+            [docwh-store]=services/docwh-store
+            [docwh-pipeline]=services/docwh-pipeline
+            [docwh-mcp]=tools/docwh-mcp
             [identity]=infra/identity
             [health]=infra/health
             # A THIRD-PARTY image with our additions (BI C-18): official Superset + the `tatrman://` dialect. Its
@@ -143,7 +146,7 @@ jobs:
             # local context: the dockerfile lane below.
             [docwh-postgres]=images/docwh-postgres
           )
-          ALL="connect-openmetadata metadata query translate validate dispatch charon lex-matcher llm-gateway nlp nlp-stanza nlp-spacy golem-py morph-studio chrono geo money grounding-mcp resolver automation meta-mcp query-mcp lex-matcher-mcp nlp-mcp worker-postgres worker-mssql worker-polars worker-docproc identity health"
+          ALL="connect-openmetadata metadata query translate validate dispatch charon lex-matcher llm-gateway nlp nlp-stanza nlp-spacy golem-py morph-studio chrono geo money grounding-mcp resolver automation meta-mcp query-mcp lex-matcher-mcp nlp-mcp worker-postgres worker-mssql worker-polars worker-docproc docwh-store docwh-pipeline docwh-mcp identity health"
 
           declare -a NAMES
           if [ "${{ github.event_name }}" = "push" ]; then

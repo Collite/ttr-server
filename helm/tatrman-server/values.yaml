@@ -131,6 +131,14 @@ resolver:
 # render, by key, when one is missing.
 automation: { enabled: false, image: { tag: "0.11.30" } }
 
+# ── Document warehouse — OFF by default ───────────────────────────────────────
+# The store, the pipeline and the MCP adapter over the store. Opt-in: they need a Postgres database
+# (pgvector and Apache AGE for the store), a queue, an object store and secrets the default install
+# does not carry, so each is wired through its own `extraEnv`/secret values (values-contract.md §5.5).
+docwh-store: { enabled: false, image: { tag: "0.12.0" } }
+docwh-pipeline: { enabled: false, image: { tag: "0.12.0" } }
+docwh-mcp: { enabled: false, image: { tag: "0.12.0" } }
+
 # ── Developer portal (RO-22) — upstream image, opt-in ─────────────────────────
 # Backstage ships in-chart but OFF by default: it is an upstream (non-Collite) image
 # outside the acceptance bar. Enable + supply its app-config to use it.

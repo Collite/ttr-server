@@ -1,0 +1,23 @@
+# Golden fixture: DOCUMENT WAREHOUSE ON. The three opt-in units (store, pipeline, MCP adapter) enabled,
+# with the store's lexicon mount and the pipeline's two database URL secrets. Everything else keeps its
+# values.yaml default, so the diff against `full.yaml` is exactly the three units.
+#
+# `docwh-pipeline.pack.image` is deliberately NOT set: an umbrella render with charon enabled replaces the
+# library's whole-block `initContainers` hook with charon's, so the pack's initContainer would be missing
+# while its volume and mount render. The standalone `docwh-pipeline` chart is unaffected.
+#
+# The default install carries none of this (`docwh-*.enabled: false`): they need a Postgres database with
+# pgvector and Apache AGE, a queue, an object store and secrets. Here only the shape is pinned; a real
+# install supplies the database URL and the service token by Secret ref in `extraEnv`.
+docwh-store:
+  enabled: true
+  lexicon:
+    configMapName: example-lexicon
+docwh-pipeline:
+  enabled: true
+  pipelineDb:
+    urlSecret: docwh-pipeline-pipeline-db-url
+  catalogDb:
+    urlSecret: docwh-pipeline-catalog-db-url
+docwh-mcp:
+  enabled: true
