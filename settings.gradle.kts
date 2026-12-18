@@ -140,6 +140,7 @@ include(":tools:meta-mcp")
 include(":tools:query-mcp")
 include(":tools:lex-matcher-mcp")
 include(":tools:nlp-mcp")
+include(":tools:docwh-mcp")
 
 // Infra (RO-22: health + backstage ride the server repo)
 include(":infra:identity")

@@ -1,0 +1,15 @@
+capability_id: "library.getAnnotation:v1"
+category: "library"
+version: "1.0.0"
+description: |
+  One annotation by id — its spans, payload, producer and run — scoped to a mart.
+service_endpoint: "http://docwh-mcp:7262"
+search_tags:
+  - library
+  - annotation
+  - documents
+cost_hints:
+  typical_latency_ms: 20
+  typical_cost_usd: 0.0
+  is_idempotent: true
+  max_concurrent: 16

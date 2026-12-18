@@ -1,0 +1,16 @@
+capability_id: "library.search:v1"
+category: "library"
+version: "1.0.0"
+description: |
+  Keyword / metadata search within a mart.
+service_endpoint: "http://docwh-mcp:7262"
+search_tags:
+  - library
+  - search
+  - keyword
+  - documents
+cost_hints:
+  typical_latency_ms: 120
+  typical_cost_usd: 0.0
+  is_idempotent: true
+  max_concurrent: 16

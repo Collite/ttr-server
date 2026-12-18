@@ -1,0 +1,23 @@
+capability_id: "library.getContext:v1"
+category: "library"
+version: "1.0.0"
+description: |
+  Concept-aware, citation-bearing RAG context for a notebook (mart): cited chunks of the mart's chunking (and
+  compiled pages) Golem/Pythia/Kleio embed in answers. With GraphRAG enabled, pass the concept ids the question
+  resolves to. A call may override the mart's retrieval profile.
+  Each result carries matchKind (keyword, vector, or concept) and matches. Keyword word matches carry the unitId,
+  half-open start and end code-point offsets in its NFC text, and the query term as entered. Results classified as
+  vector or concept, and compiled pages, have an empty matches array.
+service_endpoint: "http://docwh-mcp:7262"
+search_tags:
+  - library
+  - rag
+  - getcontext
+  - retrieval
+  - documents
+  - knowledge
+cost_hints:
+  typical_latency_ms: 800
+  typical_cost_usd: 0.0
+  is_idempotent: true
+  max_concurrent: 16

@@ -78,6 +78,7 @@ spec:
     - shared/proto-llm/docs/catalog-info.yaml
     - shared/proto/docs/catalog-info.yaml
     - tools/_smoke-test/docs/catalog-info.yaml
+    - tools/docwh-mcp/docs/catalog-info.yaml
     - tools/lex-matcher-mcp/docs/catalog-info.yaml
     - tools/meta-mcp/docs/catalog-info.yaml
     - tools/nlp-mcp/docs/catalog-info.yaml
