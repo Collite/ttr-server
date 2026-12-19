@@ -49,10 +49,10 @@ follow_imports = "skip"
 
 [dependency-groups]
 dev = [
-    "mypy>=2.4.0",
-    "pytest>=9.1.1",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
     "responses>=0.26.3",
-    "ruff>=0.17.2",
+    "ruff>=0.17.8",
     "types-pyyaml>=6.0.12.20260906",
     "types-requests>=2.33.0.20261006",
 ]

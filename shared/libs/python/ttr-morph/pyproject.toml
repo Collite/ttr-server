@@ -56,8 +56,8 @@ ttr-nlp = { path = "../ttr-nlp", editable = true }
 
 [dependency-groups]
 dev = [
-    "pytest>=8.3.4",
-    "ruff>=0.9.4",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
     "simplemma>=2.0.0",
 ]
 
