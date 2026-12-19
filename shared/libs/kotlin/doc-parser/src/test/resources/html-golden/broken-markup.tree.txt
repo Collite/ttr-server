@@ -1,0 +1,42 @@
+DOC level=0 index=0 html=body
+  title   [Broken]
+  ownText []
+  text    [Unclosed heading<U+A>First bold both italic plain<U+A>Second still bold<U+A>Third<U+A>stray text in a tablecellnext row<U+A>onetwotwo athree<U+A>Nested headings<U+A><U+A>A block in a paragraphtail  Old menuafter it An unknowntag and a strayend typed <b>text</b> 1 < 2 and <3text after the end and a paragraph]
+  H1 level=1 index=0 html=h1
+    title   [Unclosed heading First bold both italic plain Second still bold Third stray text in a table cell next row one two two a three Nested headings]
+    ownText [Unclosed heading<U+A>]
+    text    [Unclosed heading<U+A>First bold both italic plain<U+A>Second still bold<U+A>Third<U+A>stray text in a tablecellnext row<U+A>onetwotwo athree<U+A>Nested headings]
+    PARA level=2 index=0 html=#text
+      title   [Unclosed heading First bold both italic plain Second still bold Third stray text in a table cell next row one two two a three Nested headings: part 0]
+      ownText [Unclosed heading]
+      text    [Unclosed heading]
+    PARA level=2 index=1 html=p
+      title   [Unclosed heading First bold both italic plain Second still bold Third stray text in a table cell next row one two two a three Nested headings: part 1]
+      ownText [First bold both italicplain]
+      text    [First bold both italicplain]
+    PARA level=2 index=2 html=p
+      title   [Unclosed heading First bold both italic plain Second still bold Third stray text in a table cell next row one two two a three Nested headings: part 2]
+      ownText [Second still bold]
+      text    [Second still bold]
+    Hx level=2 index=3 html=p
+      title   [Third]
+      ownText []
+      text    [stray text in a table<U+A><U+A>cell  next row<U+A><U+A>one two  two a three Nested headings]
+      PARA level=3 index=0 html=b
+        title   [Third: part 0]
+        ownText [stray text in a table]
+        text    [stray text in a table]
+      PARA level=3 index=1 html=table
+        title   [Third: part 1]
+        ownText [cell  next row]
+        text    [cell  next row]
+        row     [cell]
+        row     [next row]
+      PARA level=3 index=2 html=b
+        title   [Third: part 2]
+        ownText [one two  two a three Nested headings]
+        text    [one two  two a three Nested headings]
+  PARA level=1 index=1 html=b
+    title   [Broken: part 1]
+    ownText [A block in a paragraphtail  Old menuafter it An unknowntag and a strayend typed <b>text</b> 1 < 2 and <3text after the end and a paragraph]
+    text    [A block in a paragraphtail  Old menuafter it An unknowntag and a strayend typed <b>text</b> 1 < 2 and <3text after the end and a paragraph]
