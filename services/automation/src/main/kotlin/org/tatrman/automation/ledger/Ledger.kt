@@ -18,6 +18,7 @@ import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.TextColumnType
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.greater
@@ -346,9 +347,8 @@ class Ledger(
         var abandonedRun: TerminalRun? = null
         val claim =
             // ✅R280-A: a wet watermark open reads after its program lock, so it must see what committed before it.
-            transaction(
-                transactionIsolation = Connection.TRANSACTION_READ_COMMITTED.takeIf { Watermark.guards(open) },
-            ) {
+            // So must a claim that abandons the key's stale run: it counts that run's rows after taking its lock.
+            transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
                 maxAttempts = CLAIM_ATTEMPTS
                 abandonedRun = null
                 // review-280 N1: the program lock before the key's holder read — a same-key retry then sees its winner.
@@ -384,14 +384,7 @@ class Ledger(
                     is ClaimDecision.Replay -> Claim.Replay(decision.runId, dryRun = decision.dryRun)
                     is ClaimDecision.Wait -> Claim.Running(decision.runId, decision.status, dryRun = decision.dryRun)
                     is ClaimDecision.AbandonThenOpen -> {
-                        abandonedRun =
-                            Runs
-                                .updateReturning(terminalColumns, { Runs.id eq decision.runId }) {
-                                    it[status] = RunStatus.ABANDONED.wire
-                                    it[endedAt] = now.utc()
-                                    it[error] = JsonObject(mapOf("code" to JsonPrimitive("run-abandoned")))
-                                }.single()
-                                .toTerminalRun()
+                        abandonedRun = abandonLocked(listOf(decision.runId), now).getValue(decision.runId)
                         // After the abandon, in this transaction: the key's own stale run no longer holds the window.
                         Watermark.guardOpen(open)
                         Claim.Claimed(insertRun(open, now), abandoned = decision.runId, startedAt = now)
@@ -1170,74 +1163,7 @@ class Ledger(
                     it[committedAt] = now
                 }
             }
-
-            fun bucket(r: org.jetbrains.exposed.v1.core.ResultRow) =
-                if (r[BatchRows.status] == "staged") "unknown" else r[BatchRows.status]
-            val counts = rows.groupingBy(::bucket).eachCount()
-
-            fun historyCounts(list: List<org.jetbrains.exposed.v1.core.ResultRow>): JsonObject {
-                val histories =
-                    list
-                        .mapNotNull {
-                            ((it[BatchRows.row] as? JsonObject)?.get(HISTORY_OUTCOME) as? JsonPrimitive)?.content
-                        }.groupingBy { it }
-                        .eachCount()
-                return JsonObject(
-                    listOf("applied", "failed", "unknown").associateWith {
-                        JsonPrimitive(
-                            histories[it] ?: 0,
-                        )
-                    },
-                )
-            }
-            val writes =
-                kotlinx.serialization.json.buildJsonObject {
-                    put("event", JsonPrimitive("closed"))
-                    put("batch", JsonPrimitive(batchId.toString()))
-                    put("state", JsonPrimitive(outcome))
-                    put("rows", JsonPrimitive(all.size))
-                    for (name in listOf("applied", "failed", "skipped", "unknown")) {
-                        put(
-                            name,
-                            JsonPrimitive(
-                                counts[name] ?: 0,
-                            ),
-                        )
-                    }
-                    put("staleState", JsonPrimitive(rows.count { it[BatchRows.error] == RowOutcome.STALE_STATE }))
-                    // D-202 (F2): rows a re-read did not resend (counted in `skipped` too).
-                    put(
-                        "settled",
-                        JsonPrimitive(
-                            rows.count {
-                                it[BatchRows.status] == "skipped" && it[BatchRows.error] == RowOutcome.SETTLED
-                            },
-                        ),
-                    )
-                    // D-206 (F10) + review-258 B3: unknown outcomes a read proved applied (counted in `applied` too).
-                    put("reconciled", JsonPrimitive(rows.count { it[BatchRows.error] == RowOutcome.RECONCILED }))
-                    put("history", historyCounts(rows))
-                    if (waiting) {
-                        // S2.3: held rows are counted apart, with their groups; each decision appends after the seal.
-                        put("held", JsonPrimitive(held.size))
-                        put("groups", JsonPrimitive(held.map { it[BatchRows.groupKey] }.distinct().size))
-                    }
-                    put(
-                        "entities",
-                        JsonObject(
-                            rows.groupBy { it[BatchRows.entity] }.toSortedMap().mapValues { (_, list) ->
-                                val c = list.groupingBy(::bucket).eachCount()
-                                JsonObject(
-                                    listOf("applied", "failed", "skipped", "unknown").associateWith {
-                                        JsonPrimitive(
-                                            c[it] ?: 0,
-                                        )
-                                    } + ("history" to historyCounts(list)),
-                                )
-                            },
-                        ),
-                    )
-                }
+            val writes = finalWrites("closed", outcome, batchId, all, held)
             RunProtocol.insert {
                 it[run] = runId
                 it[section] = ProtocolSection.WRITES.wire
@@ -1266,6 +1192,99 @@ class Ledger(
         }.observeAfterCommit()
     }
 
+    /** A row no request ever carried: still `staged`, without an in-flight or unknown mark. */
+    private fun neverSent(r: ResultRow): Boolean = r[BatchRows.status] == "staged" && r[BatchRows.error] == null
+
+    /**
+     * The final `writes` entry of a wet run's batch: every row but the [held] ones by outcome, overall and per entity,
+     * with the `state_history` sub-outcomes apart. Held rows are counted on their own, with their groups.
+     * An abandoned run can also hold rows that never left; with [countUnsent] they are `unsent`, so the counts still add
+     * up to `rows`. Its unanswered history requests (`pending`) count as `unknown`. A committed close has neither.
+     */
+    private fun finalWrites(
+        event: String,
+        state: String,
+        batchId: UUID,
+        all: List<ResultRow>,
+        held: List<ResultRow>,
+        countUnsent: Boolean = false,
+    ): JsonObject {
+        val rows = all - held.toSet()
+        val buckets = listOf("applied", "failed", "skipped", "unknown") + listOf("unsent").filter { countUnsent }
+
+        fun bucket(r: ResultRow): String =
+            when {
+                countUnsent && neverSent(r) -> "unsent"
+                r[BatchRows.status] == "staged" -> "unknown"
+                else -> r[BatchRows.status]
+            }
+
+        fun rowCounts(list: List<ResultRow>): Map<String, JsonPrimitive> {
+            val counts = list.groupingBy(::bucket).eachCount()
+            return buckets.associateWith { JsonPrimitive(counts[it] ?: 0) }
+        }
+
+        fun historyCounts(list: List<ResultRow>): JsonObject {
+            val counts =
+                list
+                    .mapNotNull {
+                        ((it[BatchRows.row] as? JsonObject)?.get(HISTORY_OUTCOME) as? JsonPrimitive)?.content
+                    }.groupingBy { if (it == RowOutcome.HISTORY_PENDING) "unknown" else it }
+                    .eachCount()
+            return JsonObject(listOf("applied", "failed", "unknown").associateWith { JsonPrimitive(counts[it] ?: 0) })
+        }
+        return kotlinx.serialization.json.buildJsonObject {
+            put("event", JsonPrimitive(event))
+            put("batch", JsonPrimitive(batchId.toString()))
+            put("state", JsonPrimitive(state))
+            put("rows", JsonPrimitive(all.size))
+            rowCounts(rows).forEach { (name, count) -> put(name, count) }
+            put("staleState", JsonPrimitive(rows.count { it[BatchRows.error] == RowOutcome.STALE_STATE }))
+            // Rows a re-read did not resend (counted in `skipped` too).
+            put(
+                "settled",
+                JsonPrimitive(
+                    rows.count { it[BatchRows.status] == "skipped" && it[BatchRows.error] == RowOutcome.SETTLED },
+                ),
+            )
+            // Unknown outcomes a read proved applied (counted in `applied` too).
+            put("reconciled", JsonPrimitive(rows.count { it[BatchRows.error] == RowOutcome.RECONCILED }))
+            put("history", historyCounts(rows))
+            if (held.isNotEmpty()) {
+                // Held rows are counted apart, with their groups; each decision appends after the seal.
+                put("held", JsonPrimitive(held.size))
+                put("groups", JsonPrimitive(held.map { it[BatchRows.groupKey] }.distinct().size))
+            }
+            put(
+                "entities",
+                JsonObject(
+                    rows.groupBy { it[BatchRows.entity] }.toSortedMap().mapValues { (_, list) ->
+                        JsonObject(rowCounts(list) + ("history" to historyCounts(list)))
+                    },
+                ),
+            )
+        }
+    }
+
+    /** The closure entry and the seal after it, in `automation`; answers the seal's `seq`. */
+    private fun insertClosure(
+        runId: UUID,
+        batchId: UUID,
+        event: String,
+        dryRun: Boolean,
+        now: OffsetDateTime,
+    ): Int {
+        val closure =
+            kotlinx.serialization.json.buildJsonObject {
+                put("event", JsonPrimitive(event))
+                put("status", JsonPrimitive(event))
+                put("dryRun", JsonPrimitive(dryRun))
+                put("batch", JsonPrimitive(batchId.toString()))
+            }
+        insertProtocol(runId, ProtocolSection.AUTOMATION, closure, now)
+        return insertProtocol(runId, ProtocolSection.AUTOMATION, SEALED, now)
+    }
+
     /**
      * The closure entry and the seal (and, for a wet run over a resolved window, the watermark's advance). Then D-80: a program with `protocol: on_route` whose run fired no non-`none`
      * route keeps no protocol document — every entry but the seal is removed (the D-73 retention opt-in, in this
@@ -1281,23 +1300,7 @@ class Ledger(
         advance: Boolean,
     ) {
         require(!(dryRun && advance)) { "a dry run never advances the watermark" }
-        val closure =
-            kotlinx.serialization.json.buildJsonObject {
-                put("event", JsonPrimitive("closed"))
-                put("status", JsonPrimitive("closed"))
-                put("dryRun", JsonPrimitive(dryRun))
-                put("batch", JsonPrimitive(batchId.toString()))
-            }
-        val sequence = nextSeq(runId, ProtocolSection.AUTOMATION)
-        listOf(closure, SEALED).forEachIndexed { index, evidence ->
-            RunProtocol.insert {
-                it[run] = runId
-                it[section] = ProtocolSection.AUTOMATION.wire
-                it[seq] = sequence + index
-                it[payload] = evidence
-                it[at] = now
-            }
-        }
+        val sealSeq = insertClosure(runId, batchId, "closed", dryRun, now)
         if (advance) {
             // D-143 (S3.2 T2): a wet windowed run's seal advances the program's watermark, in this transaction
             // (review-280 F7: [program] and [port] come from the row the close already holds FOR UPDATE);
@@ -1314,7 +1317,7 @@ class Ledger(
             exec.exec("SET LOCAL automation.retention = 'on'")
             exec.exec(
                 "DELETE FROM automation.run_protocol WHERE run = '$runId'::uuid " +
-                    "AND NOT (section = 'automation' AND seq = ${sequence + 1})",
+                    "AND NOT (section = 'automation' AND seq = $sealSeq)",
             )
             exec.exec("SET LOCAL automation.retention = 'off'")
         }
@@ -2070,10 +2073,11 @@ class Ledger(
                     .firstOrNull() ?: throw NoSuchRun(runId)
             // S3.5 (contract 4): an answer run decided at Open; there is nothing to evaluate or read.
             if (row[Runs.kind] == RUN_KIND_ANSWER) throw answerRun(runId)
-            if (row[Runs.status] == RunStatus.CLOSED.wire || isSealed(runId)) throw ProtocolSealed(runId)
+            // Before the seal: an abandoned run that had written is sealed too, and stays `run-abandoned` to its caller.
             if (row[Runs.status] == RunStatus.ABANDONED.wire) {
                 throw AutomationException(ErrorCode.RUN_ABANDONED, "the run was abandoned")
             }
+            if (row[Runs.status] == RunStatus.CLOSED.wire || isSealed(runId)) throw ProtocolSealed(runId)
             ensureStagingAvailable(runId)
         }
     }
@@ -2276,13 +2280,7 @@ class Ledger(
                         }
                     } ?: error("abandonment sweep answered no result")
                 if (ids.isEmpty()) return@transaction emptyList<Pair<UUID, TerminalRun>>()
-                val updated =
-                    Runs
-                        .updateReturning(terminalColumns, { Runs.id inList ids }) {
-                            it[status] = RunStatus.ABANDONED.wire
-                            it[endedAt] = now.utc()
-                            it[error] = JsonObject(mapOf("code" to JsonPrimitive("run-abandoned")))
-                        }.associate { it[Runs.id] to it.toTerminalRun() }
+                val updated = abandonLocked(ids, now)
                 ids.map { id -> id to updated.getValue(id) }
             }
         expired.forEach { (_, run) ->
@@ -2290,6 +2288,65 @@ class Ledger(
             abandoned(run.recipe)
         }
         return expired.map { it.first }
+    }
+
+    /** Marks [ids] abandoned and seals what they wrote. The caller holds every run row (READ COMMITTED). */
+    private fun abandonLocked(
+        ids: List<UUID>,
+        now: Instant,
+    ): Map<UUID, TerminalRun> {
+        sealAbandonedWrites(ids, now.utc())
+        return Runs
+            .updateReturning(terminalColumns, { Runs.id inList ids }) {
+                it[status] = RunStatus.ABANDONED.wire
+                it[endedAt] = now.utc()
+                it[error] = JsonObject(mapOf("code" to JsonPrimitive("run-abandoned")))
+            }.associate { it[Runs.id] to it.toTerminalRun() }
+    }
+
+    /**
+     * An abandoned wet run may already have written: its rows went out, then the close missed the deadline. Such a run
+     * gets one final `writes` entry (`deadline-exceeded`, counted as the committed close counts), a closure and the
+     * seal. A run that sent nothing, a dry run and a run without a batch keep their protocol as it is.
+     *
+     * The entry is a snapshot at the abandonment. The batch stays `preview`, the watermark does not advance, and an
+     * `on_route` protocol is kept, unlike at a close: these writes must stay visible. Nothing here refuses, so one
+     * unusual batch never holds up the other runs of a sweep.
+     */
+    private fun sealAbandonedWrites(
+        ids: List<UUID>,
+        now: OffsetDateTime,
+    ) {
+        val batches =
+            Runs
+                .select(Runs.id, Runs.batchId)
+                .where { (Runs.id inList ids) and (Runs.dryRun eq false) and Runs.batchId.isNotNull() }
+                .associate { requireNotNull(it[Runs.batchId]) to it[Runs.id] }
+        if (batches.isEmpty()) return
+        val sent =
+            BatchRows
+                .select(BatchRows.batch)
+                .where {
+                    (BatchRows.batch inList batches.keys) and
+                        (
+                            (BatchRows.status eq "applied") or
+                                ((BatchRows.status eq "staged") and BatchRows.error.isNotNull())
+                        )
+                }.withDistinct()
+                .map { it[BatchRows.batch] }
+        for (batch in sent) {
+            val runId = batches.getValue(batch)
+            if (isSealed(runId)) continue
+            val all = BatchRows.selectAll().where { BatchRows.batch eq batch }.toList()
+            val held = all.filter { undecidedHeld(it) && neverSent(it) }
+            insertProtocol(
+                runId,
+                ProtocolSection.WRITES,
+                finalWrites("abandoned", "deadline-exceeded", batch, all, held, countUnsent = true),
+                now,
+            )
+            insertClosure(runId, batch, "abandoned", dryRun = false, now)
+        }
     }
 
     /**
