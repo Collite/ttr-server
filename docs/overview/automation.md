@@ -98,7 +98,11 @@ sequenceDiagram
 
 Run statuses: `open`, `running`, `evaluated`, `waiting`, `closed`, `failed`, `abandoned`. Every run has a budget: if
 it is exceeded the run fails `504 budget`, and a run whose process is lost is marked `abandoned` after its budget plus
-two minutes, which frees its idempotency key for a bounded retry.
+two minutes, which frees its idempotency key for a bounded retry. A run can also miss its deadline after its rows were
+written but before its close committed. When such a run is abandoned, its protocol gets a last `writes` entry with state
+`deadline-exceeded` and is sealed. The entry counts the rows by outcome, so the writes stay visible. It is a snapshot at
+that moment: the batch stays a preview and cannot be reverted, and the program's next window reads the same range again.
+Runs abandoned by an earlier version have no such entry; their rows are in the run's batch.
 
 ## Working with a process engine
 

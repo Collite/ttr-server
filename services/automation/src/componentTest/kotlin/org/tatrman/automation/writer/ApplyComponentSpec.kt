@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.writer
 
+import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
@@ -56,8 +57,12 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * S2.2 T1/T2 — the apply through the door, on a real Postgres. Plans are built as `plan()` builds them; the
@@ -315,6 +320,9 @@ class ApplyComponentSpec :
             dryRun: Boolean = false,
             program: String? = null,
             port: JsonElement = JsonObject(emptyMap()),
+            idempotencyKey: String? = null,
+            protocol: String? = null,
+            routeRows: Long = 1,
         ): UUID {
             val id =
                 ledger
@@ -327,7 +335,12 @@ class ApplyComponentSpec :
                             runAs = principal,
                             dryRun = dryRun,
                             callerSubject = subject,
-                            openingProtocol = buildJsonObject { put("event", "opened") },
+                            idempotencyKey = idempotencyKey,
+                            openingProtocol =
+                                buildJsonObject {
+                                    put("event", "opened")
+                                    protocol?.let { put("protocol", it) }
+                                },
                         ),
                     ).runId
             val p = build(id)
@@ -357,7 +370,10 @@ class ApplyComponentSpec :
                 )
             ledger.completeEvaluation(
                 id,
-                EvaluationResult(VerdictSummary(mapOf("hold_sales" to RouteSummary(1, "arrow:x")), 0), emptyList()),
+                EvaluationResult(
+                    VerdictSummary(mapOf("hold_sales" to RouteSummary(routeRows, "arrow:x")), 0),
+                    emptyList(),
+                ),
                 preview,
             )
             return id
@@ -2584,6 +2600,342 @@ class ApplyComponentSpec :
          * watermark back, as if that run had held; the hold itself is spec'd in D-206 (F2)/(F10) and S3.2c's cases.
          */
         fun heldBack() = sql("DELETE FROM automation.program_windows WHERE program = 'P'")
+
+        // ---- a run abandoned after it wrote ----
+
+        fun held4711() = planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList())
+
+        /** Past the run's budget and its grace: the next sweep, or a claim of its key, abandons it. */
+        fun expire() {
+            clock.now = clock.now.plus(Duration.ofHours(1))
+        }
+
+        /** A wet run whose rows went out in time and whose close came too late: `evaluated`, the batch `preview`. */
+        suspend fun stranded(idempotencyKey: String? = null): UUID {
+            val id = prepare({ held4711() }, idempotencyKey = idempotencyKey)
+            applyOnce(id)
+            clock.now = ledger.applyState(id, subject).deadline
+            shouldThrow<AutomationException> { ledger.closeCommitted(id, subject) }.code shouldBe
+                ErrorCode.CLOSE_DEADLINE_EXCEEDED
+            expire()
+            return id
+        }
+
+        fun section(
+            id: UUID,
+            name: String,
+        ) = ledger
+            .readProtocol(id, subject)
+            .sections[name]
+            .orEmpty()
+            .map { it.payload }
+
+        fun batchOf(id: UUID) =
+            transaction {
+                Runs
+                    .selectAll()
+                    .where { Runs.id eq id }
+                    .single()[Runs.batchId]
+                    .toString()
+            }
+
+        fun closures(id: UUID) =
+            section(id, "automation").filter { it.jsonObject["event"] == JsonPrimitive("abandoned") }
+
+        fun seals(id: UUID) = section(id, "automation").count { it.jsonObject["sealed"] == JsonPrimitive(true) }
+
+        fun lateWrites(id: UUID) =
+            section(id, "writes").filter { it.jsonObject["state"] == JsonPrimitive("deadline-exceeded") }
+
+        /** Exactly one final entry, one closure and one seal. */
+        fun sealedOnce(id: UUID) {
+            lateWrites(id).size shouldBe 1
+            closures(id).size shouldBe 1
+            seals(id) shouldBe 1
+            section(id, "automation").last() shouldBe Json.parseToJsonElement("""{"sealed": true}""")
+        }
+
+        "a run the clock abandons after its rows were applied seals a writes entry that counts them" {
+            val id = stranded()
+            ledger.abandonExpiredRuns() shouldContain id
+            ledger.findRun(id)?.status shouldBe RunStatus.ABANDONED
+            writesEntry(id) shouldBe
+                Json.parseToJsonElement(
+                    """
+                    {"event": "abandoned", "batch": "${batchOf(id)}", "state": "deadline-exceeded",
+                     "rows": 2, "applied": 2, "failed": 0, "skipped": 0, "unknown": 0, "unsent": 0,
+                     "staleState": 0, "settled": 0, "reconciled": 0,
+                     "history": {"applied": 1, "failed": 0, "unknown": 0},
+                     "entities": {"er.entity.order": {"applied": 2, "failed": 0, "skipped": 0, "unknown": 0,
+                       "unsent": 0, "history": {"applied": 1, "failed": 0, "unknown": 0}}}}
+                    """.trimIndent(),
+                )
+            section(id, "automation").takeLast(2) shouldBe
+                listOf(
+                    Json.parseToJsonElement(
+                        """{"event": "abandoned", "status": "abandoned", "dryRun": false, "batch": "${batchOf(id)}"}""",
+                    ),
+                    Json.parseToJsonElement("""{"sealed": true}"""),
+                )
+            ledger.readRunBatch(id, subject).mode shouldBe "preview"
+        }
+
+        "an abandoned run's writes entry counts every outcome once, and the counts add up to the batch" {
+            val group = buildJsonObject { put("customer", "C1") }
+
+            fun line(id: Int) =
+                ApplyRow(
+                    1,
+                    "er.entity.return_request_line",
+                    "update",
+                    buildJsonObject { put("line_id", id) },
+                    set = buildJsonObject { put("way", "credit") },
+                )
+            val id =
+                prepare({
+                    planned(
+                        (1..5).map(::line) +
+                            (1..6).map { release("T$it") } +
+                            (1..3).map { release("H$it").copy(group = group) },
+                        keys = emptyList(),
+                    )
+                })
+            val batch = ledger.applyState(id, subject).batch
+            // Row 4 is in flight, row 5 never left, rows 12 and 13 wait for a decision; row 14 of their group did leave.
+            ledger.beginApply(batch, listOf(4))
+            ledger.recordApply(
+                batch,
+                listOf(
+                    RowOutcome(1, "applied"),
+                    RowOutcome(2, "failed", "no-row"),
+                    RowOutcome(3, "skipped", RowOutcome.SETTLED),
+                    RowOutcome(6, "applied", history = "applied"),
+                    RowOutcome(7, "applied", "history-failed: door-transport", history = "failed"),
+                    RowOutcome(8, "applied", "history-unknown-outcome: door-transport", history = "unknown"),
+                    RowOutcome(9, "applied", history = RowOutcome.HISTORY_PENDING),
+                    RowOutcome(10, "staged", RowOutcome.UNKNOWN),
+                    RowOutcome(11, "failed", RowOutcome.STALE_STATE),
+                    RowOutcome(14, "applied"),
+                ),
+            )
+            expire()
+            ledger.abandonExpiredRuns() shouldContain id
+            val entry = writesEntry(id)
+            entry shouldBe
+                Json.parseToJsonElement(
+                    """
+                    {"event": "abandoned", "batch": "$batch", "state": "deadline-exceeded",
+                     "rows": 14, "applied": 6, "failed": 2, "skipped": 1, "unknown": 2, "unsent": 1,
+                     "held": 2, "groups": 1, "staleState": 1, "settled": 1, "reconciled": 0,
+                     "history": {"applied": 1, "failed": 1, "unknown": 2},
+                     "entities": {
+                       "er.entity.order": {"applied": 5, "failed": 1, "skipped": 0, "unknown": 1, "unsent": 0,
+                         "history": {"applied": 1, "failed": 1, "unknown": 2}},
+                       "er.entity.return_request_line": {"applied": 1, "failed": 1, "skipped": 1, "unknown": 1,
+                         "unsent": 1, "history": {"applied": 0, "failed": 0, "unknown": 0}}}}
+                    """.trimIndent(),
+                )
+            listOf("applied", "failed", "skipped", "unknown", "unsent", "held")
+                .sumOf { entry.getValue(it).jsonPrimitive.int } shouldBe 14
+            // The rows themselves are not touched: the unanswered history request still reads as pending.
+            ledger.readRunBatch(id, subject).status(9).history shouldBe RowOutcome.HISTORY_PENDING
+        }
+
+        "a run with one row in flight and none applied is sealed too: that row may have been written" {
+            val id = prepare({ held4711() })
+            ledger.beginApply(ledger.applyState(id, subject).batch, listOf(1, 2))
+            expire()
+            ledger.abandonExpiredRuns() shouldContain id
+            sealedOnce(id)
+            writesEntry(id)["unknown"] shouldBe JsonPrimitive(2)
+            writesEntry(id)["applied"] shouldBe JsonPrimitive(0)
+        }
+
+        "an abandoned run that sent nothing, or only planned, keeps its protocol as it was" {
+            val unsent = prepare({ held4711() })
+            val dry = prepare({ held4711() }, dryRun = true)
+            val before = listOf(unsent, dry).map { ledger.readProtocol(it, subject).sections }
+            expire()
+            ledger.abandonExpiredRuns().toSet() shouldBe setOf(unsent, dry)
+            listOf(unsent, dry).map { ledger.readProtocol(it, subject).sections } shouldBe before
+        }
+
+        "a reopened idempotency key seals the writes of the run it abandons" {
+            val old = stranded(idempotencyKey = "engine:late")
+            val claim =
+                ledger.claimRun(
+                    RunOpen(
+                        "release_order",
+                        runAs = principal,
+                        callerSubject = subject,
+                        idempotencyKey = "engine:late",
+                    ),
+                ) as Claim.Claimed
+            claim.abandoned shouldBe old
+            ledger.findRun(old)?.status shouldBe RunStatus.ABANDONED
+            sealedOnce(old)
+            writesEntry(old)["applied"] shouldBe JsonPrimitive(2)
+            ledger.abandonExpiredRuns() shouldBe emptyList()
+            sealedOnce(old)
+            section(claim.runId, "writes") shouldBe emptyList()
+            seals(claim.runId) shouldBe 0
+        }
+
+        "a claim that waited for the old run's lock counts what was recorded meanwhile" {
+            val old = prepare({ held4711() }, idempotencyKey = "engine:waited")
+            val batch = ledger.applyState(old, subject).batch
+            ledger.beginApply(batch, listOf(1, 2))
+            expire()
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                val claim =
+                    ds.connection.use { c ->
+                        c.autoCommit = false
+                        c.createStatement().use {
+                            it.execute(
+                                "SELECT id FROM automation.runs WHERE id = '$old' FOR UPDATE",
+                            )
+                        }
+                        val waiting =
+                            pool.submit<Claim> {
+                                ledger.claimRun(
+                                    RunOpen(
+                                        "release_order",
+                                        runAs = principal,
+                                        callerSubject = subject,
+                                        idempotencyKey = "engine:waited",
+                                    ),
+                                )
+                            }
+                        eventually(10.seconds) {
+                            rows("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") shouldBe
+                                listOf(listOf("1"))
+                        }
+                        ledger.recordApply(batch, listOf(RowOutcome(1, "applied"), RowOutcome(2, "applied")))
+                        c.rollback()
+                        waiting
+                    }
+                (claim.get(10, TimeUnit.SECONDS) as Claim.Claimed).abandoned shouldBe old
+                writesEntry(old)["applied"] shouldBe JsonPrimitive(2)
+                writesEntry(old)["unknown"] shouldBe JsonPrimitive(0)
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+
+        "the caller of a sealed abandoned run still hears run-abandoned, and a late close appends nothing" {
+            val id = stranded()
+            ledger.abandonExpiredRuns() shouldContain id
+            shouldThrow<AutomationException> { ledger.checkRunExecution(id, subject) }.code shouldBe
+                ErrorCode.RUN_ABANDONED
+            val sealed = ledger.readProtocol(id, subject).sections
+            shouldThrow<IllegalRunTransition> { ledger.closeCommitted(id, subject) }
+            shouldThrow<AutomationException> {
+                RunCloser(ledger, Apply(door(), clock), pinned = { _, _ -> error("not reached") })
+                    .close(id, identity.caller)
+            }.code shouldBe ErrorCode.CLOSE_NOT_READY
+            // A writer that stalled past the sweep keeps its outcome in the batch; the sealed entry is a snapshot.
+            ledger.recordApply(UUID.fromString(batchOf(id)), listOf(RowOutcome(1, "failed", "door-transport")))
+            ledger.readRunBatch(id, subject).status(1).status shouldBe "failed"
+            ledger.readProtocol(id, subject).sections shouldBe sealed
+        }
+
+        "one batch with unreadable row evidence does not hold up the other runs of a sweep" {
+            val odd = prepare({ held4711() })
+            val good = prepare({ held4711() })
+            for (id in listOf(odd, good)) {
+                ledger.recordApply(
+                    ledger.applyState(id, subject).batch,
+                    listOf(RowOutcome(1, "applied"), RowOutcome(2, "applied", history = "applied")),
+                )
+            }
+            sql("UPDATE automation.batch_rows SET row = '\"text\"' WHERE batch = '${batchOf(odd)}' AND seq = 1")
+            sql(
+                "UPDATE automation.batch_rows SET row = '{\"history_outcome\": [7]}' " +
+                    "WHERE batch = '${batchOf(odd)}' AND seq = 2",
+            )
+            expire()
+            ledger.abandonExpiredRuns().toSet() shouldBe setOf(odd, good)
+            listOf(odd, good).forEach(::sealedOnce)
+            writesEntry(odd)["applied"] shouldBe JsonPrimitive(2)
+            writesEntry(good).getValue("history").jsonObject["applied"] shouldBe JsonPrimitive(1)
+        }
+
+        "an abandoned run leaves the watermark where it was, and the next window reads the range again" {
+            val port = Watermark.port(Watermark.EPOCH, clock.instant(), listOf("day"), watermark = true)
+            val id = prepare({ held4711() }, program = "P", port = port)
+            applyOnce(id)
+            expire()
+            ledger.abandonExpiredRuns() shouldContain id
+            sealedOnce(id)
+            Watermark.lastTo("P", listOf("day")) shouldBe Watermark.EPOCH
+            val next = Watermark.port(Watermark.EPOCH, clock.instant(), listOf("day"), watermark = true)
+            ledger.findRun(prepare({ held4711() }, program = "P", port = next))?.status shouldBe RunStatus.EVALUATED
+        }
+
+        "an on_route protocol is dropped at a close without a route, and kept when the run was abandoned" {
+            val closed = prepare({ held4711() }, protocol = "on_route", routeRows = 0)
+            applyOnce(closed)
+            ledger.closeCommitted(closed, subject).status shouldBe "closed"
+            section(closed, "writes") shouldBe emptyList()
+
+            val abandoned = prepare({ held4711() }, protocol = "on_route", routeRows = 0)
+            applyOnce(abandoned)
+            expire()
+            ledger.abandonExpiredRuns() shouldContain abandoned
+            sealedOnce(abandoned)
+            section(abandoned, "decision").size shouldBe 1
+        }
+
+        "a sweep passes over a run whose row another transaction holds, and seals it on the next pass" {
+            val id = stranded()
+            ds.connection.use { c ->
+                c.autoCommit = false
+                c.createStatement().use { it.execute("SELECT id FROM automation.runs WHERE id = '$id' FOR UPDATE") }
+                ledger.abandonExpiredRuns() shouldBe emptyList()
+                c.rollback()
+            }
+            lateWrites(id) shouldBe emptyList()
+            ledger.abandonExpiredRuns() shouldBe listOf(id)
+            sealedOnce(id)
+        }
+
+        "sweeps and a reopened key that race over one run leave one entry, one closure and one seal" {
+            repeat(5) { round ->
+                val old = stranded(idempotencyKey = "engine:race-$round")
+                val start = CountDownLatch(1)
+                val pool = Executors.newFixedThreadPool(3)
+                try {
+                    val racers =
+                        List(2) {
+                            pool.submit<Any> {
+                                start.await()
+                                ledger.abandonExpiredRuns()
+                            }
+                        } +
+                            pool.submit<Any> {
+                                start.await()
+                                ledger.claimRun(
+                                    RunOpen(
+                                        "release_order",
+                                        runAs = principal,
+                                        callerSubject = subject,
+                                        idempotencyKey = "engine:race-$round",
+                                    ),
+                                )
+                            }
+                    start.countDown()
+                    racers.forEach { it.get(20, TimeUnit.SECONDS) }
+                } finally {
+                    pool.shutdownNow()
+                }
+                ledger.findRun(old)?.status shouldBe RunStatus.ABANDONED
+                sealedOnce(old)
+                sql(
+                    "TRUNCATE wet_fixture.state_history; UPDATE public.sales_order SET state = 'placed', held_for = NULL",
+                )
+            }
+        }
 
         "review-293 F6: rows a run applied before it failed close-deadline-exceeded settle the re-read" {
             val t0 = clock.instant()
