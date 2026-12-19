@@ -21,6 +21,9 @@ val protobufVersion =
         .get()
 
 dependencies {
+    constraints {
+        implementation(libs.guava) { because("security floor") }
+    }
     api(libs.protobuf.java)
     api(libs.protobuf.kotlin)
     api(libs.grpc.stub)

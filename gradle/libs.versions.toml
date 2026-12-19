@@ -93,6 +93,11 @@ java-string-similarity    = "2.0.0"
 jib                       = "3.4.4"
 ktlint-plugin             = "14.0.1"
 
+# Security floors for libraries that only arrive through others; used as constraints, never as dependencies.
+guava                     = "33.8.0-jre"
+json-smart                = "2.6.1"
+httpcore5                 = "5.5.1"
+
 # Engine
 calcite                   = "1.41.0"
 jts                       = "1.19.0"
@@ -162,7 +167,7 @@ kotlinx-io                = "0.8.2"
 sqliteJdbc                = "3.53.0.0"
 sqliteVec                 = "0.1.8"
 telegram                  = "9.6.0"
-bouncycastle              = "1.84"
+bouncycastle              = "1.87"
 pf4j                      = "3.15.0"
 oras                      = "0.6.0"
 tomlj                     = "1.1.1"
@@ -256,6 +261,10 @@ micrometer-registry-prometheus       = { module = "io.micrometer:micrometer-regi
 java-string-similarity               = { module = "info.debatty:java-string-similarity",                    version.ref = "java-string-similarity" }
 
 # Jackson YAML — used by capabilities-mcp ManifestYamlLoader
+guava                               = { module = "com.google.guava:guava",                                    version.ref = "guava" }
+json-smart                          = { module = "net.minidev:json-smart",                                    version.ref = "json-smart" }
+httpcore5                           = { module = "org.apache.httpcomponents.core5:httpcore5",                 version.ref = "httpcore5" }
+httpcore5-h2                        = { module = "org.apache.httpcomponents.core5:httpcore5-h2",              version.ref = "httpcore5" }
 jackson-annotations                 = { module = "com.fasterxml.jackson.core:jackson-annotations",          version.ref = "jackson-annotations" }
 jackson-databind                    = { module = "com.fasterxml.jackson.core:jackson-databind",             version.ref = "jackson" }
 jackson-module-kotlin               = { module = "com.fasterxml.jackson.module:jackson-module-kotlin",      version.ref = "jackson" }

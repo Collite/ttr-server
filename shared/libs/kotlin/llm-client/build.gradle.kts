@@ -21,6 +21,8 @@ tasks.test {
 
 dependencies {
     constraints {
+        implementation(libs.httpcore5) { because("security floor") }
+        implementation(libs.httpcore5.h2) { because("security floor") }
         implementation(libs.jackson.databind) { because("security floor") }
     }
     implementation(platform(libs.ktor.bom))

@@ -20,6 +20,9 @@ tasks.test {
 }
 
 dependencies {
+    constraints {
+        implementation(libs.guava) { because("security floor") }
+    }
     // Metadata protos + generated grpc/grpckt coroutine stubs (org.tatrman.meta.v1).
     api(project(":shared:proto"))
     implementation(libs.grpc.netty.shaded)
