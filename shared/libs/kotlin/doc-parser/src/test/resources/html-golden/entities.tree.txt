@@ -1,0 +1,32 @@
+DOC level=0 index=0 html=body
+  title   [Terms & conditions <U+2013> part 1]
+  ownText []
+  text    [Terms & conditions<U+A><U+A>5 < 7 > 3 && "quoted" <U+20AC>10 <U+20AC>20 <U+A9> 2026<U+A><U+A>No semicolon: <U+A9> 2026, AT&T, &nbsp30, &notit; &unknown; <U+0> <U+20AC><U+A><U+A>a b c<U+202F>de<U+200D>f<U+A><U+A>An attribute with a reference.<U+A><U+A>Emoji <U+1F600> as a reference and <U+1F600> as a character.]
+  H1 level=1 index=0 html=h1
+    title   [Terms & conditions]
+    ownText [Terms & conditions]
+    text    [Terms & conditions]
+    PARA level=2 index=0 html=#text
+      title   [Terms & conditions: part 0]
+      ownText [Terms & conditions]
+      text    [Terms & conditions]
+  PARA level=1 index=1 html=p
+    title   [Terms & conditions <U+2013> part 1: part 1]
+    ownText [5 < 7 > 3 && "quoted" <U+20AC>10 <U+20AC>20 <U+A9> 2026]
+    text    [5 < 7 > 3 && "quoted" <U+20AC>10 <U+20AC>20 <U+A9> 2026]
+  PARA level=1 index=2 html=p
+    title   [Terms & conditions <U+2013> part 1: part 2]
+    ownText [No semicolon: <U+A9> 2026, AT&T, &nbsp30, &notit; &unknown; <U+0> <U+20AC>]
+    text    [No semicolon: <U+A9> 2026, AT&T, &nbsp30, &notit; &unknown; <U+0> <U+20AC>]
+  PARA level=1 index=3 html=p
+    title   [Terms & conditions <U+2013> part 1: part 3]
+    ownText [a b c<U+202F>de<U+200D>f]
+    text    [a b c<U+202F>de<U+200D>f]
+  PARA level=1 index=4 html=p
+    title   [Terms & conditions <U+2013> part 1: part 4]
+    ownText [An attribute with a reference.]
+    text    [An attribute with a reference.]
+  PARA level=1 index=5 html=p
+    title   [Terms & conditions <U+2013> part 1: part 5]
+    ownText [Emoji <U+1F600> as a reference and <U+1F600> as a character.]
+    text    [Emoji <U+1F600> as a reference and <U+1F600> as a character.]

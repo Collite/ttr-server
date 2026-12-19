@@ -1,0 +1,55 @@
+DOC level=0 index=0 html=body
+  title   [Otevření účtu <U+2013> postup]
+  ownText []
+  text    [Otevření účtu<U+A><U+A>Žádost podává klient osobně. Příliš žluťoučký kůň úpěl ďábelské ódy.<U+A><U+A>- občanský průkaz<U+A>- druhý doklad (např. řidičský průkaz)<U+A><U+A>Poplatky a<U+A0>lhůty<U+A><U+A>Služba Cena  Vedení účtu 99,00 Kč  Výběr z bankomatu 5,90 Kč<U+A><U+A>Lhůta je 14 dní;<U+A>počítá se od podpisu.<U+A><U+A>Rozložené znaky<U+A><U+A>Z<U+30C>a<U+301>dost a Žádost]
+  H1 level=1 index=0 html=h1
+    title   [Otevření účtu]
+    ownText [Otevření účtu]
+    text    [Otevření účtu]
+    PARA level=2 index=0 html=#text
+      title   [Otevření účtu: part 0]
+      ownText [Otevření účtu]
+      text    [Otevření účtu]
+  PARA level=1 index=1 html=p
+    title   [Otevření účtu <U+2013> postup: part 1]
+    ownText [Žádost podává klient osobně. Příliš žluťoučký kůň úpěl ďábelské ódy.]
+    text    [Žádost podává klient osobně. Příliš žluťoučký kůň úpěl ďábelské ódy.]
+  Hx level=1 index=2 html=p
+    title   [Potřebné doklady]
+    ownText []
+    text    [- občanský průkaz<U+A>- druhý doklad (např. řidičský průkaz)<U+A><U+A>Poplatky a<U+A0>lhůty<U+A><U+A>Služba Cena  Vedení účtu 99,00 Kč  Výběr z bankomatu 5,90 Kč<U+A><U+A>Lhůta je 14 dní;<U+A>počítá se od podpisu.<U+A><U+A>Rozložené znaky<U+A><U+A>Z<U+30C>a<U+301>dost a Žádost]
+    LIST level=2 index=0 html=ul
+      title   [Potřebné doklady: part 0]
+      ownText [- občanský průkaz<U+A>- druhý doklad (např. řidičský průkaz)]
+      text    [- občanský průkaz<U+A>- druhý doklad (např. řidičský průkaz)]
+    H2 level=2 index=1 html=h2
+      title   [Poplatky a lhůty]
+      ownText [Poplatky a<U+A0>lhůty]
+      text    [Poplatky a<U+A0>lhůty]
+      PARA level=3 index=0 html=#text
+        title   [Poplatky a lhůty: part 0]
+        ownText [Poplatky a lhůty]
+        text    [Poplatky a lhůty]
+    PARA level=2 index=2 html=table
+      title   [Potřebné doklady: part 2]
+      ownText [Služba Cena  Vedení účtu 99,00 Kč  Výběr z bankomatu 5,90 Kč]
+      text    [Služba Cena  Vedení účtu 99,00 Kč  Výběr z bankomatu 5,90 Kč]
+      row     [Služba Cena]
+      row     [Vedení účtu 99,00 Kč]
+      row     [Výběr z bankomatu 5,90 Kč]
+    PARA level=2 index=3 html=div
+      title   [Potřebné doklady: part 3]
+      ownText [Lhůta je 14 dní;<U+A>počítá se od podpisu.]
+      text    [Lhůta je 14 dní;<U+A>počítá se od podpisu.]
+    H3 level=2 index=4 html=h3
+      title   [Rozložené znaky]
+      ownText [Rozložené znaky]
+      text    [Rozložené znaky]
+      PARA level=3 index=0 html=#text
+        title   [Rozložené znaky: part 0]
+        ownText [Rozložené znaky]
+        text    [Rozložené znaky]
+    PARA level=2 index=5 html=p
+      title   [Potřebné doklady: part 5]
+      ownText [Z<U+30C>a<U+301>dost a Žádost]
+      text    [Z<U+30C>a<U+301>dost a Žádost]

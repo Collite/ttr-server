@@ -1,0 +1,42 @@
+DOC level=0 index=0 html=body
+  title   [Fees]
+  ownText []
+  text    [Fees<U+A><U+A>Fees per month   Account Fee Note   Basic 0.00   Plus 4.50 first year<U+A>free  9.00   card insurance<U+A><U+A>Without a body<U+A><U+A>A 1  B 2<U+A><U+A>A table in a block:    x y]
+  H1 level=1 index=0 html=h1
+    title   [Fees]
+    ownText [Fees]
+    text    [Fees]
+    PARA level=2 index=0 html=#text
+      title   [Fees: part 0]
+      ownText [Fees]
+      text    [Fees]
+  Hx level=1 index=1 html=p
+    title   [Valid from 1 January]
+    ownText []
+    text    [Fees per month   Account Fee Note   Basic 0.00   Plus 4.50 first year<U+A>free  9.00   card insurance<U+A><U+A>Without a body<U+A><U+A>A 1  B 2<U+A><U+A>A table in a block:    x y]
+    PARA level=2 index=0 html=table
+      title   [Valid from 1 January: part 0]
+      ownText [Fees per month   Account Fee Note   Basic 0.00   Plus 4.50 first year<U+A>free  9.00   card insurance]
+      text    [Fees per month   Account Fee Note   Basic 0.00   Plus 4.50 first year<U+A>free  9.00   card insurance]
+      row     [Account Fee Note]
+      row     [Basic 0.00]
+      row     [Plus 4.50 first year free]
+      row     [9.00 card insurance]
+    H2 level=2 index=1 html=h2
+      title   [Without a body]
+      ownText [Without a body]
+      text    [Without a body]
+      PARA level=3 index=0 html=#text
+        title   [Without a body: part 0]
+        ownText [Without a body]
+        text    [Without a body]
+    PARA level=2 index=2 html=table
+      title   [Valid from 1 January: part 2]
+      ownText [A 1  B 2]
+      text    [A 1  B 2]
+      row     [A 1]
+      row     [B 2]
+    PARA level=2 index=3 html=div
+      title   [Valid from 1 January: part 3]
+      ownText [A table in a block:    x y]
+      text    [A table in a block:    x y]

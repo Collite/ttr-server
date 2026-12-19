@@ -14,6 +14,9 @@ tasks.test {
 }
 
 dependencies {
+    constraints {
+        implementation(libs.guava) { because("security floor") }
+    }
     // The transfer.v1 / common.v1 wire types the seam exposes (MoveResult / EvictResult /
     // DescribeResult / ResponseMessage / Location / MoveOptions) live in the published
     // `server-proto`. `api` so an in-process consumer (radegast's CharonMover) gets

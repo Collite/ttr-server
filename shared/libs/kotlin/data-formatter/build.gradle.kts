@@ -21,6 +21,11 @@ tasks.test {
 }
 
 dependencies {
+    constraints {
+        implementation(libs.guava) { because("security floor") }
+        implementation(libs.bouncycastle) { because("security floor") }
+        implementation(libs.jackson.databind) { because("security floor") }
+    }
     api(libs.arrow.vector)
     api(libs.arrow.memory.netty)
     api(libs.kotlinx.serialization.json)

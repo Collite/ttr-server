@@ -16,6 +16,22 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **Security releases of the JVM libraries underneath.** The `org.tatrman:*` libraries and all JVM services build with
+  Jackson 2.23.1, PostgreSQL JDBC 42.7.15, Micrometer 1.18.1, Ktor 3.6.3 and Parquet 1.17.1 with Hadoop 3.5.0. Guava
+  33.8.0, json-smart 2.6.1, HttpCore 5.5.1 and BouncyCastle 1.87 are the lowest releases any service runs with. Our own
+  APIs are unchanged. What a consumer of the libraries can notice:
+  - A library that brings one of these in now carries its lowest release as a constraint, so a Gradle build that takes the
+    library is lifted to it: Jackson through `data-formatter`, `grounding-lexicon`, `ktor-configurator`, `llm-client` and
+    `logging-config`; Guava through `server-proto`, `proto-docwh`, `meta-client`, `transfer-core` and `data-formatter`;
+    HttpCore through `llm-client`; BouncyCastle through `data-formatter`. Maven does not read constraints of a dependency:
+    a Maven build sets these versions itself.
+  - `db-common` brings PostgreSQL JDBC 42.7.15. That driver refuses a connection URL whose `ssl` is neither `true` nor
+    `false`. `sslmode` works as before.
+  - `data-formatter` writes Parquet files with the same schema and column ordering as before, so readers that do not know
+    the newer ordering of Parquet 1.18 still open them. Files written by Parquet 1.14.3 read back the same values. Hadoop
+    3.5.0 no longer brings log4j 1.2 and commons-collections 3.
+  - `doc-parser` keeps jsoup 1.17.2.
+
 - **Five document warehouse libraries join the `server-libs` set.** `org.tatrman:proto-docwh` (the Store and Pipeline
   wire contracts, depending on `server-proto`), `dx-protocol`, `pgmq-client`, `doc-parser` and `docwh-operator-auth`
   are published with the next `server-libs` tag, so services outside this repository can depend on them by

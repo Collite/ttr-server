@@ -60,6 +60,26 @@ class ConnectionRegistrySpec :
             pg.allow.write shouldBe true
         }
 
+        "unquoted values are read as they are written" {
+            // The file is hand-written, so a user name or a password may look like a number, a date or a boolean.
+            val reg =
+                ConnectionRegistry.fromYaml(
+                    """
+                    connections:
+                      - id: 2026-01-02
+                        kind: postgres
+                        jdbc_url: jdbc:postgresql://pg/x
+                        username: 007
+                        password: 1_000
+                        allow: { read: true, write: False, schemas: [no, 1.10, ~, 0x1F, 12:30:45] }
+                        pool: { max: 010 }
+                    """.trimIndent(),
+                )
+            val c = (reg.resolve("2026-01-02") as Either.Right).value
+            listOf(c.username, c.password, c.allow.read, c.allow.write, c.allow.schemas, c.poolMax) shouldBe
+                listOf("007", "1_000", true, false, setOf("no", "1.10", null, "0x1F", "12:30:45"), 8)
+        }
+
         "credentials never appear in toString (redacted)" {
             val reg = ConnectionRegistry.fromYaml(yaml, env)
             val erp = (reg.resolve("erp-replica") as Either.Right).value

@@ -159,7 +159,7 @@ class ParquetWriterSpec :
     })
 
 /** In-memory [InputFile] mirror of the writer's `InMemoryOutputFile` — used by tests to round-trip. */
-private class InMemoryInputFile(
+internal class InMemoryInputFile(
     private val bytes: ByteArray,
 ) : InputFile {
     override fun getLength(): Long = bytes.size.toLong()

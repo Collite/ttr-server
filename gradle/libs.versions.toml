@@ -35,7 +35,7 @@ kotlinx-coroutines        = "1.11.0"
 kotlinx-serialization     = "1.13.0"
 
 # Ktor
-ktor                      = "3.6.2"
+ktor                      = "3.6.3"
 
 # Agent + MCP frameworks
 koog                      = "0.8.0"
@@ -55,11 +55,10 @@ kotlin-logging            = "8.0.4"
 typesafe-config           = "1.4.3"
 
 # YAML / Jackson
-# Held at 2.18.1: the predecessor platform moved to Jackson 3.0.4, but 3.0 also relocated
-# `jackson-module-kotlin` to group `tools.jackson.module` and reorganises
-# databind/yaml under `tools.jackson.*`. Bumping the version alone would break
-# the module coordinates below — treat as a separate migration decision.
-jackson                   = "2.18.1"
+# The 2.x line: Jackson 3 moved to the `tools.jackson.*` coordinates and packages, so it is a
+# migration of its own. The annotations carry no patch number since 2.20.
+jackson                   = "2.23.1"
+jackson-annotations       = "2.23"
 # Match the DocWH pack reader’s existing YAML 1.1 behavior.
 snakeyaml-classic         = "2.4"
 # Match ttr-report YAML 1.2 Core parsing for served template metadata.
@@ -94,18 +93,25 @@ java-string-similarity    = "2.0.0"
 jib                       = "3.4.4"
 ktlint-plugin             = "14.0.1"
 
+# Security floors for libraries that only arrive through others; used as constraints, never as dependencies.
+guava                     = "33.8.0-jre"
+json-smart                = "2.6.1"
+httpcore5                 = "5.5.1"
+
 # Engine
 calcite                   = "1.41.0"
 jts                       = "1.19.0"
 exposed                   = "1.0.0"
 hikaricp                  = "7.0.2"
-pgsql                    = "42.7.9"
+pgsql                    = "42.7.15"
 mssql                    = "13.2.1.jre11"
 arrow-java                = "18.3.0"
 duckdb-jdbc               = "1.5.6.0" # AU D-136 embedded combines, aligned with ttr-core grammar/v0.17.4
 apache-poi                = "5.5.1"
-apache-parquet            = "1.14.3"
-hadoop                    = "3.3.6"
+# Held at 1.17: since 1.18 a file's double columns carry a column order that some readers refuse (Polars 1.41), and their
+# smallest and largest values follow other rules.
+apache-parquet            = "1.17.1"
+hadoop                    = "3.5.0"
 
 # Charon (Stage 1.1 P1 — services/charon). AWS SDK S3 + Lettuce for the
 # Seaweed/Redis object-store movers (P1). ADBC + arrow-jdbc land in P2
@@ -130,7 +136,7 @@ grpc-kotlin                          = "1.5.0"
 jgrapht                              = "1.5.2"
 jgit                                 = "6.8.0.202311291450-r"
 apache-commons-compress              = "1.24.0"
-micrometer                           = "1.16.2"
+micrometer                           = "1.18.1"
 
 # (fork Stage 2.6) The last predecessor-platform Maven coordinate — com.tatrman:shared-proto
 # (Themis's residual nlp.v1) — was removed here. Themis now consumes only in-repo
@@ -161,7 +167,7 @@ kotlinx-io                = "0.8.2"
 sqliteJdbc                = "3.53.0.0"
 sqliteVec                 = "0.1.8"
 telegram                  = "9.6.0"
-bouncycastle              = "1.84"
+bouncycastle              = "1.87"
 pf4j                      = "3.15.0"
 oras                      = "0.6.0"
 tomlj                     = "1.1.1"
@@ -255,6 +261,11 @@ micrometer-registry-prometheus       = { module = "io.micrometer:micrometer-regi
 java-string-similarity               = { module = "info.debatty:java-string-similarity",                    version.ref = "java-string-similarity" }
 
 # Jackson YAML — used by capabilities-mcp ManifestYamlLoader
+guava                               = { module = "com.google.guava:guava",                                    version.ref = "guava" }
+json-smart                          = { module = "net.minidev:json-smart",                                    version.ref = "json-smart" }
+httpcore5                           = { module = "org.apache.httpcomponents.core5:httpcore5",                 version.ref = "httpcore5" }
+httpcore5-h2                        = { module = "org.apache.httpcomponents.core5:httpcore5-h2",              version.ref = "httpcore5" }
+jackson-annotations                 = { module = "com.fasterxml.jackson.core:jackson-annotations",          version.ref = "jackson-annotations" }
 jackson-databind                    = { module = "com.fasterxml.jackson.core:jackson-databind",             version.ref = "jackson" }
 jackson-module-kotlin               = { module = "com.fasterxml.jackson.module:jackson-module-kotlin",      version.ref = "jackson" }
 jackson-dataformat-yaml             = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml", version.ref = "jackson" }

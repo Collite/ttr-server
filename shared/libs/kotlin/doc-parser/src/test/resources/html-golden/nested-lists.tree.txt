@@ -1,0 +1,52 @@
+DOC level=0 index=0 html=body
+  title   [Opening a till]
+  ownText []
+  text    [Opening a till<U+A><U+A>Do these steps in order. Do not skip one.<U+A><U+A>1. Count the float notes coins by value<U+A>  - notes<U+A>  - coins by value<U+A>2. Sign in once, then: choose the shift confirm<U+A>  1. choose the shift<U+A>  2. confirm<U+A>3.<U+A>4. Open the drawer. Close it again.<U+A><U+A>If it fails<U+A><U+A>- Call the help desk.<U+A>- Wait.<U+A><U+A>Text after the list, not in a paragraph.<U+A><U+A>Codes<U+A><U+A>E1  drawer open<U+A>E2  no float<U+A><U+A>Use till --resetonly when told.]
+  H1 level=1 index=0 html=h1
+    title   [Opening a till]
+    ownText [Opening a till]
+    text    [Opening a till]
+    PARA level=2 index=0 html=#text
+      title   [Opening a till: part 0]
+      ownText [Opening a till]
+      text    [Opening a till]
+  PARA level=1 index=1 html=p
+    title   [Opening a till: part 1]
+    ownText [Do these steps in order. Do not skip one.]
+    text    [Do these steps in order. Do not skip one.]
+  LIST level=1 index=2 html=ol
+    title   [Opening a till: part 2]
+    ownText [1. Count the float notes coins by value<U+A>  - notes<U+A>  - coins by value<U+A>2. Sign in once, then: choose the shift confirm<U+A>  1. choose the shift<U+A>  2. confirm<U+A>3.<U+A>4. Open the drawer. Close it again.]
+    text    [1. Count the float notes coins by value<U+A>  - notes<U+A>  - coins by value<U+A>2. Sign in once, then: choose the shift confirm<U+A>  1. choose the shift<U+A>  2. confirm<U+A>3.<U+A>4. Open the drawer. Close it again.]
+  H2 level=1 index=3 html=h2
+    title   [If it fails]
+    ownText [If it fails]
+    text    [If it fails]
+    PARA level=2 index=0 html=#text
+      title   [If it fails: part 0]
+      ownText [If it fails]
+      text    [If it fails]
+  LIST level=1 index=4 html=ul
+    title   [Opening a till: part 4]
+    ownText [- Call the help desk.<U+A>- Wait.]
+    text    [- Call the help desk.<U+A>- Wait.]
+  PARA level=1 index=5 html=#text
+    title   [Opening a till: part 5]
+    ownText [Text after the list, not in a paragraph.]
+    text    [Text after the list, not in a paragraph.]
+  H3 level=1 index=6 html=h3
+    title   [Codes]
+    ownText [Codes]
+    text    [Codes]
+    PARA level=2 index=0 html=#text
+      title   [Codes: part 0]
+      ownText [Codes]
+      text    [Codes]
+  CODE level=1 index=7 html=pre
+    title   [Opening a till: part 7]
+    ownText [E1  drawer open<U+A>E2  no float]
+    text    [E1  drawer open<U+A>E2  no float]
+  PARA level=1 index=8 html=p
+    title   [Opening a till: part 8]
+    ownText [Use till --resetonly when told.]
+    text    [Use till --resetonly when told.]
