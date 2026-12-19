@@ -103,8 +103,10 @@ mssql                    = "13.2.1.jre11"
 arrow-java                = "18.3.0"
 duckdb-jdbc               = "1.5.6.0" # AU D-136 embedded combines, aligned with ttr-core grammar/v0.17.4
 apache-poi                = "5.5.1"
-apache-parquet            = "1.14.3"
-hadoop                    = "3.3.6"
+# Held at 1.17: since 1.18 a file's double columns carry a column order that some readers refuse (Polars 1.41), and their
+# smallest and largest values follow other rules.
+apache-parquet            = "1.17.1"
+hadoop                    = "3.5.0"
 
 # Charon (Stage 1.1 P1 — services/charon). AWS SDK S3 + Lettuce for the
 # Seaweed/Redis object-store movers (P1). ADBC + arrow-jdbc land in P2
