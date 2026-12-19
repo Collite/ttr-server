@@ -6,7 +6,7 @@ ENV PATH=/app/.venv/bin:$PATH
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir uv==0.5.*
+RUN pip install --no-cache-dir uv==0.14.0
 
 COPY workers/worker-polars/pyproject.toml workers/worker-polars/uv.lock workers/worker-polars/README.md /app/workers/worker-polars/
 COPY shared /app/shared

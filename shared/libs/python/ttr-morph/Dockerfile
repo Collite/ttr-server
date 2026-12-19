@@ -29,7 +29,7 @@ WORKDIR /build/shared/libs/python/ttr-morph
 COPY shared/libs/python/ttr-nlp /build/shared/libs/python/ttr-nlp
 COPY shared/libs/python/ttr-morph /build/shared/libs/python/ttr-morph
 
-RUN pip install --upgrade pip && pip install uv && uv sync --no-dev
+RUN pip install --upgrade pip && pip install uv==0.14.0 && uv sync --no-dev
 
 FROM ghcr.io/collite/python:3.13-slim-bookworm AS runtime
 
