@@ -35,7 +35,7 @@ kotlinx-coroutines        = "1.11.0"
 kotlinx-serialization     = "1.13.0"
 
 # Ktor
-ktor                      = "3.6.2"
+ktor                      = "3.6.3"
 
 # Agent + MCP frameworks
 koog                      = "0.8.0"
@@ -98,7 +98,7 @@ calcite                   = "1.41.0"
 jts                       = "1.19.0"
 exposed                   = "1.0.0"
 hikaricp                  = "7.0.2"
-pgsql                    = "42.7.9"
+pgsql                    = "42.7.15"
 mssql                    = "13.2.1.jre11"
 arrow-java                = "18.3.0"
 duckdb-jdbc               = "1.5.6.0" # AU D-136 embedded combines, aligned with ttr-core grammar/v0.17.4
@@ -129,7 +129,7 @@ grpc-kotlin                          = "1.5.0"
 jgrapht                              = "1.5.2"
 jgit                                 = "6.8.0.202311291450-r"
 apache-commons-compress              = "1.24.0"
-micrometer                           = "1.16.2"
+micrometer                           = "1.18.1"
 
 # (fork Stage 2.6) The last predecessor-platform Maven coordinate — com.tatrman:shared-proto
 # (Themis's residual nlp.v1) — was removed here. Themis now consumes only in-repo
