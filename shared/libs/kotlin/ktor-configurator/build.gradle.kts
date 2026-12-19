@@ -15,6 +15,9 @@ tasks.test {
 }
 
 dependencies {
+    constraints {
+        implementation(libs.jackson.databind) { because("security floor") }
+    }
     implementation(platform(libs.ktor.bom))
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)

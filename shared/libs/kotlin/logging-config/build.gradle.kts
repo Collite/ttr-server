@@ -15,6 +15,9 @@ tasks.test {
 }
 
 dependencies {
+    constraints {
+        implementation(libs.jackson.databind) { because("security floor") }
+    }
     api(libs.ktor.server.core)
     api(libs.ktor.client.core)
     api(libs.ktor.client.apache)

@@ -162,6 +162,20 @@ val publishableLibs =
         // (kantheon keeps its own copy; nothing published depends on it). Publishing it
         // would be a maintenance promise with no taker — re-add here if a consumer appears.
     )
+// Security floors for libraries that mostly arrive through other libraries, so that no runtime
+// classpath resolves an older one. A published library declares its own floors in its own build
+// file, and only for what it brings in: a constraint travels to its consumers.
+subprojects {
+    if (path in publishableLibs) return@subprojects
+    plugins.withId("org.jetbrains.kotlin.jvm") {
+        listOf(
+            rootProject.libs.jackson.databind,
+            rootProject.libs.jackson.annotations,
+        ).forEach { floor ->
+            dependencies.constraints.add("implementation", floor) { because("security floor") }
+        }
+    }
+}
 // SV-P1 S4 — Maven Central coordinates need a per-artifact name + description
 // (the GH Packages POM did not). artifactId = project.name except `:shared:proto`
 // → `server-proto` (a bare "proto" coordinate is too generic).

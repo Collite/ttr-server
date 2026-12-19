@@ -21,6 +21,9 @@ tasks.test {
 }
 
 dependencies {
+    constraints {
+        implementation(libs.jackson.databind) { because("security floor") }
+    }
     api(libs.arrow.vector)
     api(libs.arrow.memory.netty)
     api(libs.kotlinx.serialization.json)

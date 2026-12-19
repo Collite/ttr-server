@@ -20,6 +20,9 @@ tasks.test {
 }
 
 dependencies {
+    constraints {
+        implementation(libs.jackson.databind) { because("security floor") }
+    }
     implementation(platform(libs.ktor.bom))
     // Koog — the PromptExecutor bridge implements ai.koog.prompt.executor.model.PromptExecutor.
     api(libs.koog.agents)

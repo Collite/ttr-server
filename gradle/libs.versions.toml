@@ -55,11 +55,10 @@ kotlin-logging            = "8.0.4"
 typesafe-config           = "1.4.3"
 
 # YAML / Jackson
-# Held at 2.18.1: the predecessor platform moved to Jackson 3.0.4, but 3.0 also relocated
-# `jackson-module-kotlin` to group `tools.jackson.module` and reorganises
-# databind/yaml under `tools.jackson.*`. Bumping the version alone would break
-# the module coordinates below — treat as a separate migration decision.
-jackson                   = "2.18.1"
+# The 2.x line: Jackson 3 moved to the `tools.jackson.*` coordinates and packages, so it is a
+# migration of its own. The annotations carry no patch number since 2.20.
+jackson                   = "2.23.1"
+jackson-annotations       = "2.23"
 # Match the DocWH pack reader’s existing YAML 1.1 behavior.
 snakeyaml-classic         = "2.4"
 # Match ttr-report YAML 1.2 Core parsing for served template metadata.
@@ -255,6 +254,7 @@ micrometer-registry-prometheus       = { module = "io.micrometer:micrometer-regi
 java-string-similarity               = { module = "info.debatty:java-string-similarity",                    version.ref = "java-string-similarity" }
 
 # Jackson YAML — used by capabilities-mcp ManifestYamlLoader
+jackson-annotations                 = { module = "com.fasterxml.jackson.core:jackson-annotations",          version.ref = "jackson-annotations" }
 jackson-databind                    = { module = "com.fasterxml.jackson.core:jackson-databind",             version.ref = "jackson" }
 jackson-module-kotlin               = { module = "com.fasterxml.jackson.module:jackson-module-kotlin",      version.ref = "jackson" }
 jackson-dataformat-yaml             = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml", version.ref = "jackson" }

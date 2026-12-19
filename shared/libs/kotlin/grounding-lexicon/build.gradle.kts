@@ -14,6 +14,9 @@ tasks.test {
 }
 
 dependencies {
+    constraints {
+        implementation(libs.jackson.databind) { because("security floor") }
+    }
     // RV-P1.6 T4 (RV-42) — the compiled lexicon archive: ttr-snapshot untars it, ttr-lexicon
     // decodes it. Exactly the RV-P1.4 dependency pair lex-matcher took, and for the same reason:
     // reading the artifact must not drag the COMPILER into a serving image.
