@@ -126,3 +126,6 @@ jobs:
           provenance: false          # plain single-arch manifest, matching the other server images
           tags: ${{ steps.cfg.outputs.image }}:${{ github.event.inputs.version }}
           build-args: ${{ steps.cfg.outputs.build_args }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
