@@ -366,6 +366,11 @@ jobs:
         working-directory: workers/worker-polars
         run: uv run --locked pytest -q
 
+      - name: the image starts without a network
+        run: |
+          docker build -t worker-polars:ci -f workers/worker-polars/Dockerfile .
+          scripts/image-starts-offline.sh worker-polars:ci 'gRPC server listening on'
+
   # DX-P3 S3.1 — worker-docproc: runtime, clients, shared fixtures, pgmq bus
   # and the message models. ruff + mypy --strict + pytest, the component tier included (testcontainers-python
   # on postgres:18-alpine with the automation service's vendored pgmq SQL). Runs on every PR from the day the
@@ -408,6 +413,12 @@ jobs:
       - name: pytest (unit + component)
         working-directory: workers/worker-docproc
         run: uv run --locked pytest -q
+
+      # It has no settings here, so the worker's own message about the first missing one is the proof that it runs.
+      - name: the image starts without a network
+        run: |
+          docker build -t worker-docproc:ci -f workers/worker-docproc/Dockerfile .
+          scripts/image-starts-offline.sh worker-docproc:ci 'missing required config docproc.pipeline.db.url'
 
   # XM-P2: connector-only Python gate. Keep the workflow's existing cross-repo
   # gates; scope only this job's tool installation/checks to connector changes.
