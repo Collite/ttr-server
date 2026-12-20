@@ -41,7 +41,7 @@ Python units run from their folder with uv. morph-studio has its own recipe and 
 ## Install a subset in a local kind cluster
 
 The CI's `helm-install` job does exactly this; the same commands work on your machine. You need
-[kind](https://kind.sigs.k8s.io/), `kubectl`, Helm (CI uses v4.2.1) and bash 4 or newer (`scripts/helm-deps.sh`
+[kind](https://kind.sigs.k8s.io/), `kubectl`, Helm (CI uses v4.3.3) and bash 4 or newer (`scripts/helm-deps.sh`
 uses `mapfile`).
 
 1. Create a cluster:

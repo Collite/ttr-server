@@ -10,7 +10,7 @@
 #
 # Determinism: fixed release name + namespace, no cluster access (`helm template`),
 # and the chart uses no time/random template funcs. Golden output is HELM-VERSION
-# SENSITIVE — regenerate with the pinned helm v4.2.1 (the version CI installs, see
+# SENSITIVE — regenerate with the pinned helm v4.3.3 (the version CI installs, see
 # .github/workflows/ci.yml `helm` job) so a version skew doesn't masquerade as drift.
 set -euo pipefail
 
