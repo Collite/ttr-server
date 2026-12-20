@@ -30,9 +30,9 @@ outside this repo could notice is in.
   - `data-formatter` writes Parquet files with the same schema and column ordering as before, so readers that do not know
     the newer ordering of Parquet 1.18 still open them. Files written by Parquet 1.14.3 read back the same values. Hadoop
     3.5.0 no longer brings log4j 1.2 and commons-collections 3.
-  - `doc-parser` keeps jsoup 1.17.2, because later releases drop tables from HTML pages without a doctype. Scanners
-    report CVE-2026-75140 for it; that fault is in jsoup's XML reader, which the library never reaches. Its README says
-    what to do if your own code reads XML with jsoup.
+  - `doc-parser` keeps jsoup 1.17.2, because with jsoup 1.18.2 and later it loses tables that follow an unclosed
+    paragraph in HTML pages without a doctype. Scanners report CVE-2026-75140 for 1.17.2; that fault is in jsoup's XML
+    reader, which the library never reaches. Its README says what to do if your own code reads XML with jsoup.
 
 - **Five document warehouse libraries join the `server-libs` set.** `org.tatrman:proto-docwh` (the Store and Pipeline
   wire contracts, depending on `server-proto`), `dx-protocol`, `pgmq-client`, `doc-parser` and `docwh-operator-auth`

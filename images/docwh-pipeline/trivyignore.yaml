@@ -13,6 +13,6 @@ vulnerabilities:
     statement: >-
       jsoup's XML reader can use up the memory on deeply nested namespaces; 1.23.2 has the fix. This image reads HTML
       only, through Jsoup.parse(html) in the doc-parser library, and never reaches the XML reader. JsoupXmlReaderSpec
-      in doc-parser and in docwh-pipeline fails if that changes. jsoup stays at 1.17.2 because 1.18.2 and later drop
-      tables from pages without a doctype. Accepted by bora, 2026-12-20.
+      in doc-parser and in docwh-pipeline fails if that changes. jsoup stays at 1.17.2 because with 1.18.2 and later
+      doc-parser loses tables that follow an unclosed paragraph in pages without a doctype. Accepted by bora, 2026-12-20.
     expired_at: 2027-03-31

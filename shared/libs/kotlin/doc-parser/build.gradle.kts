@@ -18,6 +18,7 @@ tasks.test {
 // The parser library provides document trees and section extraction to its consumers.
 // Pipeline uses it for splitting, and Store uses it in its parser-backed test fixtures.
 // `DocNode.theHtml` exposes a jsoup `Node`, so jsoup is part of the public API.
+// A module here that gets jsoup through this library needs its own copy of JsoupXmlReaderSpec, as docwh-pipeline has.
 dependencies {
     implementation(libs.kotlin.stdlib)
     api(libs.jsoup) // HTML → DocNode

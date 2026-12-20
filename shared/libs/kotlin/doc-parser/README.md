@@ -12,8 +12,10 @@ network connections or require a running Pipeline.
 
 The HTML parser uses jsoup 1.17.2, and the library passes jsoup on to your
 build. Scanners report CVE-2026-75140 for this version: jsoup's XML reader can
-use up the memory on deeply nested namespaces. This library reads HTML only and
-never reaches the XML reader; `JsoupXmlReaderSpec` fails if that changes.
+use up the memory on deeply nested namespaces. The advisory names every version
+before 1.23.2; in our measurement 1.20.1 to 1.23.1 ran out of memory, and 1.17.2
+did not. This library reads HTML only and never reaches the XML reader;
+`JsoupXmlReaderSpec` fails if that changes.
 
 If your own code reads XML from others with jsoup, set jsoup to 1.23.2 or later
 in your build. That means `Parser.xmlParser()` and `Parser.parseXmlFragment()`,
