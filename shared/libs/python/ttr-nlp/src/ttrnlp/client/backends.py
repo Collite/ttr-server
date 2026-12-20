@@ -210,11 +210,13 @@ class _RateLimiter:
 class BackendClient:
     """One POST, retried, against one backend.
 
-    Retries cover the transport only — timeouts, network errors and non-200
-    statuses. A 4xx is included deliberately: MorphoDiTa answers 400 for a model
-    id it does not know, and a backend that has just started may not have
-    registered its model yet, so the retry is what covers a rolling restart. The
-    backoff is linear and small (0.1s × attempt) because these are in-cluster hops.
+    Retries cover the transport only — timeouts, network errors, an answer that
+    broke off or could not be read as HTTP, and non-200 statuses. A complete 200
+    that is not a JSON object fails at once. A 4xx is included deliberately:
+    MorphoDiTa answers 400 for a model id it does not know, and a backend that has
+    just started may not have registered its model yet, so the retry is what covers
+    a rolling restart. The backoff is linear and small (0.1s × attempt) because these
+    are in-cluster hops.
     """
 
     def __init__(self, spec: BackendSpec, *, name: str = ""):
@@ -231,10 +233,11 @@ class BackendClient:
         json: dict | None = None,
         data: dict | None = None,
     ):
-        """POST and return the decoded JSON body.
+        """POST and return the decoded JSON object.
 
         Raises:
-            BackendError: If every attempt failed.
+            BackendError: If every attempt failed, or the answer is not a JSON
+                object. The reason never quotes the answer, which may hold the text.
         """
         httpx = _httpx()
         url = self.spec.url.rstrip("/") + path if path else self.spec.url
@@ -253,13 +256,28 @@ class BackendClient:
                     last = BackendError(f"HTTP {response.status_code}")
                     time.sleep(0.1 * (attempt + 1))
                     continue
-                return response.json()
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
                 last = exc
                 time.sleep(0.1 * (attempt + 1))
                 continue
+            except (httpx.RemoteProtocolError, httpx.DecodingError):
+                # Not httpx's own words: they can quote the bytes it stumbled on.
+                last = BackendError("the answer broke off or is not valid HTTP")
+                time.sleep(0.1 * (attempt + 1))
+                continue
+            return self._json_object(response, self.name or url)
 
         raise BackendError(f"{self.name or url} request failed: {last}")
+
+    @staticmethod
+    def _json_object(response: Any, name: str) -> dict[str, Any]:
+        try:
+            body = response.json()
+        except ValueError as exc:  # not JSON, or not even UTF-8
+            raise BackendError(f"{name} answered 200, but not with JSON") from exc
+        if not isinstance(body, dict):
+            raise BackendError(f"{name} answered 200, but not a JSON object")
+        return body
 
     def result_text(self, data: dict) -> str:
         """A UFAL backend's `result` string (both wrap their output in JSON)."""

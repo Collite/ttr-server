@@ -14,6 +14,7 @@ from hashlib import sha256
 from unicodedata import normalize
 
 import grpc
+import httpx
 import pytest
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 from ttrnlp.client.backends import BackendError
@@ -214,6 +215,42 @@ async def test_batch_lemmatize_of_a_failed_engine_is_unavailable(monkeypatch, ca
     lines = [r.getMessage() for r in caplog.records if r.name == "nlp_service.api.grpc_server"]
     assert lines == [f"BatchLemmatize of 2 text(s) refused: {engine} failed: {engine} request failed: HTTP 500"]
     assert "tajemství" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "says"),
+    [
+        (httpx.RemoteProtocolError("peer closed connection"), "broke off"),
+        (httpx.Response(200, text="<html>tajemství</html>"), "not with JSON"),
+    ],
+    ids=["cut off", "not JSON"],
+)
+async def test_batch_lemmatize_of_a_broken_answer_is_unavailable(monkeypatch, caplog, answer, says):
+    """MorphoDiTa's answer breaks off, or is not JSON: the same failure as its HTTP 500."""
+
+    def post(*args, **kwargs):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    config = _config()
+    config.engines.morphodita.max_retries = 0
+    server, port = await _boot(EngineRegistry(config))
+    try:
+        async with grpc.aio.insecure_channel(f"localhost:{port}") as ch:
+            with pytest.raises(grpc.aio.AioRpcError) as failed:
+                await nlp_pb2_grpc.NlpServiceStub(ch).BatchLemmatize(
+                    nlp_pb2.BatchLemmatizeRequest(texts=["tajemství"], language="cs")
+                )
+    finally:
+        await server.stop(None)
+
+    assert failed.value.code() == grpc.StatusCode.UNAVAILABLE
+    assert failed.value.details().startswith("morphodita failed: morphodita ")
+    assert says in failed.value.details()
+    assert "tajemství" not in failed.value.details() + caplog.text
 
 
 @pytest.mark.asyncio

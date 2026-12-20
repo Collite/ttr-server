@@ -134,6 +134,15 @@ class TestRetryPosture:
             a_client(max_retries=1).chat(system="s", user="u")
         assert len(FakeClient.calls) == 2
 
+    def test_a_protocol_error_is_named_without_the_bytes_it_quotes(self, caplog):
+        caplog.set_level("DEBUG")
+        FakeClient.script = [
+            httpx.RemoteProtocolError("illegal status line: bytearray(b'tajemstvi')")
+        ]
+        with pytest.raises(GatewayUnavailable, match="transport: RemoteProtocolError") as failed:
+            a_client(max_retries=0).chat(system="s", user="u")
+        assert "tajemstvi" not in str(failed.value) + caplog.text
+
     @pytest.mark.parametrize(
         "outcome", [httpx.ConnectError("no route to host"), FakeResponse(503)],
         ids=["transport", "5xx"],

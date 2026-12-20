@@ -253,7 +253,7 @@ class TestMalformedOutputNeverFabricates:
         result = engine.analyze(text, "cs", {NlpOp.LEMMATIZE})
         assert result.tokens == []
         assert RV_NLP_021 in result.error
-        assert "'u'" in result.error  # the stranded character, named
+        assert "1 character(s) at offset 9" in result.error  # the stranded character, placed
 
     def test_a_token_stream_that_drops_the_end_of_the_text_fails(self):
         """Same rule from the other side: the prompt asks for every token in
@@ -315,7 +315,7 @@ class TestMalformedOutputNeverFabricates:
         """A token the source text does not contain is the model inventing
         content, and there is no honest way to serve the rest of an answer that
         contains it — the tokens around an invented one are exactly as trustworthy
-        as it is. So the analysis fails, naming the token.
+        as it is. So the analysis fails, saying which token of the answer it was.
 
         It also cannot be emitted at `char_start=-1` the way the UFAL parsers do
         for a token they fail to locate: `merged_by_span` is keyed on the span, so
@@ -332,7 +332,90 @@ class TestMalformedOutputNeverFabricates:
         result = engine.analyze(TEXT, "cs", {NlpOp.LEMMATIZE})
         assert result.tokens == []
         assert RV_NLP_021 in result.error
-        assert "Siemens" in result.error  # named, not merely counted
+        assert "token 2 of 2 (7 characters)" in result.error  # placed, and never quoted
+
+
+# ── a reason never carries the text ──────────────────────────────────────────
+
+
+def _token(text: str, lemma: str = "x", upos: str = "NOUN") -> dict:
+    return {"text": text, "lemma": lemma, "upos": upos}
+
+
+def _entity(text: str, label: str = "PERSON") -> dict:
+    return {"text": text, "label": label}
+
+
+#: One word a caller would not want in a log. A model can give it back whole or in part, and in any field.
+PRIVATE_TEXT = "Faktury pro Tajemníčka dnes"
+WHOLE, HEAD, TAIL = "Tajemníčka", "Tajemn", "íčka"
+
+#: Every answer the engine refuses, each carrying the word. {name: (op, reply)}
+REFUSED = {
+    "prose": (NlpOp.LEMMATIZE, f"The lemma of {WHOLE} is unclear."),
+    "prose inside a fence": (NlpOp.LEMMATIZE, f"```json\n{{{WHOLE}}}\n```"),
+    "a list": (NlpOp.LEMMATIZE, json.dumps([WHOLE])),
+    "other keys": (NlpOp.LEMMATIZE, json.dumps({WHOLE: []})),
+    "tokens that are no objects": (NlpOp.LEMMATIZE, json.dumps({"tokens": [WHOLE]})),
+    "no text": (NlpOp.LEMMATIZE, json.dumps({"tokens": [{"lemma": WHOLE, "upos": "NOUN"}]})),
+    "no lemma": (
+        NlpOp.LEMMATIZE,
+        json.dumps({"tokens": [_token("Faktury"), _token("pro"), _token(WHOLE, lemma=""), _token("dnes")]}),
+    ),
+    "the word as its tag": (
+        NlpOp.LEMMATIZE,
+        json.dumps({"tokens": [_token("Faktury"), _token("pro"), _token(WHOLE, upos=WHOLE), _token("dnes")]}),
+    ),
+    "an invented form": (NlpOp.LEMMATIZE, json.dumps({"tokens": [_token(WHOLE + "ovi")]})),
+    "a dropped word": (NlpOp.LEMMATIZE, json.dumps({"tokens": [_token("Faktury"), _token("pro"), _token("dnes")]})),
+    "half a word": (
+        NlpOp.LEMMATIZE,
+        json.dumps({"tokens": [_token("Faktury"), _token("pro"), _token(HEAD), _token("dnes")]}),
+    ),
+    "an entity without a label": (NlpOp.NER, json.dumps({"entities": [{"text": WHOLE}]})),
+    "the word as its label": (NlpOp.NER, json.dumps({"entities": [_entity(WHOLE, label=WHOLE)]})),
+    "an invented entity": (NlpOp.NER, json.dumps({"entities": [_entity(WHOLE + "ovi")]})),
+    "half an entity": (NlpOp.NER, json.dumps({"entities": [_entity(HEAD)]})),
+    "an entity twice": (NlpOp.NER, json.dumps({"entities": [_entity(WHOLE)] * 2})),
+}
+
+
+class TestAReasonNeverCarriesTheText:
+    """The reason goes into the log, into `Analyze`'s messages and into `BatchLemmatize`'s status.
+
+    All three leave the caller's hands, and the model's answer is made of the caller's text. So a
+    reason says which token or entity, how long, and where, and quotes nothing."""
+
+    @pytest.mark.parametrize("reply", REFUSED)
+    def test_no_refusal_quotes_it(self, reply, caplog):
+        caplog.set_level("DEBUG")
+        op, content = REFUSED[reply]
+        engine, _ = an_engine(content)
+        result = engine.analyze(PRIVATE_TEXT, "cs", {op})
+        assert RV_NLP_021 in result.error
+        assert "unusable model output" in caplog.text
+        for part in (WHOLE, HEAD, TAIL):
+            assert part not in result.error
+            assert part not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("reply", "says"),
+        [
+            ("no lemma", "token 3 of 4 has no 'lemma'"),
+            ("the word as its tag", "token 3 of 4 has a tag"),
+            ("an invented form", "token 1 of 1 (13 characters) is not in the text at or after offset 0"),
+            ("a dropped word", "10 character(s) at offset 12"),
+            ("half a word", "4 character(s) at offset 18"),
+            ("the word as its label", "entity 1 of 1 has a label"),
+            ("an invented entity", "entity 1 of 1 (13 characters) is not in the text"),
+            ("half an entity", "entity 1 of 1 (6 characters) occurs in the text only inside a longer word"),
+            ("an entity twice", "entity 2 of 2 (10 characters) is claimed more often"),
+        ],
+    )
+    def test_it_still_says_where(self, reply, says):
+        op, content = REFUSED[reply]
+        engine, _ = an_engine(content)
+        assert says in engine.analyze(PRIVATE_TEXT, "cs", {op}).error
 
 
 # ── entities are not a stream ────────────────────────────────────────────────
