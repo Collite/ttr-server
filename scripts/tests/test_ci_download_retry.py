@@ -91,7 +91,7 @@ class Runs(unittest.TestCase):
                 "import pathlib, sys; runs, report, n = sys.argv[1:]; p = pathlib.Path(runs); p.write_text(p.read_text() + '.');"
                 "sys.exit(0) if len(p.read_text()) > int(n) else (print(pathlib.Path(report).read_text()), sys.exit(7))"
             )
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()) as self.said:
                 code = retry.main([sys.executable, "-c", step, str(runs), str(text), str(failures)], waits=(0, 0))
             return code, len(runs.read_text())
 
@@ -101,6 +101,11 @@ class Runs(unittest.TestCase):
     def test_a_download_gets_two_more_runs(self):
         self.assertEqual(self.run_step(NOT_FOUND, 2), (0, 3))
         self.assertEqual(self.run_step(NOT_FOUND, 99), (7, 3))
+
+    def test_every_wait_is_announced(self):
+        self.run_step(PLUGIN, 99)
+        for run in (2, 3):
+            self.assertRegex(self.said.getvalue(), rf"run {run} of 3 starts in 0 s, at \d\d:\d\d:\d\d UTC")
 
     def test_a_failed_test_stays_red_after_one_run(self):
         self.assertEqual(self.run_step(TESTS, 1), (7, 1))

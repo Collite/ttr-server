@@ -77,9 +77,10 @@ jobs:
   # To accept a deliberate wire change: `just proto-baseline`, review, commit.
   build:
     runs-on: ubuntu-latest
-    # A green run takes up to 26 minutes. The rest is room for a step that is repeated after a failed download.
-    # Without a limit a build that hangs holds the runner for GitHub's six hours.
-    timeout-minutes: 60
+    # A green run takes up to 26 minutes. The rest is room for the longest step (24) to run three times after
+    # failed downloads, with the waits of six minutes. Without a limit a build that hangs holds the runner for
+    # GitHub's six hours.
+    timeout-minutes: 90
     permissions:
       contents: read
       # Authenticates to the `Collite/ttr-core` GitHub Packages repo for the TTR
@@ -95,6 +96,8 @@ jobs:
       - name: Gradle dependencies
         id: gradle
         uses: ./.github/actions/gradle-dependencies
+        with:
+          writer: 'true'
 
       - name: build
         run: python3 scripts/ci_download_retry.py ./gradlew build
@@ -141,7 +144,7 @@ jobs:
         run: echo "$(find ~/.gradle/caches/modules-2/files-2.1 -type f | wc -l) dependency files, ${{ steps.gradle.outputs.files }} of them from the cache"
 
       - name: save the Gradle dependencies
-        if: github.ref == 'refs/heads/master' && steps.gradle.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/master' && steps.gradle.outputs.cache-hit != 'true' && format('{0}', steps.gradle.outputs.files) == '0'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -149,6 +152,15 @@ jobs:
             ~/.gradle/caches/[0-9]*.*
             ~/.gradle/wrapper/dists
           key: ${{ steps.gradle.outputs.key }}
+
+      # The entry is built from nothing. If files came out of an older one (the job lost `writer: 'true'`), or their
+      # number is missing, nothing is saved; without this step nobody would notice that the cache stays away.
+      # format() because GitHub takes an output that does not exist for 0 when it compares it with '0' directly.
+      - name: nothing was saved for a new key
+        if: github.ref == 'refs/heads/master' && steps.gradle.outputs.cache-hit != 'true' && format('{0}', steps.gradle.outputs.files) != '0'
+        run: |
+          echo "::error::the dependency cache was not saved: '${{ steps.gradle.outputs.files }}' files came out of an older entry, and only 0 is right here. Does this job still pass writer: 'true' to gradle-dependencies? If it does, the cache service failed: run the job again."
+          exit 1
 
   # The real-dependency (Testcontainers) component tier.
   #
@@ -298,7 +310,8 @@ jobs:
   # required. See conformance/README.md.
   conformance:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Room for the longest step (up to 6 minutes) to run three times after failed downloads, with the waits.
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read

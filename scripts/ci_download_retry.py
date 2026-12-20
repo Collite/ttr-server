@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-WAITS = (20, 60)  # seconds before the second and the third run
+WAITS = (60, 300)  # seconds before the second and the third run; a plugin was once refused for over 4.5 minutes
 
 _REPORT = re.compile(r"^\* What went wrong:\n(.*?)(?=^\* (?:Try|Where|Exception is):|^=+$|\Z)", re.M | re.S)
 _DOWNLOAD = re.compile(
@@ -63,7 +63,12 @@ def main(command: list[str], waits: tuple[int, ...] = WAITS) -> int:
         code, output = _run(command)
         if code == 0 or wait is None or not only_downloads_failed(output):
             return code
-        print(f"::warning::a download failed; run {run + 1} of {len(waits) + 1} starts in {wait} s", flush=True)
+        at = time.strftime("%H:%M:%S", time.gmtime(time.time() + wait))
+        print(
+            f"::warning::a download failed (Gradle says 'not found' for a refused one too);"
+            f" run {run + 1} of {len(waits) + 1} starts in {wait} s, at {at} UTC",
+            flush=True,
+        )
         time.sleep(wait)
     raise AssertionError("unreachable")
 
