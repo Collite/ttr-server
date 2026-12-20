@@ -14,6 +14,7 @@ import org.tatrman.mcp.identity.BearerVerifier
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.IdentityResolver
 import org.tatrman.mcp.identity.JwksBearerVerifier
+import org.tatrman.mcp.identity.RsaKeySource
 import org.tatrman.mcp.identity.Verification
 import java.security.MessageDigest
 
@@ -75,15 +76,18 @@ class CallerIdentity(
     companion object {
         private const val BEARER = "Bearer "
 
-        internal fun fromConfig(config: Config): CallerIdentity {
+        internal fun fromConfig(
+            config: Config,
+            keySource: (String) -> RsaKeySource = { HttpJwksKeySource.scoped(it) },
+        ): CallerIdentity {
             fun value(path: String) = if (config.hasPath(path)) config.getString(path) else ""
             val serviceToken = value("docwh.store.service-token")
             val issuer = value("docwh.store.auth.keycloak-issuer").trim()
-            if (issuer.isEmpty()) return CallerIdentity(serviceToken)
+            val audience = value("docwh.store.auth.audience").trim()
+            if (issuer.isEmpty() || audience.isEmpty()) return CallerIdentity(serviceToken)
             val defaultJwks = "${issuer.trimEnd('/')}/protocol/openid-connect/certs"
             val jwks = value("docwh.store.auth.jwks-uri").trim().ifEmpty { defaultJwks }
-            val audience = value("docwh.store.auth.audience").trim().ifEmpty { null }
-            return CallerIdentity(serviceToken, JwksBearerVerifier(HttpJwksKeySource.scoped(jwks), issuer, audience))
+            return CallerIdentity(serviceToken, JwksBearerVerifier(keySource(jwks), issuer, audience))
         }
     }
 }

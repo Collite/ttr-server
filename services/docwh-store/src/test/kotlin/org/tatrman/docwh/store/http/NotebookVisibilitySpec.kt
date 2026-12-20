@@ -28,7 +28,6 @@ import org.tatrman.docwh.store.TEST_PROFILE
 import org.tatrman.docwh.store.TestCorpus
 import org.tatrman.docwh.store.adapters.notebook.NotebookPort
 import org.tatrman.docwh.store.service.NotebookService
-import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPrivateKey
@@ -42,32 +41,48 @@ class NotebookVisibilitySpec :
         val audience = "fixture-audience"
         val serviceToken = "fixture-store-service"
         val realmKey = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-        val verifier = JwksBearerVerifier({ realmKey.public as RSAPublicKey }, issuer, audience)
+
+        fun configuredIdentity(
+            configuredIssuer: String? = issuer,
+            configuredAudience: String? = audience,
+        ): CallerIdentity {
+            val config =
+                ConfigFactory.parseMap(
+                    buildMap {
+                        put("docwh.store.service-token", serviceToken)
+                        configuredIssuer?.let { put("docwh.store.auth.keycloak-issuer", it) }
+                        configuredAudience?.let { put("docwh.store.auth.audience", it) }
+                    },
+                )
+            return CallerIdentity.fromConfig(config) { { realmKey.public as RSAPublicKey } }
+        }
 
         fun bearer(
             subject: String?,
             realmRoles: List<String> = emptyList(),
             flatRoles: List<String> = emptyList(),
             key: KeyPair = realmKey,
-            tokenAudience: String = audience,
+            tokenAudience: String? = audience,
+            tokenIssuer: String = issuer,
             claims: Map<String, Any> = emptyMap(),
         ) = JWT
             .create()
             .withKeyId("fixture-key")
-            .withIssuer(issuer)
-            .withAudience(tokenAudience)
+            .withIssuer(tokenIssuer)
             .withExpiresAt(Date.from(Instant.now().plusSeconds(120)))
             .withClaim("preferred_username", "anna")
             .withClaim("realm_access", mapOf("roles" to realmRoles))
             .withClaim("roles", flatRoles)
-            .apply { subject?.let { withSubject(it) } }
-            .withPayload(claims)
-            .sign(Algorithm.RSA256(key.public as RSAPublicKey, key.private as RSAPrivateKey))
+            .apply {
+                subject?.let { withSubject(it) }
+                tokenAudience?.let { withAudience(it) }
+                withPayload(claims)
+            }.sign(Algorithm.RSA256(key.public as RSAPublicKey, key.private as RSAPrivateKey))
 
         val enriched = mutableListOf<String>()
 
         fun app(
-            identity: CallerIdentity = CallerIdentity(serviceToken, verifier),
+            identity: CallerIdentity = configuredIdentity(),
             block: suspend ApplicationTestBuilder.() -> Unit,
         ) = testApplication {
             val c = TestCorpus()
@@ -149,10 +164,22 @@ class NotebookVisibilitySpec :
                         bearer(null, realmRoles = listOf("read-b")),
                         bearer(" ", flatRoles = listOf("read-b")),
                         bearer("boris", tokenAudience = "other-application"),
+                        bearer("boris", tokenAudience = null),
                         bearer("anna", key = otherKey),
                     )
                 credentials.forEach { client.list(it).status shouldBe HttpStatusCode.Unauthorized }
                 enriched shouldBe emptyList()
+            }
+        }
+
+        test("the configured audience and trusted key still require the configured issuer") {
+            val wrongIssuer = bearer("anna", tokenIssuer = "https://other.example.invalid/realm")
+            app {
+                val response = client.list(wrongIssuer)
+                response.status shouldBe HttpStatusCode.Unauthorized
+                Json.decodeFromString<ErrorDto>(response.bodyAsText()).error shouldBe "notebook_identity_required"
+                enriched shouldBe emptyList()
+                client.list(bearer("anna")).notebooks().map { it.id } shouldBe listOf("a")
             }
         }
 
@@ -176,9 +203,27 @@ class NotebookVisibilitySpec :
             }
         }
 
-        test("service listing works without an issuer and named reads and writes keep their contract") {
-            val cfg = ConfigFactory.parseString("docwh.store.service-token = $serviceToken")
-            app(CallerIdentity.fromConfig(cfg)) {
+        test("issuer-only and blank audience configuration disable user listing and keep exact service access") {
+            for (configuredAudience in listOf(null, "", "   ")) {
+                app(configuredIdentity(configuredAudience = configuredAudience)) {
+                    client.list(bearer("anna")).status shouldBe HttpStatusCode.Unauthorized
+                    client.list("another-service").status shouldBe HttpStatusCode.Unauthorized
+                    val notebooks = client.list(serviceToken).notebooks()
+                    notebooks.map { it.id }.toSet() shouldBe setOf("a", "b")
+                }
+            }
+        }
+
+        test("an audience with a missing or blank issuer leaves user listing disabled") {
+            for (configuredIssuer in listOf(null, "", "   ")) {
+                app(configuredIdentity(configuredIssuer = configuredIssuer)) {
+                    client.list(bearer("anna")).status shouldBe HttpStatusCode.Unauthorized
+                }
+            }
+        }
+
+        test("service listing and named reads and writes work without OBO configuration") {
+            app(configuredIdentity(configuredIssuer = null, configuredAudience = null)) {
                 val notebooks = client.list(serviceToken).notebooks()
                 notebooks.map { it.id }.toSet() shouldBe setOf("a", "b")
                 client.list(bearer("anna")).status shouldBe HttpStatusCode.Unauthorized

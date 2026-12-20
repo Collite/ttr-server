@@ -37,10 +37,12 @@ Store computes walk fields for the resulting notebooks. A verified caller withou
 Requests without a usable identity or with malformed subject or role claims receive HTTP 401.
 The configured `DOCWH_STORE_SERVICE_TOKEN` can still list across marts.
 
-Set `DOCWH_STORE_AUTH_KEYCLOAK_ISSUER` to the trusted issuer for user listing.
+User listing requires explicit nonblank values for `DOCWH_STORE_AUTH_KEYCLOAK_ISSUER` and
+`DOCWH_STORE_AUTH_AUDIENCE`. Store requires the token's issuer to match and its audience claim
+to include the configured audience. If either setting is missing or blank, user listing returns HTTP 401.
+The configured service credential works independently of these settings.
 `DOCWH_STORE_AUTH_JWKS_URI` defaults to the issuer's `/protocol/openid-connect/certs` endpoint.
-Set `DOCWH_STORE_AUTH_AUDIENCE` when the caller's token must include a particular audience.
-User listing requires issuer configuration. Named corpus reads continue to use the mart scope established by the gateway.
+Named corpus reads continue to use the mart scope established by the gateway.
 Keep the service and its administration routes isolated from untrusted callers.
 The local catalog entry is experimental.
 
