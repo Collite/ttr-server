@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.docwh.pipeline.kinds
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.google.protobuf.ByteString
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -10,12 +14,14 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.slf4j.LoggerFactory
 import org.tatrman.docwh.pipeline.FakeStore
 import org.tatrman.docwh.pipeline.MemoryStage
 import org.tatrman.docwh.pipeline.Registrations
@@ -293,6 +299,31 @@ class SplitKindSpec :
             rig.store.sources.size shouldBe 1
             again.sectionUnitIds shouldBe first.sectionUnitIds
             again.annotationIds shouldBe first.annotationIds // the Section load is idempotent by run
+        }
+
+        "a page without any text is loaded without a section, and the log names it and the likely reason" {
+            fun warnsOf(html: String): List<String> {
+                val rig = Rig()
+                val item =
+                    rig.register(Registrations.of("sheet-001.en") { content = ByteString.copyFromUtf8(html) })
+                val logger = LoggerFactory.getLogger(SplitKind::class.java) as Logger
+                val appender = ListAppender<ILoggingEvent>().apply { start() }
+                logger.addAppender(appender)
+                try {
+                    rig.kind.run(item, def)
+                } finally {
+                    logger.detachAppender(appender)
+                }
+                return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            }
+            val d = Registrations.of("sheet-001.en").document
+
+            warnsOf("<!doctype html><title>Prices<h1>Lamps</h1><p>A lamp is 12</p>").single().let {
+                it shouldContain "document ${d.documentId}@${d.version} (${d.originalName}) is stored without a section"
+                it shouldContain "<title>, <script> or <style> that is never closed"
+                for (word in listOf("Prices", "Lamps", "12")) it shouldNotContain word
+            }
+            warnsOf("<!doctype html><title>Prices</title><p>A lamp is 12</p>") shouldBe emptyList()
         }
 
         "a format the manifest does not list, and a document with no single mart, are refused" {

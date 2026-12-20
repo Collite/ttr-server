@@ -8,23 +8,18 @@ code-point offsets.
 The module also splits paragraphs for downstream ingestion. It does not open
 network connections or require a running Pipeline.
 
-## jsoup 1.17.2
+## How HTML is read
 
-The HTML parser uses jsoup 1.17.2, and the library passes jsoup on to your
-build. Scanners report CVE-2026-75140 for this version: jsoup's XML reader can
-use up the memory on deeply nested namespaces. The advisory names every version
-before 1.23.2; in our measurement 1.20.1 to 1.23.1 ran out of memory, and 1.17.2
-did not. This library reads HTML only and never reaches the XML reader;
-`JsoupXmlReaderSpec` fails if that changes.
+The HTML parser uses jsoup 1.24.1, and the library passes jsoup on to your
+build. A page is read as a browser reads it, with two differences:
 
-If your own code reads XML from others with jsoup, set jsoup to 1.23.2 or later
-in your build. That means `Parser.xmlParser()` and `Parser.parseXmlFragment()`,
-and also `Jsoup.connect()` and `Jsoup.parse(URL, int)`, which choose the XML
-reader by themselves when the server answers with XML.
+- A page without a doctype is read by the same rules as a page with one. A table
+  that follows an unclosed `<p>` is therefore a table node of its own.
+- A tag that closes itself, as in XHTML, is closed: `<script src="x"/>` or
+  `<a name="x"/>` does not take in what follows it.
 
-With 1.18.2 or later this library reads some pages differently. In a page
-without a doctype, a table that follows an unclosed `<p>` is no longer a table
-node: its text stays in the paragraph, or is lost if a `<b>` is also left open.
+A page whose `<title>` is never closed has no text: all of it is the title.
+`HtmlReadingSpec` shows these and other cases with the tree they give.
 
 ## Tests
 

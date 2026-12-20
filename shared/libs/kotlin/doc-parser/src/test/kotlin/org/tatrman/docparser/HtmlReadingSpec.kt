@@ -224,7 +224,7 @@ class HtmlReadingSpec :
                     """
                     DOC body [Untitled]
                       H1 h1 [A]
-                      PARA p [&nbsp30 &notit; <U+A9> 2026]
+                      PARA p [30 <U+AC>it; <U+A9> 2026]
                     """,
                 ),
                 Page(
@@ -233,16 +233,14 @@ class HtmlReadingSpec :
                     """
                     DOC body [Untitled]
                       H1 h1 [A]
-                      PARA p [a<U+0>b <U+0> c]
+                      PARA p [ab <U+FFFD> c]
                     """,
                 ),
                 Page(
                     "a title that is never closed",
                     """<!doctype html><title>T<h1>A</h1><p>one</p>""",
                     """
-                    DOC body [T]
-                      H1 h1 [A]
-                      PARA p [one]
+                    DOC body [T<h1>A</h1><p>one</p>]
                     """,
                 ),
                 Page(
@@ -252,8 +250,7 @@ class HtmlReadingSpec :
                     DOC body [Untitled]
                       H1 h1 [A]
                       PARA p [x]
-                      PARA textarea [rest]
-                      PARA p [of]
+                      PARA textarea [rest <p>of</p>]
                     """,
                 ),
                 Page(
@@ -262,7 +259,8 @@ class HtmlReadingSpec :
                     """
                     DOC body [Untitled]
                       H1 h1 [A]
-                      PARA table [cell stray / next]
+                      PARA #text [stray]
+                      PARA table [cell / next]
                     """,
                 ),
                 Page(
@@ -271,7 +269,7 @@ class HtmlReadingSpec :
                     """
                     DOC body [Untitled]
                       H1 h1 [A]
-                      PARA p [axb]
+                      PARA p [ab]
                     """,
                 ),
                 Page(
@@ -281,9 +279,8 @@ class HtmlReadingSpec :
                     """
                     DOC body [Untitled]
                       H1 h1 [A]
-                      PARA dl [name what]
-                      H2 h2 [B]
-                      PARA table [Item Price / Bolt 12]
+                      PARA dl [name  what]
+                      PARA i [B    Item Price  Bolt 12]
                     """,
                 ),
                 Page(
@@ -293,7 +290,7 @@ class HtmlReadingSpec :
                     DOC body [Untitled]
                       H1 h1 [A]
                       PARA p [Intro]
-                      PARA p [one]
+                      PARA main [one]
                     """,
                 ),
             ).forEach { page ->
