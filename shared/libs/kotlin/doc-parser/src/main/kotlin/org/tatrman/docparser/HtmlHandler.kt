@@ -65,10 +65,18 @@ fun parseHtmlToTree(
  */
 private fun readHtml(html: String): Document {
     val page = Jsoup.parse(html, parser())
-    return when (page.quirksMode()) {
-        Document.QuirksMode.quirks -> Jsoup.parse("<!doctype html>$html", parser())
-        else -> page
-    }
+    val modern =
+        when (page.quirksMode()) {
+            Document.QuirksMode.quirks -> Jsoup.parse("<!doctype html>$html", parser())
+            else -> page
+        }
+    return modern.apply { keepShownText() }
+}
+
+/** jsoup holds the code in an `<xmp>` back as data, though a browser shows it, and takes a drawing's CSS for text. */
+private fun Document.keepShownText() {
+    select("xmp").forEach { xmp -> xmp.dataNodes().forEach { it.replaceWith(TextNode(it.wholeData)) } }
+    select("svg style, math style").empty()
 }
 
 /** A tag that closes itself is closed, as in XHTML. HTML's own rule leaves `<script/>` open to the end of the page. */

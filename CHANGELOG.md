@@ -16,9 +16,9 @@ outside this repo could notice is in.
 
 ## Unreleased
 
-- **`doc-parser` reads HTML with jsoup 1.24.1 instead of 1.17.2,** and `docwh-pipeline` with it. This ends the report of
-  CVE-2026-75140. The library passes jsoup on, so your build is lifted to it. Ordinary pages give the same tree, also
-  pages without a doctype and XHTML. Broken or rare markup is now read as browsers read it:
+- **`doc-parser` reads HTML with jsoup 1.24.1 instead of 1.17.2,** and `docwh-pipeline` with it. This ends the reports of
+  CVE-2026-75140 and CVE-2026-71497. The library passes jsoup on, so your build is lifted to it. Ordinary pages give the
+  same tree, also pages without a doctype and XHTML. Broken or rare markup is now read as browsers read it:
   - `&nbsp30` and `&notit;` are a space with `30`, and `¬it;`. They were left as typed.
   - A null character is dropped, and `&#0;` becomes U+FFFD. Both were kept.
   - In a page whose `<title>` is never closed, everything is the title and the page has no text. `docwh-pipeline` logs a
@@ -27,8 +27,14 @@ outside this repo could notice is in.
   - Text in a table outside its cells comes before the table. It was joined to a cell.
   - `<![CDATA[x]]>` in HTML is a comment. It was text.
   - A `<main>` in an open paragraph is a block of its own.
+  - The text in `<iframe>`, `<noframes>` and `<noembed>` is left out. It was kept, with its tags. A page of frames that
+    has text only in `<noframes>` has none now.
+  - A Windows line break right after `<pre>` is dropped, as `\n` was before. The prompt of an `<isindex>` is dropped too.
   - An end tag without its bracket (`</i</dt>`) no longer closes anything, so headings and tables after it can end up in
     one paragraph.
+
+  Stored documents stay as they are. If a split of a document from before the update is repeated after it, and one of
+  these changes gives the document another number of sections, the split is refused with `split/tree-mismatch`.
 
 - **`org.tatrman:dx-protocol` brings SnakeYAML 2.5 instead of 2.4.** Its pack reader accepted and returned the same on
   everything tried, and every service here already ran 2.5.

@@ -216,8 +216,66 @@ class HtmlReadingSpec :
             }
         }
 
+        "text that a browser shows, and text that it does not" - {
+            listOf(
+                Page(
+                    "code in an old manual",
+                    """<!doctype html><h1>A</h1><xmp>if (a < b) <b>x</b></xmp><p>one</p>""",
+                    """
+                    DOC body [Untitled]
+                      H1 h1 [A]
+                      PARA xmp [if (a < b) <b>x</b>]
+                      PARA p [one]
+                    """,
+                ),
+                Page(
+                    "the same without a doctype, inside a block",
+                    """<h1>A</h1><div>Type <xmp><table></xmp> here</div><p>one</p>""",
+                    """
+                    DOC body [Untitled]
+                      H1 h1 [A]
+                      PARA div [Type <table>here]
+                      PARA p [one]
+                    """,
+                ),
+                Page(
+                    "the CSS of a drawing",
+                    """<!doctype html><h1>A</h1><p><svg><defs><style>.a{fill:red}</style></defs>""" +
+                        """<text>label</text></svg></p>""",
+                    """
+                    DOC body [Untitled]
+                      H1 h1 [A]
+                      PARA p [label]
+                    """,
+                ),
+                Page(
+                    "the CSS of a formula",
+                    """<!doctype html><h1>A</h1><p><math><style>.a{color:red}</style><mi>x</mi></math></p>""",
+                    """
+                    DOC body [Untitled]
+                      H1 h1 [A]
+                      PARA p [x]
+                    """,
+                ),
+            ).forEach { page ->
+                page.name {
+                    outline(parseHtmlToTree(page.html, config)) shouldBe page.outline.trimIndent()
+                }
+            }
+        }
+
         "markup that is broken or rare" - {
             listOf(
+                Page(
+                    "what an old browser shows in place of a frame or a plug-in",
+                    """<!doctype html><h1>A</h1><iframe src="x">one</iframe><noembed>two</noembed>""" +
+                        """<noframes>three</noframes><p>four</p>""",
+                    """
+                    DOC body [Untitled]
+                      H1 h1 [A]
+                      PARA p [four]
+                    """,
+                ),
                 Page(
                     "entities without a semicolon",
                     """<!doctype html><h1>A</h1><p>&nbsp30 &notit; &copy 2026</p>""",

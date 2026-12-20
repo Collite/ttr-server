@@ -18,7 +18,9 @@ build. A page is read as a browser reads it, with two differences:
 - A tag that closes itself, as in XHTML, is closed: `<script src="x"/>` or
   `<a name="x"/>` does not take in what follows it.
 
-A page whose `<title>` is never closed has no text: all of it is the title.
+A page whose `<title>` is never closed has no text: all of it is the title. The
+text in `<iframe>`, `<noframes>` and `<noembed>` is left out, as browsers do, so
+a page of frames has no text either.
 `HtmlReadingSpec` shows these and other cases with the tree they give.
 
 ## Tests

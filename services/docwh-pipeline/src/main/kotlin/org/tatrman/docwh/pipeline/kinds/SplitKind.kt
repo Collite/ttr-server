@@ -170,7 +170,9 @@ class SplitKind(
     ) {
         val look =
             when (format) {
-                "html" -> "Look for a <title>, <script> or <style> that is never closed: it swallows the page."
+                "html" ->
+                    "Look for a <title>, <script> or <style> that is never closed: it swallows the page. " +
+                        "A page of frames has no text of its own."
                 "pdf" -> "A scanned PDF holds pictures of text: it needs text recognition first."
                 else -> "Look whether the file is empty."
             }

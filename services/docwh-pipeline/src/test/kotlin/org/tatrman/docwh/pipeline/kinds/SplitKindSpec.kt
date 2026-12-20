@@ -321,6 +321,7 @@ class SplitKindSpec :
             warnsOf("<!doctype html><title>Prices<h1>Lamps</h1><p>A lamp is 12</p>").single().let {
                 it shouldContain "document ${d.documentId}@${d.version} (${d.originalName}) is stored without a section"
                 it shouldContain "<title>, <script> or <style> that is never closed"
+                it shouldContain "A page of frames has no text of its own"
                 for (word in listOf("Prices", "Lamps", "12")) it shouldNotContain word
             }
             warnsOf("<!doctype html><title>Prices</title><p>A lamp is 12</p>") shouldBe emptyList()
