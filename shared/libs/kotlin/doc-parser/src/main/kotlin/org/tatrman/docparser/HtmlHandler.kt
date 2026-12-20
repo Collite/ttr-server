@@ -2,9 +2,13 @@
 package org.tatrman.docparser
 
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+import org.jsoup.parser.Parser
+import org.jsoup.parser.Tag
+import org.jsoup.parser.TagSet
 
 /**
  * Parses HTML into a tree of [DocNode] values.
@@ -22,7 +26,7 @@ fun parseHtmlToTree(
     @Suppress("UNUSED_PARAMETER") config: IngestionConfig,
     fileName: String? = null,
 ): DocNode {
-    val doc = Jsoup.parse(html)
+    val doc = readHtml(html)
 
     val title = doc.title().takeIf { it.isNotBlank() } ?: fileName?.substringBeforeLast('.') ?: "Untitled"
 
@@ -54,6 +58,29 @@ fun parseHtmlToTree(
 
     return root
 }
+
+/**
+ * Reads every page by the rules of a modern one. Where the doctype is missing, the rules for old pages would leave a
+ * table inside the open paragraph before it, and its rows would be lost.
+ */
+private fun readHtml(html: String): Document {
+    val page = Jsoup.parse(html, parser())
+    val modern =
+        when (page.quirksMode()) {
+            Document.QuirksMode.quirks -> Jsoup.parse("<!doctype html>$html", parser())
+            else -> page
+        }
+    return modern.apply { keepShownText() }
+}
+
+/** jsoup holds the code in an `<xmp>` back as data, though a browser shows it, and takes a drawing's CSS for text. */
+private fun Document.keepShownText() {
+    select("xmp").forEach { xmp -> xmp.dataNodes().forEach { it.replaceWith(TextNode(it.wholeData)) } }
+    select("svg style, math style").empty()
+}
+
+/** A tag that closes itself is closed, as in XHTML. HTML's own rule leaves `<script/>` open to the end of the page. */
+private fun parser(): Parser = Parser.htmlParser().tagSet(TagSet.Html().onNewTag { it.set(Tag.SelfClose) })
 
 private fun processNode(
     node: Node,

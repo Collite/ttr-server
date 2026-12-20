@@ -103,6 +103,5 @@ Every image `release-image.yml` pushes is scanned right after by `scan-image.yml
   it for a finding accepted for one image, and scope an entry to its package with `purls`. The scan merges the two
   files for the report and the gate, and fails when an entry in either has no statement. The directory is named after
   the image (`docwh-postgres`, `superset`); an image built from a module (`services/nlp`, `workers/worker-docproc`) has
-  no such directory until one is added on purpose, so it uses the root file only. `docwh-pipeline` has one, for its
-  allow-list alone.
+  no such directory until one is added on purpose, so it uses the root file only.
 - Any image in GHCR can be scanned by hand: Actions, *Scan image*, *Run workflow*, with the image name and version.

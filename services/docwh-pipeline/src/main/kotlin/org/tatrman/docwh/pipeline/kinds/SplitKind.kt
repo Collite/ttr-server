@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.slf4j.LoggerFactory
 import org.tatrman.docparser.DocumentParser
 import org.tatrman.docparser.JsonShapeException
 import org.tatrman.docparser.parseJsonSections
@@ -74,6 +75,8 @@ class SplitKind(
     private val bytes: AssetBytes,
     private val store: StoreClient,
 ) {
+    private val log = LoggerFactory.getLogger(SplitKind::class.java)
+
     fun run(
         item: WorkItem,
         def: ProcessorDef,
@@ -104,6 +107,7 @@ class SplitKind(
         val tree = loadOrReuse(d, asset.assetRef, title, sections)
         val sectionIds = tree.second
         val documentUnitId = tree.first.second
+        if (sections.isEmpty()) warnOfNoText(d, format)
 
         val anchored =
             doc.initialBundle
@@ -159,6 +163,28 @@ class SplitKind(
         childUnitIds = out.sectionUnitIds,
         verdictIds = out.verdictIds,
     )
+
+    private fun warnOfNoText(
+        d: SourceDocument,
+        format: String,
+    ) {
+        val look =
+            when (format) {
+                "html" ->
+                    "Look for a <title>, <script> or <style> that is never closed: it swallows the page. " +
+                        "A page of frames has no text of its own."
+                "pdf" -> "A scanned PDF holds pictures of text: it needs text recognition first."
+                else -> "Look whether the file is empty."
+            }
+        log.warn(
+            "document {}@{} ({}) is stored without a section: no text was found in it, so no search finds it. {} " +
+                "Register the corrected file as a new version.",
+            d.documentId,
+            d.version,
+            d.originalName,
+            look,
+        )
+    }
 
     private fun sectionsOf(
         format: String,

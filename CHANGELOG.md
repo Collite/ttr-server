@@ -16,6 +16,26 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`doc-parser` reads HTML with jsoup 1.24.1 instead of 1.17.2,** and `docwh-pipeline` with it. This ends the reports of
+  CVE-2026-75140 and CVE-2026-71497. The library passes jsoup on, so your build is lifted to it. Ordinary pages give the
+  same tree, also pages without a doctype and XHTML. Broken or rare markup is now read as browsers read it:
+  - `&nbsp30` and `&notit;` are a space with `30`, and `¬it;`. They were left as typed.
+  - A null character is dropped, and `&#0;` becomes U+FFFD. Both were kept.
+  - In a page whose `<title>` is never closed, everything is the title and the page has no text. `docwh-pipeline` logs a
+    warning for every document it stores without text.
+  - In a `<textarea>` that is never closed, tags stay as text.
+  - Text in a table outside its cells comes before the table. It was joined to a cell.
+  - `<![CDATA[x]]>` in HTML is a comment. It was text.
+  - A `<main>` in an open paragraph is a block of its own.
+  - The text in `<iframe>`, `<noframes>` and `<noembed>` is left out. It was kept, with its tags. A page of frames that
+    has text only in `<noframes>` has none now.
+  - A Windows line break right after `<pre>` is dropped, as `\n` was before. The prompt of an `<isindex>` is dropped too.
+  - An end tag without its bracket (`</i</dt>`) no longer closes anything, so headings and tables after it can end up in
+    one paragraph.
+
+  Stored documents stay as they are. If a split of a document from before the update is repeated after it, and one of
+  these changes gives the document another number of sections, the split is refused with `split/tree-mismatch`.
+
 - **Container images say what they were built from:** `org.opencontainers.image.source` and
   `org.opencontainers.image.revision`, the commit, on every image built by the release lanes from now on.
 
@@ -77,9 +97,6 @@ outside this repo could notice is in.
   - `data-formatter` writes Parquet files with the same schema and column ordering as before, so readers that do not know
     the newer ordering of Parquet 1.18 still open them. Files written by Parquet 1.14.3 read back the same values. Hadoop
     3.5.0 no longer brings log4j 1.2 and commons-collections 3.
-  - `doc-parser` keeps jsoup 1.17.2, because with jsoup 1.18.2 and later it loses tables that follow an unclosed
-    paragraph in HTML pages without a doctype. Scanners report CVE-2026-75140 for 1.17.2; that fault is in jsoup's XML
-    reader, which the library never reaches. Its README says what to do if your own code reads XML with jsoup.
 
 - **The `nlp`, `golem-py`, `morph-studio` and `nlp-morph-tools` images are built on Debian 13.** Debian 12 has no fix for
   critical findings in its SQLite and zlib packages. `nlp` and `morph-studio` no longer contain a C compiler and are about

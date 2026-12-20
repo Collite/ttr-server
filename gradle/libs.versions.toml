@@ -184,9 +184,9 @@ detekt                    = "1.23.8"
 shadow                    = "9.4.1"
 
 # ── Kleio / DocWH (P1 Stage 1.1 — services/docwh-store + services/docwh-pipeline) ────
-# Ingestion parsers ported from ~/Dev/doc-store (faithful versions — the
-# doc-store test corpus is the parity oracle, so the parser versions match).
-jsoup                     = "1.17.2"     # HTML → DocNode (html handler)
+# A new parser version can read the same document differently: doc-parser's HtmlReadingSpec and HtmlTreeGoldenSpec
+# show it for HTML.
+jsoup                     = "1.24.1"     # HTML → DocNode (html handler)
 flexmark                  = "0.64.8"     # Markdown → DocNode (md handler)
 pdfbox                    = "3.0.2"      # PDF text extraction (pdf handler)
 # pgvector Java helper — VECTOR plane binding. Wired P2 Stage 2.1; pinned now
