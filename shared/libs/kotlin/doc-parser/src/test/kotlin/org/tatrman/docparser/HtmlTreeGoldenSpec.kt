@@ -53,7 +53,7 @@ private fun dump(root: DocNode): String =
 
 private fun tagOf(node: DocNode): String = (node.theHtml as? Element)?.tagName() ?: node.theHtml?.nodeName() ?: "-"
 
-private fun visible(value: String?): String =
+internal fun visible(value: String?): String =
     value
         ?.codePoints()
         ?.toArray()
