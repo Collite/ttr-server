@@ -30,7 +30,7 @@ tatrman-ttr-plan-proto    = "0.14.5"
 vanniktech-publish        = "0.36.0"
 
 # Kotlin / coroutines / serialization
-kotlin                    = "2.4.21"
+kotlin                    = "2.5.0"
 kotlinx-coroutines        = "1.11.0"
 kotlinx-serialization     = "1.13.0"
 
