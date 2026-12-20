@@ -6,8 +6,8 @@ types and invalid input. Production packages, types and encodings retain their
 original identities.
 
 Kotlin serialization handles the wire messages. Kaml reads the engine registry.
-Classic SnakeYAML 2.4 preserves the authored pack's PyYAML-compatible scalar types
-and duplicate-key and unsafe-value refusals. Server's YAML Engine stays in its
+Classic SnakeYAML 2.5 preserves the authored pack's PyYAML-compatible scalar types
+and duplicate-key and unsafe-value refusals; the version is held, and `PackYamlSpec` says by what. Server's YAML Engine stays in its
 existing consumers.
 
 `shared/proto/fixtures/dx` contains four synthetic JSON samples and the registry

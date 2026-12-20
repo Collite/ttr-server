@@ -59,9 +59,15 @@ typesafe-config           = "1.4.3"
 # migration of its own. The annotations carry no patch number since 2.20.
 jackson                   = "2.23.1"
 jackson-annotations       = "2.23"
-# Match the DocWH pack reader’s existing YAML 1.1 behavior.
-snakeyaml-classic         = "2.4"
-# Match ttr-report YAML 1.2 Core parsing for served template metadata.
+# Both YAML pins are held for how the parser reads, not for a fix: a newer one accepts input the other reader of the
+# same file refuses.
+# SnakeYAML reads pack YAML, which docproc reads with PyYAML: 2.6 and later accept a tab inside a flow list. Jackson's
+# YAML module brings this version to every service, so the pin states what runs.
+# Tests: `PackYamlSpec` in `services/docwh-pipeline` (the classpath that reads packs) and in `dx-protocol`.
+snakeyaml-classic         = "2.5"
+# SnakeYAML Engine reads served templates as ttr-report reads them (YAML 1.2 Core): 3.1 accepts a DEL character and a
+# tab alone on a line, 3.2 also a tab after a colon or a dash.
+# Test: `TemplateYamlEngineHoldSpec` in `services/metadata`.
 snakeyaml-engine          = "3.0.1"
 
 # Test stack
