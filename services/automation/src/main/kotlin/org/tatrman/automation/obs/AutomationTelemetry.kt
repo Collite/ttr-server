@@ -45,8 +45,7 @@ class AutomationTelemetry(
                 RUN_KIND_QUERY, RUN_KIND_PERFORM -> run.kind
                 else -> return
             }
-        val recipe = if (run.kind == RUN_KIND_QUERY && run.recipe.startsWith("golem:")) "golem" else run.recipe
-        val attributes = Attributes.of(RECIPE, recipe, STATUS, run.status.wire, KIND, kind)
+        val attributes = Attributes.of(RECIPE, run.recipeLabel, STATUS, run.status.wire, KIND, kind)
         val duration = Duration.between(run.startedAt, run.endedAt)
         runsTotal.add(1, attributes)
         runDuration.record(duration.toMillis().coerceAtLeast(0L) / 1000.0, attributes)

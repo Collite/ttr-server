@@ -321,6 +321,37 @@ class Ledger(
             checkNotNull(this[Runs.endedAt]).toInstant(),
         )
 
+    /** A run the clock or a new claim ended. [writes] is the final entry sealed for it, null when none was. */
+    private data class AbandonedRun(
+        val id: UUID,
+        val run: TerminalRun,
+        val dryRun: Boolean,
+        val writes: JsonObject?,
+    )
+
+    /**
+     * After the commit only: a rolled-back or retried abandonment must not show up. The log line carries counts and
+     * names, never a row's values, the idempotency key or the caller.
+     */
+    private fun observeAbandoned(
+        abandonedRun: AbandonedRun,
+        reason: String,
+    ) {
+        val (id, run, dryRun, writes) = abandonedRun
+        val counts = writes?.let { w -> LOGGED_WRITES.joinToString(" ") { "$it=${w[it] ?: 0}" } } ?: "writes=none"
+        log.info(
+            "run abandoned: run={} recipe={} reason={} dryRun={} started={} {}",
+            id,
+            run.recipeLabel,
+            reason,
+            dryRun,
+            run.startedAt,
+            counts,
+        )
+        observeTerminal(run)
+        abandoned(run.recipe)
+    }
+
     private fun <T> RunTransition<T>.observeAfterCommit(): T {
         terminal?.let(::observeTerminal)
         return result
@@ -344,7 +375,7 @@ class Ledger(
      */
     fun claimRun(open: RunOpen): Claim {
         outermost("claimRun")
-        var abandonedRun: TerminalRun? = null
+        var abandonedRun: AbandonedRun? = null
         val claim =
             // ✅R280-A: a wet watermark open reads after its program lock, so it must see what committed before it.
             // So must a claim that abandons the key's stale run: it counts that run's rows after taking its lock.
@@ -391,10 +422,7 @@ class Ledger(
                     }
                 }
             }
-        abandonedRun?.let {
-            observeTerminal(it)
-            abandoned(it.recipe)
-        }
+        abandonedRun?.let { observeAbandoned(it, "key-reclaimed") }
         return claim
     }
 
@@ -2279,29 +2307,29 @@ class Ledger(
                             while (rs.next()) add(rs.getObject("id", UUID::class.java))
                         }
                     } ?: error("abandonment sweep answered no result")
-                if (ids.isEmpty()) return@transaction emptyList<Pair<UUID, TerminalRun>>()
+                if (ids.isEmpty()) return@transaction emptyList<AbandonedRun>()
                 val updated = abandonLocked(ids, now)
-                ids.map { id -> id to updated.getValue(id) }
+                ids.map(updated::getValue)
             }
-        expired.forEach { (_, run) ->
-            observeTerminal(run)
-            abandoned(run.recipe)
-        }
-        return expired.map { it.first }
+        expired.forEach { observeAbandoned(it, "deadline") }
+        return expired.map { it.id }
     }
 
     /** Marks [ids] abandoned and seals what they wrote. The caller holds every run row (READ COMMITTED). */
     private fun abandonLocked(
         ids: List<UUID>,
         now: Instant,
-    ): Map<UUID, TerminalRun> {
-        sealAbandonedWrites(ids, now.utc())
+    ): Map<UUID, AbandonedRun> {
+        val writes = sealAbandonedWrites(ids, now.utc())
         return Runs
-            .updateReturning(terminalColumns, { Runs.id inList ids }) {
+            .updateReturning(terminalColumns + Runs.dryRun, { Runs.id inList ids }) {
                 it[status] = RunStatus.ABANDONED.wire
                 it[endedAt] = now.utc()
                 it[error] = JsonObject(mapOf("code" to JsonPrimitive("run-abandoned")))
-            }.associate { it[Runs.id] to it.toTerminalRun() }
+            }.associate {
+                val id = it[Runs.id]
+                id to AbandonedRun(id, it.toTerminalRun(), it[Runs.dryRun], writes[id])
+            }
     }
 
     /**
@@ -2311,18 +2339,18 @@ class Ledger(
      *
      * The entry is a snapshot at the abandonment. The batch stays `preview`, the watermark does not advance, and an
      * `on_route` protocol is kept, unlike at a close: these writes must stay visible. Nothing here refuses, so one
-     * unusual batch never holds up the other runs of a sweep.
+     * unusual batch never holds up the other runs of a sweep. Answers the entries it sealed, by run.
      */
     private fun sealAbandonedWrites(
         ids: List<UUID>,
         now: OffsetDateTime,
-    ) {
+    ): Map<UUID, JsonObject> {
         val batches =
             Runs
                 .select(Runs.id, Runs.batchId)
                 .where { (Runs.id inList ids) and (Runs.dryRun eq false) and Runs.batchId.isNotNull() }
                 .associate { requireNotNull(it[Runs.batchId]) to it[Runs.id] }
-        if (batches.isEmpty()) return
+        if (batches.isEmpty()) return emptyMap()
         val sent =
             BatchRows
                 .select(BatchRows.batch)
@@ -2334,19 +2362,18 @@ class Ledger(
                         )
                 }.withDistinct()
                 .map { it[BatchRows.batch] }
+        val entries = mutableMapOf<UUID, JsonObject>()
         for (batch in sent) {
             val runId = batches.getValue(batch)
             if (isSealed(runId)) continue
             val all = BatchRows.selectAll().where { BatchRows.batch eq batch }.toList()
             val held = all.filter { undecidedHeld(it) && neverSent(it) }
-            insertProtocol(
-                runId,
-                ProtocolSection.WRITES,
-                finalWrites("abandoned", "deadline-exceeded", batch, all, held, countUnsent = true),
-                now,
-            )
+            val entry = finalWrites("abandoned", "deadline-exceeded", batch, all, held, countUnsent = true)
+            insertProtocol(runId, ProtocolSection.WRITES, entry, now)
             insertClosure(runId, batch, "abandoned", dryRun = false, now)
+            entries[runId] = entry
         }
+        return entries
     }
 
     /**
@@ -2873,5 +2900,8 @@ class Ledger(
 
         private val FREE_STATUSES = RunStatus.entries.filter { it.freesKey }.map { it.wire }
         private val SEALED = JsonObject(mapOf("sealed" to JsonPrimitive(true)))
+
+        /** The totals of a final `writes` entry that the log line of an abandoned run repeats. */
+        private val LOGGED_WRITES = listOf("rows", "applied", "failed", "skipped", "unknown", "unsent", "held")
     }
 }
