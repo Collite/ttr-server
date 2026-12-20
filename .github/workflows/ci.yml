@@ -325,6 +325,47 @@ jobs:
         working-directory: services/golem-py
         run: uv run pytest -q
 
+  # The Python unit gate for `workers/worker-polars`: ruff and the whole suite. The image is released from this
+  # lock, so a changed lock is tested here before it can ship. The worker imports the message types of
+  # `shared/proto` as a path dependency that Gradle generates, hence Java and the packages token; the same
+  # task runs before the image build in `release-image.yml`.
+  worker-polars:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The root build resolves the TTR toolchain from `Collite/ttr-core` on GitHub Packages, as in `build`.
+      packages: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: generate the shared-proto Python package
+        run: ./gradlew :shared:proto:preparePythonPackage --no-configuration-cache
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: ruff
+        working-directory: workers/worker-polars
+        run: uv run --locked ruff check .
+
+      - name: pytest
+        working-directory: workers/worker-polars
+        run: uv run --locked pytest -q
+
   # DX-P3 S3.1 — worker-docproc: runtime, clients, shared fixtures, pgmq bus
   # and the message models. ruff + mypy --strict + pytest, the component tier included (testcontainers-python
   # on postgres:18-alpine with the automation service's vendored pgmq SQL). Runs on every PR from the day the

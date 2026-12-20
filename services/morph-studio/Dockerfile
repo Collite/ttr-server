@@ -38,7 +38,7 @@ COPY services/morph-studio/pyproject.toml services/morph-studio/uv.lock ./
 # protobuf compiler. The one build tool this image needs is installed in the
 # stage that needs it, below — the same shape `services/nlp` uses, and the
 # reason its image had stopped building at all.
-RUN pip install --upgrade pip && pip install uv && uv sync --frozen --no-dev
+RUN pip install --upgrade pip && pip install uv==0.14.0 && uv sync --frozen --no-dev
 
 # ===== proto generation layer (org.tatrman.{nlp,common}.v1 stubs) =====
 #

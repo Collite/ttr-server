@@ -370,7 +370,8 @@ def artefact(runner: ProcessorRunner, item: WorkItem) -> dict[str, Any]:
 
 
 def section(runner: ProcessorRunner, item: WorkItem, key: str) -> dict[str, Any]:
-    return next(s[key] for s in artefact(runner, item)["turns"][0]["sections"] if s["key"] == key)
+    sections = artefact(runner, item)["turns"][0]["sections"]
+    return cast(dict[str, Any], next(s[key] for s in sections if s["key"] == key))
 
 
 def test_permanent_processor_failure_archived(

@@ -41,9 +41,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "pytest>=8.3.4",
-    "ruff>=0.9.4",
-    "pytest-asyncio>=0.25.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "pytest-asyncio>=1.5.0",
     # grpcio-tools carries protoc + the grpc_python plugin used by
     # `scripts/gen_proto.py` to (re)generate the stubs under `generated/`.
     "grpcio-tools>=1.68.0",
@@ -86,6 +86,10 @@ markers = [
 
 [tool.ruff]
 target-version = "py313"
+
+[tool.ruff.lint]
+# ruff's default rules up to 0.16, named: 0.17 widened the default set, and a tool update must not change what is linted.
+select = ["E4", "E7", "E9", "F"]
 
 [tool.uv.sources]
 otel-config = { path = "../../shared/libs/python/otel-config", editable = true }

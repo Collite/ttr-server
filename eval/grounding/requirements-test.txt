@@ -2,5 +2,5 @@
 # Pinned so the gating tier is reproducible — an unpinned `pip install pytest` let a
 # new upstream release change gate behavior with no code change. A one-time install
 # from these pins is the only network touch; the tests themselves hit no service.
-pytest==8.3.4
-pytest-asyncio==0.24.0
+pytest==9.2.0
+pytest-asyncio==1.5.0

@@ -25,7 +25,7 @@ FROM base AS deps
 
 WORKDIR /build/services/golem-py
 COPY services/golem-py/pyproject.toml services/golem-py/uv.lock ./
-RUN pip install --upgrade pip && pip install uv && uv sync --frozen
+RUN pip install --upgrade pip && pip install uv==0.14.0 && uv sync --frozen
 
 # ===== proto generation layer (org.tatrman.*.v1 stubs; plan.v1 from the ttr-plan-proto wheel) =====
 FROM deps AS protogen

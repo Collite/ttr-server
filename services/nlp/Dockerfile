@@ -51,7 +51,7 @@ COPY services/nlp/pyproject.toml services/nlp/uv.lock ./
 # genuinely does not depend on `ttr-morph` at run time — the exporter's `--morph`
 # lane imports it lazily and says so when it is absent. The one dev tool the
 # BUILD needs is added to the stage that needs it, below.
-RUN pip install --upgrade pip && pip install uv && uv sync --frozen --no-dev
+RUN pip install --upgrade pip && pip install uv==0.14.0 && uv sync --frozen --no-dev
 
 # ===== proto generation layer (org.tatrman.{nlp,common}.v1 stubs) =====
 FROM deps AS protogen

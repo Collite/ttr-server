@@ -1,6 +1,6 @@
 [project]
 name = "workers-docproc"
-version = "0.11.7"
+version = "0.11.8"
 description = "docproc — the stateless document-processing worker runtime (Python)."
 readme = "README.md"
 requires-python = ">=3.13"
@@ -34,11 +34,11 @@ packages = ["src/docproc"]
 
 [dependency-groups]
 dev = [
-    "pytest>=8.3.4",
+    "pytest>=9.2.0",
     "testcontainers[postgres]>=4.15",
     "respx>=0.22",
-    "ruff>=0.9.4",
-    "mypy>=1.13",
+    "ruff>=0.17.8",
+    "mypy>=2.5.0",
     "grpcio-tools>=1.85",
     "types-PyYAML",
     "types-jsonschema",
