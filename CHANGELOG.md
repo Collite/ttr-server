@@ -16,6 +16,9 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`org.tatrman:dx-protocol` brings SnakeYAML 2.5 instead of 2.4.** Its pack reader accepted and returned the same on
+  everything tried, and every service here already ran 2.5.
+
 - **The `org.tatrman:*` libraries and all JVM services build with Kotlin 2.5.0.** What a consumer of the libraries can
   notice:
   - From the next release on, the published libraries carry Kotlin metadata 2.5.0, so a consumer needs Kotlin 2.4 or

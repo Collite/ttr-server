@@ -54,4 +54,10 @@ class PackYamlSpec :
             shouldThrow<PackYaml.YamlReadException> { json("a: !!omap [ {x: 1} ]") }.message!! shouldContain
                 "!!omap is not JSON"
         }
+
+        // Holds the snakeyaml pin: PyYAML refuses this, and so does SnakeYAML 2.5.
+        // SnakeYAML 2.6 and later read it as a list.
+        "a tab inside a flow list is refused, as PyYAML refuses it" {
+            shouldThrow<PackYaml.YamlReadException> { json("a: [1,\t2]") }.message!! shouldContain "TAB"
+        }
     })
