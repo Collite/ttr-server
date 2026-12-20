@@ -52,14 +52,15 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       public: ${{ steps.ver.outputs.public }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - name: Derive version from the tag
@@ -145,7 +146,7 @@ jobs:
           ls dist/ | grep -qE "^ttr_nlp-${{ steps.ver.outputs.version }}-py3-none-any\.whl$" \
             || { echo "::error::wheel filename does not carry version ${{ steps.ver.outputs.version }}"; ls dist/; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: shared/libs/python/ttr-nlp/dist/
@@ -163,12 +164,12 @@ jobs:
     permissions:
       id-token: write          # OIDC token for Trusted Publishing
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
       - name: Publish to PyPI (Trusted Publishing)
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   # ── ttr-sqlalchemy (python-sqlalchemy/v*) ─────────────────────────────────
   # The BI driver: DB-API + the `tatrman://` SQLAlchemy dialect over the Flight
@@ -181,14 +182,15 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       public: ${{ steps.ver.outputs.public }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - name: Derive version from the tag
@@ -264,7 +266,7 @@ jobs:
           ls dist/ | grep -qE "^ttr_sqlalchemy-${{ steps.ver.outputs.version }}-py3-none-any\.whl$" \
             || { echo "::error::wheel filename does not carry version ${{ steps.ver.outputs.version }}"; ls dist/; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-sqlalchemy
           path: shared/libs/python/ttr-sqlalchemy/dist/
@@ -279,9 +281,9 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist-sqlalchemy
           path: dist/
       - name: Publish to PyPI (Trusted Publishing)
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

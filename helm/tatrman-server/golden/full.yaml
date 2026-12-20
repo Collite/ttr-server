@@ -36,6 +36,7 @@ data:
         }
       ]
     }
+
 ---
 # Source: tatrman-server/charts/backstage/templates/service.yaml
 apiVersion: v1
@@ -410,6 +411,7 @@ spec:
     - name: http
       port: 8080
       targetPort: 8080
+
 ---
 # Source: tatrman-server/charts/nlp/templates/backends.yaml
 apiVersion: v1
@@ -427,6 +429,7 @@ spec:
     - name: http
       port: 8001
       targetPort: 8001
+
 ---
 # Source: tatrman-server/charts/nlp/templates/backends.yaml
 apiVersion: v1
@@ -444,6 +447,7 @@ spec:
     - name: http
       port: 8091
       targetPort: 8091
+
 ---
 # Source: tatrman-server/charts/nlp/templates/backends.yaml
 apiVersion: v1
@@ -1845,6 +1849,7 @@ spec:
             requests:
               cpu: 250m
               memory: 384Mi
+
 ---
 # Source: tatrman-server/charts/nlp/templates/backends.yaml
 apiVersion: apps/v1
@@ -1889,6 +1894,7 @@ spec:
             requests:
               cpu: "1"
               memory: 1536Mi
+
 ---
 # Source: tatrman-server/charts/nlp/templates/backends.yaml
 apiVersion: apps/v1
@@ -1933,6 +1939,7 @@ spec:
             requests:
               cpu: 250m
               memory: 384Mi
+
 ---
 # Source: tatrman-server/charts/nlp/templates/backends.yaml
 apiVersion: apps/v1
@@ -1977,6 +1984,7 @@ spec:
             requests:
               cpu: 500m
               memory: 1Gi
+
 ---
 # Source: tatrman-server/charts/nlp/templates/deployment.yaml
 apiVersion: apps/v1
