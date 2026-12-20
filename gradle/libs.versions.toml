@@ -65,14 +65,14 @@ snakeyaml-classic         = "2.4"
 snakeyaml-engine          = "3.0.1"
 
 # Test stack
-kotest                    = "6.1.2"
-mockk                     = "1.14.9"
-wiremock                  = "3.13.2"
-testcontainers            = "2.0.3"
+kotest                    = "6.3.0"
+mockk                     = "1.14.13"
+wiremock                  = "3.13.3"
+testcontainers            = "2.0.5"
 # fabric8 k8s client — READ-ONLY cluster status reads for the integration
 # readiness gate (testing arc Phase 2 Stage 2.1). No apply/delete on the
 # kantheon side; all bring-up/teardown is olymp's (testing architecture §3).
-fabric8                   = "7.7.0"
+fabric8                   = "7.9.1"
 
 # OTel (kept lean; full stack pulled via the predecessor platform's otel config)
 otel                      = "1.68.0"
@@ -153,7 +153,7 @@ springdoc                 = "3.0.1"
 kaml                      = "0.61.0"
 flyway                    = "11.20.3"
 nats                      = "0.6.2+3.5"
-h2                        = "2.4.240"
+h2                        = "2.5.252"
 otel-instrumentation-bom  = "2.25.0"
 
 # ── Hebe (P1 Stage 1.1 — gradle merge) ───────────────────────────────────────
