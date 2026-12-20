@@ -36,6 +36,9 @@ outside this repo could notice is in.
   Stored documents stay as they are. If a split of a document from before the update is repeated after it, and one of
   these changes gives the document another number of sections, the split is refused with `split/tree-mismatch`.
 
+- **Container images say what they were built from:** `org.opencontainers.image.source` and
+  `org.opencontainers.image.revision`, the commit, on every image built by the release lanes from now on.
+
 - **`org.tatrman:dx-protocol` brings SnakeYAML 2.5 instead of 2.4.** Its pack reader accepted and returned the same on
   everything tried, and every service here already ran 2.5.
 

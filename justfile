@@ -514,7 +514,9 @@ nlp-backend-image name version="dev" push="no":
     # linux/amd64 for every one of them: the cluster is x86, and MorphoDiTa's
     # build hard-codes x86 SSE flags (its Dockerfile header). On an arm64 dev box
     # this goes through QEMU — slow, and correct.
-    BUILD_ARGS=(--platform linux/amd64)
+    BUILD_ARGS=(--platform linux/amd64
+        --label "org.opencontainers.image.source=https://github.com/Collite/ttr-server"
+        --label "org.opencontainers.image.revision=$(git rev-parse HEAD)")
 
     # The two model-baked ones. MODEL_URL is REQUIRED — their Dockerfiles fail
     # loudly on the placeholder, but failing here is faster and says why.
@@ -983,7 +985,7 @@ build-n8n-image image="n8n-tatrman:local" package_dir="":
     [[ ${#archives[@]} -eq 1 && -f "${archives[0]}" ]] || { echo "Expected one packed connector archive" >&2; exit 1; }
     shasum -a 256 "${archives[0]}"
     tar -xzf "${archives[0]}" -C "$image_context"
-    docker build --platform "${N8N_IMAGE_PLATFORM:-linux/amd64}" -f "$connector/Dockerfile" -t "{{image}}" "$image_context/package"
+    docker build --platform "${N8N_IMAGE_PLATFORM:-linux/amd64}" --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -f "$connector/Dockerfile" -t "{{image}}" "$image_context/package"
 
 # Install the same packed archive with npm in a fresh runtime and reuse scoped workflow JSON.
 test-n8n-install-parity package_dir:

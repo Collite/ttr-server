@@ -119,6 +119,16 @@ jobs:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Every Jib module's image, built and read back for the two labels that say what it was built from. One platform:
+      # the check reads a tarball. The base image is the public mirror, so no registry login is needed.
+      - name: image labels (every Jib module's built image)
+        run: |
+          python3 scripts/ci_download_retry.py ./gradlew checkImageLabels \
+            -Djib.from.platforms=linux/amd64 --no-configuration-cache
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       # A build that ran into the time limit prints nothing about why. This says where its Java processes wait.
       - name: thread dump of a cancelled build
         if: cancelled()

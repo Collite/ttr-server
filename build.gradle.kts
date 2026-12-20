@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import com.google.cloud.tools.jib.gradle.JibExtension
+import groovy.json.JsonSlurper
+
 plugins {
     base
     alias(libs.plugins.kotlin.jvm) apply false
@@ -7,6 +10,7 @@ plugins {
     // MavenCentralBuildService registers once for the whole build; each published
     // lib applies it for real in the publishing convention below.
     alias(libs.plugins.maven.publish.vanniktech) apply false
+    alias(libs.plugins.jib) apply false
 }
 
 allprojects {
@@ -16,6 +20,51 @@ allprojects {
     // tatrman toolchain (contracts §1, §7).
     group = "org.tatrman"
     version = providers.gradleProperty("tatrman-server.version").orNull ?: "0.0.0-SNAPSHOT"
+}
+
+// Every image says what it was built from: org.opencontainers.image.source, and .revision with the commit checked out
+// (`unknown` in a tree that is no Git checkout). This is the one place that sets them, for every module that applies Jib;
+// the Dockerfile images get the same two from the release workflows. `checkImageLabels` reads them back from the built
+// image (the tarball's config) and CI runs it.
+val imageSource = "https://github.com/Collite/ttr-server"
+val imageRevision =
+    providers
+        .exec {
+            commandLine("git", "rev-parse", "HEAD")
+            isIgnoreExitValue = true
+        }.standardOutput.asText
+        .map { it.trim().ifEmpty { "unknown" } }
+
+subprojects {
+    pluginManager.withPlugin("com.google.cloud.tools.jib") {
+        extensions.configure<JibExtension> {
+            container.labels.put("org.opencontainers.image.source", imageSource)
+            container.labels.put("org.opencontainers.image.revision", imageRevision)
+        }
+        tasks.register("checkImageLabels") {
+            group = "verification"
+            description = "The built image carries org.opencontainers.image.source and .revision."
+            dependsOn("jibBuildTar")
+            val tarFile = layout.buildDirectory.file("jib-image.tar")
+            val image = tarTree(tarFile)
+            val want =
+                imageRevision.map {
+                    mapOf("org.opencontainers.image.source" to imageSource, "org.opencontainers.image.revision" to it)
+                }
+            doLast {
+                val built = JsonSlurper().parse(image.matching { include("config.json") }.singleFile) as Map<*, *>
+                val labels = (built["config"] as Map<*, *>)["Labels"] as Map<*, *>? ?: emptyMap<String, String>()
+                val wrong = want.get().filter { (name, value) -> labels[name] != value }
+                if (wrong.isNotEmpty()) {
+                    val found = wrong.map { (name, value) -> "$name is ${labels[name]}, expected $value" }
+                    throw GradleException("$path: the built image lacks its labels:\n  " + found.joinToString("\n  "))
+                }
+                logger.lifecycle("$path: " + want.get().keys.joinToString(" ") { "$it=${labels[it]}" })
+                // One image per service: they would fill a CI runner's disk.
+                tarFile.get().asFile.delete()
+            }
+        }
+    }
 }
 
 // Ktor selects Netty 4.2. Align modules that only the Arrow/gRPC or Lettuce paths

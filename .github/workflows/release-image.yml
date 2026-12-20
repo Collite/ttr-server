@@ -296,6 +296,14 @@ jobs:
             -Djib.to.auth.username="${{ secrets.TATRMAN_PKG_USER != '' && secrets.TATRMAN_PKG_USER || github.actor }}" \
             -Djib.to.auth.password="${{ secrets.TATRMAN_PKG_TOKEN != '' && secrets.TATRMAN_PKG_TOKEN || secrets.GITHUB_TOKEN }}"
 
+      # What a Dockerfile image says it was built from: its source repository and the commit checked out. Stated here
+      # once for both Docker lanes; the Jib lane takes the same two from the root build.gradle.kts.
+      - name: Image labels (the Docker lanes)
+        if: steps.lane.outputs.lane != 'kotlin'
+        shell: bash
+        run: |
+          echo "OCI_LABELS=--label org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY} --label org.opencontainers.image.revision=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
       # ---------- Python (Docker, repo-root context) ----------
       - uses: actions/setup-python@v7
         if: steps.lane.outputs.lane == 'python'
@@ -323,7 +331,8 @@ jobs:
             rm -f "$IMAGE_ENV"
             BUILD_ARGS=(--build-arg OM_BASE_IMAGE="$OM_INGESTION_IMAGE")
           fi
-          docker build "${BUILD_ARGS[@]}" -f "${{ matrix.path }}/Dockerfile" -t "$IMG" .
+          # OCI_LABELS unquoted: it is several arguments, none with a space.
+          docker build $OCI_LABELS "${BUILD_ARGS[@]}" -f "${{ matrix.path }}/Dockerfile" -t "$IMG" .
           docker push "$IMG"
 
       # ---------- Dockerfile-only, LOCAL context (the NLP backends) ----------
@@ -337,7 +346,7 @@ jobs:
         run: |
           set -euo pipefail
           IMG="${REGISTRY}/${IMAGE_ORG}/${{ matrix.name }}:${{ matrix.version }}"
-          docker build -t "$IMG" "${{ matrix.path }}"
+          docker build $OCI_LABELS -t "$IMG" "${{ matrix.path }}"
           docker push "$IMG"
 
   # Vulnerability scan and SBOM of every image pushed above (scan-image.yml; docs/reference/release-lanes.md, "Image scan
