@@ -302,7 +302,7 @@ jobs:
         with: { python-version: '3.13' }
       - name: Install uv
         if: steps.lane.outputs.lane == 'python'
-        run: pip install uv
+        run: pip install uv==0.14.0
       - name: Build & push (Python Docker)
         if: steps.lane.outputs.lane == 'python'
         shell: bash

@@ -47,6 +47,7 @@ jobs:
           python-version: '3.13'
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
       - name: catalog generator specs
@@ -153,6 +154,7 @@ jobs:
       # DX_REQUIRE_PEER makes those legs fail instead of skipping when the peer cannot run.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
@@ -274,6 +276,7 @@ jobs:
       # (`just test-py services/golem-py`), which is a uv project.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
@@ -311,6 +314,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - name: ruff
@@ -350,6 +354,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - name: generate the shared-proto Python package
@@ -389,6 +394,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - name: install (locked)
@@ -443,6 +449,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.changes.outputs.connector == 'true'
         with:
+          version: '0.14.0'
           enable-cache: true
       - name: Install locked connector
         if: steps.changes.outputs.connector == 'true'
@@ -494,6 +501,8 @@ jobs:
           python-version: '3.13'
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.changes.outputs.om == 'true' || github.event_name == 'workflow_dispatch' || github.event.schedule == '0 5 * * 1'
+        with:
+          version: '0.14.0'
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
         if: steps.changes.outputs.om == 'true' || github.event_name == 'workflow_dispatch' || github.event.schedule == '0 5 * * 1'
       - name: Resolve and verify public lane images
@@ -553,6 +562,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - name: ruff
@@ -594,6 +604,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - name: ruff
@@ -630,6 +641,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - name: ruff
@@ -717,6 +729,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - name: ruff
@@ -754,6 +767,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: '0.14.0'
           enable-cache: true
 
       - name: ruff
