@@ -893,6 +893,9 @@ jobs:
       - name: self-test the dev approvals seeding script (AU S2.3, D-184)
         run: bash scripts/approve-all.selftest.sh
 
+      - name: self-test the release lane's Maven Central dependency check
+        run: python3 -m unittest discover -s scripts/tests -p 'test_check_central_deps.py' -v
+
       - name: enforce SPDX license headers
         run: bash scripts/check-spdx.sh
 

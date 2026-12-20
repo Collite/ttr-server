@@ -1,90 +1,98 @@
 // SPDX-License-Identifier: Apache-2.0
-// SV-P1 S4 T6 — the phase-DONE proof: every published spine artifact resolves
-// ANONYMOUSLY from Maven Central. Run on a machine/container with NO ~/.gradle
-// credentials:
-//
-//   gradle -PspineVersion=0.9.4 verifyPublicResolution --refresh-dependencies
-//   # (or: gradle -PspineVersion=0.9.4 dependencies --configuration runtimeClasspath --refresh-dependencies)
-//
-// The ONLY repository is mavenCentral() — no GitHub Packages, no credentials.
-// If resolution succeeds, the org.tatrman:* coordinates are genuinely public.
-//
-// NOTE: this cannot pass until S4 T4/T5 have actually published to Central, and
-// Central search/CDN sync lags a release by ~15-120 min (don't flag a failure
-// before ~2 h). Reruns at every future gate + at SV-P6.
-//
-// Versions: the read spine did not publish under one uniform version — pass the
-// version(s) being verified. `spineVersion` (default 0.9.4) covers most; the
-// ttr-metadata pair defaults to `metadataVersion`. Override either on the
-// command line as the Central line evolves.
-//
-// `java-library` (not `base`): resolving these deps means resolving variant-aware
-// modules like Guava, which publishes separate android/jre variants and needs the
-// consumer to carry `TargetJvmEnvironment=standard-jvm` to disambiguate. The java
-// plugin supplies that attribute (and the rest of the JVM ecosystem attributes) on
-// `runtimeClasspath`; `base` alone does not, so Guava fails with "no matching
-// variant". We compile nothing — the plugin is here purely for correct resolution.
+// Does every org.tatrman artifact on Maven Central resolve, at its newest version and on its own, for someone who has
+// Maven Central only? See README.md beside this file.
+import java.net.HttpURLConnection
+import java.net.URI
+import org.gradle.api.attributes.Attribute
+
+// `java-library`, not `base`: variant-aware modules (Guava) need the JVM attributes it puts on runtimeClasspath.
+// Nothing is compiled.
 plugins {
     `java-library`
 }
 
+val central = "https://repo1.maven.org/maven2"
+
+// -PalsoFrom=<maven repository folder> tries a repair before it is published. A run with it proves nothing public.
+val alsoFrom = findProperty("alsoFrom") as String?
+
 repositories {
-    mavenCentral() // NO GitHub Packages, NO credentials — the whole point of the proof.
+    alsoFrom?.let { folder ->
+        maven {
+            url = uri(rootDir.resolve(folder))
+            content { includeGroup("org.tatrman") }
+        }
+    }
+    mavenCentral() // No GitHub Packages and no credentials: that is the whole claim.
 }
 
-val spineVersion = (findProperty("spineVersion") as String?) ?: "0.9.4"
-val metadataVersion = (findProperty("metadataVersion") as String?) ?: spineVersion
-
-dependencies {
-    // tatrman toolchain (Collite/ttr-core)
-    implementation("org.tatrman:ttr-parser:$spineVersion")
-    implementation("org.tatrman:ttr-writer:$spineVersion")
-    implementation("org.tatrman:ttr-semantics:$spineVersion")
-    implementation("org.tatrman:ttr-metadata:$metadataVersion")
-    implementation("org.tatrman:ttr-metadata-git:$metadataVersion")
-    implementation("org.tatrman:ttr-plan-proto:$spineVersion")
-    implementation("org.tatrman:ttr-translator:$spineVersion")
-    // tatrman-server libs (Collite/ttr-server)
-    implementation("org.tatrman:server-proto:$spineVersion")
-    implementation("org.tatrman:otel-config:$spineVersion")
-    implementation("org.tatrman:logging-config:$spineVersion")
-    implementation("org.tatrman:ktor-configurator:$spineVersion")
-    implementation("org.tatrman:db-common:$spineVersion")
-    implementation("org.tatrman:data-formatter:$spineVersion")
-    implementation("org.tatrman:fuzzy-common:$spineVersion")
-    implementation("org.tatrman:whois-common:$spineVersion")
-    implementation("org.tatrman:keycloak-auth:$spineVersion")
-    implementation("org.tatrman:meta-client:$spineVersion")
-    implementation("org.tatrman:llm-client:$spineVersion")
+fun read(url: String): String {
+    var failure: Exception? = null
+    repeat(3) { attempt ->
+        try {
+            val connection = URI(url).toURL().openConnection() as HttpURLConnection
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 30_000
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } catch (e: java.io.IOException) {
+            failure = e
+            Thread.sleep(2_000L * (attempt + 1))
+        }
+    }
+    throw GradleException("could not read $url, so nothing is known", failure)
 }
 
-// The 18 org.tatrman:* coordinates the spine must expose on Central.
-val expectedSpine = listOf(
-    "ttr-parser", "ttr-writer", "ttr-semantics", "ttr-metadata", "ttr-metadata-git",
-    "ttr-plan-proto", "ttr-translator", "server-proto", "otel-config", "logging-config",
-    "ktor-configurator", "db-common", "data-formatter", "fuzzy-common", "whois-common",
-    "keycloak-auth", "meta-client", "llm-client",
-)
+/** Every artifact of the group, from Central's own index, at the version its metadata calls the release. */
+fun newestOnCentral(): Map<String, String> {
+    val artifacts =
+        Regex("href=\"([a-z0-9][a-z0-9-]*)/\"")
+            .findAll(read("$central/org/tatrman/"))
+            .map { it.groupValues[1] }
+            .toSortedSet()
+    // An index that changed its shape must not read as "nothing to check".
+    val known = listOf("server-proto", "ttr-plan-proto")
+    check(artifacts.containsAll(known)) { "Central's index of org.tatrman lists none of $known: $artifacts" }
+    return artifacts.associateWith { artifact ->
+        val metadata = read("$central/org/tatrman/$artifact/maven-metadata.xml")
+        requireNotNull(Regex("<release>([^<]+)</release>").find(metadata)) { "no <release> for $artifact" }
+            .groupValues[1]
+    }
+}
 
 tasks.register("verifyPublicResolution") {
-    val runtimeClasspath = configurations.named("runtimeClasspath")
-    val versions = "spine=$spineVersion, metadata=$metadataVersion"
+    // One configuration per artifact: resolved together, a newer version asked by one would hide what another lacks.
+    val runtime = configurations.runtimeClasspath.get().attributes
+    val alone =
+        newestOnCentral().map { (artifact, version) ->
+            val coordinate = "org.tatrman:$artifact:$version"
+            val configuration = configurations.detachedConfiguration(dependencies.create(coordinate))
+            runtime.keySet().forEach { key ->
+                @Suppress("UNCHECKED_CAST")
+                val attribute = key as Attribute<Any>
+                configuration.attributes.attribute(attribute, runtime.getAttribute(attribute)!!)
+            }
+            coordinate to configuration
+        }
+    val alsoUsed = alsoFrom
     doLast {
-        val rc = runtimeClasspath.get()
-        require(rc.files.isNotEmpty()) {
-            "no artifacts resolved — Central publish incomplete or not yet synced ($versions)"
+        val broken =
+            alone.mapNotNull { (coordinate, configuration) ->
+                try {
+                    configuration.files
+                    null
+                } catch (e: Exception) {
+                    val cause = generateSequence<Throwable>(e) { it.cause }.last()
+                    coordinate to cause.message.orEmpty().lineSequence().first()
+                }
+            }
+        if (alsoUsed != null) println("NOT A PROOF: org.tatrman was also looked for in $alsoUsed")
+        println("${alone.size - broken.size} of ${alone.size} org.tatrman artifacts resolve")
+        if (broken.isNotEmpty()) {
+            throw GradleException(
+                broken.joinToString("\n", prefix = "do not resolve from Maven Central:\n") { (coordinate, why) ->
+                    "  $coordinate: $why"
+                },
+            )
         }
-        // Identify the org.tatrman:* components by GROUP (accurate), not filename.
-        val tatrman = rc.incoming.resolutionResult.allComponents
-            .mapNotNull { it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
-            .filter { it.group == "org.tatrman" }
-            .associate { it.module to it.version }
-        val missing = expectedSpine.filter { it !in tatrman }
-        require(missing.isEmpty()) {
-            "resolved from Central, but these org.tatrman:* coordinates are MISSING at the given version(s): $missing ($versions)"
-        }
-        println("✅ resolved ${rc.files.size} files anonymously from Maven Central ($versions)")
-        println("   all ${expectedSpine.size} org.tatrman:* spine artifacts present:")
-        expectedSpine.sorted().forEach { println("     org.tatrman:$it:${tatrman[it]}") }
     }
 }

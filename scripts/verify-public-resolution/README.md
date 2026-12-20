@@ -1,44 +1,31 @@
-# verify-public-resolution — the SV-P1 S4 phase-DONE proof
+# verify-public-resolution
 
-A standalone Gradle project that resolves **every published TTR spine artifact
-from Maven Central only** — no GitHub Packages, no credentials. If it resolves,
-the `org.tatrman:*` coordinates are genuinely public (RO-17).
+Does every `org.tatrman` artifact on Maven Central resolve for someone who has Maven Central only?
 
-## Run
+A standalone Gradle build, not part of the repository's build. It reads the group's index on Central, takes each
+artifact's newest release, and resolves each **on its own**, files included, with no GitHub Packages and no
+credential. It fails with the list of those that do not resolve and the first thing each one is missing.
 
-On a machine/container with **no** `~/.gradle` credentials:
+## When it runs, and who reads it
+
+`.github/workflows/public-resolution.yml` runs it every Monday and on dispatch. Dispatch it after a `-RELEASE`, two
+hours later: Central's index lags.
+
+**A red run is read by whoever cuts the releases of this repository and of `ttr-core`.** GitHub mails a failed
+scheduled run to the person who last changed the schedule. It means something already public is broken. A version on
+Central cannot be edited: publish what is missing, or a new version.
+
+Before a release, `scripts/check_central_deps.py` (in `publish.yml`) asks the same question of the POMs about to be
+published. This build asks it of what is there.
+
+## By hand
 
 ```bash
-cd scripts/verify-public-resolution
-gradle -PspineVersion=0.9.0 verifyPublicResolution --refresh-dependencies
-# or inspect the tree:
-gradle -PspineVersion=0.9.0 dependencies --configuration spine --refresh-dependencies
+./gradlew -p scripts/verify-public-resolution verifyPublicResolution --refresh-dependencies
 ```
 
-`--refresh-dependencies` defeats any local cache so this is a true anonymous
-fetch. Use a fresh `-g` Gradle home (`gradle -g /tmp/empty-gradle-home …`) to be
-certain no cached credentialed copy is used.
+Your own Gradle home may hold copies taken from GitHub Packages. For a proof, run it with a fresh one (`-g` and an
+empty folder) or in a clean container.
 
-## Artifacts checked
-
-The 7 tatrman toolchain modules (`ttr-parser`, `ttr-writer`, `ttr-semantics`,
-`ttr-metadata`, `ttr-metadata-git`, `ttr-plan-proto`, `ttr-translator`) and the
-11 tatrman-server libs (`server-proto`, `otel-config`, `logging-config`,
-`ktor-configurator`, `db-common`, `data-formatter`, `fuzzy-common`,
-`whois-common`, `keycloak-auth`, `meta-client`, `llm-client`).
-
-## Versions
-
-The read spine did not publish under one uniform version. Pass what you are
-verifying: `-PspineVersion` (default `0.9.0`) covers most; the `ttr-metadata`
-pair uses `-PmetadataVersion` (default `0.9.1`). Adjust as the Central line
-evolves.
-
-## Caveats
-
-- **Cannot pass until S4 T4/T5 have published to Central.** Until then the
-  coordinates only exist on GitHub Packages (credentialed) and this fails by
-  design.
-- **Central CDN/search sync lags a release by ~15–120 min.** Don't treat a
-  failure as real until ~2 h after the portal release.
-- Reruns at every future gate and at SV-P6 as the standing public-access proof.
+To try a repair before publishing it, `-PalsoFrom=<maven repository folder>` looks there for `org.tatrman` first.
+Such a run says `NOT A PROOF`.

@@ -1,0 +1,28 @@
+name: Public resolution from Maven Central
+
+# Does every org.tatrman library on Maven Central still resolve for someone who has Maven Central only?
+# Weekly, and by hand after a -RELEASE (give Central two hours first: it lags).
+#
+# Who reads a red run: whoever cuts the releases of this repository and of ttr-core. GitHub mails a failed scheduled
+# run to the person who last changed the schedule; the log names each artifact that does not resolve.
+# See scripts/verify-public-resolution/README.md. No secret and no token is used.
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Resolve every org.tatrman artifact at its newest version, each on its own
+        run: ./gradlew -p scripts/verify-public-resolution verifyPublicResolution --refresh-dependencies --no-configuration-cache
