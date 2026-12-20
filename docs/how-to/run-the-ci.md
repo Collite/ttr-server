@@ -14,7 +14,7 @@ Monday at 05:00 UTC (the OpenMetadata conformance).
 | `component-test` | the Testcontainers tier of the Kotlin units; the document store's database cases are skipped here and run in `docwh-store-db` | `just test-component` (needs Docker) |
 | `docwh-store-db` | builds `images/docwh-postgres` (amd64, no push) and runs the document store's database cases strictly, so a missing image fails instead of skipping | `docker build -t local-docwh-postgres:dev images/docwh-postgres`, then `just test-docwh-store-db local-docwh-postgres:dev` (needs Docker) |
 | `conformance` | the gating service-level conformance corpora (resolver, fuzzy match, grounding) and their content hashes | `just conformance-service-level` ([run the conformance suite](run-conformance.md)) |
-| `docs-check` | the catalog generator's specs, the generated catalog is current, every unit has `docs/unit.toml`, the docs site builds with `mkdocs build --strict` | `python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py'` and `just docs-check` (needs `uv`) |
+| `docs-check` | the specs of the catalog generator and of the download retries, the generated catalog is current, every unit has `docs/unit.toml`, the docs site builds with `mkdocs build --strict` | `python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py'` and `just docs-check` (needs `uv`) |
 | `golem-py`, `nlp`, `morph-studio`, `ttr-nlp`, `ttr-morph`, `ttr-sqlalchemy`, `worker-docproc`, `worker-polars` | ruff, mypy where configured, pytest; the two wheels are also built and checked | in the unit's folder: `uv run ruff check .`, `uv run mypy`, `uv run pytest -q`; or `just lint-py <unit>` and `just test-py <unit>`. `worker-polars` needs `./gradlew :shared:proto:preparePythonPackage` first |
 | `connect-openmetadata` | ruff, mypy, pytest of `connectors/openmetadata`, only when it changed | in `connectors/openmetadata`: `uv sync --locked`, then `uv run --locked ruff check .`, `mypy`, `pytest -q` |
 | `om-conformance` | the connector against a disposable local OpenMetadata, when it changed and weekly | `just om-up`, `just om-test`, `just om-image-test`, then `just om-down` ([sync to OpenMetadata](sync-to-openmetadata.md)) |
@@ -26,6 +26,25 @@ Monday at 05:00 UTC (the OpenMetadata conformance).
 | `spdx` | the SPDX header on every source file, plus the self-tests of the guard scripts | `bash scripts/check-spdx.sh` (`bash scripts/add-spdx.sh` adds headers) |
 | `helm` | the umbrella chart lints, its golden output is current, the render guards refuse bad values | `just charts` |
 | `helm-install` | the `values-kind-ci.yaml` subset installs on a kind cluster and becomes Ready; the published metadata image answers over gRPC | see [run locally](run-locally.md#install-a-subset-in-a-local-kind-cluster); runs nightly, on dispatch, or on a pull request labelled `chart-install` |
+
+## Failed downloads and the dependency cache
+
+The steps that run Gradle go through `scripts/ci_download_retry.py`. It repeats a step, at most three times, only when
+every failure in Gradle's report is a failed download. A failed test or a compile error stays red after one run. Below
+that, `gradle.properties` makes Gradle itself try a busy registry six times instead of three, and the wrapper tries its
+own download again. The standalone build `scripts/verify-grounding-kernel` does not read that file, so there only the
+script helps. To reproduce a step, run the command without the script.
+
+The jobs that run Gradle have a time limit (60 minutes for `build`, 45 for `component-test`, 40 for `docwh-store-db`,
+20 for the others), because a build that hangs does not fail by itself. A `build` job that runs into it prints a
+thread dump of its Java processes in the step "thread dump of a cancelled build".
+
+Every job reads the dependency cache through `.github/actions/gradle-dependencies`, and only the `build` job on
+`master` writes it, because that job resolves the most. The cache holds downloaded dependencies, the Gradle
+distribution and Gradle's folder for that version (compiled build scripts, unpacked plugins), never the output of a
+task. Its key changes with the version catalog, the wrapper and the build scripts, and a new Gradle version starts
+without an entry. GitHub removes an entry that nothing has read for seven days, or the ones read longest ago when the
+repository is over its limit. A job that finds no entry downloads what it needs.
 
 ## Release and maintenance workflows
 
@@ -40,6 +59,7 @@ Monday at 05:00 UTC (the OpenMetadata conformance).
 | `n8n-nodes.yml` | pull requests and pushes touching the n8n connector, tag `n8n-nodes-tatrman/v*`, dispatch | checks the n8n nodes; on a tag publishes the npm package and image |
 | `platform-question.yml` | pushes and pull requests touching the connector, tag `platform-question/v*` | validates the contract; on a tag releases the archive |
 | `export-lists.yml` | dispatch (started by `publish-morph.yml`) | re-exports the gazetteer lists from a snapshot |
+| `gradle-retry.yml` | changes to `gradle.properties`, the Gradle wrapper or the retry scripts | `python3 scripts/check_gradle_retry.py`: Gradle still retries as configured, and the script still recognises a failed download |
 | `mirror-base-images.yml` | weekly, dispatch | mirrors upstream base images to GHCR |
 | `n8n-base-mirror.yml` | dispatch | mirrors the pinned n8n base image |
 | `validate-central-token.yml` | dispatch | checks that the Maven Central token works |

@@ -35,6 +35,7 @@ jobs:
   # breaking-change reference; Java and the packages token are for the two Gradle checks.
   docs-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
@@ -52,13 +53,16 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
       - name: catalog generator specs
         run: python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py' -v
+      - name: download retry specs
+        run: python3 -m unittest discover -s scripts/tests -p 'test_ci_download_retry.py' -v
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
       - name: docs-check
-        run: just docs-check
+        run: python3 scripts/ci_download_retry.py just docs-check
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -73,6 +77,9 @@ jobs:
   # To accept a deliberate wire change: `just proto-baseline`, review, commit.
   build:
     runs-on: ubuntu-latest
+    # A green run takes up to 26 minutes. The rest is room for a step that is repeated after a failed download.
+    # Without a limit a build that hangs holds the runner for GitHub's six hours.
+    timeout-minutes: 60
     permissions:
       contents: read
       # Authenticates to the `Collite/ttr-core` GitHub Packages repo for the TTR
@@ -85,10 +92,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        id: gradle
+        uses: ./.github/actions/gradle-dependencies
 
       - name: build
-        run: ./gradlew build
+        run: python3 scripts/ci_download_retry.py ./gradlew build
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -100,15 +109,36 @@ jobs:
       # cannot see (it wires `project()` edges). `--no-configuration-cache` as in publish.yml.
       - name: grounding kernel consumer check
         run: |
-          ./gradlew --no-configuration-cache \
+          python3 scripts/ci_download_retry.py ./gradlew --no-configuration-cache \
             :shared:proto:publishToMavenLocal \
             :shared:libs:kotlin:text:publishToMavenLocal \
             :shared:libs:kotlin:grounding-core:publishToMavenLocal \
             :shared:libs:kotlin:grounding-lexicon:publishToMavenLocal
-          ./gradlew -p scripts/verify-grounding-kernel build
+          python3 scripts/ci_download_retry.py ./gradlew -p scripts/verify-grounding-kernel build
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # A build that ran into the time limit prints nothing about why. This says where its Java processes wait.
+      - name: thread dump of a cancelled build
+        if: cancelled()
+        run: for pid in $(pgrep -x java); do timeout 20 jstack "$pid" || true; done
+
+      # This job resolves the most, so it alone fills the cache the others read: the first job to save a key
+      # wins, and a small one would leave the rest to be downloaded in every run. Keep these the last steps.
+      - name: downloaded dependencies
+        if: always()
+        run: echo "$(find ~/.gradle/caches/modules-2/files-2.1 -type f | wc -l) dependency files, ${{ steps.gradle.outputs.files }} of them from the cache"
+
+      - name: save the Gradle dependencies
+        if: github.ref == 'refs/heads/master' && steps.gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/[0-9]*.*
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle.outputs.key }}
 
   # The real-dependency (Testcontainers) component tier.
   #
@@ -148,7 +178,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
 
       # pgmq-client's round-trip spec drives the Python worker peer in this checkout through uv;
       # DX_REQUIRE_PEER makes those legs fail instead of skipping when the peer cannot run.
@@ -160,7 +191,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
       - name: component tier (Testcontainers)
-        run: just test-component
+        run: python3 scripts/ci_download_retry.py just test-component
         env:
           DX_REQUIRE_PEER: 'true'
           GITHUB_ACTOR: ${{ github.actor }}
@@ -200,7 +231,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
@@ -218,7 +250,7 @@ jobs:
           cache-to: type=gha,scope=docwh-postgres,mode=max
 
       - name: the Store's database cases (strict)
-        run: just test-docwh-store-db local-docwh-postgres:ci
+        run: python3 scripts/ci_download_retry.py just test-docwh-store-db local-docwh-postgres:ci
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -256,6 +288,7 @@ jobs:
   # required. See conformance/README.md.
   conformance:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
@@ -266,7 +299,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
 
       - uses: actions/setup-python@v7
         with:
@@ -282,7 +316,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
       - name: conformance (service-level, gating)
-        run: just conformance-service-level
+        run: python3 scripts/ci_download_retry.py just conformance-service-level
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -335,6 +369,7 @@ jobs:
   # task runs before the image build in `release-image.yml`.
   worker-polars:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       # The root build resolves the TTR toolchain from `Collite/ttr-core` on GitHub Packages, as in `build`.
@@ -346,7 +381,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
 
       - uses: actions/setup-python@v7
         with:
@@ -358,7 +394,7 @@ jobs:
           enable-cache: true
 
       - name: generate the shared-proto Python package
-        run: ./gradlew :shared:proto:preparePythonPackage --no-configuration-cache
+        run: python3 scripts/ci_download_retry.py ./gradlew :shared:proto:preparePythonPackage --no-configuration-cache
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

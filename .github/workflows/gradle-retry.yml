@@ -1,0 +1,31 @@
+name: gradle-retry
+
+# The download retries rest on two internal settings of Gradle and on the words of its report. An update of
+# Gradle can take either away without a word, so this runs when one of them changes, not on every push.
+on:
+  push:
+    branches: [master]
+    paths: &paths
+      - gradle.properties
+      - gradle/wrapper/**
+      - scripts/check_gradle_retry.py
+      - scripts/ci_download_retry.py
+      - .github/workflows/gradle-retry.yml
+  pull_request:
+    branches: [master]
+    paths: *paths
+
+jobs:
+  gradle-retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Gradle still retries, and its report still reads the same
+        run: python3 scripts/check_gradle_retry.py
