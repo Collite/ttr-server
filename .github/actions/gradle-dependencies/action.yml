@@ -1,0 +1,42 @@
+name: Gradle dependencies
+description: >-
+  Restores the libraries and plugins Gradle has downloaded, Gradle itself, and the folder of its version
+  (compiled build scripts, unpacked plugins; every job would make them again). One entry for all jobs,
+  written by the one job that needs the most (the last step of `build` in ci.yml) and only on master, so a
+  branch cannot leave files for others. No task's output is in it: not Gradle's build cache.
+
+# The key changes with every file that can name a dependency. On a branch an older entry of the same
+# Gradle version is better than none: the job downloads what is missing, and Gradle finds a compiled
+# script by its content. A new Gradle version starts without an entry. So does every new key on master:
+# what is no longer used does not stay for ever. GitHub drops an entry that was not read for seven days,
+# and the least recently read ones above the repository's limit.
+outputs:
+  cache-hit:
+    description: "'true' when the entry for exactly these dependency files was found"
+    value: ${{ steps.restore.outputs.cache-hit }}
+  key:
+    description: the key to save under
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  files:
+    description: how many files came out of the cache
+    value: ${{ steps.count.outputs.files }}
+
+runs:
+  using: composite
+  steps:
+    - id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/caches/[0-9]*.*
+          ~/.gradle/wrapper/dists
+        key: gradle-dependencies-v1-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ hashFiles('gradle/libs.versions.toml', '**/*.gradle.kts') }}
+        restore-keys: ${{ github.ref != 'refs/heads/master' && format('gradle-dependencies-v1-{0}-{1}-', runner.os, hashFiles('gradle/wrapper/gradle-wrapper.properties')) || '' }}
+    - id: count
+      shell: bash
+      run: |
+        mkdir -p ~/.gradle/caches/modules-2/files-2.1  # absent when no entry was found
+        files=$(find ~/.gradle/caches/modules-2/files-2.1 -type f | wc -l)
+        echo "files=$files" >> "$GITHUB_OUTPUT"
+        echo "$files dependency files restored"

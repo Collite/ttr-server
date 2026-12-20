@@ -58,7 +58,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
       - name: docs-check
         run: python3 scripts/ci_download_retry.py just docs-check
         env:
@@ -87,7 +88,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        id: gradle
+        uses: ./.github/actions/gradle-dependencies
 
       - name: build
         run: python3 scripts/ci_download_retry.py ./gradlew build
@@ -111,6 +114,22 @@ jobs:
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # This job resolves the most, so it alone fills the cache the others read: the first job to save a key
+      # wins, and a small one would leave the rest to be downloaded in every run. Keep these the last steps.
+      - name: downloaded dependencies
+        if: always()
+        run: echo "$(find ~/.gradle/caches/modules-2/files-2.1 -type f | wc -l) dependency files, ${{ steps.gradle.outputs.files }} of them from the cache"
+
+      - name: save the Gradle dependencies
+        if: github.ref == 'refs/heads/master' && steps.gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/[0-9]*.*
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle.outputs.key }}
 
   # The real-dependency (Testcontainers) component tier.
   #
@@ -150,7 +169,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
 
       # pgmq-client's round-trip spec drives the Python worker peer in this checkout through uv;
       # DX_REQUIRE_PEER makes those legs fail instead of skipping when the peer cannot run.
@@ -202,7 +222,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
@@ -268,7 +289,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
 
       - uses: actions/setup-python@v7
         with:
@@ -348,7 +370,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      - name: Gradle dependencies
+        uses: ./.github/actions/gradle-dependencies
 
       - uses: actions/setup-python@v7
         with:
