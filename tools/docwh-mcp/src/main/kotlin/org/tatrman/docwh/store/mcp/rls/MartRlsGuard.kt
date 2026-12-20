@@ -39,13 +39,14 @@ class MartRlsGuard(
         args: JsonObject,
         bearer: String?,
     ): RlsDecision {
-        val identity = IdentityResolver.fromBearer(bearer)
+        val identity by lazy { IdentityResolver.fromBearer(bearer) }
         return when (MartRls.scopeOf(toolName)) {
             MartScope.MART_READ -> checkMartRead(args, identity)
             MartScope.ADMIN_WRITE ->
                 if (adminRole in identity.roles) RlsDecision.Allow else deny("write ops are ops/admin-gated")
-            // List returns only the caller's own visible marts — the store scopes by principal.
-            MartScope.CALLER_SCOPED -> RlsDecision.Allow
+            // Store authenticates the forwarded bearer and filters the list.
+            MartScope.CALLER_SCOPED ->
+                if (bearer.isNullOrBlank()) deny("an authenticated caller is required") else RlsDecision.Allow
             MartScope.AUTHENTICATED ->
                 if (identity.userId.isNotBlank()) RlsDecision.Allow else deny("an authenticated caller is required")
             // Fail closed: an unmapped tool is never silently forwarded unscoped.

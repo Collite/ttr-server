@@ -8,6 +8,14 @@ is used only after the administrator check. The administrator role is
 `docwh.mcp.auth.admin-role` (`DOCWH_MCP_AUTH_ADMIN_ROLE`), default `kantheon-admin`;
 set it to the role your realm grants its administrators.
 
+`library.listNotebooks` forwards the caller's `bearer` argument to Store.
+Store verifies the identity and lists notebooks visible by ownership or a visibility
+role, with each notebook's walk fields. An authenticated caller without visible marts
+receives an empty list. Missing credentials and Store's notebook identity refusal
+yield `PERMISSION_DENIED`. Other upstream errors retain their existing handling.
+User listing requires both an explicit issuer and an explicit audience in Store.
+See the [Store README](../../services/docwh-store/README.md) for the settings.
+
 Run the isolated tests from the Server root with
 `./gradlew :tools:docwh-mcp:test :tools:docwh-mcp:ktlintCheck`. They use
 synthetic callers and simulated peers. The module uses Server's capabilities

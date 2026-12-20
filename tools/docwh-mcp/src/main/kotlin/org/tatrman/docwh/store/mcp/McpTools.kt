@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.docwh.store.mcp
 
+import io.ktor.http.HttpStatusCode
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
@@ -8,16 +9,19 @@ import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import org.tatrman.docwh.store.mcp.rls.MartRls
+import org.tatrman.docwh.store.mcp.rls.MartScope
 
 /**
  * The `library.*` tool surface — thin forwards to docwh-store.
  * Each tool maps its args to a [ForwardSpec] (via [LibrarySpecs]) and the
- * [LibraryForwarder] issues the call carrying the caller bearer. Zero logic.
+ * [LibraryForwarder] issues the call carrying the caller bearer.
  *
  * The caller forwards the on-behalf-of bearer through the `bearer` argument.
  *
@@ -359,15 +363,19 @@ class McpTools(
             }
         }
 
-        val adminWrite =
-            rlsGuard != null &&
-                storeServiceToken.isNotBlank() &&
-                org.tatrman.docwh.store.mcp.rls.MartRls
-                    .scopeOf(toolName) == org.tatrman.docwh.store.mcp.rls.MartScope.ADMIN_WRITE
+        val scope = MartRls.scopeOf(toolName)
+        val adminWrite = rlsGuard != null && storeServiceToken.isNotBlank() && scope == MartScope.ADMIN_WRITE
         val result = forwarder.forward(spec, if (adminWrite) storeServiceToken else bearer)
+        val body = structured(result.body)
+        if (scope == MartScope.CALLER_SCOPED &&
+            result.status == HttpStatusCode.Unauthorized.value &&
+            body["error"] == JsonPrimitive("notebook_identity_required")
+        ) {
+            return refused("PERMISSION_DENIED", "an authenticated caller is required")
+        }
         return CallToolResult(
             content = listOf(TextContent(result.body)),
-            structuredContent = structured(result.body),
+            structuredContent = body,
             isError = result.status >= 400,
         )
     }

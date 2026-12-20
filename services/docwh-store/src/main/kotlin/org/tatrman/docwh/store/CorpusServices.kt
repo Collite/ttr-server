@@ -303,17 +303,7 @@ class CorpusServices(
                         tx,
                         stores.embedConfig.dimensions,
                     ),
-                identity =
-                    CallerIdentity(
-                        if (config.hasPath(
-                                "docwh.store.service-token",
-                            )
-                        ) {
-                            config.getString("docwh.store.service-token")
-                        } else {
-                            ""
-                        },
-                    ),
+                identity = CallerIdentity.fromConfig(config),
             )
         }
     }

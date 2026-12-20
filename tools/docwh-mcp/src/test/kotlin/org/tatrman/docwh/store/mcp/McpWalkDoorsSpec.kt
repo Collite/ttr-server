@@ -7,6 +7,7 @@ import io.kotest.matchers.string.shouldContain
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
@@ -34,6 +35,7 @@ class McpWalkDoorsSpec :
             """{"id":"A","ownerUserId":"ann","visibilityRoles":["platform-area-a"],""" +
                 """"memberCount":3,"nodeCount":5,"graphHops":2,"includePages":true,"conceptFloor":0.65}"""
         val seen = mutableListOf<String>()
+        val listBearers = mutableListOf<String?>()
         val forwarder =
             LibraryForwarder(
                 HttpClient(
@@ -42,7 +44,35 @@ class McpWalkDoorsSpec :
                         val json = headersOf("Content-Type", "application/json")
                         when (request.url.encodedPath) {
                             "/notebooks/A" -> respond(reading, HttpStatusCode.OK, json)
-                            "/notebooks" -> respond("[$reading]", HttpStatusCode.OK, json)
+                            "/notebooks" -> {
+                                val authorization = request.headers[HttpHeaders.Authorization]
+                                listBearers += authorization
+                                when (authorization) {
+                                    "Bearer first-caller" -> respond("[$reading]", HttpStatusCode.OK, json)
+                                    "Bearer second-caller" ->
+                                        respond("""[{"id":"B","ownerUserId":"bob"}]""", HttpStatusCode.OK, json)
+                                    "Bearer store-offline" ->
+                                        respond(
+                                            """{"error":"store_unavailable"}""",
+                                            HttpStatusCode.ServiceUnavailable,
+                                            json,
+                                        )
+                                    "Bearer gateway-rejection" ->
+                                        respond(
+                                            """{"error":"gateway_unauthorized"}""",
+                                            HttpStatusCode.Unauthorized,
+                                            json,
+                                        )
+                                    else ->
+                                        respond(
+                                            """{"error":"notebook_identity_required"}""",
+                                            HttpStatusCode.Unauthorized,
+                                            json,
+                                        )
+                                }
+                            }
+                            "/query" ->
+                                respond("""{"error":"notebook_identity_required"}""", HttpStatusCode.Unauthorized, json)
                             "/traverse" ->
                                 respond(
                                     """{"nodes":[{"id":7,"kind":"unit","title":"U","distance":1},""" +
@@ -102,8 +132,10 @@ class McpWalkDoorsSpec :
             seen shouldBe listOf("/notebooks/A")
         }
 
-        test("library.listNotebooks carries each mart's nodeCount and graphHops") {
-            val r = call(McpTools(forwarder), "library.listNotebooks", "{}")
+        test("library.listNotebooks forwards each caller unchanged and preserves Store's scoped walk fields") {
+            val tools = McpTools(forwarder, MartRlsGuard(forwarder), "service-writes")
+            listBearers.clear()
+            val r = call(tools, "library.listNotebooks", """{"bearer":"first-caller"}""")
             r.isError shouldBe false
             val mart =
                 r.structuredContent!!["result"]!!
@@ -114,6 +146,45 @@ class McpWalkDoorsSpec :
             mart["graphHops"]!!.jsonPrimitive.int shouldBe 2
             mart["includePages"]!!.jsonPrimitive.content shouldBe "true"
             mart["conceptFloor"]!!.jsonPrimitive.content shouldBe "0.65"
+            val other = call(tools, "library.listNotebooks", """{"bearer":"second-caller"}""")
+            other.isError shouldBe false
+            val otherMarts = other.structuredContent!!["result"]!!.jsonArray
+            val otherMart = otherMarts.single().jsonObject
+            otherMart["id"]!!.jsonPrimitive.content shouldBe "B"
+            listBearers shouldBe listOf("Bearer first-caller", "Bearer second-caller")
+        }
+
+        test("library.listNotebooks refuses missing and Store-rejected credentials") {
+            val tools = McpTools(forwarder, MartRlsGuard(forwarder), "service-writes")
+            listBearers.clear()
+            call(tools, "library.listNotebooks", "{}").let {
+                it.isError shouldBe true
+                it.structuredContent!!["error"]!!.jsonPrimitive.content shouldBe "PERMISSION_DENIED"
+            }
+            listBearers shouldBe emptyList()
+            call(tools, "library.listNotebooks", """{"bearer":"rejected-caller"}""").let {
+                it.isError shouldBe true
+                it.structuredContent!!["error"]!!.jsonPrimitive.content shouldBe "PERMISSION_DENIED"
+            }
+            listBearers shouldBe listOf("Bearer rejected-caller")
+        }
+
+        test("the list identity mapping preserves Store outages, intermediary errors and other tool replies") {
+            val tools = McpTools(forwarder, MartRlsGuard(forwarder), "service-writes")
+            val upstreamErrors =
+                listOf(
+                    "store-offline" to "store_unavailable",
+                    "gateway-rejection" to "gateway_unauthorized",
+                )
+            for ((bearer, error) in upstreamErrors) {
+                val response = call(tools, "library.listNotebooks", """{"bearer":"$bearer"}""")
+                response.isError shouldBe true
+                response.structuredContent!!["error"]!!.jsonPrimitive.content shouldBe error
+            }
+            val bearer = jwt(listOf("platform-area-a"))
+            val named = call(tools, "library.search", """{"notebookId":"A","bearer":"$bearer"}""")
+            named.isError shouldBe true
+            named.structuredContent!!["error"]!!.jsonPrimitive.content shouldBe "notebook_identity_required"
         }
 
         test("the tool descriptions say what the new fields are") {

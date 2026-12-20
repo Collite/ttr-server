@@ -176,6 +176,11 @@ class BrowseRoutesSpec :
                 .jsonObject["error"]!!
                 .jsonPrimitive.content
 
+        suspend fun HttpClient.listNotebooks() =
+            get("/notebooks") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+            }
+
         test("GET /pages/{id}: the page, its conceptRef and the units it derives from — inside the mart only") {
             val w = world()
             app(w.c) {
@@ -691,7 +696,7 @@ class BrowseRoutesSpec :
                 }
                 // every mart of the list carries its own
                 Json
-                    .parseToJsonElement(client.get("/notebooks").bodyAsText())
+                    .parseToJsonElement(client.listNotebooks().bodyAsText())
                     .jsonArray
                     .associate {
                         it.jsonObject["id"]!!.jsonPrimitive.content to
@@ -730,7 +735,7 @@ class BrowseRoutesSpec :
                     b.keys.intersect(walkKeys) shouldBe emptySet()
                 }
                 client.get("/notebooks/B").status shouldBe HttpStatusCode.OK // the ACL fetch never computes it
-                client.get("/notebooks").let {
+                client.listNotebooks().let {
                     it.status shouldBe HttpStatusCode.OK
                     val marts =
                         Json.parseToJsonElement(it.bodyAsText()).jsonArray.associateBy { m ->
@@ -783,10 +788,10 @@ class BrowseRoutesSpec :
                     install(ContentNegotiation) { json() }
                     routing { notebookRoutes(NotebookService(w.c.notebooks, w.c.tx), CallerIdentity(token)) }
                 }
-                plain = client.get("/notebooks").bodyAsText() to client.get("/notebooks/A").bodyAsText()
+                plain = client.listNotebooks().bodyAsText() to client.get("/notebooks/A").bodyAsText()
             }
             app(w.c) {
-                val list = Json.parseToJsonElement(client.get("/notebooks").bodyAsText()).jsonArray
+                val list = Json.parseToJsonElement(client.listNotebooks().bodyAsText()).jsonArray
                 JsonArray(list.map { JsonObject(it.jsonObject - walkKeys) }) shouldBe
                     Json.parseToJsonElement(plain.first)
                 // the single reading without ?reading=walk is the pre-G2 body, byte for byte

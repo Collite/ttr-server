@@ -15,9 +15,7 @@ import java.util.UUID
 
 /**
  * Marts (notebooks) — create / list / get + m:n membership.
- * Owner comes from a fixture principal at v1; the real OBO bearer + the
- * `visibility_roles ∩ caller_roles` predicate are not enforced here yet. `visibility_roles` is
- * stored now (not yet enforced).
+ * Notebook discovery uses the same ownership and role policy as named reads at the MCP edge.
  */
 class NotebookService(
     private val notebooks: NotebookPort,
@@ -89,16 +87,6 @@ class NotebookService(
         return p
     }
 
-    /**
-     * Marts visible to the caller. At v1 this is unfiltered (every mart); the
-     * `owner == caller OR visibility_roles ∩ roles` predicate lands later — the
-     * signature already takes the principal so callers don't change then.
-     */
-    fun list(
-        @Suppress("UNUSED_PARAMETER") callerUserId: String,
-        @Suppress("UNUSED_PARAMETER") callerRoles: Set<String> = emptySet(),
-    ): List<NotebookRecord> = transactor.read { notebooks.list() }
-
     fun get(id: String): NotebookRecord? = transactor.read { notebooks.get(id) }
 
     /**
@@ -114,11 +102,11 @@ class NotebookService(
             notebooks.get(id)?.let { nb -> if (walk) readingOf(nb) else MartReading(nb) }
         }
 
-    /** Every mart with its walk fields — what `GET /notebooks` (docwh-mcp's `library.listNotebooks`) answers. */
-    fun readings(
-        @Suppress("UNUSED_PARAMETER") callerUserId: String,
-        @Suppress("UNUSED_PARAMETER") callerRoles: Set<String> = emptySet(),
-    ): List<MartReading> = transactor.read { notebooks.list().map(::readingOf) }
+    /** Enrich only the marts visible to the caller. */
+    fun readings(scope: NotebookListScope): List<MartReading> =
+        transactor.read {
+            notebooks.list().filter { scope.canRead(it) }.map(::readingOf)
+        }
 
     /**
      * The walk fields of [nb]: its profile resolved over [retrievalDefaults] gives `graphHops` and `includePages`; its
@@ -147,6 +135,23 @@ class NotebookService(
     }
 
     private val log = LoggerFactory.getLogger(NotebookService::class.java)
+}
+
+sealed interface NotebookListScope {
+    data object Service : NotebookListScope
+
+    data class User(
+        val subject: String,
+        val roles: Set<String>,
+    ) : NotebookListScope
+
+    fun canRead(notebook: NotebookRecord): Boolean =
+        when (this) {
+            Service -> true
+            is User ->
+                subject.isNotBlank() &&
+                    (notebook.ownerUserId == subject || notebook.visibilityRoles.any { it in roles })
+        }
 }
 
 /**

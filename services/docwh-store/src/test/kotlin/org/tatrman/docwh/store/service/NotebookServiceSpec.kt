@@ -14,8 +14,7 @@ import org.tatrman.docwh.store.adapters.notebook.NotebookPort
 import org.tatrman.docwh.store.retrieval.RetrievalRefusedException
 
 /**
- * Marts (notebooks): create / list / get, owner from a fixture
- * principal, `visibility_roles` stored (the store does not enforce them).
+ * Marts (notebooks): create, discovery, and lookup.
  */
 class NotebookServiceSpec :
     StringSpec({
@@ -33,11 +32,16 @@ class NotebookServiceSpec :
             service.get(nb.id)!!.displayName shouldBe "Finance"
         }
 
-        "list returns every mart at v1 (the store applies no visibility predicate)" {
+        "readings follow ownership and visibility roles, and service readings include every mart" {
             val service = NotebookService(InMemoryNotebookAdapter(), SnapshotTransactor())
             val a = service.create("A", "user-a")
-            val b = service.create("B", "someone-else")
-            service.list("user-a").map { it.id } shouldContainExactlyInAnyOrder listOf(a.id, b.id)
+            val b = service.create("B", "someone-else", listOf("grant-b"))
+            service.readings(NotebookListScope.User("user-a", emptySet())).map { it.record.id } shouldBe listOf(a.id)
+            val roleReadings = service.readings(NotebookListScope.User("user-a", setOf("grant-b")))
+            roleReadings.map { it.record.id } shouldContainExactlyInAnyOrder listOf(a.id, b.id)
+            service.readings(NotebookListScope.User("", setOf("grant-b"))) shouldBe emptyList()
+            val serviceReadings = service.readings(NotebookListScope.Service)
+            serviceReadings.map { it.record.id } shouldContainExactlyInAnyOrder listOf(a.id, b.id)
         }
 
         "get of an unknown mart is null" {
