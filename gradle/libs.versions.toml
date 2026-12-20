@@ -91,7 +91,7 @@ java-string-similarity    = "2.0.0"
 
 # Build / deploy
 jib                       = "3.4.4"
-ktlint-plugin             = "14.0.1"
+ktlint-plugin             = "15.0.1"
 
 # Security floors for libraries that only arrive through others; used as constraints, never as dependencies.
 guava                     = "33.8.0-jre"
