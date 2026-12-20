@@ -64,7 +64,7 @@ jobs:
         run: |
           echo "::notice::C-O2 ran with 0 targets — tatrman-server owns no exported gazetteer lists. This is the documented state, not a skipped step; see .github/export-targets.yaml."
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.targets.outputs.count != '0'
         with:
           enable-cache: true
@@ -126,7 +126,7 @@ jobs:
 
       - name: Open the diff PR
         if: steps.diff.outputs.changed == 'true' && github.event.inputs.open_pr == 'true'
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           branch: c-o2/expanded-lists
           title: 'C-O2: re-expand gazetteer lists'

@@ -252,7 +252,7 @@ jobs:
       # secrets configured. Same pair the Gradle step below already uses for Maven reads —
       # the PAT needs `write:packages` on top of the `read:packages` that step needs.
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ secrets.TATRMAN_PKG_USER != '' && secrets.TATRMAN_PKG_USER || github.actor }}
@@ -263,7 +263,7 @@ jobs:
       # prep both resolve it). GITHUB_TOKEN is not auto-exported to env.
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: '21' }
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
       - name: Gradle auth for Collite/ttr-core (TTR toolchain)
         if: matrix.name != 'connect-openmetadata'
         env:
