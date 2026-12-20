@@ -35,6 +35,7 @@ jobs:
   # breaking-change reference; Java and the packages token are for the two Gradle checks.
   docs-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
@@ -76,6 +77,9 @@ jobs:
   # To accept a deliberate wire change: `just proto-baseline`, review, commit.
   build:
     runs-on: ubuntu-latest
+    # A green run takes up to 26 minutes. The rest is room for a step that is repeated after a failed download.
+    # Without a limit a build that hangs holds the runner for GitHub's six hours.
+    timeout-minutes: 60
     permissions:
       contents: read
       # Authenticates to the `Collite/ttr-core` GitHub Packages repo for the TTR
@@ -114,6 +118,11 @@ jobs:
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # A build that ran into the time limit prints nothing about why. This says where its Java processes wait.
+      - name: thread dump of a cancelled build
+        if: cancelled()
+        run: for pid in $(pgrep -x java); do timeout 20 jstack "$pid" || true; done
 
       # This job resolves the most, so it alone fills the cache the others read: the first job to save a key
       # wins, and a small one would leave the rest to be downloaded in every run. Keep these the last steps.
@@ -279,6 +288,7 @@ jobs:
   # required. See conformance/README.md.
   conformance:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
@@ -359,6 +369,7 @@ jobs:
   # task runs before the image build in `release-image.yml`.
   worker-polars:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       # The root build resolves the TTR toolchain from `Collite/ttr-core` on GitHub Packages, as in `build`.
