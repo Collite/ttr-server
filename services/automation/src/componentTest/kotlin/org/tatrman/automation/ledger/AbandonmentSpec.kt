@@ -30,12 +30,15 @@ class AbandonmentSpec :
         val endings = Collections.synchronizedList(mutableListOf<TerminalRun>())
         val ledger = Ledger(budget, clock, terminalRun = { endings += it }, abandoned = { counted += it })
         val result = EvaluationResult(VerdictSummary(emptyMap(), 0), emptyList())
+        val log = LedgerLog()
+        afterSpec { log.close() }
 
         beforeEach {
             LedgerTestDb.reset()
             clock.now = t0
             counted.clear()
             endings.clear()
+            log.reset()
         }
 
         fun open(
@@ -148,6 +151,69 @@ class AbandonmentSpec :
             ledger.startEvaluation(legacy)
             status(batch) shouldBe RunStatus.RUNNING
             status(legacy) shouldBe RunStatus.RUNNING
+        }
+
+        "each abandoned run is logged once with its id and reason; an idle sweep logs nothing" {
+            ledger.abandonExpiredRuns() shouldBe emptyList()
+            log.abandoned() shouldBe emptyList()
+            val ids = List(3) { open("secret-key-$it") }
+            clock.now = t0 + Duration.ofHours(1)
+            ledger.abandonExpiredRuns().toSet() shouldBe ids.toSet()
+            log.abandoned().sorted() shouldBe
+                ids
+                    .map {
+                        "run abandoned: run=$it recipe=release_order reason=deadline dryRun=false started=$t0 writes=none"
+                    }.sorted()
+            ledger.abandonExpiredRuns() shouldBe emptyList()
+            log.abandoned().size shouldBe 3
+        }
+
+        "a claim that frees a stale key logs the old run, not the new one" {
+            val old = open("secret-key")
+            clock.now = t0 + Duration.ofHours(1)
+            val fresh = ledger.claimRun(RunOpen("new_recipe", idempotencyKey = "secret-key")) as Claim.Claimed
+            fresh.abandoned shouldBe old
+            log.abandoned() shouldBe
+                listOf(
+                    "run abandoned: run=$old recipe=release_order reason=key-reclaimed dryRun=false started=$t0 writes=none",
+                )
+        }
+
+        "the agent name a caller sent with a Golem query is not logged" {
+            val agent = "agent\nrun abandoned: run=forged"
+            val id = ledger.claimRun(RunOpen("golem:$agent", kind = RUN_KIND_QUERY)).runId
+            clock.now = t0 + Duration.ofHours(1)
+            ledger.abandonExpiredRuns() shouldBe listOf(id)
+            log.abandoned() shouldBe
+                listOf("run abandoned: run=$id recipe=golem reason=deadline dryRun=false started=$t0 writes=none")
+        }
+
+        "an abandonment that does not commit logs nothing" {
+            val id = open()
+            clock.now = t0 + Duration.ofHours(1)
+            transaction {
+                exec(
+                    """
+                    CREATE FUNCTION automation.refuse_abandon() RETURNS trigger LANGUAGE plpgsql AS
+                    $$ BEGIN RAISE EXCEPTION 'refused at commit'; END $$
+                    """.trimIndent(),
+                )
+                exec(
+                    """
+                    CREATE CONSTRAINT TRIGGER refuse_abandon AFTER UPDATE ON automation.runs
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION automation.refuse_abandon()
+                    """.trimIndent(),
+                )
+            }
+            try {
+                shouldThrow<java.sql.SQLException> { ledger.abandonExpiredRuns() }
+                status(id) shouldBe RunStatus.OPEN
+                log.abandoned() shouldBe emptyList()
+            } finally {
+                transaction { exec("DROP FUNCTION automation.refuse_abandon() CASCADE") }
+            }
+            ledger.abandonExpiredRuns() shouldBe listOf(id)
+            log.abandoned().size shouldBe 1
         }
 
         "bounded concurrent sweepers partition expired rows, skip unexpired rows and count each commit once" {

@@ -10,4 +10,7 @@ data class TerminalRun(
     val status: RunStatus,
     val startedAt: Instant,
     val endedAt: Instant,
-)
+) {
+    /** [recipe] for a metric label or a log line: a Golem query's recipe ends in the agent name its caller sent. */
+    val recipeLabel: String get() = if (kind == RUN_KIND_QUERY && recipe.startsWith("golem:")) "golem" else recipe
+}

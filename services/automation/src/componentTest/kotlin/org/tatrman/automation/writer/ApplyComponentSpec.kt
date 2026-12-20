@@ -80,6 +80,8 @@ class ApplyComponentSpec :
         afterSpec { observations.close() }
         val attempts = AdHocObservations()
         afterSpec { attempts.close() }
+        val log = LedgerLog()
+        afterSpec { log.close() }
         val subject = "subject-wet"
         val principal = "svc-hartland-automation"
         lateinit var bundle: Bundle
@@ -2647,6 +2649,22 @@ class ApplyComponentSpec :
         fun lateWrites(id: UUID) =
             section(id, "writes").filter { it.jsonObject["state"] == JsonPrimitive("deadline-exceeded") }
 
+        /** The log's one line for this run. */
+        fun logged(id: UUID) = log.abandoned().single { "run=$id " in it }
+
+        /** The line [id] gets when its writes are sealed: the totals of the stored protocol entry. */
+        fun lineOf(
+            id: UUID,
+            reason: String,
+        ): String {
+            val run = transaction { Runs.selectAll().where { Runs.id eq id }.single() }
+            val counts =
+                listOf("rows", "applied", "failed", "skipped", "unknown", "unsent", "held")
+                    .joinToString(" ") { "$it=${writesEntry(id)[it] ?: 0}" }
+            return "run abandoned: run=$id recipe=release_order reason=$reason dryRun=false " +
+                "started=${run[Runs.startedAt].toInstant()} $counts"
+        }
+
         /** Exactly one final entry, one closure and one seal. */
         fun sealedOnce(id: UUID) {
             lateWrites(id).size shouldBe 1
@@ -2656,6 +2674,7 @@ class ApplyComponentSpec :
         }
 
         "a run the clock abandons after its rows were applied seals a writes entry that counts them" {
+            val unsent = prepare({ held4711() })
             val id = stranded()
             ledger.abandonExpiredRuns() shouldContain id
             ledger.findRun(id)?.status shouldBe RunStatus.ABANDONED
@@ -2678,6 +2697,9 @@ class ApplyComponentSpec :
                     Json.parseToJsonElement("""{"sealed": true}"""),
                 )
             ledger.readRunBatch(id, subject).mode shouldBe "preview"
+            logged(id) shouldBe lineOf(id, "deadline")
+            // Swept together: the other run's counts are not its own.
+            logged(unsent).substringAfterLast(" ") shouldBe "writes=none"
         }
 
         "an abandoned run's writes entry counts every outcome once, and the counts add up to the batch" {
@@ -2737,6 +2759,9 @@ class ApplyComponentSpec :
                 )
             listOf("applied", "failed", "skipped", "unknown", "unsent", "held")
                 .sumOf { entry.getValue(it).jsonPrimitive.int } shouldBe 14
+            logged(id) shouldBe lineOf(id, "deadline")
+            logged(id).substringAfter("started=").substringAfter(" ") shouldBe
+                "rows=14 applied=6 failed=2 skipped=1 unknown=2 unsent=1 held=2"
             // The rows themselves are not touched: the unanswered history request still reads as pending.
             ledger.readRunBatch(id, subject).status(9).history shouldBe RowOutcome.HISTORY_PENDING
         }
@@ -2758,6 +2783,9 @@ class ApplyComponentSpec :
             expire()
             ledger.abandonExpiredRuns().toSet() shouldBe setOf(unsent, dry)
             listOf(unsent, dry).map { ledger.readProtocol(it, subject).sections } shouldBe before
+            logged(unsent).substringAfter("reason=").substringBefore(" started") shouldBe "deadline dryRun=false"
+            logged(dry).substringAfter("reason=").substringBefore(" started") shouldBe "deadline dryRun=true"
+            listOf(unsent, dry).forEach { logged(it).substringAfterLast(" ") shouldBe "writes=none" }
         }
 
         "a reopened idempotency key seals the writes of the run it abandons" {
@@ -2777,6 +2805,8 @@ class ApplyComponentSpec :
             writesEntry(old)["applied"] shouldBe JsonPrimitive(2)
             ledger.abandonExpiredRuns() shouldBe emptyList()
             sealedOnce(old)
+            logged(old) shouldBe lineOf(old, "key-reclaimed")
+            log.abandoned().none { claim.runId.toString() in it } shouldBe true
             section(claim.runId, "writes") shouldBe emptyList()
             seals(claim.runId) shouldBe 0
         }

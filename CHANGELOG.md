@@ -29,6 +29,10 @@ outside this repo could notice is in.
   PyPI could not be reached. A cluster that allowed this traffic only for these workers can close it. Ports, settings
   and answers are unchanged.
 
+- **`automation` writes one INFO line for each run it abandons:** `run abandoned: run=… recipe=… reason=…`, whether it was
+  a dry run, when it started, and the counts of rows that the run's protocol records. The reason is `deadline` or
+  `key-reclaimed` (a new call with the same idempotency key). No row values, keys or callers are logged.
+
 - **Security releases of the JVM libraries underneath.** The `org.tatrman:*` libraries and all JVM services build with
   Jackson 2.23.1, PostgreSQL JDBC 42.7.15, Micrometer 1.18.1, Ktor 3.6.3 and Parquet 1.17.1 with Hadoop 3.5.0. Guava
   33.8.0, json-smart 2.6.1, HttpCore 5.5.1 and BouncyCastle 1.87 are the lowest releases any service runs with. Our own
