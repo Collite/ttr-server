@@ -34,6 +34,11 @@ outside this repo could notice is in.
     paragraph in HTML pages without a doctype. Scanners report CVE-2026-75140 for 1.17.2; that fault is in jsoup's XML
     reader, which the library never reaches. Its README says what to do if your own code reads XML with jsoup.
 
+- **The `nlp`, `golem-py`, `morph-studio` and `nlp-morph-tools` images are built on Debian 13.** Debian 12 has no fix for
+  critical findings in its SQLite and zlib packages. `nlp` and `morph-studio` no longer contain a C compiler and are about
+  100 MB smaller. Ports, settings and answers are unchanged. An image built on top of `nlp` gets Debian 13 with it, and
+  has to install a compiler itself if it needs one.
+
 - **Five document warehouse libraries join the `server-libs` set.** `org.tatrman:proto-docwh` (the Store and Pipeline
   wire contracts, depending on `server-proto`), `dx-protocol`, `pgmq-client`, `doc-parser` and `docwh-operator-auth`
   are published with the next `server-libs` tag, so services outside this repository can depend on them by
