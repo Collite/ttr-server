@@ -76,8 +76,11 @@ def _pipeline(lang: str):
             "tokenize,mwt,lemma,pos,depparse" if lang == "cs"
             else "tokenize,lemma,pos,depparse,ner"
         )
+        # `download_method=None`: only the models baked into the image. Stanza's default asks
+        # the internet for a newer index when a pipeline is built, fails without it, and
+        # overwrites a model it finds out of date.
         _pipelines[lang] = stanza.Pipeline(
-            lang=lang, model_dir=MODEL_DIR, processors=processors, quiet=True
+            lang=lang, model_dir=MODEL_DIR, processors=processors, quiet=True, download_method=None
         )
     return _pipelines[lang]
 
