@@ -46,7 +46,7 @@ class FakeGateway:
         return json.dumps({"entities": [{"text": "Microsoft", "label": "ORGANIZATION"}]})
 
 
-def _routed_registry() -> EngineRegistry:
+def _routed_registry(lemmatize_cs: str = "morphodita") -> EngineRegistry:
     config = AppConfig(
         engines=EnginesConfig(
             morphodita=BackendConfig(
@@ -64,7 +64,7 @@ def _routed_registry() -> EngineRegistry:
         ),
         op_routing={
             "TOKENIZE.cs": "morphodita",
-            "LEMMATIZE.cs": "morphodita",
+            "LEMMATIZE.cs": lemmatize_cs,
             "NER.cs": EMULATED_ENGINE_NAME,
             "DETECT_LANGUAGE": "langid",
         },
@@ -138,3 +138,40 @@ async def test_getstatus_advertises_the_emulated_row_as_unpinned():
     assert ner_cs.engine == EMULATED_ENGINE_NAME
     assert ner_cs.tier == nlp_pb2.REMOTE_UNPINNED
     assert rows[("cs", "LEMMATIZE")].tier == nlp_pb2.SELF_HOSTED_PINNED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", ["Analyze", "BatchLemmatize"])
+async def test_a_refused_answer_puts_no_text_on_the_wire_or_in_the_log(call, caplog):
+    """The reason reaches the caller, and whoever reads the log. The text it is about does not."""
+    caplog.set_level("DEBUG", logger="nlp_service")
+    registry = _routed_registry(lemmatize_cs=EMULATED_ENGINE_NAME)
+    gateway = FakeGateway()
+    gateway.chat = lambda **_: json.dumps(  # type: ignore[method-assign]
+        {"tokens": [{"text": "Tajemn", "lemma": "x", "upos": "NOUN"}]}
+    )
+    registry._engines[EMULATED_ENGINE_NAME] = LlmEmulatedEngine(
+        registry._config.engines.llm_emulated, client=gateway
+    )
+    server, port = await _boot(registry)
+    try:
+        async with grpc.aio.insecure_channel(f"localhost:{port}") as ch:
+            stub = nlp_pb2_grpc.NlpServiceStub(ch)
+            if call == "Analyze":
+                resp = await stub.Analyze(
+                    nlp_pb2.AnalyzeRequest(text="Tajemníčka", language="cs", ops=[nlp_pb2.LEMMATIZE])
+                )
+                said = str(list(resp.messages))
+            else:
+                with pytest.raises(grpc.aio.AioRpcError) as failed:
+                    await stub.BatchLemmatize(nlp_pb2.BatchLemmatizeRequest(texts=["Tajemníčka"], language="cs"))
+                assert failed.value.code() == grpc.StatusCode.UNAVAILABLE
+                said = failed.value.details()
+    finally:
+        await server.stop(None)
+
+    assert "do not cover the text" in said
+    assert "do not cover the text" in caplog.text
+    for part in ("Tajemn", "íčka", "\\303"):  # the last is how a proto's text form starts an "í"
+        assert part not in said
+        assert part not in caplog.text

@@ -71,7 +71,8 @@ The Stanza backend uses only the models in its image and downloads nothing.
 `engines.llm_emulated` lets a language model stand in for an engine, through the LLM gateway, for an estate that
 cannot host the UFAL stack. It is off, and nothing routes to it in the shipped file. Enabling it and routing an op to
 it are separate decisions; a config that routes to it while it is disabled refuses to load. It covers `LEMMATIZE`,
-`POS_TAG` and `NER` in `cs` and `en`, and every route it serves carries the `REMOTE_UNPINNED` tier.
+`POS_TAG` and `NER` in `cs` and `en`, and every route it serves carries the `REMOTE_UNPINNED` tier. When the model's
+answer cannot be used, the reason says which token or entity, how long and where; it never quotes the text.
 
 ### Pipelines, lists and stages
 

@@ -212,7 +212,9 @@ class TestTheMergeRule:
 
         assert response.entities == []
         assert RV_NLP_021 in {m["code"] for m in response.messages}
-        assert any("icrosoft" in m["message"] for m in response.messages)
+        refusal = next(m["message"] for m in response.messages if m["code"] == RV_NLP_021)
+        assert "entity 1 of 1 (8 characters)" in refusal
+        assert "icrosoft" not in refusal  # a reason never quotes the text
 
     def test_two_engines_on_matching_spans_merge_into_one_token_stream(self):
         """The other half of the same rule, and the reason it exists: matching

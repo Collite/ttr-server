@@ -99,7 +99,10 @@ class LlmGatewayClient:
                 with httpx.Client(timeout=self.spec.timeout_seconds) as client:
                     response = client.post(url, json=payload, headers=headers)
             except Exception as exc:  # noqa: BLE001 — httpx's tree, plus DNS
-                last = f"transport: {exc}"
+                # A protocol error's own words can quote the bytes httpx stumbled on,
+                # and the answer is made of the caller's text.
+                why = type(exc).__name__ if isinstance(exc, httpx.ProtocolError) else exc
+                last = f"transport: {why}"
                 logger.debug("llm-gateway %s attempt %d: %s", purpose, attempt, last)
                 if more_attempts:
                     time.sleep(0.2 * (attempt + 1))

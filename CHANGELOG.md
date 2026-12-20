@@ -39,6 +39,13 @@ outside this repo could notice is in.
   logs one warning. One failed text fails the whole call. With MorphoDiTa the call already failed, but as `UNKNOWN`; it
   is `UNAVAILABLE` there too. The messages of the contract, `Analyze`, and the empty answer for a text without words are
   unchanged.
+- **`nlp`: the reason of a failed language-model engine no longer quotes the text.** When the model's answer could not be
+  used, the reason named the word it failed on, or the whole token. That went into `Analyze`'s messages, the status of
+  `BatchLemmatize` and the log. It now says which token or entity it was, how long, and where. The codes are unchanged.
+- **`ttr-nlp` and `nlp`: a broken answer of an engine is an engine failure.** When an answer broke off, or was not a JSON
+  object, `BackendClient` let the error of the HTTP library or the JSON parser through. It now raises `BackendError`,
+  and asks again when the answer broke off. `BatchLemmatize` with MorphoDiTa ends with `UNAVAILABLE` and the reason in
+  these cases, the same as for an HTTP 500; it was `UNKNOWN`.
 - **The Stanza backend (`nlp-stanza`) uses only the models in its image.** It asked the internet for a newer model index
   at the first request of each language: without access every request failed, and with access a model found out of date
   was replaced at run time. This takes effect with the next `nlp-stanza` image.

@@ -122,7 +122,12 @@ _SUPPORTED_OPS = frozenset({NlpOp.LEMMATIZE, NlpOp.POS_TAG, NlpOp.NER})
 
 
 class EmulationError(Exception):
-    """The model answered with something no analysis can be built from."""
+    """The model answered with something no analysis can be built from.
+
+    The message goes into the log, into `Analyze`'s messages and into the status of
+    `BatchLemmatize`. So it says which token or entity, how long and where, and never
+    quotes the answer: the answer is made of the caller's text, in any of its fields.
+    """
 
 
 class LlmEmulatedEngine:
@@ -195,14 +200,17 @@ class LlmEmulatedEngine:
     def _morph(self, text: str, lang: str) -> list[Token]:
         body = self._ask("morph", text, lang)
         raw = _require_list(body, "tokens")
-        located = _locate_tokens([_require_str(item, "text", "a token") for item in raw], text)
+        located = _locate_tokens(
+            [_require_str(item, "text", _nth("token", i, raw)) for i, item in enumerate(raw)], text
+        )
 
         tokens: list[Token] = []
-        for item, (start, end) in zip(raw, located, strict=True):
-            lemma = _require_str(item, "lemma", "a token")
-            upos = _require_str(item, "upos", "a token")
+        for i, (item, (start, end)) in enumerate(zip(raw, located, strict=True)):
+            which = _nth("token", i, raw)
+            lemma = _require_str(item, "lemma", which)
+            upos = _require_str(item, "upos", which)
             if upos not in _UPOS:
-                raise EmulationError(f"{upos!r} is not a Universal POS tag")
+                raise EmulationError(f"{which} has a tag that is not a Universal POS tag")
             tokens.append(
                 Token(text=text[start:end], char_start=start, char_end=end, lemma=lemma, upos=upos)
             )
@@ -212,14 +220,17 @@ class LlmEmulatedEngine:
         body = self._ask("ner", text, lang)
         raw = _require_list(body, "entities")
         vocabulary = _LABELS_CS if lang == "cs" else _LABELS_EN
-        located = _locate_entities([_require_str(item, "text", "an entity") for item in raw], text)
+        located = _locate_entities(
+            [_require_str(item, "text", _nth("entity", i, raw)) for i, item in enumerate(raw)], text
+        )
 
         entities: list[NerEntity] = []
-        for item, (start, end) in zip(raw, located, strict=True):
-            label = _require_str(item, "label", "an entity")
+        for i, (item, (start, end)) in enumerate(zip(raw, located, strict=True)):
+            which = _nth("entity", i, raw)
+            label = _require_str(item, "label", which)
             if label not in vocabulary:
                 raise EmulationError(
-                    f"{label!r} is not a {lang} entity label "
+                    f"{which} has a label that is not a {lang} entity label "
                     f"(this service's {lang} vocabulary is {sorted(vocabulary)})"
                 )
             entities.append(
@@ -279,10 +290,15 @@ def _parse_json(content: str) -> dict:
     return parsed
 
 
+def _nth(kind: str, index: int, items: list) -> str:
+    """How a reason names one item of the answer: by its place, never by its content."""
+    return f"{kind} {index + 1} of {len(items)}"
+
+
 def _require_list(body: dict, key: str) -> list[dict]:
     value = body.get(key)
     if not isinstance(value, list):
-        raise EmulationError(f"the answer has no {key!r} list (keys: {sorted(body)})")
+        raise EmulationError(f"the answer has no {key!r} list")
     for item in value:
         if not isinstance(item, dict):
             raise EmulationError(f"{key!r} holds {type(item).__name__}, expected objects")
@@ -292,7 +308,7 @@ def _require_list(body: dict, key: str) -> list[dict]:
 def _require_str(item: dict, key: str, what: str) -> str:
     value = item.get(key)
     if not isinstance(value, str) or not value:
-        raise EmulationError(f"{what} has no {key!r} ({item})")
+        raise EmulationError(f"{what} has no {key!r}")
     return value
 
 
@@ -302,7 +318,7 @@ def _locate_tokens(surfaces: list[str], text: str) -> list[tuple[int, int]]:
     In order, because that is what makes a repeated word land on its own
     occurrence rather than all of them on the first. A surface the text does not
     contain from the cursor onward is the model inventing content, and there is
-    no honest partial answer to give: the whole analysis fails, naming it.
+    no honest partial answer to give: the whole analysis fails, saying which it was.
 
     Then the coverage check, which is what makes "in the text" mean the whole
     word. Located spans may only be separated by whitespace, because the prompt
@@ -312,11 +328,12 @@ def _locate_tokens(surfaces: list[str], text: str) -> list[tuple[int, int]]:
     """
     spans: list[tuple[int, int]] = []
     cursor = 0
-    for surface in surfaces:
+    for i, surface in enumerate(surfaces):
         found = text.find(surface, cursor)
         if found < 0:
             raise EmulationError(
-                f"{surface!r} is not in the text at or after offset {cursor} — "
+                f"{_nth('token', i, surfaces)} ({len(surface)} characters) is not in the text "
+                f"at or after offset {cursor} — "
                 "the model returned a form the input does not contain"
             )
         spans.append((found, found + len(surface)))
@@ -324,10 +341,11 @@ def _locate_tokens(surfaces: list[str], text: str) -> list[tuple[int, int]]:
 
     covered = 0
     for start, end in [*spans, (len(text), len(text))]:
-        if (dropped := text[covered:start]).strip():
+        if dropped := text[covered:start].strip():
             raise EmulationError(
-                f"the tokens do not cover the text: {dropped.strip()!r} at offset "
-                f"{covered} belongs to no token — the model dropped or truncated it "
+                f"the tokens do not cover the text: {len(dropped)} character(s) at offset "
+                f"{text.index(dropped, covered)} belong to no token — the model dropped or "
+                "truncated them "
                 "(a partial word locates cleanly and is still the wrong span)"
             )
         covered = end
@@ -349,17 +367,19 @@ def _locate_entities(surfaces: list[str], text: str) -> list[tuple[int, int]]:
     """
     spans: list[tuple[int, int]] = []
     taken: set[tuple[int, int]] = set()
-    for surface in surfaces:
-        span = _first_free_occurrence(surface, text, taken)
+    for i, surface in enumerate(surfaces):
+        which = f"{_nth('entity', i, surfaces)} ({len(surface)} characters)"
+        span = _first_free_occurrence(surface, text, taken, which)
         taken.add(span)
         spans.append(span)
     return spans
 
 
 def _first_free_occurrence(
-    surface: str, text: str, taken: set[tuple[int, int]]
+    surface: str, text: str, taken: set[tuple[int, int]], which: str
 ) -> tuple[int, int]:
-    """The first whole-word occurrence of `surface` not already claimed.
+    """The first whole-word occurrence of `surface` not already claimed; `which` is
+    how a reason names it.
 
     The three ways this fails are three different mistakes and are named as such:
     a form the text does not contain at all, a form that occurs only inside longer
@@ -379,16 +399,16 @@ def _first_free_occurrence(
 
     if not occurrences:
         raise EmulationError(
-            f"{surface!r} is not in the text — the model returned a form the input "
+            f"{which} is not in the text — the model returned a form the input "
             "does not contain"
         )
     if not whole_word:
         raise EmulationError(
-            f"{surface!r} occurs in the text only inside a longer word — the model "
+            f"{which} occurs in the text only inside a longer word — the model "
             "returned a base or truncated form, not the surface form the text carries"
         )
     raise EmulationError(
-        f"{surface!r} is claimed more often than the text mentions it "
+        f"{which} is claimed more often than the text mentions it "
         f"({whole_word} occurrence(s)) — the model returned a duplicate entity"
     )
 
