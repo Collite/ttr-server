@@ -16,6 +16,14 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **The `org.tatrman:*` libraries and all JVM services build with Kotlin 2.5.0.** What a consumer of the libraries can
+  notice:
+  - From the next release on, the published libraries carry Kotlin metadata 2.5.0, so a consumer needs Kotlin 2.4 or
+    newer. This was shown by building two consumers that stayed on Kotlin 2.4.21, with all their tests. Move to 2.4 or
+    newer before you take that release.
+  - The libraries bring `kotlin-stdlib` 2.5.0 instead of 2.4.21. No other dependency moves, and our own APIs are
+    unchanged.
+
 - **The `worker-polars` and `worker-docproc` images start without internet access.** Until now every start built the
   worker again with a build tool from PyPI, and `worker-polars` installed its test tools as well. A start failed where
   PyPI could not be reached. A cluster that allowed this traffic only for these workers can close it. Ports, settings

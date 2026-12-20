@@ -27,10 +27,10 @@ tatrman-ttr-metadata      = "0.22.21"
 tatrman-ttr-translator    = "0.14.5"
 tatrman-ttr-plan-proto    = "0.14.5"
 # SV-P1 S4 — Maven Central publishing via the Central Portal.
-vanniktech-publish        = "0.36.0"
+vanniktech-publish        = "0.37.0"
 
 # Kotlin / coroutines / serialization
-kotlin                    = "2.4.21"
+kotlin                    = "2.5.0"
 kotlinx-coroutines        = "1.11.0"
 kotlinx-serialization     = "1.13.0"
 
@@ -43,7 +43,7 @@ kotlin-mcp-sdk            = "0.16.0"
 
 # Protobuf
 protobuf                  = "4.33.4"
-protobuf-plugin           = "0.9.5"
+protobuf-plugin           = "0.10.1"
 
 # Logging
 slf4j                     = "2.0.17"
@@ -65,14 +65,14 @@ snakeyaml-classic         = "2.4"
 snakeyaml-engine          = "3.0.1"
 
 # Test stack
-kotest                    = "6.1.2"
-mockk                     = "1.14.9"
-wiremock                  = "3.13.2"
-testcontainers            = "2.0.3"
+kotest                    = "6.3.0"
+mockk                     = "1.14.13"
+wiremock                  = "3.13.3"
+testcontainers            = "2.0.5"
 # fabric8 k8s client — READ-ONLY cluster status reads for the integration
 # readiness gate (testing arc Phase 2 Stage 2.1). No apply/delete on the
 # kantheon side; all bring-up/teardown is olymp's (testing architecture §3).
-fabric8                   = "7.7.0"
+fabric8                   = "7.9.1"
 
 # OTel (kept lean; full stack pulled via the predecessor platform's otel config)
 otel                      = "1.68.0"
@@ -90,8 +90,8 @@ caffeine                  = "3.2.3"
 java-string-similarity    = "2.0.0"
 
 # Build / deploy
-jib                       = "3.4.4"
-ktlint-plugin             = "14.0.1"
+jib                       = "3.5.6"
+ktlint-plugin             = "15.0.1"
 
 # Security floors for libraries that only arrive through others; used as constraints, never as dependencies.
 guava                     = "33.8.0-jre"
@@ -153,7 +153,7 @@ springdoc                 = "3.0.1"
 kaml                      = "0.61.0"
 flyway                    = "11.20.3"
 nats                      = "0.6.2+3.5"
-h2                        = "2.4.240"
+h2                        = "2.5.252"
 otel-instrumentation-bom  = "2.25.0"
 
 # ── Hebe (P1 Stage 1.1 — gradle merge) ───────────────────────────────────────
