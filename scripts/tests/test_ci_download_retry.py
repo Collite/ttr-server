@@ -47,6 +47,12 @@ JAR = (
     "* What went wrong:\nExecution failed for task ':shared:proto:compileKotlin'.\n"
     "   > Could not find jspecify-1.0.0.jar (org.jspecify:jspecify:1.0.0).\n"
 ) + TRY
+CONFLICT = (
+    "* What went wrong:\nExecution failed for task ':infra:health:compileKotlin'.\n"
+    "> Could not resolve all files for configuration ':infra:health:compileClasspath'.\n"
+    "   > Could not resolve org.slf4j:slf4j-api:1.7.36.\n"
+    "      > Conflict found for module 'org.slf4j:slf4j-api': between versions 2.0.13 and 1.7.36\n"
+) + TRY
 REFUSED = TOO_MANY.replace("429 from server: Too Many Requests", "401 from server: Unauthorized")
 
 
@@ -64,6 +70,7 @@ class Reports(unittest.TestCase):
             "a failed test that prints the words": printed_by_a_test + TESTS,
             "a failed test beside a failed download": TOO_MANY + TESTS,
             "refused credentials": REFUSED,
+            "two versions in conflict": CONFLICT,
             "a missing jar, which Gradle remembers": JAR,
             "a failure outside Gradle": "Could not resolve org.example:thing:1.0.\nnpm error code E404\n",
             "nothing": "",

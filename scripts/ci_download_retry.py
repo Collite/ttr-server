@@ -11,8 +11,8 @@ it could not fetch is reported as "not found" whatever the registry said.
 The step runs again, at most twice, only if EVERY failure Gradle reports is a download. Read is the
 "What went wrong" part of Gradle's own report, not the rest of the output: a test may print "Could not
 resolve" as well, and a failed test must stay red after one run. Not run again either: refused
-credentials (401, 403), and a missing jar of a library whose description was found, because Gradle
-remembers that answer.
+credentials (401, 403), two versions of a library in conflict, which Gradle words as "could not resolve" too,
+and a missing jar of a library whose description was found, because Gradle remembers that answer.
 """
 
 from __future__ import annotations
@@ -34,13 +34,13 @@ _DOWNLOAD = re.compile(
     r"|^Plugin \[id: .*was not found in any of the following sources",
     re.M,
 )
-_REFUSED = re.compile(r"Received status code 40[13] ")
+_LASTING = re.compile(r"Received status code 40[13] |> Conflict found ")
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def only_downloads_failed(output: str) -> bool:
     reports = _REPORT.findall(_ANSI.sub("", output).replace("\r\n", "\n"))
-    return bool(reports) and all(_DOWNLOAD.search(r) and not _REFUSED.search(r) for r in reports)
+    return bool(reports) and all(_DOWNLOAD.search(r) and not _LASTING.search(r) for r in reports)
 
 
 def _run(command: list[str]) -> tuple[int, str]:
