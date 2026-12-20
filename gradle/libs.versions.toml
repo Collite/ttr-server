@@ -43,7 +43,7 @@ kotlin-mcp-sdk            = "0.16.0"
 
 # Protobuf
 protobuf                  = "4.33.4"
-protobuf-plugin           = "0.9.5"
+protobuf-plugin           = "0.10.1"
 
 # Logging
 slf4j                     = "2.0.17"
