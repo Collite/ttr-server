@@ -24,6 +24,16 @@ outside this repo could notice is in.
   - The libraries bring `kotlin-stdlib` 2.5.0 instead of 2.4.21. No other dependency moves, and our own APIs are
     unchanged.
 
+- **`BatchLemmatize` fails when its engine fails.** With an engine that takes one text at a time (Stanza, or a language
+  model standing in), a failure came back as a successful answer with empty lemma lists, naming the engine as used. A
+  caller could store those as real. The call now ends with `UNAVAILABLE` and the engine's name and reason, and `nlp`
+  logs one warning. One failed text fails the whole call. With MorphoDiTa the call already failed, but as `UNKNOWN`; it
+  is `UNAVAILABLE` there too. The messages of the contract, `Analyze`, and the empty answer for a text without words are
+  unchanged.
+- **The Stanza backend (`nlp-stanza`) uses only the models in its image.** It asked the internet for a newer model index
+  at the first request of each language: without access every request failed, and with access a model found out of date
+  was replaced at run time. This takes effect with the next `nlp-stanza` image.
+
 - **The `worker-polars` and `worker-docproc` images start without internet access.** Until now every start built the
   worker again with a build tool from PyPI, and `worker-polars` installed its test tools as well. A start failed where
   PyPI could not be reached. A cluster that allowed this traffic only for these workers can close it. Ports, settings

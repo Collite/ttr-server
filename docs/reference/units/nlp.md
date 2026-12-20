@@ -59,6 +59,13 @@ A remote backend's rate limit is never queued: a call over the limit skips the o
 the analysis runs. `Analyze` and `BatchLemmatize` run on a worker thread, so a slow backend delays only its own
 request.
 
+When an engine fails, `Analyze` answers without it and says so in `messages`. `BatchLemmatize` has no such field: the
+call fails with `UNAVAILABLE` and the engine's name and reason, whichever engine serves the lemmas, and one warning is
+logged. An empty lemma list always means a text without words, or a language only the floor serves (`used` says
+`floor`).
+
+The Stanza backend uses only the models in its image and downloads nothing.
+
 ### LLM-emulated engine
 
 `engines.llm_emulated` lets a language model stand in for an engine, through the LLM gateway, for an estate that

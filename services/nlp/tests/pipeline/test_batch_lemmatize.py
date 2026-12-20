@@ -9,6 +9,9 @@ echo. Sized to the Q-10.T5 curve (≤100k short strings → one raised-limit cal
 
 from __future__ import annotations
 
+import pytest
+from ttrnlp.client.backends import BackendError
+
 from nlp_service.config import (
     AppConfig,
     BackendConfig,
@@ -17,7 +20,7 @@ from nlp_service.config import (
 )
 from nlp_service.contract import is_s1_clean
 from nlp_service.engines import EngineRegistry
-from nlp_service.pipeline.orchestrator import Orchestrator
+from nlp_service.pipeline.orchestrator import EngineFailedError, Orchestrator
 
 
 def _config() -> AppConfig:
@@ -113,3 +116,72 @@ def test_alignment_reuses_existing_vertical_batch_split_fallback(monkeypatch):
     assert [alignment.slots[0].lemma for alignment in aligned.word_alignments] == [
         "mýval", break_token, "lasice",
     ]
+
+
+# ── a failed engine is a failed call ─────────────────────────────────────────
+
+
+def _stanza_config() -> AppConfig:
+    config = _config()
+    config.engines.stanza = BackendConfig(url="http://stanza:8090", model="stanza-cs-en", model_version="1.10.0")
+    config.op_routing["LEMMATIZE.cs"] = "stanza"
+    return config
+
+
+def _stanza(monkeypatch, *, failing):
+    """An orchestrator whose Stanza refuses the texts `failing` names and lemmatizes the rest."""
+    config = _stanza_config()
+    registry = EngineRegistry(config)
+    calls = []
+
+    def post_json(*, path, json):
+        calls.append(json["text"])
+        if failing(json["text"]):
+            raise BackendError("stanza request failed: HTTP 500")
+        words = json["text"].split()
+        return {"tokens": [
+            {"text": w, "charStart": i, "charEnd": i + len(w), "lemma": w.lower()} for i, w in enumerate(words)
+        ]}
+
+    monkeypatch.setattr(registry.get_engine("stanza")._client, "post_json", post_json)
+    return Orchestrator(config, registry), calls
+
+
+@pytest.mark.parametrize("aligned", [False, True])
+def test_per_text_engine_failure_is_raised_not_returned_as_no_lemmas(monkeypatch, aligned):
+    orch, _ = _stanza(monkeypatch, failing=lambda text: True)
+    with pytest.raises(EngineFailedError, match="^stanza failed: stanza request failed: HTTP 500$"):
+        orch.batch_lemmatize(["faktury", "dodavatele"], "cs", include_word_alignment=aligned)
+
+
+def test_one_failed_text_fails_the_batch_and_stops_asking(monkeypatch):
+    orch, calls = _stanza(monkeypatch, failing=lambda text: text == "druhy")
+    with pytest.raises(EngineFailedError):
+        orch.batch_lemmatize(["prvni", "druhy", "treti"], "cs")
+    assert calls == ["prvni", "druhy"]
+
+
+def test_a_text_without_words_is_still_an_answer(monkeypatch):
+    orch, _ = _stanza(monkeypatch, failing=lambda text: False)
+    result = orch.batch_lemmatize(["", "Faktura"], "cs")
+    assert result.results == [[], ["faktura"]]
+    assert [u.engine for u in result.used] == ["stanza"]
+
+
+def test_a_language_only_the_floor_serves_is_not_a_failure():
+    """No engine lemmatizes it, by design: `used` says `floor`, as before."""
+    result = Orchestrator(_config(), EngineRegistry(_config())).batch_lemmatize(["Rechnung"], "de")
+    assert result.results == [[]]
+    assert [u.engine for u in result.used] == ["floor"]
+
+
+@pytest.mark.parametrize("aligned", [False, True])
+def test_batching_engine_failure_is_the_same_error(monkeypatch, aligned):
+    registry = EngineRegistry(_config())
+
+    def result_text(form):
+        raise BackendError("morphodita request failed: HTTP 503")
+
+    monkeypatch.setattr(registry.get_engine("morphodita")._client, "result_text", result_text)
+    with pytest.raises(EngineFailedError, match="^morphodita failed: morphodita request failed: HTTP 503$"):
+        Orchestrator(_config(), registry).batch_lemmatize(["faktury"], "cs", include_word_alignment=aligned)

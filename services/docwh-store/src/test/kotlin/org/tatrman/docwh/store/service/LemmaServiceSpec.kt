@@ -229,6 +229,23 @@ class LemmaServiceSpec :
             f.close()
         }
 
+        test("a relemmatize whose nlp call fails keeps the lemmas a unit has, and the next call takes the unit again") {
+            val f = Fx()
+            val (u) = f.doc("A", "boom" to "cs")
+            f.c.ingestion.loadLemmas("old", listOf(LemmaInput(u.id, "dobré lemma", "cs", "nlp:morphodita@1.0")))
+
+            repeat(2) {
+                runBlocking { f.service.backfillLemmas("A", 500, null, relemmatize = true) } shouldBe
+                    BackfillLemmasResult("relemmatize-2026-10-30", lemmatized = 0, failed = 1, skipped = 0)
+            }
+            f.unit(u.id).let {
+                it.contentLemmas shouldBe "dobré lemma"
+                (it.metadata["lemmaRunId"] as MetadataSingle).value shouldBe "old"
+                (it.metadata["lemmatizer"] as MetadataSingle).value shouldBe "nlp:morphodita@1.0"
+            }
+            f.close()
+        }
+
         test("a named run pages one relemmatize across midnight; a new name redoes the units the first one wrote") {
             val f = Fx()
             val units = f.doc("A", "Jedna." to "cs", "Dvě." to "cs", "Tři." to "cs")
