@@ -24,6 +24,9 @@ outside this repo could notice is in.
   - The libraries bring `kotlin-stdlib` 2.5.0 instead of 2.4.21. No other dependency moves, and our own APIs are
     unchanged.
 
+- **`automation` no longer logs JGit's DEBUG lines.** They filled the first 3 MB of the log, and the telemetry, within
+  seconds of every start. JGit's warnings and errors stay, and the service's own lines are unchanged.
+
 - **`BatchLemmatize` fails when its engine fails.** With an engine that takes one text at a time (Stanza, or a language
   model standing in), a failure came back as a successful answer with empty lemma lists, naming the engine as used. A
   caller could store those as real. The call now ends with `UNAVAILABLE` and the engine's name and reason, and `nlp`
