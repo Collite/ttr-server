@@ -213,6 +213,7 @@ rolled-back attempts leave both instruments unchanged.
 
 Telemetry is recorded after commit and delivery is best effort. A process crash between commit and
 observation can lose a sample. The refresh and abandonment counters continue to report independently.
+`automation_abandoned_total` has the label `recipe` with the same values as above.
 
 ## Native execution tracing
 

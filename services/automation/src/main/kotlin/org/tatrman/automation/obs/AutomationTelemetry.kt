@@ -53,7 +53,7 @@ class AutomationTelemetry(
 
     fun refreshed(outcome: String) = refreshTotal.add(1, Attributes.of(OUTCOME, outcome))
 
-    fun abandoned(recipe: String) = abandonedTotal.add(1, Attributes.of(RECIPE, recipe))
+    fun abandoned(run: TerminalRun) = abandonedTotal.add(1, Attributes.of(RECIPE, run.recipeLabel))
 
     companion object {
         const val SCOPE = "automation"

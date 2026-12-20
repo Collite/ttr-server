@@ -288,7 +288,7 @@ data class HeldDecision(
  *
  * Each operation is one Exposed transaction on the default database (the one [shared.libs.db.common.
  * DatabaseConnection] connected). [defaultBudget] is the batch budget a run without its own is held to
- * (`automation.budgets.batchDefault`). [abandoned] counts each run the claim abandons, by its recipe
+ * (`automation.budgets.batchDefault`). [abandoned] counts each run the clock or a claim abandons
  * (`automation_abandoned_total`, §10).
  *
  * Claim, evaluation begin/completion, output publication, abandonment sweep and protocol append require an
@@ -301,7 +301,7 @@ class Ledger(
     private val clock: Clock = Clock.systemUTC(),
     private val protocolHistory: Duration = Duration.ofDays(400),
     private val terminalRun: (TerminalRun) -> Unit = {},
-    private val abandoned: (recipe: String) -> Unit = {},
+    private val abandoned: (TerminalRun) -> Unit = {},
 ) {
     private val log = LoggerFactory.getLogger(Ledger::class.java)
 
@@ -349,7 +349,7 @@ class Ledger(
             counts,
         )
         observeTerminal(run)
-        abandoned(run.recipe)
+        abandoned(run)
     }
 
     private fun <T> RunTransition<T>.observeAfterCommit(): T {
