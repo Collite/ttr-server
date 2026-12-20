@@ -16,6 +16,7 @@ from unicodedata import normalize
 import grpc
 import pytest
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
+from ttrnlp.client.backends import BackendError
 
 from org.tatrman.nlp.v1 import nlp_pb2, nlp_pb2_grpc
 
@@ -182,6 +183,37 @@ async def test_batch_lemmatize_over_grpc():
     assert [list(r.lemmas) for r in resp.results] == [["Octavia"], ["pobočka"]]
     assert resp.used[0].engine == "morphodita"
     assert resp.used[0].model
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["morphodita", "stanza"])
+async def test_batch_lemmatize_of_a_failed_engine_is_unavailable(monkeypatch, caplog, engine):
+    """Both engines fail the call alike; the log line names the engine, never the texts."""
+    config = _config()
+    config.op_routing["LEMMATIZE.cs"] = engine
+    registry = EngineRegistry(config)
+
+    def down(*args, **kwargs):
+        raise BackendError(f"{engine} request failed: HTTP 500")
+
+    client = registry.get_engine(engine)._client
+    monkeypatch.setattr(client, "result_text", down)
+    monkeypatch.setattr(client, "post_json", down)
+    server, port = await _boot(registry)
+    try:
+        async with grpc.aio.insecure_channel(f"localhost:{port}") as ch:
+            with pytest.raises(grpc.aio.AioRpcError) as failed:
+                await nlp_pb2_grpc.NlpServiceStub(ch).BatchLemmatize(
+                    nlp_pb2.BatchLemmatizeRequest(texts=["tajemství", "faktury"], language="cs")
+                )
+    finally:
+        await server.stop(None)
+
+    assert failed.value.code() == grpc.StatusCode.UNAVAILABLE
+    assert failed.value.details() == f"{engine} failed: {engine} request failed: HTTP 500"
+    lines = [r.getMessage() for r in caplog.records if r.name == "nlp_service.api.grpc_server"]
+    assert lines == [f"BatchLemmatize of 2 text(s) refused: {engine} failed: {engine} request failed: HTTP 500"]
+    assert "tajemství" not in caplog.text
 
 
 @pytest.mark.asyncio

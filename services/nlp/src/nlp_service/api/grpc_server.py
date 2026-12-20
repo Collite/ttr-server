@@ -56,7 +56,7 @@ from nlp_service.engines.base import EngineVersion, NlpOp
 from nlp_service.morph_queue import VERDICTS, QueueSink, build_sink, run_retention
 from nlp_service.morph_state import MorphSnapshot
 from nlp_service.packs_state import PackState
-from nlp_service.pipeline.orchestrator import AnalyzeResponse, Orchestrator
+from nlp_service.pipeline.orchestrator import AnalyzeResponse, EngineFailedError, Orchestrator
 from nlp_service.pipeline.runner import PipelineRunner, UnknownPipelineError
 from nlp_service.reload import refresh_stage_availability, reload_all
 
@@ -191,10 +191,15 @@ class NlpServicer(nlp_pb2_grpc.NlpServiceServicer):
     # ---- BatchLemmatize ---------------------------------------------------
 
     async def BatchLemmatize(self, request, context):  # noqa: N802
-        outcome = await asyncio.to_thread(
-            self._orchestrator.batch_lemmatize, list(request.texts), request.language,
-            include_word_alignment=request.include_word_alignment,
-        )
+        try:
+            outcome = await asyncio.to_thread(
+                self._orchestrator.batch_lemmatize, list(request.texts), request.language,
+                include_word_alignment=request.include_word_alignment,
+            )
+        except EngineFailedError as exc:
+            # One line a call, with the size and never the texts.
+            logger.warning("BatchLemmatize of %d text(s) refused: %s", len(request.texts), exc)
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc))
         resp = nlp_pb2.BatchLemmatizeResponse()
         for lemmas in outcome.results:
             resp.results.append(nlp_pb2.LemmaList(lemmas=lemmas))

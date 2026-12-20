@@ -18,6 +18,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Set
 
+from ttrnlp.client.backends import BackendError
+
 from nlp_service.config import AppConfig, load_config
 from nlp_service.contract import iter_s1_violations
 from nlp_service.diagnostics import RG_NLP_003, RG_NLP_010, message, split_code
@@ -56,6 +58,14 @@ class NlpPipelineError(Exception):
 
 class EngineNotFoundError(NlpPipelineError):
     pass
+
+
+class EngineFailedError(NlpPipelineError):
+    """The engine a call was routed to gave no answer, so there is no result to return.
+
+    `BatchLemmatize` has no `messages` slot: an empty lemma list in its answer means "this
+    text has no words", and must not also mean "the engine was down".
+    """
 
 
 @dataclass
@@ -390,6 +400,9 @@ class Orchestrator:
         front batches to the backend, it does NOT loop per-string HTTP (the
         both-hops requirement, Q-10 §4). Falls back to per-text analyze only when
         the routed engine has no batch path (floor / non-batching).
+
+        Raises `EngineFailedError` when the routed engine fails, for one text or for
+        all of them, on either path. The answer is complete or there is none.
         """
         language = normalize_language(language) or self._config.default_language
         if not texts:
@@ -404,22 +417,35 @@ class Orchestrator:
             batched_with_forms = (
                 getattr(engine, "batch_lemmatize_with_forms", None) if include_word_alignment else None
             )
+            try:
+                if batched_with_forms is not None:
+                    rows = batched_with_forms(list(texts), language)
+                else:
+                    groups = batched(list(texts), language)
+            except BackendError as exc:
+                raise EngineFailedError(f"{route.engine} failed: {exc}") from exc
             if batched_with_forms is not None:
-                rows = batched_with_forms(list(texts), language)
                 groups = [[row.legacy_lemma for row in group] for group in rows]
                 if len(rows) == len(texts):
                     word_alignments = [
                         align_morphodita_forms(text, group)
                         for text, group in zip(texts, rows, strict=True)
                     ]
-            else:
-                groups = batched(list(texts), language)
         else:
             groups = []
             for text in texts:
                 result = self.analyze(
                     text, language, {NlpOp.LEMMATIZE}, retain_backend_results=include_word_alignment,
                 )
+                # `used` names the engine of each op that was served. The floor serves no
+                # lemmas by design and is labelled as such; any other gap is a failure.
+                if not route.is_floor and not any(u.op == NlpOp.LEMMATIZE.value for u in result.used):
+                    known = {RG_NLP_003, *route.info}  # said about every such call, not why this one failed
+                    reasons = [
+                        m["message"] if m["code"] == "engine_error" else f"{m['code']}: {m['message']}"
+                        for m in result.messages if m["code"] not in known
+                    ]
+                    raise EngineFailedError("; ".join(reasons) or f"{route.engine} failed: no answer")
                 groups.append([t.lemma or t.text for t in result.tokens])
                 if include_word_alignment:
                     # Use the routed tokens before legacy merging deduplicates spans.
