@@ -27,7 +27,7 @@ tatrman-ttr-metadata      = "0.22.21"
 tatrman-ttr-translator    = "0.14.5"
 tatrman-ttr-plan-proto    = "0.14.5"
 # SV-P1 S4 — Maven Central publishing via the Central Portal.
-vanniktech-publish        = "0.36.0"
+vanniktech-publish        = "0.37.0"
 
 # Kotlin / coroutines / serialization
 kotlin                    = "2.5.0"
