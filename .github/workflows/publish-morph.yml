@@ -276,6 +276,9 @@ jobs:
           context: .
           file: shared/libs/python/ttr-morph/Dockerfile
           push: true
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           platforms: linux/amd64,linux/arm64
           tags: |
             ghcr.io/collite/nlp-morph-tools:${{ needs.compile.outputs.version }}

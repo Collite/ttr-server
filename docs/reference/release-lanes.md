@@ -21,6 +21,11 @@ from a branch. `just publish` cuts the tags (see [release a unit](../how-to/rele
 | *(manual dispatch)* | the n8n base mirror `n8n:<n8n>` | `ghcr.io/collite/n8n` | `n8n-base-mirror.yml` | the version must equal the `Dockerfile` pin |
 | *(recipe, no tag)* | the umbrella chart `tatrman-server` | `oci://ghcr.io/collite/charts` | `just charts-publish` | lint and golden output; master only |
 
+Every image these lanes build says what it was built from, in `org.opencontainers.image.source` (this repository) and
+`org.opencontainers.image.revision` (the commit). For the Jib images the root `build.gradle.kts` sets both, and CI
+builds each image and reads them back (`./gradlew checkImageLabels`); for the Dockerfile images each release workflow
+and local image recipe passes them to the build. An image released before this carries neither.
+
 The image modules `release-image.yml` builds are the `image_modules` list at the top of the `justfile`; the two lists
 are kept in step. Kotlin images are built with Jib, Python images from their `Dockerfile`. `superset` and
 `docwh-postgres` are released by tag only and are in neither list. The `docwh-postgres` image tag carries the PostgreSQL
