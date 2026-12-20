@@ -31,7 +31,15 @@ The default storage profile is `memory`. To exercise the PostgreSQL profile loca
 user, and password with the `DOCWH_STORE_DB_*` environment variables. Any configured downstream service endpoint
 must point to the intended development instance.
 
-Store expects an authenticated gateway to establish the caller's identity.
+For `GET /notebooks`, Store verifies the caller's Keycloak bearer and requires a nonblank `sub`.
+The list includes notebooks the caller owns or can read through a role in `realm_access.roles` or `roles`.
+Store computes walk fields for the resulting notebooks. A verified caller without access receives an empty list.
+Requests without a usable identity receive HTTP 401. The configured `DOCWH_STORE_SERVICE_TOKEN` can still list across marts.
+
+Set `DOCWH_STORE_AUTH_KEYCLOAK_ISSUER` to the trusted issuer for user listing.
+`DOCWH_STORE_AUTH_JWKS_URI` defaults to the issuer's `/protocol/openid-connect/certs` endpoint.
+Set `DOCWH_STORE_AUTH_AUDIENCE` when the caller's token must include a particular audience.
+User listing requires issuer configuration. Named corpus reads continue to use the mart scope established by the gateway.
 Keep the service and its administration routes isolated from untrusted callers.
 The local catalog entry is experimental.
 

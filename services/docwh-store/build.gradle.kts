@@ -110,6 +110,7 @@ dependencies {
     implementation(project(":shared:libs:kotlin:ktor-configurator"))
     implementation(project(":shared:libs:kotlin:otel-config"))
     implementation(project(":shared:libs:kotlin:logging-config"))
+    implementation(project(":shared:libs:kotlin:mcp-identity"))
 
     implementation(libs.kotlin.stdlib)
     implementation(libs.kotlinx.coroutines.core)
@@ -127,6 +128,7 @@ dependencies {
     implementation(libs.slf4j.api)
     implementation(libs.logback.classic)
     implementation(libs.typesafe.config)
+    implementation(libs.auth0.java.jwt)
 
     implementation(libs.exposed.core)
     implementation(libs.exposed.jdbc)

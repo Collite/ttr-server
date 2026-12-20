@@ -13,6 +13,7 @@ spec:
     - component:dx-protocol
     - component:ktor-configurator
     - component:logging-config
+    - component:mcp-identity
     - component:otel-config
     - component:proto-docwh
     - component:server-proto

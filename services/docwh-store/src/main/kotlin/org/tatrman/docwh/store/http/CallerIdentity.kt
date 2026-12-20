@@ -1,24 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.docwh.store.http
 
+import com.auth0.jwt.JWT
+import com.auth0.jwt.exceptions.JWTDecodeException
+import com.typesafe.config.Config
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.tatrman.docwh.store.service.NotebookListScope
 import org.tatrman.docwh.store.service.ReadScope
+import org.tatrman.mcp.identity.BearerVerifier
+import org.tatrman.mcp.identity.HttpJwksKeySource
+import org.tatrman.mcp.identity.IdentityResolver
+import org.tatrman.mcp.identity.JwksBearerVerifier
+import org.tatrman.mcp.identity.Verification
 import java.security.MessageDigest
 
 /**
  * Who a call comes from. The pipeline's service identity — docwh-pipeline, `docproc`,
  * `docproc-llm` — presents `Authorization: Bearer <docwh.store.service-token>`: it may read across marts, and only it
  * may call the DX writes (`/load/annotations`, `/load/supersede`, `/load/lemmas`, `/load/types`, the v2
- * `/load/source`). Every other caller is OBO (the bearer `docwh-mcp` forwards) and must name its mart. The identity is
- * POSITIVE: a missing or different bearer is never the service (an absence must not become a
- * service identity), and with no token configured there is no service identity at all, so every read names a mart
- * and the DX writes are closed.
+ * `/load/source`). The service identity requires a match with the configured, nonblank service token.
  *
- * The store validates no OBO token itself yet (the RLS edge is `docwh-mcp`'s; the store does not enforce it yet).
+ * Notebook discovery verifies the OBO bearer here. Named reads still use the mart scope supplied by the RLS edge.
  */
 class CallerIdentity(
     serviceToken: String?,
+    private val notebookVerifier: BearerVerifier? = null,
 ) {
     private val token: ByteArray? = serviceToken?.takeIf { it.isNotBlank() }?.toByteArray()
 
@@ -27,6 +36,26 @@ class CallerIdentity(
         val header = call.request.headers[HttpHeaders.Authorization] ?: return false
         if (!header.startsWith(BEARER)) return false
         return MessageDigest.isEqual(header.removePrefix(BEARER).trim().toByteArray(), expected)
+    }
+
+    suspend fun notebookListScope(call: ApplicationCall): NotebookListScope? {
+        val authorizationHeaders = call.request.headers.getAll(HttpHeaders.Authorization)
+        val authorization = authorizationHeaders?.singleOrNull() ?: return null
+        if (isService(call)) return NotebookListScope.Service
+        val verifier = notebookVerifier ?: return null
+        val bearer = IdentityResolver.bearerTokenOf(authorization) ?: return null
+        // The verifier may fetch the realm's keys.
+        if (withContext(Dispatchers.IO) { verifier.verify(bearer) } != Verification.Valid) return null
+        return try {
+            val jwt = JWT.decode(bearer)
+            val subject = jwt.subject?.takeIf { it.isNotBlank() } ?: return null
+            val realm = jwt.getClaim("realm_access").asMap()
+            val realmRoles = realm?.get("roles") as? List<*>
+            val roles = jwt.getClaim("roles").asList(Any::class.java).orEmpty() + realmRoles.orEmpty()
+            NotebookListScope.User(subject, roles.filterIsInstance<String>().filter(String::isNotBlank).toSet())
+        } catch (_: JWTDecodeException) {
+            null
+        }
     }
 
     /** The read's scope: the named mart; no mart for the service identity; null (a 400) for an OBO caller naming none. */
@@ -40,7 +69,18 @@ class CallerIdentity(
             else -> null
         }
 
-    private companion object {
-        const val BEARER = "Bearer "
+    companion object {
+        private const val BEARER = "Bearer "
+
+        internal fun fromConfig(config: Config): CallerIdentity {
+            fun value(path: String) = if (config.hasPath(path)) config.getString(path) else ""
+            val serviceToken = value("docwh.store.service-token")
+            val issuer = value("docwh.store.auth.keycloak-issuer").trim()
+            if (issuer.isEmpty()) return CallerIdentity(serviceToken)
+            val defaultJwks = "${issuer.trimEnd('/')}/protocol/openid-connect/certs"
+            val jwks = value("docwh.store.auth.jwks-uri").trim().ifEmpty { defaultJwks }
+            val audience = value("docwh.store.auth.audience").trim().ifEmpty { null }
+            return CallerIdentity(serviceToken, JwksBearerVerifier(HttpJwksKeySource.scoped(jwks), issuer, audience))
+        }
     }
 }

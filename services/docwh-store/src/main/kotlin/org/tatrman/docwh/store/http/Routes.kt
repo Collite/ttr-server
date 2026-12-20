@@ -171,7 +171,12 @@ fun Route.notebookRoutes(
 ) {
     route("/notebooks") {
         get {
-            call.respond(notebooks.readings(FIXTURE_OWNER).map { it.toDto() })
+            val scope = identity.notebookListScope(call)
+            if (scope == null) {
+                call.respond(HttpStatusCode.Unauthorized, ErrorDto("notebook_identity_required"))
+                return@get
+            }
+            call.respond(notebooks.readings(scope).map { it.toDto() })
         }
         // The mart ACL (owner + visibility_roles) — the docwh-mcp RLS edge
         // fetches this to evaluate the visibility predicate before forwarding.

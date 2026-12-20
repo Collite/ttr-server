@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.docwh.store.http
+
+import com.auth0.jwt.JWT
+import com.auth0.jwt.algorithms.Algorithm
+import com.typesafe.config.ConfigFactory
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.Json
+import org.tatrman.docwh.store.TEST_PROFILE
+import org.tatrman.docwh.store.TestCorpus
+import org.tatrman.docwh.store.adapters.notebook.NotebookPort
+import org.tatrman.docwh.store.service.NotebookService
+import org.tatrman.mcp.identity.JwksBearerVerifier
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.interfaces.RSAPrivateKey
+import java.security.interfaces.RSAPublicKey
+import java.time.Instant
+import java.util.Date
+
+class NotebookVisibilitySpec :
+    FunSpec({
+        val issuer = "https://realm.example.invalid/realms/fixture"
+        val audience = "fixture-audience"
+        val serviceToken = "fixture-store-service"
+        val realmKey = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val verifier = JwksBearerVerifier({ realmKey.public as RSAPublicKey }, issuer, audience)
+
+        fun bearer(
+            subject: String?,
+            realmRoles: List<String> = emptyList(),
+            flatRoles: List<String> = emptyList(),
+            key: KeyPair = realmKey,
+            tokenAudience: String = audience,
+        ) = JWT
+            .create()
+            .withKeyId("fixture-key")
+            .withIssuer(issuer)
+            .withAudience(tokenAudience)
+            .withExpiresAt(Date.from(Instant.now().plusSeconds(120)))
+            .withClaim("preferred_username", "anna")
+            .withClaim("realm_access", mapOf("roles" to realmRoles))
+            .withClaim("roles", flatRoles)
+            .apply { subject?.let { withSubject(it) } }
+            .sign(Algorithm.RSA256(key.public as RSAPublicKey, key.private as RSAPrivateKey))
+
+        val enriched = mutableListOf<String>()
+
+        fun app(
+            identity: CallerIdentity = CallerIdentity(serviceToken, verifier),
+            block: suspend ApplicationTestBuilder.() -> Unit,
+        ) = testApplication {
+            val c = TestCorpus()
+            val ports =
+                object : NotebookPort by c.notebooks {
+                    override fun memberSourceIds(notebookId: String): Set<Long> {
+                        enriched += notebookId
+                        return c.notebooks.memberSourceIds(notebookId)
+                    }
+                }
+            val notebooks =
+                NotebookService(
+                    ports,
+                    c.tx,
+                    relational = c.relational,
+                    retrievalDefaults = TEST_PROFILE,
+                    conceptFloor = 0.42,
+                )
+            notebooks.create("Anna's mart", "anna", id = "a")
+            notebooks.create("Boris's mart", "boris", id = "b", visibilityRoles = listOf("read-b"))
+            application {
+                install(ContentNegotiation) { json() }
+                routing { notebookRoutes(notebooks, identity) }
+            }
+            enriched.clear()
+            block()
+        }
+
+        suspend fun HttpClient.list(token: String? = null) =
+            get("/notebooks") {
+                token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
+                // Caller-provided identity and role headers never affect the result.
+                header("X-User-Id", "anna")
+                header("X-Roles", "read-b")
+            }
+
+        suspend fun HttpResponse.notebooks(): List<NotebookDto> {
+            status shouldBe HttpStatusCode.OK
+            return Json.decodeFromString(bodyAsText())
+        }
+
+        test("two signed subjects see disjoint lists and only visible marts are enriched") {
+            app {
+                client.list(bearer("anna")).notebooks().single().let {
+                    it.id shouldBe "a"
+                    it.nodeCount shouldBe 0L
+                    it.graphHops shouldBe TEST_PROFILE.graphHops
+                    it.includePages shouldBe TEST_PROFILE.includePages
+                    it.conceptFloor shouldBe 0.42
+                }
+                enriched shouldBe listOf("a")
+                client.list(bearer("boris")).notebooks().map { it.id } shouldBe listOf("b")
+                enriched shouldBe listOf("a", "b")
+            }
+        }
+
+        test("realm and flat role grants work and a verified caller without access receives an empty list") {
+            app {
+                client.list(bearer("charlie")).notebooks() shouldBe emptyList()
+                enriched shouldBe emptyList()
+                val realm = bearer("charlie", realmRoles = listOf("read-b"))
+                val flat = bearer("charlie", flatRoles = listOf("read-b"))
+                client.list(realm).notebooks().map { it.id } shouldBe listOf("b")
+                client.list(flat).notebooks().map { it.id } shouldBe listOf("b")
+            }
+        }
+
+        test("missing credentials, missing or blank subjects, other audiences and untrusted signatures are refused") {
+            val otherKey = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+            app {
+                val credentials =
+                    listOf(
+                        null,
+                        "another-service",
+                        bearer(null, realmRoles = listOf("read-b")),
+                        bearer(" ", flatRoles = listOf("read-b")),
+                        bearer("boris", tokenAudience = "other-application"),
+                        bearer("anna", key = otherKey),
+                    )
+                credentials.forEach { client.list(it).status shouldBe HttpStatusCode.Unauthorized }
+                enriched shouldBe emptyList()
+            }
+        }
+
+        test("service listing works without an issuer and named reads and writes keep their contract") {
+            val cfg = ConfigFactory.parseString("docwh.store.service-token = $serviceToken")
+            app(CallerIdentity.fromConfig(cfg)) {
+                val notebooks = client.list(serviceToken).notebooks()
+                notebooks.map { it.id }.toSet() shouldBe setOf("a", "b")
+                client.list(bearer("anna")).status shouldBe HttpStatusCode.Unauthorized
+                client.get("/notebooks/a").status shouldBe HttpStatusCode.OK
+
+                suspend fun create(token: String) =
+                    client.post("/notebooks") {
+                        header(HttpHeaders.Authorization, "Bearer $token")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"id":"c","displayName":"C"}""")
+                    }
+                create(bearer("anna")).status shouldBe HttpStatusCode.Unauthorized
+                create(serviceToken).status shouldBe HttpStatusCode.Created
+            }
+        }
+    })
