@@ -12,7 +12,7 @@
 #   docker build -t golem-py:dev -f services/golem-py/Dockerfile .
 
 # Base images are ghcr.io/collite copies of the Docker official images (.github/workflows/mirror-base-images.yml).
-FROM ghcr.io/collite/python:3.13-slim-bookworm AS base
+FROM ghcr.io/collite/python:3.13-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
