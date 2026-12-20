@@ -52,13 +52,15 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
       - name: catalog generator specs
         run: python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py' -v
+      - name: download retry specs
+        run: python3 -m unittest discover -s scripts/tests -p 'test_ci_download_retry.py' -v
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
       - name: docs-check
-        run: just docs-check
+        run: python3 scripts/ci_download_retry.py just docs-check
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -88,7 +90,7 @@ jobs:
           cache: gradle
 
       - name: build
-        run: ./gradlew build
+        run: python3 scripts/ci_download_retry.py ./gradlew build
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -100,12 +102,12 @@ jobs:
       # cannot see (it wires `project()` edges). `--no-configuration-cache` as in publish.yml.
       - name: grounding kernel consumer check
         run: |
-          ./gradlew --no-configuration-cache \
+          python3 scripts/ci_download_retry.py ./gradlew --no-configuration-cache \
             :shared:proto:publishToMavenLocal \
             :shared:libs:kotlin:text:publishToMavenLocal \
             :shared:libs:kotlin:grounding-core:publishToMavenLocal \
             :shared:libs:kotlin:grounding-lexicon:publishToMavenLocal
-          ./gradlew -p scripts/verify-grounding-kernel build
+          python3 scripts/ci_download_retry.py ./gradlew -p scripts/verify-grounding-kernel build
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -160,7 +162,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
       - name: component tier (Testcontainers)
-        run: just test-component
+        run: python3 scripts/ci_download_retry.py just test-component
         env:
           DX_REQUIRE_PEER: 'true'
           GITHUB_ACTOR: ${{ github.actor }}
@@ -218,7 +220,7 @@ jobs:
           cache-to: type=gha,scope=docwh-postgres,mode=max
 
       - name: the Store's database cases (strict)
-        run: just test-docwh-store-db local-docwh-postgres:ci
+        run: python3 scripts/ci_download_retry.py just test-docwh-store-db local-docwh-postgres:ci
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -282,7 +284,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
       - name: conformance (service-level, gating)
-        run: just conformance-service-level
+        run: python3 scripts/ci_download_retry.py just conformance-service-level
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -358,7 +360,7 @@ jobs:
           enable-cache: true
 
       - name: generate the shared-proto Python package
-        run: ./gradlew :shared:proto:preparePythonPackage --no-configuration-cache
+        run: python3 scripts/ci_download_retry.py ./gradlew :shared:proto:preparePythonPackage --no-configuration-cache
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
