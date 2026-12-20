@@ -30,7 +30,7 @@ class AutomationTelemetrySpec :
             val telemetry = AutomationTelemetry(sdk(reader))
             telemetry.runEnded(TerminalRun("release_order", "recipe", RunStatus.CLOSED, start, start.plusMillis(1250)))
             telemetry.refreshed("ok")
-            telemetry.abandoned("release_order")
+            telemetry.abandoned(TerminalRun("release_order", "recipe", RunStatus.ABANDONED, start, start.plusMillis(1)))
 
             val metrics = reader.collectAllMetrics().associateBy { it.name }
             metrics.keys shouldContainAll

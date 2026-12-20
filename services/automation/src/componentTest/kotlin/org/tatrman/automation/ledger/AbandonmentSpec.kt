@@ -5,11 +5,16 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.opentelemetry.api.common.Attributes
+import io.opentelemetry.sdk.OpenTelemetrySdk
+import io.opentelemetry.sdk.metrics.SdkMeterProvider
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.MutableClock
+import org.tatrman.automation.obs.AutomationTelemetry
 import org.tatrman.automation.runner.EvaluationResult
 import org.tatrman.automation.runner.VerdictSummary
 import java.time.Duration
@@ -28,7 +33,7 @@ class AbandonmentSpec :
         val budget = Duration.ofMinutes(30)
         val counted = Collections.synchronizedList(mutableListOf<String>())
         val endings = Collections.synchronizedList(mutableListOf<TerminalRun>())
-        val ledger = Ledger(budget, clock, terminalRun = { endings += it }, abandoned = { counted += it })
+        val ledger = Ledger(budget, clock, terminalRun = { endings += it }, abandoned = { counted += it.recipe })
         val result = EvaluationResult(VerdictSummary(emptyMap(), 0), emptyList())
         val log = LedgerLog()
         afterSpec { log.close() }
@@ -186,6 +191,28 @@ class AbandonmentSpec :
             ledger.abandonExpiredRuns() shouldBe listOf(id)
             log.abandoned() shouldBe
                 listOf("run abandoned: run=$id recipe=golem reason=deadline dryRun=false started=$t0 writes=none")
+        }
+
+        "the counter of abandoned runs has no agent name in its label, whichever way the run is abandoned" {
+            val reader = InMemoryMetricReader.create()
+            val metrics = SdkMeterProvider.builder().registerMetricReader(reader).build()
+            val telemetry = AutomationTelemetry(OpenTelemetrySdk.builder().setMeterProvider(metrics).build())
+            val counting = Ledger(budget, clock, abandoned = telemetry::abandoned)
+            counting.claimRun(RunOpen("golem:first agent", kind = RUN_KIND_QUERY, idempotencyKey = "asked-again"))
+            clock.now = t0 + Duration.ofHours(1)
+            counting.claimRun(RunOpen("golem:second agent", kind = RUN_KIND_QUERY, idempotencyKey = "asked-again"))
+            counting.claimRun(RunOpen("statement", kind = RUN_KIND_QUERY))
+            counting.claimRun(RunOpen("release_order"))
+            clock.now += Duration.ofHours(1)
+            counting.abandonExpiredRuns().size shouldBe 3
+            reader
+                .collectAllMetrics()
+                .single { it.name == AutomationTelemetry.ABANDONED_TOTAL }
+                .longSumData.points
+                .associate { it.attributes to it.value } shouldBe
+                mapOf("golem" to 2L, "statement" to 1L, "release_order" to 1L)
+                    .mapKeys { (recipe, _) -> Attributes.of(AutomationTelemetry.RECIPE, recipe) }
+            metrics.close()
         }
 
         "an abandonment that does not commit logs nothing" {

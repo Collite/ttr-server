@@ -43,7 +43,7 @@ class LedgerSpec :
         val clock = MutableClock(t0)
         val budget = Duration.ofMinutes(30)
         val abandonedRecipes = mutableListOf<String>()
-        val ledger = Ledger(defaultBudget = budget, clock = clock, abandoned = { abandonedRecipes += it })
+        val ledger = Ledger(defaultBudget = budget, clock = clock, abandoned = { abandonedRecipes += it.recipe })
 
         beforeEach {
             LedgerTestDb.reset()
