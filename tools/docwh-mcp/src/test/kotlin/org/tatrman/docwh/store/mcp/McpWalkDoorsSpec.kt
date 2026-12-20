@@ -51,6 +51,18 @@ class McpWalkDoorsSpec :
                                     "Bearer first-caller" -> respond("[$reading]", HttpStatusCode.OK, json)
                                     "Bearer second-caller" ->
                                         respond("""[{"id":"B","ownerUserId":"bob"}]""", HttpStatusCode.OK, json)
+                                    "Bearer store-offline" ->
+                                        respond(
+                                            """{"error":"store_unavailable"}""",
+                                            HttpStatusCode.ServiceUnavailable,
+                                            json,
+                                        )
+                                    "Bearer gateway-rejection" ->
+                                        respond(
+                                            """{"error":"gateway_unauthorized"}""",
+                                            HttpStatusCode.Unauthorized,
+                                            json,
+                                        )
                                     else ->
                                         respond(
                                             """{"error":"notebook_identity_required"}""",
@@ -59,6 +71,8 @@ class McpWalkDoorsSpec :
                                         )
                                 }
                             }
+                            "/query" ->
+                                respond("""{"error":"notebook_identity_required"}""", HttpStatusCode.Unauthorized, json)
                             "/traverse" ->
                                 respond(
                                     """{"nodes":[{"id":7,"kind":"unit","title":"U","distance":1},""" +
@@ -153,6 +167,24 @@ class McpWalkDoorsSpec :
                 it.structuredContent!!["error"]!!.jsonPrimitive.content shouldBe "PERMISSION_DENIED"
             }
             listBearers shouldBe listOf("Bearer rejected-caller")
+        }
+
+        test("the list identity mapping preserves Store outages, intermediary errors and other tool replies") {
+            val tools = McpTools(forwarder, MartRlsGuard(forwarder), "service-writes")
+            val upstreamErrors =
+                listOf(
+                    "store-offline" to "store_unavailable",
+                    "gateway-rejection" to "gateway_unauthorized",
+                )
+            for ((bearer, error) in upstreamErrors) {
+                val response = call(tools, "library.listNotebooks", """{"bearer":"$bearer"}""")
+                response.isError shouldBe true
+                response.structuredContent!!["error"]!!.jsonPrimitive.content shouldBe error
+            }
+            val bearer = jwt(listOf("platform-area-a"))
+            val named = call(tools, "library.search", """{"notebookId":"A","bearer":"$bearer"}""")
+            named.isError shouldBe true
+            named.structuredContent!!["error"]!!.jsonPrimitive.content shouldBe "notebook_identity_required"
         }
 
         test("the tool descriptions say what the new fields are") {

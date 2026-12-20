@@ -9,6 +9,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -365,12 +366,16 @@ class McpTools(
         val scope = MartRls.scopeOf(toolName)
         val adminWrite = rlsGuard != null && storeServiceToken.isNotBlank() && scope == MartScope.ADMIN_WRITE
         val result = forwarder.forward(spec, if (adminWrite) storeServiceToken else bearer)
-        if (scope == MartScope.CALLER_SCOPED && result.status == HttpStatusCode.Unauthorized.value) {
+        val body = structured(result.body)
+        if (scope == MartScope.CALLER_SCOPED &&
+            result.status == HttpStatusCode.Unauthorized.value &&
+            body["error"] == JsonPrimitive("notebook_identity_required")
+        ) {
             return refused("PERMISSION_DENIED", "an authenticated caller is required")
         }
         return CallToolResult(
             content = listOf(TextContent(result.body)),
-            structuredContent = structured(result.body),
+            structuredContent = body,
             isError = result.status >= 400,
         )
     }

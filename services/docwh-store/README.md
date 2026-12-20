@@ -34,7 +34,8 @@ must point to the intended development instance.
 For `GET /notebooks`, Store verifies the caller's Keycloak bearer and requires a nonblank `sub`.
 The list includes notebooks the caller owns or can read through a role in `realm_access.roles` or `roles`.
 Store computes walk fields for the resulting notebooks. A verified caller without access receives an empty list.
-Requests without a usable identity receive HTTP 401. The configured `DOCWH_STORE_SERVICE_TOKEN` can still list across marts.
+Requests without a usable identity or with malformed subject or role claims receive HTTP 401.
+The configured `DOCWH_STORE_SERVICE_TOKEN` can still list across marts.
 
 Set `DOCWH_STORE_AUTH_KEYCLOAK_ISSUER` to the trusted issuer for user listing.
 `DOCWH_STORE_AUTH_JWKS_URI` defaults to the issuer's `/protocol/openid-connect/certs` endpoint.

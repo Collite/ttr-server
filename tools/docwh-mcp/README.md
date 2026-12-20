@@ -11,7 +11,8 @@ set it to the role your realm grants its administrators.
 `library.listNotebooks` forwards the caller's `bearer` argument to Store.
 Store verifies the identity and lists notebooks visible by ownership or a visibility
 role, with each notebook's walk fields. An authenticated caller without visible marts
-receives an empty list. Missing or refused credentials yield `PERMISSION_DENIED`.
+receives an empty list. Missing credentials and Store's notebook identity refusal
+yield `PERMISSION_DENIED`. Other upstream errors retain their existing handling.
 Enable user listing with the issuer settings in the [Store README](../../services/docwh-store/README.md).
 
 Run the isolated tests from the Server root with

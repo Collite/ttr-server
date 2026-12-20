@@ -50,6 +50,7 @@ class NotebookVisibilitySpec :
             flatRoles: List<String> = emptyList(),
             key: KeyPair = realmKey,
             tokenAudience: String = audience,
+            claims: Map<String, Any> = emptyMap(),
         ) = JWT
             .create()
             .withKeyId("fixture-key")
@@ -60,6 +61,7 @@ class NotebookVisibilitySpec :
             .withClaim("realm_access", mapOf("roles" to realmRoles))
             .withClaim("roles", flatRoles)
             .apply { subject?.let { withSubject(it) } }
+            .withPayload(claims)
             .sign(Algorithm.RSA256(key.public as RSAPublicKey, key.private as RSAPrivateKey))
 
         val enriched = mutableListOf<String>()
@@ -122,14 +124,18 @@ class NotebookVisibilitySpec :
             }
         }
 
-        test("realm and flat role grants work and a verified caller without access receives an empty list") {
+        test("one Store serves service and user bearers with independent role grants") {
             app {
                 client.list(bearer("charlie")).notebooks() shouldBe emptyList()
                 enriched shouldBe emptyList()
                 val realm = bearer("charlie", realmRoles = listOf("read-b"))
                 val flat = bearer("charlie", flatRoles = listOf("read-b"))
                 client.list(realm).notebooks().map { it.id } shouldBe listOf("b")
+                val serviceMarts = client.list(serviceToken).notebooks()
+                serviceMarts.map { it.id }.toSet() shouldBe setOf("a", "b")
                 client.list(flat).notebooks().map { it.id } shouldBe listOf("b")
+                client.list(bearer("charlie")).notebooks() shouldBe emptyList()
+                client.list(bearer("anna")).notebooks().map { it.id } shouldBe listOf("a")
             }
         }
 
@@ -146,6 +152,26 @@ class NotebookVisibilitySpec :
                         bearer("anna", key = otherKey),
                     )
                 credentials.forEach { client.list(it).status shouldBe HttpStatusCode.Unauthorized }
+                enriched shouldBe emptyList()
+            }
+        }
+
+        test("malformed signed subject and role claims return an identity refusal") {
+            val malformedClaims =
+                listOf(
+                    mapOf("sub" to 123),
+                    mapOf("realm_access" to "read-b"),
+                    mapOf("realm_access" to mapOf("roles" to "read-b")),
+                    mapOf("roles" to "read-b"),
+                    mapOf("roles" to listOf("read-b", 123)),
+                    mapOf("realm_access" to mapOf("roles" to listOf("read-b", 123))),
+                )
+            app {
+                for (claims in malformedClaims) {
+                    val response = client.list(bearer("anna", claims = claims))
+                    response.status shouldBe HttpStatusCode.Unauthorized
+                    Json.decodeFromString<ErrorDto>(response.bodyAsText()).error shouldBe "notebook_identity_required"
+                }
                 enriched shouldBe emptyList()
             }
         }

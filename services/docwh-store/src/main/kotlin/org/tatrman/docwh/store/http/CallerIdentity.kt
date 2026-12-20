@@ -48,11 +48,14 @@ class CallerIdentity(
         if (withContext(Dispatchers.IO) { verifier.verify(bearer) } != Verification.Valid) return null
         return try {
             val jwt = JWT.decode(bearer)
-            val subject = jwt.subject?.takeIf { it.isNotBlank() } ?: return null
-            val realm = jwt.getClaim("realm_access").asMap()
-            val realmRoles = realm?.get("roles") as? List<*>
-            val roles = jwt.getClaim("roles").asList(Any::class.java).orEmpty() + realmRoles.orEmpty()
-            NotebookListScope.User(subject, roles.filterIsInstance<String>().filter(String::isNotBlank).toSet())
+            val subject = jwt.getClaim("sub").asString()?.takeIf { it.isNotBlank() } ?: return null
+            val realmClaim = jwt.getClaim("realm_access")
+            val realm = if (realmClaim.isMissing) emptyMap() else realmClaim.asMap() ?: return null
+            val realmRoles = realm.getOrDefault("roles", emptyList<String>()) as? List<*> ?: return null
+            val flatClaim = jwt.getClaim("roles")
+            val flatRoles = if (flatClaim.isMissing) emptyList() else flatClaim.asList(Any::class.java) ?: return null
+            val roles = (realmRoles + flatRoles).map { it as? String ?: return null }
+            NotebookListScope.User(subject, roles.filter(String::isNotBlank).toSet())
         } catch (_: JWTDecodeException) {
             null
         }
