@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **The `worker-polars` and `worker-docproc` images start without internet access.** Until now every start built the
+  worker again with a build tool from PyPI, and `worker-polars` installed its test tools as well. A start failed where
+  PyPI could not be reached. A cluster that allowed this traffic only for these workers can close it. Ports, settings
+  and answers are unchanged.
+
 - **Security releases of the JVM libraries underneath.** The `org.tatrman:*` libraries and all JVM services build with
   Jackson 2.23.1, PostgreSQL JDBC 42.7.15, Micrometer 1.18.1, Ktor 3.6.3 and Parquet 1.17.1 with Hadoop 3.5.0. Guava
   33.8.0, json-smart 2.6.1, HttpCore 5.5.1 and BouncyCastle 1.87 are the lowest releases any service runs with. Our own

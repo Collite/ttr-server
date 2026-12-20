@@ -13,11 +13,15 @@ COPY shared /app/shared
 
 WORKDIR /app/workers/worker-polars
 
+# The source first: `uv sync` installs the worker itself, and without its source it installs an empty one.
+COPY workers/worker-polars/src /app/workers/worker-polars/src
+
 RUN uv sync --frozen --no-dev
 
-COPY workers/worker-polars/src /app/workers/worker-polars/src
 COPY workers/worker-polars/conf /app/workers/worker-polars/conf
 
 EXPOSE 7300 7301
 
-CMD ["uv", "run", "python", "-m", "workers_polars.main"]
+# Not `uv run`: it compares file times, which change when an image is unpacked, and then builds the worker again with
+# a build tool from PyPI at every start.
+CMD ["python", "-m", "workers_polars.main"]
