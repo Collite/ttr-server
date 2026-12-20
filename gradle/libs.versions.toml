@@ -90,7 +90,7 @@ caffeine                  = "3.2.3"
 java-string-similarity    = "2.0.0"
 
 # Build / deploy
-jib                       = "3.4.4"
+jib                       = "3.5.6"
 ktlint-plugin             = "15.0.1"
 
 # Security floors for libraries that only arrive through others; used as constraints, never as dependencies.
