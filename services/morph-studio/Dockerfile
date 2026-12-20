@@ -12,14 +12,14 @@
 # compiler will accept, which means running the compiler's own code.
 
 # Base images are ghcr.io/collite copies of the Docker official images (.github/workflows/mirror-base-images.yml).
-FROM ghcr.io/collite/python:3.13-slim-bookworm AS base
+FROM ghcr.io/collite/python:3.13-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
+# No compiler in here: every stage starts from this one, and the runtime image must not carry it.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
