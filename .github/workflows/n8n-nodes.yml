@@ -34,14 +34,14 @@ jobs:
     outputs:
       image: ${{ steps.release.outputs.image }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
       - uses: pnpm/action-setup@v4
         with:
           version: 11.1.1
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: pnpm
@@ -82,7 +82,7 @@ jobs:
       - name: Prove npm-install workflow type parity
         timeout-minutes: 8
         run: just test-n8n-install-parity "$RUNNER_TEMP/n8n-package"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: n8n-package
           path: ${{ runner.temp }}/n8n-package/*.tgz
@@ -96,15 +96,15 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: n8n-package
           path: package
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           registry-url: https://npm.pkg.github.com

@@ -58,9 +58,9 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       public: ${{ steps.ver.outputs.public }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -218,7 +218,7 @@ jobs:
           # shellcheck disable=SC2086
           uv run ttr-morph eval $SNAPS --gate -o "${GITHUB_WORKSPACE}/${DIST}/eval-report.md"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: morph-snapshot
           path: ${{ env.DIST }}/
@@ -232,9 +232,9 @@ jobs:
       contents: write     # create the release
       packages: write     # push nlp-morph-tools
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: morph-snapshot
           path: ${{ env.DIST }}/
@@ -289,7 +289,7 @@ jobs:
       contents: read
       actions: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # The exporter re-run lives with the exporter. A missing workflow is now a
       # FAILED release rather than a warning: NLS-P8.2 left the soft branch so

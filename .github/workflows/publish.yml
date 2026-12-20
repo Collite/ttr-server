@@ -55,7 +55,7 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: enforce no retired personas on wire/build surfaces
         run: |
           matches=$(grep -rn -iE 'ariadne|theseus|proteus|argos|brontes|steropes|kadmos' \
@@ -80,8 +80,8 @@ jobs:
     needs: gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
