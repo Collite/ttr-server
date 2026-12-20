@@ -36,4 +36,26 @@ class AutomationLogbackSpec :
                 context.stop()
             }
         }
+
+        "the packaged logging config keeps JGit's DEBUG lines out of the log, and its warnings in" {
+            val context = LoggerContext()
+            try {
+                context.mdcAdapter = LogbackMDCAdapter()
+                JoranConfigurator().apply { setContext(context) }.doConfigure(File("src/main/resources/logback.xml"))
+
+                val captured = ListAppender<ILoggingEvent>().apply { start() }
+                context.getLogger(Logger.ROOT_LOGGER_NAME).apply {
+                    detachAndStopAllAppenders()
+                    addAppender(captured)
+                }
+
+                val jgit = context.getLogger("org.eclipse.jgit.internal.storage.file.FileSnapshot")
+                jgit.debug("file snapshot")
+                jgit.warn("pack file is damaged")
+
+                captured.list.map { it.formattedMessage } shouldBe listOf("pack file is damaged")
+            } finally {
+                context.stop()
+            }
+        }
     })
