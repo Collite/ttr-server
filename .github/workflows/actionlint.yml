@@ -1,0 +1,52 @@
+name: actionlint
+
+# Reads every workflow of the repository for wrong names, expressions and inputs, checks each call of a local
+# action against the inputs and outputs it declares, and runs shellcheck over the `run:` scripts. The inside of a
+# local action.yml is not read. It runs when something under .github changes.
+on:
+  push:
+    branches: [master]
+    paths: &paths
+      - '.github/**'
+  pull_request:
+    branches: [master]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: actionlint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_VERSION: '1.7.12'
+      # The sum GitHub lists for this release asset (https://github.com/rhysd/actionlint/releases/tag/v1.7.12).
+      # To move to a newer version, change both lines from the release page.
+      ACTIONLINT_SHA256: '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # actionlint skips the `run:` scripts without shellcheck and says nothing about it, so it is checked here.
+      - name: shellcheck is on the runner
+        run: shellcheck --version
+
+      - name: install actionlint
+        run: |
+          set -euo pipefail
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check -
+          mkdir "${RUNNER_TEMP}/actionlint"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/actionlint" actionlint
+
+      - name: actionlint
+        run: |
+          "${RUNNER_TEMP}/actionlint/actionlint" -color
