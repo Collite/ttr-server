@@ -102,6 +102,10 @@ class MetadataServiceModelHandleProvider(
 
     override fun current(): ModelHandle = held.get().handle
 
+    /** The name is the mark of Metadata's snapshot; it also moves when a stored query's parse ends. */
+    override fun served(): ServedModel =
+        held.get().let { ServedModel(it.handle, if (it.refreshedAt == null) FIXTURE_IDENTITY else it.etag) }
+
     /** Unix timestamp millis of the last successful metadata refresh, or null if never refreshed. */
     fun lastSuccessfulRefreshTimestamp(): Long? = held.get().refreshedAt
 

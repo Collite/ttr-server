@@ -48,7 +48,8 @@ import org.tatrman.plan.v1.parseSchemaCode
  *
  * Each RPC:
  *   1. Captures the current [org.tatrman.translator.framework.ModelHandle] from [ModelHandleProvider]
- *      (per-request snapshot — see provider docs).
+ *      (per-request snapshot — see provider docs). ParseToRelNode and DetectSourceSchema take its
+ *      name with it and put it in every answer (`model_identity`), refusals included.
  *   2. Constructs a fresh [Translator] orchestrator from the library (rule #2).
  *   3. For TransDSL sources with a metadata client wired ([getQuery] non-null), pre-resolves any
  *      `query_ref` to its stored canonical [PlanNode] via the metadata service's `GetQuery`, and
@@ -74,14 +75,15 @@ class TranslatorServiceImpl(
     private val refuseUnconditionedBareJoins: Boolean = true,
 ) : TranslateServiceGrpcKt.TranslateServiceCoroutineImplBase() {
     override suspend fun parseToRelNode(request: ParseRequest): ParseResponse {
-        val builder = ParseResponse.newBuilder().setContext(request.context)
+        val served = modelProvider.served()
+        val builder = ParseResponse.newBuilder().setContext(request.context).setModelIdentity(served.identity)
         val queryRefs =
             try {
                 resolveQueryRefs(request.source, request.sourceLanguage)
             } catch (e: QueryRefResolutionException) {
                 return builder.addMessages(errorMessage(e.code, e.message ?: "query_ref resolution failed")).build()
             }
-        val handle = sourceHandle(modelProvider.current(), request.source, request.sourceLanguage)
+        val handle = sourceHandle(served.handle, request.source, request.sourceLanguage)
         val bodies = StoredBodies(handle)
         val result =
             Translator(bodies).parseToRelNode(
@@ -299,13 +301,13 @@ class TranslatorServiceImpl(
 
     @Suppress("argument-list-wrapping", "max-line-length")
     override suspend fun detectSourceSchema(request: DetectSchemaRequest): DetectSchemaResponse {
-        val handle = modelProvider.current()
+        val served = modelProvider.served()
         val result =
             org.tatrman.translator.detect.SchemaDetector.detect(
                 source = request.source,
                 sourceLanguage = request.sourceLanguage,
                 statedSchema = request.statedSchema,
-                model = handle,
+                model = served.handle,
                 // LQ (L-28): a saved-query reference (`obj.<namespace>.<name>`) names neither lane, and the parse
                 // fills it in from the stored plan; counted as a table, it made every reader `schema_object_unknown`.
                 savedQueryRefsNeutral = true,
@@ -314,6 +316,7 @@ class TranslatorServiceImpl(
         val builder =
             DetectSchemaResponse
                 .newBuilder()
+                .setModelIdentity(served.identity)
                 .setEffectiveSchema(result.effectiveSchema)
                 .setDecision(mapDecision(result.decision))
                 .addAllReferencedTables(result.referencedTables)

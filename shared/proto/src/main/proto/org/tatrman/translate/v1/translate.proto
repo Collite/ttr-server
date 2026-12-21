@@ -119,6 +119,11 @@ message ParseRequest {
 message ParseResponse {
   org.tatrman.plan.v1.PlanNode plan = 1;
   org.tatrman.plan.v1.PipelineContext context = 2;
+
+  // The model this answer was made from, refusals included. Compare it for equality only: two answers with
+  // the same value were made from the same model. Empty: this server does not name its model.
+  string model_identity = 3;
+
   repeated org.tatrman.common.v1.ResponseMessage messages = 99;
   reserved 100 to 104;
 }
@@ -233,10 +238,13 @@ message DetectSchemaResponse {
   // the schemas actually searched.
   repeated SuggestionGroup suggestions = 4;
 
+  // The model this answer was made from; see ParseResponse.model_identity.
+  string model_identity = 5;
+
   // INFO for AUTODETECTED, WARNING for CORRECTED, ERROR for AMBIGUOUS/UNKNOWN/MIXED,
   // empty for CONFIRMED / NOT_APPLICABLE.
   repeated org.tatrman.common.v1.ResponseMessage messages = 99;
-  reserved 5 to 9, 100 to 104;
+  reserved 6 to 9, 100 to 104;
 }
 
 message SuggestionGroup {

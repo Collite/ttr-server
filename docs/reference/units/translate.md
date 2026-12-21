@@ -29,6 +29,12 @@ through [query-mcp](query-mcp.md). Image `ghcr.io/collite/translate`; Helm value
 refused with `join_unconditioned` instead of running as a Cartesian product. A comma list or a `CROSS JOIN` runs, with
 a `JOIN_*` warning naming the sides.
 
+**The model's name.** `ParseToRelNode` and `DetectSourceSchema` name the model they answered from in `model_identity`,
+refusals included. It is the mark of metadata's snapshot (`fixture` for the built-in model): compare it for equality only.
+It also changes when metadata restarts or finishes parsing a stored query. The mark names one metadata process, so run
+one metadata pod: two pods with the same model give different marks, and query would then take each switch between them
+for a change of the model.
+
 **Stored queries of a new model.** Metadata serves a model before it has parsed the model's stored queries. Translate
 waits for them: it keeps the model it has (at start, `/ready` stays 503) and asks again every
 `METADATA_INITIAL_RETRY_SECONDS`. A query that fails to parse does not hold the model back. After
