@@ -23,6 +23,10 @@ outside this repo could notice is in.
   `ALTER DATABASE … REFRESH COLLATION VERSION`. A database in the `C` collation, the CloudNativePG default, is
   unaffected.
 
+- **ER-to-DB translation preserves the namespace of explicitly mapped tables in the plan.** This adopts Core grammar and
+  metadata 0.22.22 with translator and plan-proto 0.14.6. PostgreSQL SQL continues to use unqualified table names and
+  rejects statements in which distinct tables would resolve to the same unqualified name.
+
 - **`doc-parser` reads HTML with jsoup 1.24.1 instead of 1.17.2,** and `docwh-pipeline` with it. This ends the reports of
   CVE-2026-75140 and CVE-2026-71497. The library passes jsoup on, so your build is lifted to it. Ordinary pages give the
   same tree, also pages without a doctype and XHTML. Broken or rare markup is now read as browsers read it:
