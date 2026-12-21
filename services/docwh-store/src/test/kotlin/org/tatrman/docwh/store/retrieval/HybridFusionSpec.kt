@@ -10,8 +10,8 @@ import org.tatrman.docwh.store.corpus.SpanRecord
 
 /**
  * Fusion at chunk grain: the profile's weights over the graph signal and the max-normalized recall
- * planes, graph-led winning ties, a chunk's share of its unit's keyword credit, grounding by recall or by a named
- * concept, and a hub concept's corroboration.
+ * planes, a match then the graph-led candidate winning ties, a chunk's share of its unit's keyword credit, grounding
+ * by recall or by a named concept, and a hub concept's corroboration.
  */
 class HybridFusionSpec :
     StringSpec({
@@ -66,9 +66,48 @@ class HybridFusionSpec :
             r.ranked.map { it.lead } shouldContainExactly listOf(RetrievalLead.KEYWORD, RetrievalLead.VECTOR)
         }
 
-        "a tie goes to the graph-led candidate" {
+        "a tie goes to the match, not to a candidate the structural walk reached alone" {
             val r = fusion.fuse(listOf(cand(1, keyword = 1.0), cand(2, graph = 1.0)), even)
-            r.ranked.first().lead shouldBe RetrievalLead.GRAPH
+            r.ranked.map { it.score } shouldContainExactly listOf(1.0, 1.0)
+            r.ranked.map { it.candidate.chunk!!.chunkId } shouldContainExactly listOf(1L, 2L)
+            r.ranked.map { it.lead } shouldContainExactly listOf(RetrievalLead.KEYWORD, RetrievalLead.GRAPH)
+        }
+
+        "a tie between two matches still goes to the one the walk also reached" {
+            // chunk 1: 0.75 by its vector alone · chunk 2: 0.5 from the walk + 0.25 by its vector, labelled GRAPH
+            val r =
+                fusion.fuse(
+                    listOf(cand(1, vector = 0.75), cand(2, graph = 0.5, vector = 0.25), cand(3, vector = 1.0)),
+                    even,
+                )
+            r.ranked.drop(1).map { it.score } shouldContainExactly listOf(0.75, 0.75)
+            r.ranked.map { it.candidate.chunk!!.chunkId } shouldContainExactly listOf(3L, 2L, 1L)
+        }
+
+        "a vector match tied with passages the walk reached alone ranks first among them, whatever their ids" {
+            // One passage matched by its vector, four reached only by the structural walk, at the same fused score: the
+            // shape that pushed the matching passage out of a short answer. Their ids are lower on purpose.
+            val best = cand(1, vector = 1.0)
+            val match = cand(50, vector = 0.4)
+            val neighbours = (2L..5L).map { cand(it, graph = 0.4) }
+            val r = fusion.fuse(listOf(best, match) + neighbours, even)
+            r.ranked.drop(1).map { it.score } shouldContainExactly List(5) { 0.4 }
+            r.ranked.map { it.candidate.chunk!!.chunkId } shouldContainExactly listOf(1L, 50L, 2L, 3L, 4L, 5L)
+        }
+
+        "the order is total: any input order gives the same ranking" {
+            val cands =
+                listOf(
+                    cand(7, graph = 0.5),
+                    cand(3, keyword = 0.5),
+                    cand(9, graph = 0.5, keyword = 0.5),
+                    cand(4, vector = 1.0),
+                    cand(5, graph = 0.5),
+                    cand(8, keyword = 0.5),
+                )
+            val orders = listOf(cands, cands.reversed(), cands.sortedBy { (it.chunk!!.chunkId * 5) % 7 })
+            val ranked = orders.map { o -> fusion.fuse(o, even).ranked.map { it.candidate.chunk!!.chunkId } }
+            ranked.distinct().size shouldBe 1
         }
 
         "of one section's chunks, the one holding the query's words gets the keyword credit whole" {
@@ -92,10 +131,8 @@ class HybridFusionSpec :
             val strict = HybridFusion(FusionConfig(minScore = 0.6))
             val r = strict.fuse(listOf(cand(1, keyword = 0.5), cand(2, graph = 1.0, conceptHit = true)), even)
             r.grounded shouldBe true
-            r.ranked
-                .first()
-                .candidate.chunk!!
-                .chunkId shouldBe 2L
+            // both score 1.0; a named concept's unit counts as a match, so the graph-led one keeps the tie
+            r.ranked.map { it.candidate.chunk!!.chunkId } shouldContainExactly listOf(2L, 1L)
         }
 
         "a hub concept corroborates by recall relevance: half the recall, half its signal; no recall, nothing" {
