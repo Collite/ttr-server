@@ -41,7 +41,8 @@ inspected, is refused `out-of-scope-read`. An empty list permits no model reads.
 notice (`requested`, `applied`). The cap itself is validate's ([row caps](validate.md#row-caps)).
 
 **Plan cache.** Caffeine LRU keyed by model version, the SHA-256 of the source, the source language and the parameter
-names and types (not values). A model-version change empties it; `POST /refresh` empties it on request.
+names and types (not values). A model-version change empties it; `POST /refresh` empties it on request. It keeps the
+compiled plans of questions over tables. A question over entities is compiled from the served model on each request.
 Caller-dependent validation is never cached.
 
 **Identity.** Roles travel in `PipelineContext.auth_roles`, set by the door that verified the caller (query-mcp or the

@@ -123,7 +123,7 @@ class ErReadScopeSpec :
             }
             ErReads.inspect(constant()).objectsList shouldBe emptyList()
         }
-        "compile reports fresh ER evidence on cache hits, independent of context and DB audit" {
+        "compile reports fresh ER evidence on every call, independent of context and DB audit" {
             var validations = 0
             var parses = 0
             var dispatches = 0
@@ -146,7 +146,7 @@ class ErReadScopeSpec :
                 result.hasErReads() shouldBe true
                 result.erReads.objectsList shouldBe listOf("er.entity.$user")
             }
-            parses shouldBe 1
+            parses shouldBe 3
             validations shouldBe 6
             dispatches shouldBe 0
         }

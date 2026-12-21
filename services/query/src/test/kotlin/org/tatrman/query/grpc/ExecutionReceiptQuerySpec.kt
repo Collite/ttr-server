@@ -150,7 +150,8 @@ class ExecutionReceiptQuerySpec :
                 for (user in listOf("narrow", "narrow", "wide")) {
                     val out = svc.run(req(user)).toList()
                     out.first().receipt.effectiveSchema shouldBe schema.name
-                    out.first().receipt.cacheHit shouldBe (calls.get() > if (schema == SchemaCode.ER) 2 else 1)
+                    // An ER plan is not kept, so only the DB path has hits.
+                    out.first().receipt.cacheHit shouldBe (schema == SchemaCode.DB && calls.get() > 1)
                     val warnings =
                         out.flatMap { it.context.warningsList }.filter {
                             it.code ==
@@ -278,7 +279,16 @@ class ExecutionReceiptQuerySpec :
         "a cache HIT reports the same security_applied as the cold run that filled the cache" {
             runBlocking {
                 val cache = CompiledPlanCache(100, Duration.ofMinutes(60))
-                val svc = service(validator = validatorApplying(TENANT_RULE), cache = cache)
+                val detectDb =
+                    TranslatorDetectClient {
+                        DetectSchemaResponse
+                            .newBuilder()
+                            .setDecision(SchemaDecision.CONFIRMED)
+                            .setEffectiveSchema(SchemaCode.DB)
+                            .build()
+                    }
+                val svc =
+                    service(validator = validatorApplying(TENANT_RULE), translatorDetect = detectDb, cache = cache)
 
                 val cold =
                     svc

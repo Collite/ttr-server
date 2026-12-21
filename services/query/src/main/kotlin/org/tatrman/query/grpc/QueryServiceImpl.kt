@@ -315,7 +315,7 @@ class QueryServiceImpl(
                                 }
                                 else -> {
                                     val erPlanFromParse =
-                                        parseAndCache(request, context, key) ?: run { return@flow }
+                                        parseEr(request, context) ?: run { return@flow }
                                     val erValidated =
                                         validateErPlanCompile(windowed(erPlanFromParse, window), context, window)
                                             ?: run { return@flow }
@@ -479,10 +479,9 @@ class QueryServiceImpl(
      *
      * Returns null after emitting an error batch via the surrounding flow's `emit`.
      */
-    private suspend fun kotlinx.coroutines.flow.FlowCollector<ResultBatch>.parseAndCache(
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<ResultBatch>.parseEr(
         request: RunRequest,
         context: PipelineContext,
-        key: CacheKey,
     ): PlanNode? {
         // Step 1: Parse to ER tree.
         val erParseResult =
@@ -507,14 +506,6 @@ class QueryServiceImpl(
             emit(translatorRefusal(erParsed.messagesList.first { it.severity == Severity.ERROR }, erParsed.context))
             return null
         }
-
-        val cached =
-            CachedPlan(
-                erPlan = erParsed.plan,
-                predictedSchemaFingerprint = "",
-                cachedAt = Instant.now(),
-            )
-        recordErPlan(request, key, cached)
         return erParsed.plan
     }
 
@@ -856,7 +847,7 @@ class QueryServiceImpl(
                 SchemaCode.SCHEMA_CODE_UNSPECIFIED,
                 -> {
                     val erParsed =
-                        parseErFirst(request, context, key) ?: return CompileResponse
+                        parseErFirst(request, context) ?: return CompileResponse
                             .newBuilder()
                             .setContext(context)
                             .addMessages(
@@ -931,16 +922,6 @@ class QueryServiceImpl(
                                 ),
                             ).build()
                     if (dbValidated.refused()) return dbValidated.refusalResponse(context, resolution.detectionMessages)
-
-                    val cachedPlan =
-                        CachedPlan(
-                            erPlan = erPlan,
-                            predictedSchemaFingerprint = predictedSchemaFingerprint,
-                            cachedAt = Instant.now(),
-                            effectiveSchema = SchemaCode.ER,
-                            detectionMessages = resolution.detectionMessages,
-                        )
-                    recordErPlan(request, key, cachedPlan)
 
                     return CompileResponse
                         .newBuilder()
@@ -1056,10 +1037,13 @@ class QueryServiceImpl(
         }
     }
 
+    /**
+     * The ER half of a compile. Its plan is not cached, neither here nor in [parseEr]: it is rebuilt on each request,
+     * from the model served now. Only a DB plan is cached.
+     */
     private suspend fun parseErFirst(
         request: RunRequest,
         context: PipelineContext,
-        key: CacheKey,
     ): ParseResponse? {
         val erParseResult =
             retry.execute("translator.parse_to_rel.target_er") {
@@ -1070,45 +1054,14 @@ class QueryServiceImpl(
                 is RetryOutcome.Success -> erParseResult.value
                 is RetryOutcome.Failure -> return null
             }
-        if (erParsed.messagesList.any { it.severity == Severity.ERROR }) {
-            return erParsed
-        }
-
-        recordErPlan(
-            request,
-            key,
-            CachedPlan(
-                erPlan = erParsed.plan,
-                predictedSchemaFingerprint = "",
-                cachedAt = Instant.now(),
-                effectiveSchema = SchemaCode.ER,
-                detectionMessages = emptyList(),
-            ),
-        )
         return erParsed
-    }
-
-    /**
-     * Cache an ER plan — unless it carries an expanded logical-query body (LQ, contract L-8). Unexpanded, the
-     * cached plan scans the stacked entity and every run's DB re-entry inlines the body from the live model;
-     * expanded, the body would be frozen in the cache, and the key's model version (the caller's, often unset)
-     * does not move with a model swap. Such a plan is recompiled on every run instead. The same holds for a text
-     * that reads a saved query by name ([readsSavedQuery]).
-     */
-    private fun recordErPlan(
-        request: RunRequest,
-        key: CacheKey,
-        plan: CachedPlan,
-    ) {
-        if (!carriesExpandedBody(plan.erPlan) && !readsSavedQuery(request)) cache.record(key, plan)
     }
 
     /**
      * The first call of the two-pass parse: the ER half (target ER). LQ (contract L-8) — with
      * `expand_logical_bodies`, an entity stacked on a logical query is expanded in place under a stamped
      * boundary, so Validator pass 1 secures the entities its body reads as well as the stacked entity
-     * itself; the DB re-entry then closes the boundary (same physical plan as without the option). The
-     * cached ER plan is this expanded one.
+     * itself; the DB re-entry then closes the boundary (same physical plan as without the option).
      */
     private fun erParseRequest(
         request: RunRequest,
@@ -1724,21 +1677,6 @@ class QueryServiceImpl(
                         field.isRepeated ->
                             (value as List<*>).any { it is com.google.protobuf.Message && readsEntities(it) }
                         value is com.google.protobuf.Message -> readsEntities(value)
-                        else -> false
-                    }
-                }
-
-        /** LQ — whether [m] holds, anywhere, a boundary Project stamped `expanded_from` (an expanded logical query). */
-        internal fun carriesExpandedBody(m: com.google.protobuf.Message): Boolean =
-            (m is org.tatrman.plan.v1.ProjectNode && m.hasExpandedFrom()) ||
-                m.allFields.any { (field, value) ->
-                    when {
-                        field.isRepeated ->
-                            (value as List<*>).any {
-                                it is com.google.protobuf.Message &&
-                                    carriesExpandedBody(it)
-                            }
-                        value is com.google.protobuf.Message -> carriesExpandedBody(value)
                         else -> false
                     }
                 }
