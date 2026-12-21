@@ -94,7 +94,7 @@ jobs:
             -Djib.to.image="$AUTOMATION_IMAGE" \
             -Djib.container.labels="org.opencontainers.image.revision=$AUTOMATION_REVISION"
 
-          for attempt in 1 2 3 4 5; do
+          for _ in 1 2 3 4 5; do
             if gh api "$package" > "$work/package" 2> "$work/package-error"; then
               break
             fi
