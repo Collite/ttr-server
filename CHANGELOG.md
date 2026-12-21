@@ -16,6 +16,12 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **An `llm-extract` manifest can name a decoding profile:** `decoding: { profile: reasoning-low }` instead of
+  `temperature`, `seed` and `max_output_tokens`. The values behind a name are the configuration of the service that runs
+  the family, so `docwh-pipeline` accepts any well-formed name and does not check that it exists. A manifest that has a
+  profile and one of the numbers is refused (`manifest/schema`). Manifests with numbers stay valid and keep their version
+  hash. The schema travels in `org.tatrman:dx-protocol`; a `docwh-pipeline` from before this change refuses a pack that
+  names a profile.
 - **`docwh-pipeline`: a failed shadow step no longer holds back a reprocessing job.** `PromoteJob` promoted a document
   only when every step of its new plan had succeeded, so one failed mentor or auditor run kept all the document's new
   output from going live. Now only the other steps count, for a document and for a subject's round. The plan still reads
