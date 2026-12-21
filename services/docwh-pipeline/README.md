@@ -14,7 +14,7 @@ A `compile` family runs at `unit: document`. A pack whose `compile` runs at any 
 
 ## Withdrawing a document
 
-`POST /v1/documents/{documentId}/withdraw` with `{"reason": "…"}` withdraws every version of a registered document. It is REST only. The caller must be a person with `docwh-operator` who sees the document's mart: the service token is refused with 403 `auth/person-required`, and a blank reason with 400.
+`POST /v1/documents/{documentId}/withdraw` with `{"reason": "…"}` withdraws every version of a registered document; `"prepareRebuild": false` (a JSON boolean; default true) opts out of preparing the subjects' rebuild. It is REST only. The caller must be a person with `docwh-operator` who sees the document's mart: the service token is refused with 403 `auth/person-required`, and a blank reason with 400.
 
 The steps run in this order, and each one is safe to repeat:
 
@@ -22,10 +22,34 @@ The steps run in this order, and each one is safe to repeat:
 2. The catalogue records the withdrawal as `pending` and sets the status `withdrawn` on every version; the pipeline database then sets the same status. The withdrawal record keeps each version's status from before, as the connector had set it (`statusBefore` in the answer), and a repeated request does not change it.
 3. The Store removes the document (`POST /load/withdraw`). If it fails, the answer is 502 `store/unavailable`, the withdrawal stays `pending`, and the same request completes it.
 4. The withdrawal turns `done`, with the Store's counts. A request on a `done` withdrawal answers its record with `alreadyWithdrawn: true` and does not call the Store.
+5. The subjects' rebuild is prepared (below). Nothing in this step undoes or fails the withdrawal.
 
 Afterwards no run starts for the document, it is no subject's member, a reprocess marks it `skipped`, a step or plan retry is refused with 409 `document/withdrawn`, and a registration of any version (the same bytes, a new version, or recovery of a lost plan) is refused with `asset/withdrawn`.
 
-Withdrawn does not mean erased. The answer lists what is kept: the catalogue rows, the staged bytes and the run history (runs, steps, run artefacts and lineage, which name ids that no longer exist). It also names the subjects the document was a member of (`subjects`): what their earlier rounds built from it stays until each subject's next round, namely the subject's consolidated `Record.<entity>` annotations, written on another member's unit, and its rows in the world database. A withdrawal does not start that round; `POST /v1/reprocess` of the subject's consolidating family, scoped with `{"subjectIds": [...]}`, rebuilds the subject's world-database rows without the document once its job is promoted, and replaces the Record of the subject's newest live round. The Records of the subject's earlier live rounds are not visible: each was retired when a later round of the subject answered, and a promoted job retires every one of them. Rounds that an earlier release left active stay visible until `POST /v1/subjects/retire-earlier` retires them. A compiled page that other documents also feed is kept, still holding the withdrawn document's share of its text until its subject is compiled again (`/v1/reprocess`). A withdrawal cannot be undone (`reversible: false`).
+Withdrawn does not mean erased. The answer lists what is kept: the catalogue rows, the staged bytes and the run history (runs, steps, run artefacts and lineage, which name ids that no longer exist). It also names the subjects the document was a member of (`subjects`): what their earlier rounds built from it stays until each subject's next round, namely the subject's consolidated `Record.<entity>` annotations, written on another member's unit, and its rows in the world database. A withdrawal prepares that round as a job (below); once the job is approved, run and promoted, the subject's world-database rows are rebuilt without the document and the Record of the subject's newest live round is replaced. The Records of the subject's earlier live rounds are not visible: each was retired when a later round of the subject answered, and a promoted job retires every one of them. Rounds that an earlier release left active stay visible until `POST /v1/subjects/retire-earlier` retires them. A compiled page that other documents also feed is kept, still holding the withdrawn document's share of its text until its subject is compiled again (`/v1/reprocess`). A withdrawal cannot be undone (`reversible: false`).
+
+### The subjects' rebuild
+
+After the withdrawal is `done`, one reprocessing job is estimated over all the document's subjects, scoped `{"subjectIds": [...]}`, from the pack's first subject-level families (those no other subject-level family feeds); the families after them join its affected set. The job is `JOB_ESTIMATED`: it never runs until a person approves it (`POST /v1/jobs/{id}/approve`), since a job can cost money. Its id is kept on the withdrawal record, beside `withdrawnBy`. The answer's `rebuild` is one of:
+
+- `{"jobId", "status", "subjects", "estimate": {"documents", "costEstimateUsd", "families"}}`: the job prepared. A repeat answers the same job, with its status now.
+- `{"refused": "job/overlap", "openJobs": [...], "pendingSubjects": [...]}`: an open job holds one of the subjects' documents; `openJobs` names those jobs. An open job over other documents does not block.
+- `{"skipped": "prepareRebuild=false", "pendingSubjects": [...]}`, or `{"skipped": "no subjects"}`.
+- `{"skipped": "already withdrawn", "pendingSubjects": [...]}`: a repeat on a `done` withdrawal that prepared no job prepares none now.
+
+Should preparing fail for any other reason, such as the pipeline database not answering, the answer is a 500 although the withdrawal is `done`; the same request then answers `alreadyWithdrawn: true` with `skipped: already withdrawn` and the subjects to rebuild.
+
+To withdraw several documents and rebuild once, send each withdrawal with `"prepareRebuild": false` (or let a later one be refused with `job/overlap`), then one `POST /v1/reprocess` of the subjects' first family with `{"subjectIds": [...]}`, the union of their `pendingSubjects` (each call with a person's operator bearer, left out below):
+
+```bash
+curl -X POST "$PIPELINE/v1/documents/$DOC1/withdraw" -d '{"reason":"…","prepareRebuild":false}'   # pendingSubjects: [HL-1001]
+curl -X POST "$PIPELINE/v1/documents/$DOC2/withdraw" -d '{"reason":"…","prepareRebuild":false}'   # pendingSubjects: [HL-1001, HL-2040]
+curl -X POST "$PIPELINE/v1/reprocess" -d '{"family":"consolidate-review","scopeJson":"{\"subjectIds\":[\"HL-1001\",\"HL-2040\"]}"}'
+```
+
+A second withdrawal from a subject that an earlier withdrawal's job already covers is refused with `job/overlap`, naming that job. That job reads the subject's members when its subject step runs: if it has not run it yet, the job rebuilds the subject without both documents; if it has, reprocess the subject once the job is promoted.
+
+Documents withdrawn before this release prepared no job: rebuild their subjects with `/v1/reprocess` the same way.
 
 ## Local checks
 
