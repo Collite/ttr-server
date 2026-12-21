@@ -16,6 +16,13 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **The `docwh-postgres` image is built on Debian 13.** Debian 12 has no fix for critical findings in its SQLite and
+  zlib packages. PostgreSQL 18.7, pgvector 0.8.7 and Apache AGE 1.8.0 are unchanged, and a data directory written by the
+  previous image opens on it. A database created with a libc locale other than `C` warns of a collation version mismatch
+  (the C library moves from 2.36 to 2.41): rebuild its indexes on text, then run
+  `ALTER DATABASE … REFRESH COLLATION VERSION`. A database in the `C` collation, the CloudNativePG default, is
+  unaffected.
+
 - **`doc-parser` reads HTML with jsoup 1.24.1 instead of 1.17.2,** and `docwh-pipeline` with it. This ends the reports of
   CVE-2026-75140 and CVE-2026-71497. The library passes jsoup on, so your build is lifted to it. Ordinary pages give the
   same tree, also pages without a doctype and XHTML. Broken or rare markup is now read as browsers read it:

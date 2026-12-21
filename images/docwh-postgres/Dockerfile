@@ -13,23 +13,25 @@
 #      Mac produces arm64 only, which an amd64 node refuses with "no match for platform".
 #
 # Three pins keep a rebuild's extensions the same as the deployed image's, 18-0.11.1 (the README says how to move each):
-#   - the base by digest: CNPG operand tags float. `18-standard-bookworm` is the PostgreSQL 18 line;
+#   - the base by digest: CNPG operand tags float. `18-standard-trixie` is the PostgreSQL 18 line on Debian 13;
 #   - pgvector by its exact PGDG package version: the apt package floats too;
 #   - Apache AGE by its release ref.
 # Move the base in step with the operator's supported operand version, and the `18-` tag prefix in release-image.yml
 # with PG_MAJOR.
 
 ARG PG_MAJOR=18
-# ghcr.io/cloudnative-pg/postgresql:18-standard-bookworm, the multi-arch index as of 2026-12-18 (PostgreSQL 18.7).
-ARG BASE_DIGEST=sha256:3ae1bbf4c8773c831772b1bb0417d85b2fdb47d8cd7776fbc14db664b14341f7
-# pgvector 0.8.7, the version deployed in 18-0.11.1: the PGDG rebuild of the same Debian revision against PostgreSQL 18.7.
-ARG PGVECTOR_VERSION=0.8.7-1.pgdg12+2
+# ghcr.io/cloudnative-pg/postgresql:18-standard-trixie, the multi-arch index as of 2026-12-21
+# (PostgreSQL 18.7, Debian 13).
+ARG BASE_DIGEST=sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54
+# pgvector 0.8.7, the version deployed in 18-0.11.1: the PGDG build of the same Debian revision for Debian 13,
+# against PostgreSQL 18.7.
+ARG PGVECTOR_VERSION=0.8.7-1.pgdg13+2
 # The Apache AGE release for PostgreSQL 18. There is no 1.6.x for PG18 — the PG18 line starts at 1.7.0, and
 # PG18/v1.8.0-rc0 is the "Release v1.8.0 for PG18" (2026-07-09).
 ARG AGE_REF=PG18/v1.8.0-rc0
 
 # ── Stage 1: compile Apache AGE against the matching PostgreSQL dev headers ──
-FROM ghcr.io/cloudnative-pg/postgresql:${PG_MAJOR}-standard-bookworm@${BASE_DIGEST} AS age-build
+FROM ghcr.io/cloudnative-pg/postgresql:${PG_MAJOR}-standard-trixie@${BASE_DIGEST} AS age-build
 ARG PG_MAJOR
 ARG AGE_REF
 USER root
@@ -43,11 +45,11 @@ RUN git clone --depth 1 --branch ${AGE_REF} https://github.com/apache/age.git /t
     && make install PG_CONFIG=/usr/lib/postgresql/${PG_MAJOR}/bin/pg_config
 
 # ── Stage 2: the runtime image = CNPG base + pgvector (apt) + AGE (copied) ────
-FROM ghcr.io/cloudnative-pg/postgresql:${PG_MAJOR}-standard-bookworm@${BASE_DIGEST}
+FROM ghcr.io/cloudnative-pg/postgresql:${PG_MAJOR}-standard-trixie@${BASE_DIGEST}
 ARG PG_MAJOR
 ARG PGVECTOR_VERSION
 USER root
-# pgvector from PGDG (the CNPG bookworm base has the PGDG apt source configured). The `standard` base already ships
+# pgvector from PGDG (the CNPG trixie base has the PGDG apt source configured). The `standard` base already ships
 # pgvector (1.0.0 at BASE_DIGEST), so the pin replaces it: hence --allow-downgrades.
 RUN apt-get update && apt-get install -y --no-install-recommends --allow-downgrades \
         postgresql-${PG_MAJOR}-pgvector=${PGVECTOR_VERSION} \
