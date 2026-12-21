@@ -4,6 +4,7 @@ package org.tatrman.docwh.pipeline.state
 import org.slf4j.LoggerFactory
 import org.tatrman.docwh.pipeline.catalog.AssetCatalog
 import org.tatrman.docwh.pipeline.catalog.CatalogDocument
+import org.tatrman.docwh.pipeline.catalog.DocumentWithdrawal
 import org.tatrman.docwh.pipeline.catalog.LineageRun
 import org.tatrman.docwh.pipeline.clients.StoreClient
 import org.tatrman.docwh.pipeline.dispatch.WorkItemDispatcher
@@ -93,8 +94,12 @@ class Recovery(
         val highest: Long,
     )
 
-    /** One document: planned in its live generation, then replayed. */
+    /** One document: planned in its live generation, then replayed. A withdrawn document is never planned again. */
     private fun recover(doc: CatalogDocument): Recovered? {
+        if (doc.document.status == DocumentWithdrawal.WITHDRAWN) {
+            log.info("{}@{}: withdrawn — not recovered", doc.document.documentId, doc.document.version)
+            return null
+        }
         val graph =
             pack.feeds[doc.document.feed] ?: run {
                 log.warn("{}: feed {} is not in the pack — not recovered", doc.document.documentId, doc.document.feed)

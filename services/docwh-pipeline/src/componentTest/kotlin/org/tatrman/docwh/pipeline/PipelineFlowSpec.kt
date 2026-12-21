@@ -20,6 +20,7 @@ import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.every
 import io.mockk.mockk
@@ -1258,6 +1259,249 @@ class PipelineFlowSpec :
             loop.count(
                 "SELECT count(*) FROM runs WHERE plan_id = '$g1' AND visibility = 'CANDIDATE' AND superseded_by IS NULL",
             ) shouldBe 16
+        }
+
+        // ── an operator's withdrawal (the catalogue and the pipeline on Postgres, the Store a stub) ──────────────────
+
+        /** sheet-001 run to the end in a fresh loop, and the Operations a withdrawal goes through. */
+        fun withdrawable(): Pair<Loop, Operations> {
+            val loop = Loop(TestPack.pack)
+            loop.registration.register(Registrations.of("sheet-001.en"))
+            loop.settle()
+            val ops =
+                Operations(
+                    PackState.Loaded(TestPack.pack),
+                    loop.catalog,
+                    loop.registration,
+                    loop.state,
+                    null,
+                    loop.planner,
+                    loop.dispatcher,
+                    store = loop.client,
+                )
+            return loop to ops
+        }
+        val person = Caller("ops-person", operator = true, mart = null)
+        val docX = "sheet:HL-1001:en"
+        val withdrawCalls = { store.findAll(postRequestedFor(urlPathEqualTo("/load/withdraw"))).size }
+
+        fun catalogue(
+            loop: Loop,
+            q: String,
+        ): String =
+            loop.catalogDs.connection.use { c ->
+                c.createStatement().use { st ->
+                    st.executeQuery(q).use { rs -> if (rs.next()) rs.getString(1) else "<none>" }
+                }
+            }
+
+        "(w1) a withdrawal in order: both DBs say withdrawn, the Store once, the row done with its counts" {
+            val scenario = "withdraw-w1"
+            store.stubFor(
+                post(urlPathEqualTo("/load/withdraw"))
+                    .inScenario(scenario)
+                    .whenScenarioStateIs(com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED)
+                    .willReturn(
+                        aResponse()
+                            .withHeader("Content-Type", "application/json")
+                            .withBody(
+                                """{"documentId":"$docX","sourceIds":[500],"units":9,"annotations":24,"graphArm":"adjacency"}""",
+                            ),
+                    ),
+            )
+            val (loop, ops) = withdrawable()
+            val connector = catalogue(loop, "SELECT status FROM documents WHERE document_id = '$docX'")
+            val before = withdrawCalls()
+            ops.withdrawDocument(person, docX, "gdpr")
+            withdrawCalls() shouldBe before + 1
+            catalogue(loop, "SELECT status_before->>'1' FROM document_withdrawals WHERE document_id = '$docX'") shouldBe
+                connector
+            store.verify(
+                postRequestedFor(urlPathEqualTo("/load/withdraw"))
+                    .withHeader("Authorization", equalTo("Bearer svc-token"))
+                    .withRequestBody(matchingJsonPath("$.documentId", equalTo(docX))),
+            )
+            catalogue(loop, "SELECT state FROM document_withdrawals WHERE document_id = '$docX'") shouldBe "done"
+            catalogue(
+                loop,
+                "SELECT store_counts->>'units' FROM document_withdrawals WHERE document_id = '$docX'",
+            ) shouldBe
+                "9"
+            catalogue(loop, "SELECT withdrawn_by FROM document_withdrawals WHERE document_id = '$docX'") shouldBe
+                "ops-person"
+            catalogue(
+                loop,
+                "SELECT string_agg(DISTINCT status, ',') FROM documents WHERE document_id = '$docX'",
+            ) shouldBe
+                "withdrawn"
+            loop.sql("SELECT string_agg(DISTINCT status, ',') FROM documents WHERE document_id = '$docX'") {
+                it.getString(1)
+            } shouldBe
+                "withdrawn"
+            // kept: the catalogue row and the run history
+            catalogue(loop, "SELECT count(*) FROM documents WHERE document_id = '$docX'") shouldBe "1"
+            loop.count("SELECT count(*) FROM runs WHERE document_id = '$docX'") shouldBe 33
+        }
+
+        "(w2) the Store answers 503: the row stays pending; the same call ends done; a call on done skips the Store" {
+            val scenario = "withdraw-w2"
+            store.stubFor(
+                post(urlPathEqualTo("/load/withdraw"))
+                    .inScenario(scenario)
+                    .whenScenarioStateIs(com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED)
+                    .willReturn(
+                        aResponse().withStatus(503).withBody("""{"error":"store/unavailable","detail":"down"}"""),
+                    ).willSetStateTo("up"),
+            )
+            store.stubFor(
+                post(urlPathEqualTo("/load/withdraw"))
+                    .inScenario(scenario)
+                    .whenScenarioStateIs("up")
+                    .willReturn(
+                        aResponse()
+                            .withHeader(
+                                "Content-Type",
+                                "application/json",
+                            ).withBody("""{"documentId":"$docX","sourceIds":[500]}"""),
+                    ),
+            )
+            val (loop, ops) = withdrawable()
+            val connector = catalogue(loop, "SELECT status FROM documents WHERE document_id = '$docX'")
+            val before = withdrawCalls()
+            shouldThrow<org.tatrman.docwh.pipeline.operator.OperationException> {
+                ops.withdrawDocument(person, docX, "gdpr")
+            }.http shouldBe 502
+            catalogue(loop, "SELECT state FROM document_withdrawals WHERE document_id = '$docX'") shouldBe "pending"
+            loop.sql("SELECT string_agg(DISTINCT status, ',') FROM documents WHERE document_id = '$docX'") {
+                it.getString(1)
+            } shouldBe
+                "withdrawn"
+            ops.withdrawDocument(person, docX, "gdpr")
+            catalogue(loop, "SELECT state FROM document_withdrawals WHERE document_id = '$docX'") shouldBe "done"
+            ops.withdrawDocument(person, docX, "gdpr") shouldContain "\"alreadyWithdrawn\":true"
+            withdrawCalls() shouldBe before + 2
+            // the repeats did not overwrite what the connector had set with `withdrawn`
+            catalogue(loop, "SELECT status_before->>'1' FROM document_withdrawals WHERE document_id = '$docX'") shouldBe
+                connector
+        }
+
+        "(w3) a run start waits for the withdrawal's row lock, then reads withdrawn; a run ending is not blocked" {
+            val (loop, _) = withdrawable()
+            val locked = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val order = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val withdrawal =
+                Thread {
+                    loop.state.tx {
+                        lockDocument(docX)
+                        inFlightRuns(docX) shouldBe emptyList()
+                        locked.countDown()
+                        release.await()
+                        documentsOf(docX).forEach { putDocument(it.copy(status = "withdrawn")) }
+                        order += "withdrawal commits"
+                    }
+                }.apply { start() }
+            locked.await()
+            var seen: Boolean? = null
+            val runStart =
+                Thread {
+                    seen = loop.state.tx { documentWithdrawn(docX) }
+                    order += "run start reads"
+                }.apply { start() }
+            // a run ending meanwhile writes only its run row: it does not wait for the document's lock
+            val runId = loop.sql("SELECT run_id FROM runs WHERE document_id = '$docX' LIMIT 1") { it.getString(1) }
+            loop.state.tx { run(runId)!!.let { putRun(it.copy(annotations = it.annotations)) } }
+            order += "run end writes"
+            Thread.sleep(300)
+            order shouldBe listOf("run end writes") // the run start is still waiting on the lock
+            release.countDown()
+            withdrawal.join(10_000)
+            runStart.join(10_000)
+            order shouldBe listOf("run end writes", "withdrawal commits", "run start reads")
+            seen shouldBe true
+        }
+
+        "(w4) a subject run in flight refuses a member's withdrawal; a racing subject dispatch leaves it out" {
+            val (loop, ops) = withdrawable()
+            // sheet-001 belongs to no subject: give its pipeline rows one (the subject's members are read there)
+            val doc =
+                loop.state
+                    .tx { documentsOf(docX) }
+                    .single()
+                    .copy(subjectId = "w4-subject")
+            val xPlan = loop.state.tx { plan(doc.planId)!! }.copy(subjectId = "w4-subject")
+            loop.state.tx {
+                putDocument(doc)
+                putPlan(xPlan)
+            }
+            val subjectPlan =
+                xPlan.copy(
+                    planId = "subject:${doc.subjectId}/${xPlan.generation}/w4",
+                    kind = org.tatrman.docwh.pipeline.state.PlanRow.KIND_SUBJECT,
+                    documentId = "",
+                    version = "",
+                )
+            loop.state.tx { putPlan(subjectPlan) }
+            // a member's view of the subject before anything is withdrawn
+            loop.state.tx { Planner.membersOf(this, subjectPlan, locked = true) }.map { it.documentId } shouldBe
+                listOf(docX)
+
+            // (1) a subject run in flight: the withdrawal is refused, naming it, and writes nothing
+            val run =
+                loop.state
+                    .tx {
+                        runs(
+                            org.tatrman.docwh.pipeline.state
+                                .RunQuery(documentId = docX, limit = 1),
+                        )
+                    }.single()
+                    .copy(
+                        runId = "w4-subject/1",
+                        stepId = "w4-subject",
+                        planId = subjectPlan.planId,
+                        documentId = "",
+                        status = null,
+                        finishedAt = null,
+                    )
+            loop.state.tx { putRun(run) }
+            shouldThrow<org.tatrman.docwh.pipeline.operator.OperationException> {
+                ops.withdrawDocument(person, docX, "gdpr")
+            }.let {
+                it.slug shouldBe "document/runs-in-flight"
+                it.message shouldContain "w4-subject/1"
+            }
+            catalogue(loop, "SELECT count(*) FROM document_withdrawals") shouldBe "0"
+            loop.state.tx { putRun(run.copy(status = org.tatrman.dx.protocol.CompletionStatus.SUCCEEDED)) }
+
+            // (2) a subject dispatch's member read waits for the withdrawal's row lock, then leaves the member out
+            val locked = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val order = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val withdrawal =
+                Thread {
+                    loop.state.tx {
+                        lockDocument(docX)
+                        locked.countDown()
+                        release.await()
+                        documentsOf(docX).forEach { putDocument(it.copy(status = "withdrawn")) }
+                        order += "withdrawal commits"
+                    }
+                }.apply { start() }
+            locked.await()
+            var members: List<String>? = null
+            val dispatch =
+                Thread {
+                    members =
+                        loop.state.tx { Planner.membersOf(this, subjectPlan, locked = true) }.map { it.documentId }
+                    order += "members read"
+                }.apply { start() }
+            Thread.sleep(300)
+            order shouldBe emptyList()
+            release.countDown()
+            withdrawal.join(10_000)
+            dispatch.join(10_000)
+            order shouldBe listOf("withdrawal commits", "members read")
+            members shouldBe emptyList()
         }
     })
 

@@ -22,6 +22,7 @@ import org.tatrman.docwh.pipeline.clients.StoreSource
 import org.tatrman.docwh.pipeline.clients.StoreSourceTree
 import org.tatrman.docwh.pipeline.clients.StoreTreeUnit
 import org.tatrman.docwh.pipeline.clients.StoreUnit
+import org.tatrman.docwh.pipeline.clients.StoreWithdrawn
 import org.tatrman.docwh.pipeline.kinds.AssetBytes
 import org.tatrman.docwh.pipeline.manifest.TestPack
 import org.tatrman.docwh.pipeline.state.ProcessingState
@@ -266,6 +267,23 @@ class FakeStore : StoreClient {
         guard("loadVectors")
         this.vectors += vectors
         return vectors.size
+    }
+
+    /** Every source of [documentId] leaves, with its units and annotations; a second call answers zeros. */
+    override fun withdraw(documentId: String): StoreWithdrawn {
+        guard("withdraw:$documentId")
+        val gone = sources.filterValues { it.source.metadata["documentId"]?.single == documentId }
+        val units = gone.values.flatMap { s -> s.units.map { it.id } }.toSet()
+        val dropped = annotations.count { it.unitId in units }
+        annotations.removeAll { it.unitId in units }
+        gone.keys.forEach { sources.remove(it) }
+        return StoreWithdrawn(
+            documentId,
+            gone.keys.toList(),
+            units = units.size,
+            annotations = dropped,
+            graphArm = "adjacency",
+        )
     }
 
     override fun runStates(runIds: List<String>): Map<String, StoreRunState> {

@@ -472,4 +472,72 @@ class OperatorRoutesSpec :
                 get("/v1/lineage/${v1.id}", admin).status shouldBe HttpStatusCode.OK
             }
         }
+
+        "a withdrawal: 401, 403 for the service token and a non-operator, 400 on no reason, 502, then done" {
+            val (h, _) = corpus()
+            val x =
+                h.state
+                    .tx { documents() }
+                    .single()
+                    .documentId
+            // the withdraw call fails once (the auth's mart reads share the fake, so the fault is on withdraw only)
+            var failWithdraw = 1
+            val store =
+                object : org.tatrman.docwh.pipeline.clients.StoreClient by h.store {
+                    override fun withdraw(documentId: String) =
+                        if (failWithdraw-- > 0) {
+                            throw org.tatrman.docwh.pipeline.clients
+                                .StoreException(0, "store/unreachable", "down")
+                        } else {
+                            h.store.withdraw(documentId)
+                        }
+                }
+            val ops =
+                org.tatrman.docwh.pipeline.operator.Operations(
+                    PackState.Loaded(h.pack),
+                    h.catalog,
+                    h.registration,
+                    h.state,
+                    h.lifecycle,
+                    h.planner,
+                    h.dispatcher,
+                    store = store,
+                )
+            val operator = jwt("ops-person", "docwh-operator", "hartland-reader")
+            val path = "/v1/documents/${escaped(x)}/withdraw"
+            testApplication {
+                application {
+                    module(
+                        PrometheusMeterRegistry(PrometheusConfig.DEFAULT),
+                        PackState.Loaded(h.pack),
+                        operations = ops,
+                        auth = OperatorAuth(service, BearerAuthenticator(verifySignature = false), h.store),
+                    )
+                }
+                post(path, """{"reason":"gdpr"}""", bearer = null).status shouldBe HttpStatusCode.Unauthorized
+                post(path, """{"reason":"gdpr"}""").let {
+                    it.status shouldBe HttpStatusCode.Forbidden
+                    it.obj()["error"]!!.jsonPrimitive.content shouldBe "auth/person-required"
+                }
+                post(path, """{"reason":"gdpr"}""", jwt("reader", "hartland-reader")).let {
+                    it.status shouldBe HttpStatusCode.Forbidden
+                    it.obj()["error"]!!.jsonPrimitive.content shouldBe "auth/operator-required"
+                }
+                post(path, """{"reason":" "}""", operator).status shouldBe HttpStatusCode.BadRequest
+                post(path, "", operator).status shouldBe HttpStatusCode.BadRequest
+                h.catalog.withdrawal(x) shouldBe null
+
+                post(path, """{"reason":"gdpr"}""", operator).let {
+                    it.status shouldBe HttpStatusCode.BadGateway
+                    it.obj()["error"]!!.jsonPrimitive.content shouldBe "store/unavailable"
+                }
+                post(path, """{"reason":"gdpr"}""", operator).let {
+                    it.status shouldBe HttpStatusCode.OK
+                    val body = it.obj()
+                    body["state"]!!.jsonPrimitive.content shouldBe "done"
+                    body["reversible"]!!.jsonPrimitive.content shouldBe "false"
+                    body["withdrawnBy"]!!.jsonPrimitive.content shouldBe "ops-person"
+                }
+            }
+        }
     })

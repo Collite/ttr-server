@@ -21,9 +21,14 @@ data class DocumentState(
     val assetId: String,
     val planId: String,
     val planHash: String,
-    val status: String, // "planned"
+    val status: String, // "planned", or WITHDRAWN
     val registeredAt: Instant,
-)
+) {
+    companion object {
+        /** Every version of a withdrawn document: no run starts for it again, and it is no subject's member. */
+        const val WITHDRAWN = "withdrawn"
+    }
+}
 
 /**
  * A plan: one feed graph instantiated for one document ([KIND_DOCUMENT]) or for one subject ([KIND_SUBJECT], the
