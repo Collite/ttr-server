@@ -120,6 +120,17 @@ object ManifestLoader {
                 )
             }
         }
+        // a compile's pages carry no run: compiled per subject, each live round of the subject would leave its own
+        // pages, and nothing can retire them
+        if (manifest.kind == "compile" && manifest.graph.unit != "document") {
+            throw PackRefusedException(
+                "manifest/compile-unit",
+                rel,
+                "a compile runs per document, not at unit '${manifest.graph.unit}': its pages carry no run, so each " +
+                    "live round of a subject would leave its own pages and nothing can retire them; compile at " +
+                    "unit: document",
+            )
+        }
 
         fun resolve(
             written: String,

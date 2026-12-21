@@ -72,6 +72,13 @@ interface StateTx {
         kind: String,
     ): List<PlanRow>
 
+    /** The subjects with at least [atLeast] plans in [generation] of [kind], by subject id. */
+    fun subjectsWithPlans(
+        generation: String,
+        kind: String,
+        atLeast: Int,
+    ): List<String>
+
     fun step(stepId: String): StepRow?
 
     fun steps(planId: String): List<StepRow>

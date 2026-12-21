@@ -249,6 +249,51 @@ class OperatorRoutesSpec :
             }
         }
 
+        "retire-earlier is a person's operator act: the service token and a non-operator are refused; a dry run lists" {
+            // two live rounds of HL-1001 under a release that retired nothing
+            val h = Harness(consumerRetires = false)
+            h.register(Registrations.of("review-001.en"))
+            h.runToEnd()
+            h.register(
+                Registrations.of("review-002.cs") {
+                    document = document.toBuilder().setSubjectId("HL-1001").build()
+                },
+            )
+            h.runToEnd()
+            testApplication {
+                app(h)
+                post("/v1/subjects/retire-earlier", """{"dryRun":true}""").let {
+                    it.status shouldBe HttpStatusCode.Forbidden
+                    it.bodyAsText() shouldContain "auth/person-required"
+                }
+                post("/v1/subjects/retire-earlier", """{"dryRun":true}""", jwt("u-2", "hartland-reader")).let {
+                    it.status shouldBe HttpStatusCode.Forbidden
+                    it.bodyAsText() shouldContain "auth/operator-required"
+                }
+                val operator = jwt("op-1", "docwh-operator", "kantheon-admin")
+                val dry = post("/v1/subjects/retire-earlier", """{"dryRun":true}""", operator)
+                dry.status shouldBe HttpStatusCode.OK
+                val answer = dry.obj()
+                answer["dryRun"]!!.jsonPrimitive.content shouldBe "true"
+                val retired = answer["retired"]!!.jsonArray.map { it.jsonObject }
+                retired.map { it["subjectId"]!!.jsonPrimitive.content to it["family"]!!.jsonPrimitive.content } shouldBe
+                    listOf("HL-1001" to "consolidate-review")
+                (retired.single()["round"] as JsonPrimitive).isString shouldBe false
+                val run = post("/v1/subjects/retire-earlier", """{"dryRun":false,"subjectIds":["HL-1001"]}""", operator)
+                run.obj()["retired"]!!.jsonArray.size shouldBe 1
+                post(
+                    "/v1/subjects/retire-earlier",
+                    """{"dryRun":false}""",
+                    operator,
+                ).obj()["retired"]!!.jsonArray.size shouldBe
+                    0
+                post("/v1/subjects/retire-earlier", """{"dryRun":"yes"}""", operator).let {
+                    it.status shouldBe HttpStatusCode.BadRequest
+                    it.bodyAsText() shouldContain "retire-earlier/request"
+                }
+            }
+        }
+
         "every job HTTP read requires operator and whole-job ACL, with identical absent and denied 404s" {
             val h = Harness()
             val f =

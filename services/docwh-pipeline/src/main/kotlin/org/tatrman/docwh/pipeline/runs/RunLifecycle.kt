@@ -657,6 +657,78 @@ class RunLifecycle(
         return "$family@${def.versionHash}/${planner.visibilityOf(def)}"
     }
 
+    /**
+     * The repair for subjects whose earlier live rounds an earlier release left live: for each of [subjectIds] (null:
+     * every subject with two live rounds or more), the run of each earlier live round of a family that is DONE, ACTIVE
+     * and not superseded, retired by the newest DONE round's run of the family at the same scope — in the warehouse
+     * first (a run it holds ACTIVE is superseded, the newest registered empty if it does not know it), then here
+     * (`runs.superseded_by`, the step SUPERSEDED). A family of [Planner.ACTIVE_ONLY_KINDS] loads nothing to retire.
+     * [dryRun] changes nothing. Safe to repeat: a retired run is superseded, so a repeat finds nothing more.
+     */
+    fun retireEarlierRounds(
+        subjectIds: List<String>?,
+        dryRun: Boolean,
+    ): List<EarlierRound> {
+        val found =
+            state.tx {
+                val subjects =
+                    subjectIds?.distinct()
+                        ?: subjectsWithPlans(Planner.LIVE_GENERATION, PlanRow.KIND_SUBJECT, atLeast = 2)
+                subjects.flatMap { earlierLiveRounds(this, it) }
+            }
+        if (dryRun || found.isEmpty()) return found
+        val known = store.runStates(found.flatMap { listOf(it.runId, it.by) }.distinct())
+        val registered = mutableSetOf<String>()
+        for (r in found) {
+            if (known[r.runId]?.state != ACTIVE) continue
+            if (known[r.by] == null && registered.add(r.by)) {
+                store.loadAnnotations(r.by, RunVisibility.ACTIVE, emptyList(), null)
+            }
+            store.supersede(r.runId, r.by)
+        }
+        state.tx {
+            for (r in found) {
+                val run = run(r.runId)?.takeIf { it.supersededBy == null } ?: continue
+                putRun(run.copy(supersededBy = r.by))
+                step(run.stepId)?.takeIf { it.runId == r.runId }?.let {
+                    putStep(it.copy(state = StepState.STEP_SUPERSEDED, updatedAt = now))
+                }
+            }
+        }
+        log.info("retired {} earlier live round run(s): {}", found.size, found.map { "${it.runId} by ${it.by}" })
+        return found
+    }
+
+    /** [subjectId]'s earlier live rounds' runs that [retireEarlierRounds] retires, per family and scope. */
+    private fun earlierLiveRounds(
+        tx: StateTx,
+        subjectId: String,
+    ): List<EarlierRound> {
+        val done =
+            tx.plansOfSubject(subjectId, Planner.LIVE_GENERATION, PlanRow.KIND_SUBJECT).flatMap { p ->
+                tx
+                    .steps(p.planId)
+                    .filter {
+                        it.state == StepState.STEP_DONE &&
+                            it.runId != null &&
+                            it.visibility == Planner.ACTIVE &&
+                            pack.processors[it.family]?.manifest?.kind !in Planner.ACTIVE_ONLY_KINDS
+                    }.map { p.round to it }
+            }
+        return done
+            .groupBy { (_, s) -> s.family to s.unitScope }
+            .values
+            .flatMap { rounds ->
+                val newest = rounds.maxBy { it.first }
+                rounds
+                    .filter { (round, s) ->
+                        round < newest.first &&
+                            tx.run(s.runId!!)?.let { it.supersededBy == null && it.visibility == Planner.ACTIVE } ==
+                            true
+                    }.map { (round, s) -> EarlierRound(subjectId, s.family, round, s.runId!!, newest.second.runId!!) }
+            }.sortedWith(compareBy({ it.family }, { it.round }))
+    }
+
     /** One document of [jobId]: the warehouse first (idempotent), then one pipeline transaction. */
     private fun promoteDocument(
         jobId: String,
@@ -779,20 +851,54 @@ class RunLifecycle(
     ): List<Pair<String?, StepRow>> {
         val steps = tx.steps(candidate.planId).filter { !it.reused }
         val live = liveSteps(tx, candidate, steps)
-        return steps.flatMap { s ->
-            val old = live[s.stepId]
+        val pairs =
+            steps.flatMap { s ->
+                val old = live[s.stepId]
 
-            fun retire() = old!!.runId to s.copy(runId = s.stepId + RETIRE, visibility = Planner.CANDIDATE)
-            when {
-                s.state == StepState.STEP_SKIPPED -> listOfNotNull(old?.let { retire() })
-                s.state == StepState.STEP_FAILED && s.visibility == Planner.SHADOW ->
-                    listOfNotNull(old?.takeIf { it.visibility == Planner.ACTIVE }?.let { retire() })
-                s.state != StepState.STEP_DONE || s.runId == null || s.visibility == Planner.ACTIVE -> emptyList()
-                s.visibility == Planner.SHADOW ->
-                    listOfNotNull(null to s, old?.takeIf { it.visibility == Planner.ACTIVE }?.let { retire() })
-                else -> listOf(old?.runId to s)
+                fun retire() = old!!.runId to s.copy(runId = s.stepId + RETIRE, visibility = Planner.CANDIDATE)
+                when {
+                    s.state == StepState.STEP_SKIPPED -> listOfNotNull(old?.let { retire() })
+                    s.state == StepState.STEP_FAILED && s.visibility == Planner.SHADOW ->
+                        listOfNotNull(old?.takeIf { it.visibility == Planner.ACTIVE }?.let { retire() })
+                    s.state != StepState.STEP_DONE || s.runId == null || s.visibility == Planner.ACTIVE -> emptyList()
+                    s.visibility == Planner.SHADOW ->
+                        listOfNotNull(null to s, old?.takeIf { it.visibility == Planner.ACTIVE }?.let { retire() })
+                    else -> listOf(old?.runId to s)
+                }
             }
-        }
+        return if (candidate.kind == PlanRow.KIND_SUBJECT) pairs + earlierRounds(tx, candidate, pairs) else pairs
+    }
+
+    /**
+     * A subject candidate also retires every earlier live round of its subject, not only the current plan's
+     * ([liveSteps]): each live-generation round's run of a paired family at the same scope that is DONE, ACTIVE and not
+     * superseded — rounds that ran before a later live round retired them, or whose retirement failed.
+     */
+    private fun earlierRounds(
+        tx: StateTx,
+        candidate: PlanRow,
+        pairs: List<Pair<String?, StepRow>>,
+    ): List<Pair<String?, StepRow>> {
+        val paired = pairs.mapNotNull { it.first }.toSet()
+        val rounds = tx.plansOfSubject(candidate.subjectId, Planner.LIVE_GENERATION, PlanRow.KIND_SUBJECT)
+        return pairs
+            .filter { (_, s) -> s.visibility != Planner.SHADOW }
+            .flatMap { (_, s) ->
+                rounds
+                    .flatMap { p ->
+                        tx.steps(p.planId).filter {
+                            it.family == s.family &&
+                                it.unitScope == s.unitScope &&
+                                it.state == StepState.STEP_DONE &&
+                                it.runId != null &&
+                                it.runId !in paired &&
+                                tx.run(it.runId)?.let { r ->
+                                    r.supersededBy == null && r.visibility == Planner.ACTIVE
+                                } ==
+                                true
+                        }
+                    }.map { it.runId to s }
+            }
     }
 
     /**
@@ -1045,3 +1151,12 @@ class RunLifecycle(
         val VERDICTS = setOf("go", NO_GO)
     }
 }
+
+/** An earlier live round's run of [family] that the repair retires (a dry run: would retire) by the newest round's [by]. */
+data class EarlierRound(
+    val subjectId: String,
+    val family: String,
+    val round: Int,
+    val runId: String,
+    val by: String,
+)
