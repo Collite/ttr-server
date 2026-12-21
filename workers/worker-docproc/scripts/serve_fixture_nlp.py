@@ -21,7 +21,7 @@ from nlp_service.pipeline.orchestrator import Orchestrator
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
-PACK = ROOT / "tests/fixtures/packs/hartland-mini"
+PACK = REPO / "shared/proto/fixtures/dx/packs/hartland-mini"
 
 
 async def main() -> None:

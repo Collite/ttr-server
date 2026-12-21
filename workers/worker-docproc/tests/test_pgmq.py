@@ -10,7 +10,7 @@ from collections.abc import Iterator
 import pytest
 
 from docproc.bus import DONE, PgmqBus, work_queue
-from tests.conftest import PGMQ_SQL, kantheon_dir
+from tests.conftest import PGMQ_SQL, REPO
 
 pytestmark = pytest.mark.component
 
@@ -94,16 +94,11 @@ def test_queue_names() -> None:
         work_queue("x" * 45)
 
 
-def test_vendored_sql_body_identical_to_kantheon_side_by_side() -> None:
-    """Both repos install the same pgmq body (headers differ; the sha256 of the body below the header must not)."""
-    k = kantheon_dir()
-    if k is None:
-        pytest.skip("no kantheon checkout beside this one (set KANTHEON_DIR)")
+def test_vendored_sql_body_identical_to_pgmq_client() -> None:
+    """The automation service and the pgmq-client library install the same pgmq body (headers differ; the sha256 of the body below the header must not)."""
 
     def body_sha(text: str) -> str:
         return hashlib.sha256(text[text.index("\n\n") + 2 :].encode("utf-8")).hexdigest()
 
-    theirs = (
-        k / "shared" / "libs" / "kotlin" / "pgmq-client" / "src" / "main" / "resources" / "db" / "pgmq" / PGMQ_SQL.name
-    )
+    theirs = REPO / "shared/libs/kotlin/pgmq-client/src/main/resources/db/pgmq" / PGMQ_SQL.name
     assert body_sha(theirs.read_text(encoding="utf-8")) == body_sha(PGMQ_SQL.read_text(encoding="utf-8"))

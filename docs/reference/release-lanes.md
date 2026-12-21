@@ -7,7 +7,7 @@ from a branch. `just publish` cuts the tags (see [release a unit](../how-to/rele
 
 | Tag | Artifact | Registry | Workflow | Gate |
 |---|---|---|---|---|
-| `server-libs/v<x.y.z>` | the twenty-one `org.tatrman:*` Kotlin libraries | GitHub Packages | `publish.yml` | every tag |
+| `server-libs/v<x.y.z>` | the twenty-two `org.tatrman:*` Kotlin libraries | GitHub Packages | `publish.yml` | every tag |
 | `server-libs/v<x.y.z>-RELEASE` | the same set | GitHub Packages and Maven Central | `publish.yml` | the `-RELEASE` marker |
 | `<module>/v<x.y.z>` | one container image | `ghcr.io/collite/<module>` | `release-image.yml` | every tag |
 | `superset/v<superset>-ttr<N>` | the Superset image with `ttr-sqlalchemy` | `ghcr.io/collite/superset` | `release-image.yml` | every tag; the version must be `<x.y.z>-ttr<N>` |
@@ -67,11 +67,11 @@ point; release the named artifacts to Central first (they come from `ttr-core`),
 
 ## The `server-libs` set
 
-One `server-libs/v<x.y.z>` tag publishes all twenty-one libraries listed in `publishableLibs` and `pomMeta` in the root
+One `server-libs/v<x.y.z>` tag publishes all twenty-two libraries listed in `publishableLibs` and `pomMeta` in the root
 `build.gradle.kts`: `server-proto`, `otel-config`, `logging-config`, `ktor-configurator`, `db-common`,
 `data-formatter`, `lex-matcher-core`, `text`, `fuzzy-common`, `whois-common`, `keycloak-auth`, `meta-client`,
 `llm-client`, `transfer-core`, `grounding-core`, `grounding-lexicon`, and the document warehouse libraries
-`proto-docwh`, `dx-protocol`, `pgmq-client`, `doc-parser`, `docwh-operator-auth`. What each one is: [libraries](libraries.md).
+`proto-docwh`, `dx-protocol`, `dx-fixtures`, `pgmq-client`, `doc-parser`, `docwh-operator-auth`. What each one is: [libraries](libraries.md).
 Before publishing, `publish.yml` runs the retired-persona name gate and the dependency rules. The CI `build` job
 checks the grounding kernel from a consumer's side on every pull request: it publishes `server-proto`, `text`,
 `grounding-core` and `grounding-lexicon` to Maven Local and compiles

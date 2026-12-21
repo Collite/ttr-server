@@ -218,6 +218,8 @@ val publishableLibs =
         // outside this repository can depend on them. proto-docwh's one project edge is server-proto.
         ":shared:proto-docwh",
         ":shared:libs:kotlin:dx-protocol",
+        // The DX fixtures' one source, released whole so that other repositories test against it without a copy.
+        ":shared:libs:kotlin:dx-fixtures",
         ":shared:libs:kotlin:pgmq-client",
         ":shared:libs:kotlin:doc-parser",
         ":shared:libs:kotlin:docwh-operator-auth",
@@ -268,6 +270,7 @@ val pomMeta: Map<String, Triple<String, String, String>> =
         ":shared:libs:kotlin:grounding-lexicon" to Triple("grounding-lexicon", "TTR Grounding Lexicon", "The ground:<kind> trigger slice read from the compiled lexicon archive (GroundingSlice, GroundingSliceSource)."),
         ":shared:proto-docwh" to Triple("proto-docwh", "TTR Document Warehouse Proto", "gRPC/protobuf wire contracts of the document warehouse Store and Pipeline services (docwh.store.v1, docwh.pipeline.v1)."),
         ":shared:libs:kotlin:dx-protocol" to Triple("dx-protocol", "TTR Document Extraction Protocol", "Document extraction work-item and completion JSON, the structural type registry and the pack YAML parser."),
+        ":shared:libs:kotlin:dx-fixtures" to Triple("dx-fixtures", "TTR Document Extraction Fixtures", "The document extraction fixtures as resources: wire samples, the structural type registry and schemas, the hartland-mini pack, with a sha256 index."),
         ":shared:libs:kotlin:pgmq-client" to Triple("pgmq-client", "TTR pgmq Client", "A plain JDBC client for pgmq queues, with the pgmq 1.13.0 SQL-only install as a Flyway migration location."),
         ":shared:libs:kotlin:doc-parser" to Triple("doc-parser", "TTR Document Parser", "Parses Markdown, HTML, PDF, plain text and JSON sections into a document node tree for ingestion."),
         ":shared:libs:kotlin:docwh-operator-auth" to Triple("docwh-operator-auth", "TTR Document Warehouse Operator Auth", "Resolves operator bearer identities and realm roles (RS256 over JWKS) for the document warehouse Pipeline."),

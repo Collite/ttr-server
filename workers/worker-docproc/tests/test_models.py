@@ -16,7 +16,7 @@ from docproc.sdk.models import (
     canonical,
     unspecified_fields,
 )
-from tests.conftest import CONTRACTS, kantheon_dir
+from tests.conftest import CONTRACTS
 
 
 @pytest.mark.parametrize(
@@ -90,17 +90,3 @@ def test_shared_canonical_sample_prints_byte_equal() -> None:
     """The one sample kantheon's CanonicalJson and ttr-core's SchemaJson are pinned to as well (review-158)."""
     text = (CONTRACTS / "canonical.sample.json").read_text(encoding="utf-8")
     assert canonical(json.loads(text)) == text
-
-
-def test_fixtures_identical_to_kantheon_side_by_side() -> None:
-    """⚑DX-P-5: the fixture set is the only artefact crossing the repo boundary — the two copies must be identical."""
-    k = kantheon_dir()
-    if k is None:
-        pytest.skip("no kantheon checkout beside this one (set KANTHEON_DIR)")
-    theirs = k / "shared" / "proto" / "fixtures" / "dx"
-    for ours in sorted(CONTRACTS.glob("*.json")):
-        copy = theirs / ours.name
-        if not copy.exists() and ours.name.startswith("runArtefact."):
-            # Staged one level down until kantheon moves it up beside the others (P3 T8f, its artefacts/README.md).
-            copy = theirs / "artefacts" / ours.name
-        assert copy.read_bytes() == ours.read_bytes(), ours.name

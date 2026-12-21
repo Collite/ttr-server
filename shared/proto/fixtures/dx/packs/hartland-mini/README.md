@@ -5,9 +5,10 @@ a human golden reference. P1's fixture corpus, P2's graphs, P3's kind goldens, P
 these same files. It is the seed of the Hartland pack (DH Train 2; DX-P6 swaps the corpus). **It is not the Hartland
 pack**: the products, customers and claims are invented for the fixtures, in Hartland's real categories.
 
-Module tests read it in place: the root build sets the system property `dx.pack.dir` to this directory, so no module
-copies it. ttr-server mirrors it byte for byte into `workers/worker-docproc/tests/fixtures/packs/hartland-mini/` (P3 S3.1).
-`just fixtures-check` holds it to its rules.
+Module tests read it in place: their builds set the system property `dx.pack.dir` to this directory, so no module
+copies it. **This is its one source:** `org.tatrman:dx-fixtures` releases it, and a repository that tests against it
+unpacks that artefact instead of keeping a copy. `worker-docproc`'s `tests/test_pack_mirror.py` holds its JSON canonical
+and its documents NFC; Kantheon's `just fixtures-check` holds it to the rest of its rules.
 
 ## Feeds
 
@@ -39,8 +40,8 @@ re-copy. There is one deliberate addition, the P4 S4.2 seam: `review` and `claim
 types leave them out (ttr-core#327). `types/generated/` is rendered, never edited:
 
 ```
-cd <ttr-core> && just render-types --model <kantheon>/shared/proto/fixtures/dx/packs/hartland-mini/model \
-    --entities review,claim --out <kantheon>/shared/proto/fixtures/dx/packs/hartland-mini
+cd <ttr-core> && just render-types --model <ttr-server>/shared/proto/fixtures/dx/packs/hartland-mini/model \
+    --entities review,claim --out <ttr-server>/shared/proto/fixtures/dx/packs/hartland-mini
 ```
 
 `index.json` pins `snapshotHash`, the content hash of `model/` (contracts §6). `fixtures-check` recomputes it, and each

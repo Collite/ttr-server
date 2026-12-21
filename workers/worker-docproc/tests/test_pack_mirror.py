@@ -1,38 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The frozen Kotlin/Python seam: file names and bytes, plus canonical content."""
+"""The frozen Kotlin/Python seam: the one fixture source, the packaged copies held to it, and canonical content."""
 
 import json
 import unicodedata
 from pathlib import Path
 
-import pytest
-
 from docproc.sdk.models import Processor, ProcessorRole, canonical
-from tests.conftest import WORKER, kantheon_dir
+from tests.conftest import DX, WORKER
 
-FIXTURES = WORKER / "tests/fixtures"
+FIXTURES = DX
 
 
 def files(root: Path) -> dict[str, bytes]:
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-@pytest.mark.parametrize(
-    "name", ["packs/hartland-mini", "schemas", "types", "when-cases.json", "chunk-validators.json"]
-)
-def test_peer_identity(name: str) -> None:
-    peer = kantheon_dir()
-    if peer is None:
-        pytest.skip("no kantheon checkout")
-    source = peer / "shared/proto/fixtures/dx" / name
-    if not source.exists():
-        pytest.skip(f"P1 has not supplied shared/proto/fixtures/dx/{name}")
-    target = FIXTURES / (name if source.is_dir() else f"contracts/{name}")
-    a = files(source) if source.is_dir() else {name: source.read_bytes()}
-    b = files(target) if target.is_dir() else {name: target.read_bytes()}
-    assert a == b, f"fixture drift: {sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))}"
-    if name == "types":
-        assert b == files(WORKER / "src/docproc/_data/types"), "packaged engine registry drift"
+def test_packaged_engine_registry_identical() -> None:
+    """The worker packages the structural registry (`_data/types`): it is the source's `types`, byte for byte."""
+    assert files(FIXTURES / "types") == files(WORKER / "src/docproc/_data/types"), "packaged engine registry drift"
 
 
 def test_pack_canonical_and_nfc() -> None:
