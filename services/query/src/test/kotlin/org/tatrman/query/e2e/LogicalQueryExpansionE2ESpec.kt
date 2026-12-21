@@ -26,6 +26,7 @@ import org.tatrman.query.client.TranslatorDetectClient
 import org.tatrman.query.client.TranslatorTranslateClient
 import org.tatrman.query.client.ValidatorClient
 import org.tatrman.query.grpc.QueryServiceImpl
+import org.tatrman.query.grpc.namingTheModel
 import org.tatrman.query.retry.RetryPolicy
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.translate.v1.DetectSchemaResponse
@@ -124,7 +125,7 @@ class LogicalQueryExpansionE2ESpec :
                         val answer = ParseResponse.newBuilder().setContext(req.context)
                         refusal?.let { answer.addMessages(it).build() }
                             ?: answer.setPlan(if (req.targetSchema == SchemaCode.ER) erPlan else physical).build()
-                    },
+                    }.namingTheModel(),
                     if (detected == SchemaCode.ER) {
                         detect
                     } else {
@@ -135,7 +136,7 @@ class LogicalQueryExpansionE2ESpec :
                                 .setEffectiveSchema(detected)
                                 .build()
                         }
-                    },
+                    }.namingTheModel(),
                     TranslatorTranslateClient { throw IllegalStateException("translate not used") },
                     ValidatorClient { req ->
                         synchronized(validated) { validated += req.plan }

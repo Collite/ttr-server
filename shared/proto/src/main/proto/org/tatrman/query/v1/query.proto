@@ -10,7 +10,7 @@
 // orchestrator that chains Translate (translate) → Validate (validate) → Dispatch
 // (dispatch) → a worker (Mssql / Polars) and pipes Arrow IPC streams back
 // upstream. It owns the LRU compiled-RelNode cache so repeated identical
-// queries skip parse/translate. (Validate and Dispatch are reached via their gRPC
+// questions over tables are not compiled again. (Validate and Dispatch are reached via their gRPC
 // clients in Kotlin; this proto only references the wire types that cross
 // Query's own surface — plan, worker, translate.)
 //
@@ -20,7 +20,8 @@
 //     transform Arrow bytes.
 //   - Back-pressure via gRPC HTTP/2 flow control; cancellation via gRPC context.
 //   - LRU compiled-RelNode cache keyed by
-//     (modelVersion, sourceHash, sourceLanguage, paramSignature).
+//     (model as Translate names it, sourceHash, sourceLanguage,
+//     paramSignature, sourceSchema).
 //     Per-request opt-out via bypass_cache=true.
 //   - Translate is offered as a passthrough to Translate.Translate.
 //   - Compile returns predicted_schema_fingerprint; runtime check at first
@@ -51,7 +52,7 @@ option java_outer_classname = "QueryProto";
 service QueryService {
   // Submit a query in any source language and stream Arrow IPC results back.
   // Internal pipeline: Translate.ParseToRelNode → Validate.Validate →
-  // (cache hit short-circuits both above) → Dispatch.Dispatch → worker
+  // Dispatch.Dispatch → worker. A kept plan skips the parse, never the validation.
   // (the worker calls Translate.UnparseFromRelNode and executes; ResultBatches
   // stream back through the chain unchanged).
   //
@@ -130,14 +131,16 @@ message RunRequest {
   //     on Run; Compile preserves translate's `parameter_unknown`. With no bindings,
   //     SQL is still parsed verbatim (`translator_rejected` until ttr-core#334 and
   //     a translator update). Other Run translation errors remain `translator_rejected`.
-  //   - model_version: may be empty; Query fills from current Metadata snapshot
+  //   - model_version: may be empty; passed on as sent. It does not choose the model
+  //     and is not part of the cache key.
   org.tatrman.plan.v1.PipelineContext context = 3;
 
   // Execution options forwarded to the worker.
   org.tatrman.worker.v1.ExecutionOptions execution_options = 4;
 
   // Cache control. Default false → consult LRU compiled-RelNode cache.
-  // Cache key: (modelVersion, SHA-256(source), sourceLanguage, paramSignature).
+  // Cache key: (model as Translate names it, SHA-256(source), sourceLanguage,
+  // paramSignature, sourceSchema). Plans are kept for SQL over tables only.
   // paramSignature is a hash of parameter NAMES + TYPES (not values) so the
   // same compiled plan is reusable across executions with different values.
   bool bypass_cache = 5;
@@ -207,8 +210,8 @@ message ErReadScope {
 }
 
 message CompileResponse {
-  // The validated PlanNode ready to dispatch. Caller may keep this and submit
-  // it directly to Run on a subsequent call by encoding as REL_NODE in source.
+  // The validated PlanNode ready to dispatch. The plan is valid for the model it
+  // was compiled from; to run the question later, send its source again.
   org.tatrman.plan.v1.PlanNode plan = 1;
 
   org.tatrman.plan.v1.PipelineContext context = 2;
@@ -255,8 +258,8 @@ message CacheStatus {
   int64 max_entries = 2;
   int64 hits = 3;                  // since process start
   int64 misses = 4;
-  int64 invalidations = 5;          // due to model_version change
+  int64 invalidations = 5;          // due to a change of the model
   int64 evictions = 6;              // LRU
-  string current_model_version = 7;
+  string current_model_version = 7; // the model as Translate names it
   reserved 8 to 12;
 }

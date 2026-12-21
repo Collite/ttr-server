@@ -494,8 +494,8 @@ private fun service(
     cache: CompiledPlanCache = CompiledPlanCache(100, Duration.ofMinutes(60)),
 ): QueryServiceImpl =
     QueryServiceImpl(
-        translator,
-        translatorDetect,
+        translator.namingTheModel(),
+        translatorDetect.namingTheModel(),
         translatorTranslate,
         validator,
         dispatcher,

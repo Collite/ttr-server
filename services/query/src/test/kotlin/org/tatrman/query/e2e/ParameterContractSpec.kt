@@ -28,6 +28,7 @@ import org.tatrman.query.client.TranslatorTranslateClient
 import org.tatrman.query.client.ValidatorClient
 import org.tatrman.query.grpc.ParameterCheck
 import org.tatrman.query.grpc.QueryServiceImpl
+import org.tatrman.query.grpc.namingTheModel
 import org.tatrman.query.retry.RetryPolicy
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.query.v1.RunSavedQueryRequest
@@ -131,7 +132,7 @@ class ParameterContractSpec :
                                             .setHumanMessage(result.message),
                                     ).build()
                         }
-                    },
+                    }.namingTheModel(),
                     TranslatorDetectClient { req ->
                         val result =
                             org.tatrman.translator.detect.SchemaDetector.detect(
@@ -148,7 +149,7 @@ class ParameterContractSpec :
                                 org.tatrman.translate.v1.SchemaDecision
                                     .valueOf(result.decision.name),
                             ).build()
-                    },
+                    }.namingTheModel(),
                     TranslatorTranslateClient { error("translate RPC is not used") },
                     ValidatorClient { req ->
                         ValidateResponse
@@ -451,7 +452,7 @@ class ParameterContractSpec :
             }
         }
 
-        "Compile of a stored plan lists its references on a cache hit too" {
+        "Compile of a stored plan lists its references each time; its plan is not kept" {
             val h = Harness()
             val rel =
                 request(context(null))
@@ -463,9 +464,8 @@ class ParameterContractSpec :
                 .compile(rel)
                 .requiredParametersList
                 .map { it.name } shouldBe listOf("id")
-            val hits = h.cache.stats().hits
             val second = h.service.compile(rel)
-            h.cache.stats().hits shouldBe hits + 1
+            h.cache.stats().entries shouldBe 0
             second.requiredParametersList.map { it.name } shouldBe listOf("id")
         }
 

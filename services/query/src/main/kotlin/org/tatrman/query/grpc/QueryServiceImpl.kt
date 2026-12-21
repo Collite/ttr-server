@@ -42,6 +42,8 @@ import org.tatrman.worker.v1.Notice
 import org.tatrman.worker.v1.ResultBatch
 import io.opentelemetry.api.GlobalOpenTelemetry
 import io.opentelemetry.api.OpenTelemetry
+import io.opentelemetry.api.common.AttributeKey
+import io.opentelemetry.api.common.Attributes
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -70,8 +72,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * for `Run`, stops after Validator for `Compile`, passes through to
  * `Translator.Translate` for `Translate`.
  *
- * Cache (Section B) sits in front of Translator only — Validator runs
- * every call because security depends on `user_id`. Retries (Section C)
+ * Cache (Section B) sits in front of Translator's parse only: the schema
+ * step runs on every SQL question and names the model a kept plan must be
+ * from ([QuestionModel]). Validator runs every call because security
+ * depends on `user_id`. Retries (Section C)
  * apply to the unary front-of-pipeline RPCs; once a `ResultBatch` reaches
  * the caller, retries are no longer safe.
  *
@@ -97,6 +101,12 @@ class QueryServiceImpl(
     private val protectedIngress: Boolean = false,
 ) : QueryServiceGrpcKt.QueryServiceCoroutineImplBase() {
     private val tracer = openTelemetry.getTracer("query")
+    private val modelChanges =
+        openTelemetry
+            .getMeter("query")
+            .counterBuilder("query_model_changed_total")
+            .setDescription("Questions whose model changed while they were translated, by outcome")
+            .build()
 
     // Tracing decorators (Stage 4.1 T3) — every downstream RPC opens a child span
     // on the active trace, on whichever run/compile branch reaches it, so the
@@ -132,337 +142,17 @@ class QueryServiceImpl(
             return runRowWrites(request)
         }
         val context = ensureCorrelationId(request.context)
-        val key = cacheKeyFor(request)
-        val window = request.rowWindow
         val bearer = QueryBearer.current()
-        val signedReadContext by lazy { scopedReadAccess?.identity(bearer, context) }
 
-        // The orchestration body is unchanged; we collect it inside a `query.run`
-        // span so the per-stage decorator spans nest under it (Stage 4.1 T3).
+        // The body is collected inside a `query.run` span so the per-stage decorator spans nest under it
+        // (Stage 4.1 T3).
         val inner =
             flow {
                 activeRuns.incrementAndGet()
+                val started = System.currentTimeMillis()
                 try {
-                    // #261 / BI (C-9) — choose the execution world before compilation or cache lookup.
-                    worldRefusal(request.world, context)?.let {
-                        emit(it)
-                        return@flow
-                    }
-                    windowRefusal(window)?.let { reason ->
-                        emit(errorBatch("invalid_row_window", reason, context))
-                        return@flow
-                    }
-                    val ordinaryConnection = worlds.connectionOf(request.world).orEmpty()
-                    var protectedContext: PipelineContext? = null
-
-                    suspend fun refuseScopedRead() {
-                        emit(scopedReadRefusal(context))
-                    }
-
-                    suspend fun validatePhysical(plan: PlanNode): ValidateResponse? {
-                        val scope = scopedReadAccess?.classify(plan, ordinaryConnection) ?: ScopedAccess.UNRELATED
-                        val trustedContext =
-                            when (scope) {
-                                ScopedAccess.UNRELATED ->
-                                    context.takeUnless {
-                                        protectedIngress ||
-                                            ordinaryConnection ==
-                                            scopedReadAccess?.connection
-                                    }
-                                ScopedAccess.DENIED -> null
-                                ScopedAccess.READ ->
-                                    if (request.world ==
-                                        scopedReadAccess?.world
-                                    ) {
-                                        signedReadContext
-                                    } else {
-                                        null
-                                    }
-                            }
-                        if (trustedContext == null) {
-                            refuseScopedRead()
-                            return null
-                        }
-                        if (scope == ScopedAccess.READ) protectedContext = trustedContext
-                        return validateDbPlanCompile(plan, trustedContext, window)
-                    }
-
-                    // The validator's `top_n_applied` warnings, from whichever pass raised one.
-                    val capNotices = mutableListOf<ResponseMessage>()
-                    // ES-P0·S0.3 — the receipt's plan half. `security_applied` accumulates across
-                    // every validate pass this run makes (ER, then DB), de-duplicated: a rule both
-                    // passes report is one rule, and this set IS the document's Security section
-                    // (the one A-1 called structurally unreachable from kantheon). It is derived
-                    // fresh on every run — including a cache hit, because the query service re-validates
-                    // every call (security depends on `user_id`), so the cache never holds it.
-                    val securityApplied = linkedSetOf<SecurityRuleApplied>()
-                    // AU D-92 consumes the validator's warning, independently of the best-effort receipt.
-                    // Validation contexts do not otherwise flow into dispatch's context. Preserve both
-                    // passes' predicate notices, including cache hits, and derive them afresh for this caller.
-                    val securityWarnings = linkedSetOf<Warning>()
-                    // ttr-server#232 — the translator's WARNINGs on the plan that runs (a join it left a Cartesian
-                    // product), from the DB parse: on the ER path the DB re-entry, which runs on every call.
-                    val joinWarnings = mutableListOf<ResponseMessage>()
-                    var effectiveSchemaLabel = ""
-                    val compileStart = System.currentTimeMillis()
-                    val cachedHit = if (request.bypassCache) null else cache.lookup(key)
-                    val (erPlan, dbPlan, detectionMessages) =
-                        if (cachedHit != null) {
-                            when (cachedHit.effectiveSchema) {
-                                SchemaCode.DB -> {
-                                    val physicalPlan = cachedHit.physicalPlan
-                                    if (physicalPlan == null) {
-                                        emit(
-                                            errorBatch(
-                                                "cache_corrupted",
-                                                "Cached DB plan missing physicalPlan",
-                                                context,
-                                            ),
-                                        )
-                                        return@flow
-                                    }
-                                    val dbValidated =
-                                        validatePhysical(windowed(physicalPlan, window))
-                                            ?: run { return@flow }
-                                    capNotices += dbValidated.capNotices()
-                                    securityApplied += dbValidated.securityAppliedList
-                                    securityWarnings += dbValidated.predicateWarnings()
-                                    joinWarnings += cachedHit.joinWarnings
-                                    effectiveSchemaLabel = SCHEMA_DB
-                                    Triple(PlanNode.getDefaultInstance(), dbValidated.plan, cachedHit.detectionMessages)
-                                }
-                                else -> {
-                                    val erValidated =
-                                        validateErPlanCompile(windowed(cachedHit.erPlan, window), context, window)
-                                            ?: run { return@flow }
-                                    val dbParsed =
-                                        translateToDbChecked(erValidated.plan, context) ?: run { return@flow }
-                                    val dbValidated =
-                                        validatePhysical(dbParsed.plan) ?: run { return@flow }
-                                    capNotices += erValidated.capNotices() + dbValidated.capNotices()
-                                    securityApplied += erValidated.securityAppliedList
-                                    securityWarnings += erValidated.predicateWarnings()
-                                    securityApplied += dbValidated.securityAppliedList
-                                    securityWarnings += dbValidated.predicateWarnings()
-                                    joinWarnings += dbParsed.joinWarnings()
-                                    effectiveSchemaLabel = SCHEMA_ER
-                                    Triple(erValidated.plan, dbValidated.plan, cachedHit.detectionMessages)
-                                }
-                            }
-                        } else {
-                            val resolution = resolveSchema(request, context)
-                            if (resolution.isError) {
-                                emit(
-                                    resolution.detectionMessages.firstOrNull()?.let { first ->
-                                        errorBatch("detection_failed", first, context)
-                                    } ?: errorBatch("detection_failed", "Detection failed", context),
-                                )
-                                return@flow
-                            }
-                            when (resolution.effectiveSchema) {
-                                SchemaCode.DB -> {
-                                    val dbParsed =
-                                        parseSingle(
-                                            request.source,
-                                            request.sourceLanguage,
-                                            SchemaCode.DB,
-                                            SchemaCode.DB,
-                                            context,
-                                        )
-                                            ?: run {
-                                                emit(
-                                                    errorBatch(
-                                                        "translator_unavailable",
-                                                        "Failed to parse DB path",
-                                                        context,
-                                                    ),
-                                                )
-                                                return@flow
-                                            }
-                                    dbParsed.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let { first ->
-                                        emit(translatorRefusal(first, context))
-                                        return@flow
-                                    }
-                                    // The extension has already emitted the failure or the refusal.
-                                    val dbValidated =
-                                        validatePhysical(windowed(dbParsed.plan, window))
-                                            ?: run { return@flow }
-                                    capNotices += dbValidated.capNotices()
-                                    securityApplied += dbValidated.securityAppliedList
-                                    securityWarnings += dbValidated.predicateWarnings()
-                                    joinWarnings += dbParsed.joinWarnings()
-                                    effectiveSchemaLabel = SCHEMA_DB
-                                    val fp = PredictedFingerprintComputer.compute(dbParsed.plan)
-                                    if (!readsSavedQuery(request)) {
-                                        cache.record(
-                                            key,
-                                            CachedPlan(
-                                                erPlan = PlanNode.getDefaultInstance(),
-                                                predictedSchemaFingerprint = fp,
-                                                cachedAt = Instant.now(),
-                                                effectiveSchema = SchemaCode.DB,
-                                                physicalPlan = dbParsed.plan,
-                                                detectionMessages = resolution.detectionMessages,
-                                                joinWarnings = dbParsed.joinWarnings(),
-                                            ),
-                                        )
-                                    }
-                                    Triple(
-                                        PlanNode.getDefaultInstance(),
-                                        dbValidated.plan,
-                                        resolution.detectionMessages,
-                                    )
-                                }
-                                else -> {
-                                    val erPlanFromParse =
-                                        parseEr(request, context) ?: run { return@flow }
-                                    val erValidated =
-                                        validateErPlanCompile(windowed(erPlanFromParse, window), context, window)
-                                            ?: run { return@flow }
-                                    val dbParsed =
-                                        translateToDbChecked(erValidated.plan, context) ?: run { return@flow }
-                                    val dbValidated =
-                                        validatePhysical(dbParsed.plan) ?: run { return@flow }
-                                    capNotices += erValidated.capNotices() + dbValidated.capNotices()
-                                    securityApplied += erValidated.securityAppliedList
-                                    securityWarnings += erValidated.predicateWarnings()
-                                    securityApplied += dbValidated.securityAppliedList
-                                    securityWarnings += dbValidated.predicateWarnings()
-                                    joinWarnings += dbParsed.joinWarnings()
-                                    effectiveSchemaLabel = SCHEMA_ER
-                                    Triple(erValidated.plan, dbValidated.plan, resolution.detectionMessages)
-                                }
-                            }
-                        }
-
-                    if (request.hasAllowedErReads()) {
-                        val actual =
-                            if (effectiveSchemaLabel ==
-                                SCHEMA_ER
-                            ) {
-                                runCatching { ErReads.inspect(erPlan) }.getOrNull()
-                            } else {
-                                null
-                            }
-                        if (actual == null || !request.allowedErReads.objectsList.containsAll(actual.objectsList)) {
-                            emit(
-                                errorBatch(
-                                    "out-of-scope-read",
-                                    "validated ER reads exceed the declared scope or cannot be inspected",
-                                    context,
-                                ),
-                            )
-                            return@flow
-                        }
-                    }
-
-                    // BI (C-11) — a parameter the plan reads with no value would be bound as NULL by the worker and
-                    // answer nothing, silently: Run refuses it. (Compile does not: it reports such a parameter in
-                    // `required_parameters` from the returned plan, with only this caller's values.)
-                    val unbound = ParameterCheck.unbound(dbPlan, context)
-                    if (unbound.isNotEmpty()) {
-                        emit(errorBatch(ParameterCheck.PARAMETER_UNBOUND, ParameterCheck.message(unbound), context))
-                        return@flow
-                    }
-
-                    val compileMs = System.currentTimeMillis() - compileStart
-                    // On the first batch alone, as dispatch and the worker put theirs: a consumer reads a stream's
-                    // warnings across the batches it collected (query-mcp's `query` does), and a later batch repeating
-                    // them would say each twice to one that adds them up.
-                    val firstBatchAnnotations =
-                        mutableListOf<Warning>().apply {
-                            addAll(securityWarnings)
-                            add(warning("compile_duration_ms", compileMs.toString()))
-                            add(warning(if (cachedHit != null) "cache_hit" else "cache_miss", key.sourceHash))
-                            detectionMessages.forEach { msg ->
-                                add(warning(msg.code, msg.humanMessage))
-                            }
-                            joinWarnings.forEach { msg ->
-                                add(warning(msg.code, msg.humanMessage, stage = "expand_joins", service = "translate"))
-                            }
-                        }
-
-                    // ⚑ES-1 — the plan half, built once and carried on the first batch and on
-                    // the last. `dispatch_target` is dispatch's fact, learned from the first
-                    // batch below and folded in when the last batch is stamped.
-                    val planHalf =
-                        ExecutionReceiptBuilder.planHalf(
-                            dispatchedPlan = dbPlan,
-                            securityApplied = securityApplied.toList(),
-                            effectiveSchema = effectiveSchemaLabel,
-                            cacheHit = cachedHit != null,
-                            compileMs = compileMs,
-                        )
-
-                    val authorized = protectedContext
-                    val dispatchConnection =
-                        if (authorized ==
-                            null
-                        ) {
-                            ordinaryConnection
-                        } else {
-                            checkNotNull(scopedReadAccess).connection
-                        }
-                    val expectedScope = if (authorized == null) ScopedAccess.UNRELATED else ScopedAccess.READ
-                    val finalScope = scopedReadAccess?.classify(dbPlan, dispatchConnection) ?: ScopedAccess.UNRELATED
-                    // Validation may change the plan. It cannot change which route the caller was authorized to use.
-                    if (finalScope != expectedScope) {
-                        refuseScopedRead()
-                        return@flow
-                    }
-                    val dispatchReq =
-                        DispatchRequest
-                            .newBuilder()
-                            .setPlan(dbPlan)
-                            .setContext(authorized ?: context)
-                            .setOptions(request.executionOptions)
-                            .setConnectionId(dispatchConnection)
-                            .build()
-
-                    // The row cap's warning is a statement about the PLAN — validate cannot see the
-                    // data. It reaches the caller only if the answer actually REACHED the cap, on the
-                    // last batch, where the row count is known: a 5-row answer under a 200-row cap is
-                    // complete and says nothing; a 200-row one may have had rows withheld, and says so.
-                    val rowCap = rootLimit(dbPlan)
-                    val capNotice = capNotices.firstOrNull()
-                    var rowsStreamed = 0L
-                    var firstSeen = false
-                    // Dispatch stamps the worker endpoint on the first batch it forwards
-                    // (contracts §1.3 (b)); the query service remembers it so the LAST batch — the one a
-                    // consumer may read alone — names the worker too.
-                    var dispatchTarget = ""
-                    dispatcher.dispatch(dispatchReq).collect { batch ->
-                        rowsStreamed += batch.batchRowCount
-                        if (batch.receipt.dispatchTarget.isNotEmpty()) {
-                            dispatchTarget = batch.receipt.dispatchTarget
-                        }
-                        var out = batch
-                        if (!firstSeen && batch.isFirst) {
-                            firstSeen = true
-                            out = annotate(out, firstBatchAnnotations)
-                        }
-                        if (batch.isLast && capNotice != null && rowCap != null && rowsStreamed >= rowCap) {
-                            // BI (C-10) — and as a typed notice, for a client that tells its user with the numbers.
-                            out =
-                                out
-                                    .toBuilder()
-                                    .addMessages(capNotice)
-                                    .addNotices(
-                                        Notice
-                                            .newBuilder()
-                                            .setCode(TOP_N_APPLIED)
-                                            .setRequested(statedLimit(window))
-                                            .setApplied(rowCap),
-                                    ).build()
-                        }
-                        // ⚑ES-1 — one merge, on the first batch and on the last (they may be the
-                        // same batch). The worker's statement half is on the last one and is
-                        // merged INTO, never over: the halves occupy disjoint field numbers.
-                        if (batch.batchIndex == 0 || batch.isLast) {
-                            out = withPlanHalf(out, planHalf, dispatchTarget)
-                        }
-                        emit(out)
-                    }
+                    withOneModel(context) { model -> emitAll(answer(request, context, bearer, started, model)) }
+                        ?: emit(errorBatch(TRANSLATOR_UNAVAILABLE, MODEL_CHANGED, context))
                 } catch (t: Throwable) {
                     if (t is kotlinx.coroutines.CancellationException) throw t
                     log.warn("Query Run failed: {}", t.message, t)
@@ -475,6 +165,327 @@ class QueryServiceImpl(
     }
 
     /**
+     * Runs [block], one try at a question, and once more from the start when the model changed in it. Null when it
+     * changed in the second try too. No call to Translate comes after Dispatch, so a dispatched question is never
+     * tried again.
+     */
+    private suspend fun <T : Any> withOneModel(
+        context: PipelineContext,
+        block: suspend (QuestionModel) -> T,
+    ): T? {
+        for (last in listOf(false, true)) {
+            try {
+                return block(QuestionModel())
+            } catch (e: ModelChangedException) {
+                modelChanges.add(1, Attributes.of(OUTCOME, if (last) "refused" else "asked_again"))
+                log.info(
+                    "The model changed while the question was translated ('{}' to '{}'); {} (correlation_id={})",
+                    e.first,
+                    e.next,
+                    if (last) "refused" else "asking again",
+                    context.correlationId,
+                )
+            }
+        }
+        return null
+    }
+
+    /** One try at [run]: all its calls to Translate must be answered from one [model]. */
+    private fun answer(
+        request: RunRequest,
+        context: PipelineContext,
+        bearer: String?,
+        started: Long,
+        model: QuestionModel,
+    ): Flow<ResultBatch> {
+        val window = request.rowWindow
+        val signedReadContext by lazy { scopedReadAccess?.identity(bearer, context) }
+        return flow {
+            // #261 / BI (C-9) — choose the execution world before compilation or cache lookup.
+            worldRefusal(request.world, context)?.let {
+                emit(it)
+                return@flow
+            }
+            windowRefusal(window)?.let { reason ->
+                emit(errorBatch("invalid_row_window", reason, context))
+                return@flow
+            }
+            val ordinaryConnection = worlds.connectionOf(request.world).orEmpty()
+            var protectedContext: PipelineContext? = null
+
+            suspend fun refuseScopedRead() {
+                emit(scopedReadRefusal(context))
+            }
+
+            suspend fun validatePhysical(plan: PlanNode): ValidateResponse? {
+                val scope = scopedReadAccess?.classify(plan, ordinaryConnection) ?: ScopedAccess.UNRELATED
+                val trustedContext =
+                    when (scope) {
+                        ScopedAccess.UNRELATED ->
+                            context.takeUnless {
+                                protectedIngress ||
+                                    ordinaryConnection ==
+                                    scopedReadAccess?.connection
+                            }
+                        ScopedAccess.DENIED -> null
+                        ScopedAccess.READ ->
+                            if (request.world ==
+                                scopedReadAccess?.world
+                            ) {
+                                signedReadContext
+                            } else {
+                                null
+                            }
+                    }
+                if (trustedContext == null) {
+                    refuseScopedRead()
+                    return null
+                }
+                if (scope == ScopedAccess.READ) protectedContext = trustedContext
+                return validateDbPlanCompile(plan, trustedContext, window)
+            }
+
+            // The validator's `top_n_applied` warnings, from whichever pass raised one.
+            val capNotices = mutableListOf<ResponseMessage>()
+            // ES-P0·S0.3 — the receipt's plan half. `security_applied` accumulates across
+            // every validate pass this run makes (ER, then DB), de-duplicated: a rule both
+            // passes report is one rule, and this set IS the document's Security section
+            // (the one A-1 called structurally unreachable from kantheon). It is derived
+            // fresh on every run — including a cache hit, because the query service re-validates
+            // every call (security depends on `user_id`), so the cache never holds it.
+            val securityApplied = linkedSetOf<SecurityRuleApplied>()
+            // AU D-92 consumes the validator's warning, independently of the best-effort receipt.
+            // Validation contexts do not otherwise flow into dispatch's context. Preserve both
+            // passes' predicate notices, including cache hits, and derive them afresh for this caller.
+            val securityWarnings = linkedSetOf<Warning>()
+            // ttr-server#232 — the translator's WARNINGs on the plan that runs (a join it left a Cartesian
+            // product), from the DB parse: on the ER path the DB re-entry, which runs on every call.
+            val joinWarnings = mutableListOf<ResponseMessage>()
+            var effectiveSchemaLabel = ""
+            // The schema step comes first for every SQL question, also for one whose plan is kept: its answer
+            // names the model, and a kept plan is used with that model only.
+            val resolution = resolveSchema(request, context, model)
+            if (resolution.isError) {
+                val code = if (resolution.unavailable) DETECTOR_UNAVAILABLE else "detection_failed"
+                emit(
+                    resolution.detectionMessages.firstOrNull()?.let { first ->
+                        errorBatch(code, first, context)
+                    } ?: errorBatch(code, "Detection failed", context),
+                )
+                return@flow
+            }
+            val detectionMessages = resolution.detectionMessages
+            val key = cacheKeyFor(request, model)
+            val kept = if (request.bypassCache || key == null) null else cache.lookup(key)
+            val (erPlan, dbPlan) =
+                when (resolution.effectiveSchema) {
+                    SchemaCode.DB -> {
+                        val compiled =
+                            if (kept != null) {
+                                kept
+                            } else {
+                                val dbParsed =
+                                    parseSingle(
+                                        request.source,
+                                        request.sourceLanguage,
+                                        SchemaCode.DB,
+                                        SchemaCode.DB,
+                                        context,
+                                        model,
+                                    )
+                                        ?: run {
+                                            emit(
+                                                errorBatch(
+                                                    TRANSLATOR_UNAVAILABLE,
+                                                    "Failed to parse DB path",
+                                                    context,
+                                                ),
+                                            )
+                                            return@flow
+                                        }
+                                dbParsed.messagesList
+                                    .firstOrNull { it.severity == Severity.ERROR }
+                                    ?.let { first ->
+                                        emit(translatorRefusal(first, context))
+                                        return@flow
+                                    }
+                                compiledPlan(dbParsed)
+                            }
+                        // The extension has already emitted the failure or the refusal.
+                        val dbValidated =
+                            validatePhysical(windowed(compiled.physicalPlan, window))
+                                ?: run { return@flow }
+                        capNotices += dbValidated.capNotices()
+                        securityApplied += dbValidated.securityAppliedList
+                        securityWarnings += dbValidated.predicateWarnings()
+                        joinWarnings += compiled.joinWarnings
+                        effectiveSchemaLabel = SCHEMA_DB
+                        if (kept == null &&
+                            key != null &&
+                            !readsSavedQuery(request)
+                        ) {
+                            cache.record(key, compiled)
+                        }
+                        PlanNode.getDefaultInstance() to dbValidated.plan
+                    }
+                    else -> {
+                        val erPlanFromParse =
+                            parseEr(request, context, model) ?: run { return@flow }
+                        val erValidated =
+                            validateErPlanCompile(windowed(erPlanFromParse, window), context, window)
+                                ?: run { return@flow }
+                        val dbParsed =
+                            translateToDbChecked(erValidated.plan, context, model) ?: run { return@flow }
+                        val dbValidated =
+                            validatePhysical(dbParsed.plan) ?: run { return@flow }
+                        capNotices += erValidated.capNotices() + dbValidated.capNotices()
+                        securityApplied += erValidated.securityAppliedList
+                        securityWarnings += erValidated.predicateWarnings()
+                        securityApplied += dbValidated.securityAppliedList
+                        securityWarnings += dbValidated.predicateWarnings()
+                        joinWarnings += dbParsed.joinWarnings()
+                        effectiveSchemaLabel = SCHEMA_ER
+                        erValidated.plan to dbValidated.plan
+                    }
+                }
+
+            if (request.hasAllowedErReads()) {
+                val actual =
+                    if (effectiveSchemaLabel ==
+                        SCHEMA_ER
+                    ) {
+                        runCatching { ErReads.inspect(erPlan) }.getOrNull()
+                    } else {
+                        null
+                    }
+                if (actual == null || !request.allowedErReads.objectsList.containsAll(actual.objectsList)) {
+                    emit(
+                        errorBatch(
+                            "out-of-scope-read",
+                            "validated ER reads exceed the declared scope or cannot be inspected",
+                            context,
+                        ),
+                    )
+                    return@flow
+                }
+            }
+
+            // BI (C-11) — a parameter the plan reads with no value would be bound as NULL by the worker and
+            // answer nothing, silently: Run refuses it. (Compile does not: it reports such a parameter in
+            // `required_parameters` from the returned plan, with only this caller's values.)
+            val unbound = ParameterCheck.unbound(dbPlan, context)
+            if (unbound.isNotEmpty()) {
+                emit(errorBatch(ParameterCheck.PARAMETER_UNBOUND, ParameterCheck.message(unbound), context))
+                return@flow
+            }
+
+            val compileMs = System.currentTimeMillis() - started
+            // On the first batch alone, as dispatch and the worker put theirs: a consumer reads a stream's
+            // warnings across the batches it collected (query-mcp's `query` does), and a later batch repeating
+            // them would say each twice to one that adds them up.
+            val firstBatchAnnotations =
+                mutableListOf<Warning>().apply {
+                    addAll(securityWarnings)
+                    add(warning("compile_duration_ms", compileMs.toString()))
+                    add(
+                        warning(
+                            if (kept != null) "cache_hit" else "cache_miss",
+                            CompiledPlanCache.sourceHash(request.source),
+                        ),
+                    )
+                    detectionMessages.forEach { msg ->
+                        add(warning(msg.code, msg.humanMessage))
+                    }
+                    joinWarnings.forEach { msg ->
+                        add(warning(msg.code, msg.humanMessage, stage = "expand_joins", service = "translate"))
+                    }
+                }
+
+            // ⚑ES-1 — the plan half, built once and carried on the first batch and on
+            // the last. `dispatch_target` is dispatch's fact, learned from the first
+            // batch below and folded in when the last batch is stamped.
+            val planHalf =
+                ExecutionReceiptBuilder.planHalf(
+                    dispatchedPlan = dbPlan,
+                    securityApplied = securityApplied.toList(),
+                    effectiveSchema = effectiveSchemaLabel,
+                    cacheHit = kept != null,
+                    compileMs = compileMs,
+                )
+
+            val authorized = protectedContext
+            val dispatchConnection =
+                if (authorized ==
+                    null
+                ) {
+                    ordinaryConnection
+                } else {
+                    checkNotNull(scopedReadAccess).connection
+                }
+            val expectedScope = if (authorized == null) ScopedAccess.UNRELATED else ScopedAccess.READ
+            val finalScope = scopedReadAccess?.classify(dbPlan, dispatchConnection) ?: ScopedAccess.UNRELATED
+            // Validation may change the plan. It cannot change which route the caller was authorized to use.
+            if (finalScope != expectedScope) {
+                refuseScopedRead()
+                return@flow
+            }
+            val dispatchReq =
+                DispatchRequest
+                    .newBuilder()
+                    .setPlan(dbPlan)
+                    .setContext(authorized ?: context)
+                    .setOptions(request.executionOptions)
+                    .setConnectionId(dispatchConnection)
+                    .build()
+
+            // The row cap's warning is a statement about the PLAN — validate cannot see the
+            // data. It reaches the caller only if the answer actually REACHED the cap, on the
+            // last batch, where the row count is known: a 5-row answer under a 200-row cap is
+            // complete and says nothing; a 200-row one may have had rows withheld, and says so.
+            val rowCap = rootLimit(dbPlan)
+            val capNotice = capNotices.firstOrNull()
+            var rowsStreamed = 0L
+            var firstSeen = false
+            // Dispatch stamps the worker endpoint on the first batch it forwards
+            // (contracts §1.3 (b)); the query service remembers it so the LAST batch — the one a
+            // consumer may read alone — names the worker too.
+            var dispatchTarget = ""
+            dispatcher.dispatch(dispatchReq).collect { batch ->
+                rowsStreamed += batch.batchRowCount
+                if (batch.receipt.dispatchTarget.isNotEmpty()) {
+                    dispatchTarget = batch.receipt.dispatchTarget
+                }
+                var out = batch
+                if (!firstSeen && batch.isFirst) {
+                    firstSeen = true
+                    out = annotate(out, firstBatchAnnotations)
+                }
+                if (batch.isLast && capNotice != null && rowCap != null && rowsStreamed >= rowCap) {
+                    // BI (C-10) — and as a typed notice, for a client that tells its user with the numbers.
+                    out =
+                        out
+                            .toBuilder()
+                            .addMessages(capNotice)
+                            .addNotices(
+                                Notice
+                                    .newBuilder()
+                                    .setCode(TOP_N_APPLIED)
+                                    .setRequested(statedLimit(window))
+                                    .setApplied(rowCap),
+                            ).build()
+                }
+                // ⚑ES-1 — one merge, on the first batch and on the last (they may be the
+                // same batch). The worker's statement half is on the last one and is
+                // merged INTO, never over: the halves occupy disjoint field numbers.
+                if (batch.batchIndex == 0 || batch.isLast) {
+                    out = withPlanHalf(out, planHalf, dispatchTarget)
+                }
+                emit(out)
+            }
+        }
+    }
+
+    /**
      * Two-pass parse: Translator(target_schema=ER) → Validator pass 1 → Translator(source=REL_NODE, target_schema=DB) → Validator pass 2.
      *
      * Returns null after emitting an error batch via the surrounding flow's `emit`.
@@ -482,19 +493,17 @@ class QueryServiceImpl(
     private suspend fun kotlinx.coroutines.flow.FlowCollector<ResultBatch>.parseEr(
         request: RunRequest,
         context: PipelineContext,
+        model: QuestionModel,
     ): PlanNode? {
         // Step 1: Parse to ER tree.
-        val erParseResult =
-            retry.execute("translator.parse_to_rel.target_er") {
-                translator.parse(erParseRequest(request, context))
-            }
+        val erParseResult = parseStep("translator.parse_to_rel.target_er", erParseRequest(request, context), model)
         val erParsed =
             when (erParseResult) {
                 is RetryOutcome.Success -> erParseResult.value
                 is RetryOutcome.Failure -> {
                     emit(
                         errorBatch(
-                            "translator_unavailable",
+                            TRANSLATOR_UNAVAILABLE,
                             erParseResult.cause.message ?: "translator unreachable",
                             context,
                         ),
@@ -547,10 +556,11 @@ class QueryServiceImpl(
     private suspend fun kotlinx.coroutines.flow.FlowCollector<ResultBatch>.translateToDbChecked(
         erPlan: PlanNode,
         context: PipelineContext,
+        model: QuestionModel,
     ): ParseResponse? {
-        val dbParsed = translateToDbPlain(erPlan, context)
+        val dbParsed = translateToDbPlain(erPlan, context, model)
         if (dbParsed == null) {
-            emit(errorBatch("translator_unavailable", "Failed to translate to DB", context))
+            emit(errorBatch(TRANSLATOR_UNAVAILABLE, "Failed to translate to DB", context))
             return null
         }
         dbParsed.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let { first ->
@@ -658,23 +668,37 @@ class QueryServiceImpl(
         }
     }
 
+    /**
+     * One call to ParseToRelNode. Every one a question makes goes through here, so that [model] sees each answer
+     * before anything in it is read. That is outside [retry]: a repeated call can be answered by another model too.
+     */
+    private suspend fun parseStep(
+        operation: String,
+        request: ParseRequest,
+        model: QuestionModel,
+    ): RetryOutcome<ParseResponse> =
+        retry.execute(operation) { translator.parse(request) }.also {
+            if (it is RetryOutcome.Success) model.saw(it.value.modelIdentity)
+        }
+
     private suspend fun translateToDbPlain(
         erPlan: PlanNode,
         context: PipelineContext,
+        model: QuestionModel,
     ): ParseResponse? {
         val erPlanBytes = String(erPlan.toByteArray(), Charsets.ISO_8859_1)
         val dbParseResult =
-            retry.execute("translator.parse_to_rel.target_db_from_rel_node") {
-                translator.parse(
-                    ParseRequest
-                        .newBuilder()
-                        .setSource(erPlanBytes)
-                        .setSourceLanguage(Language.REL_NODE)
-                        .setTargetSchema(SchemaCode.DB)
-                        .setContext(context)
-                        .build(),
-                )
-            }
+            parseStep(
+                "translator.parse_to_rel.target_db_from_rel_node",
+                ParseRequest
+                    .newBuilder()
+                    .setSource(erPlanBytes)
+                    .setSourceLanguage(Language.REL_NODE)
+                    .setTargetSchema(SchemaCode.DB)
+                    .setContext(context)
+                    .build(),
+                model,
+            )
         return when (dbParseResult) {
             is RetryOutcome.Success -> dbParseResult.value
             is RetryOutcome.Failure -> null
@@ -683,7 +707,23 @@ class QueryServiceImpl(
 
     override suspend fun compile(request: RunRequest): CompileResponse {
         val context = ensureCorrelationId(request.context)
-        if (isRowWrites(request)) return compileRowWrites(request, context)
+        return withOneModel(context) { model -> compileOnce(request, context, model) } ?: modelChanged(context)
+    }
+
+    private fun modelChanged(context: PipelineContext): CompileResponse =
+        CompileResponse
+            .newBuilder()
+            .setContext(context)
+            .addMessages(errorMessage(TRANSLATOR_UNAVAILABLE, MODEL_CHANGED))
+            .build()
+
+    /** One try at [compile]: all its calls to Translate must be answered from one [model]. */
+    private suspend fun compileOnce(
+        request: RunRequest,
+        context: PipelineContext,
+        model: QuestionModel,
+    ): CompileResponse {
+        if (isRowWrites(request)) return compileRowWrites(request, context, model)
         val window = request.rowWindow
         windowRefusal(window)?.let { reason ->
             return CompileResponse
@@ -692,183 +732,106 @@ class QueryServiceImpl(
                 .addMessages(errorMessage("invalid_row_window", reason))
                 .build()
         }
-        val key = cacheKeyFor(request)
-        val cached = if (request.bypassCache) null else cache.lookup(key)
+        val resolution = resolveSchema(request, context, model)
+        if (resolution.isError) {
+            return CompileResponse
+                .newBuilder()
+                .setContext(context)
+                .addAllMessages(resolution.detectionMessages)
+                .build()
+        }
+        val key = cacheKeyFor(request, model)
+        val kept = if (request.bypassCache || key == null) null else cache.lookup(key)
 
-        val resolution: SchemaResolution
-        var predictedSchemaFingerprint = ""
-        val erPlan: PlanNode
-
-        if (cached != null) {
-            resolution =
-                SchemaResolution(
-                    cached.effectiveSchema,
-                    cached.detectionMessages,
-                    isError = false,
-                )
-            predictedSchemaFingerprint = cached.predictedSchemaFingerprint
-            when (cached.effectiveSchema) {
-                SchemaCode.DB -> {
-                    val physicalPlan = cached.physicalPlan
-                    if (physicalPlan == null) {
-                        return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(
-                                errorMessage(
-                                    "cache_corrupted",
-                                    "Cached DB plan missing physicalPlan",
-                                ),
-                            ).build()
-                    }
-                    val dbValidated =
-                        validateDbPlanCompile(windowed(physicalPlan, window), context, window) ?: return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(
-                                errorMessage(
-                                    "validator_unavailable",
-                                    "Failed to validate cached DB plan",
-                                ),
-                            ).build()
-                    if (dbValidated.refused()) return dbValidated.refusalResponse(context, cached.detectionMessages)
-                    if (request.hasAllowedErReads()) {
-                        return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(errorMessage("out-of-scope-read", "read scope requires ER compilation"))
-                            .build()
-                    }
-                    return CompileResponse
-                        .newBuilder()
-                        .setPlan(dbValidated.plan)
-                        .setContext(dbValidated.context)
-                        .addAllRequiredParameters(ParameterCheck.required(dbValidated.plan, context))
-                        .setPredictedSchemaFingerprint(predictedSchemaFingerprint)
-                        .addAllMessages(cached.detectionMessages + cached.joinWarnings + dbValidated.compileMessages())
-                        .build()
-                }
-                SchemaCode.ER,
-                SchemaCode.SCHEMA_CODE_UNSPECIFIED,
-                -> {
-                    erPlan = cached.erPlan
-                }
-                else -> {
-                    return CompileResponse
-                        .newBuilder()
-                        .setContext(context)
-                        .addAllMessages(cached.detectionMessages)
-                        .build()
-                }
-            }
-        } else {
-            resolution = resolveSchema(request, context)
-
-            if (resolution.isError) {
-                return CompileResponse
-                    .newBuilder()
-                    .setContext(context)
-                    .addAllMessages(resolution.detectionMessages)
-                    .build()
-            }
-
-            when (resolution.effectiveSchema) {
-                SchemaCode.DB -> {
-                    val dbParsed =
+        when (resolution.effectiveSchema) {
+            SchemaCode.DB -> {
+                val dbParsed =
+                    if (kept != null) {
+                        null
+                    } else {
                         parseSingle(
                             request.source,
                             request.sourceLanguage,
                             SchemaCode.DB,
                             SchemaCode.DB,
                             context,
+                            model,
                         ) ?: return CompileResponse
                             .newBuilder()
                             .setContext(context)
-                            .addMessages(
-                                errorMessage(
-                                    "translator_unavailable",
-                                    "Failed to parse DB path",
-                                ),
-                            ).build()
-
-                    if (dbParsed.messagesList.any { it.severity == Severity.ERROR }) {
-                        return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addAllMessages(dbParsed.messagesList)
+                            .addMessages(errorMessage(TRANSLATOR_UNAVAILABLE, "Failed to parse DB path"))
                             .build()
                     }
-
-                    val dbValidated =
-                        validateDbPlanCompile(windowed(dbParsed.plan, window), context, window)
-                            ?: return CompileResponse
-                                .newBuilder()
-                                .setContext(context)
-                                .addMessages(
-                                    errorMessage(
-                                        "validator_unavailable",
-                                        "Failed to validate DB path",
-                                    ),
-                                ).build()
-                    if (dbValidated.refused()) return dbValidated.refusalResponse(context, resolution.detectionMessages)
-                    if (request.hasAllowedErReads()) {
-                        return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(errorMessage("out-of-scope-read", "read scope requires ER compilation"))
-                            .build()
-                    }
-
-                    predictedSchemaFingerprint = PredictedFingerprintComputer.compute(dbParsed.plan)
-
-                    val cachedPlan =
-                        CachedPlan(
-                            erPlan = PlanNode.getDefaultInstance(),
-                            predictedSchemaFingerprint = predictedSchemaFingerprint,
-                            cachedAt = Instant.now(),
-                            effectiveSchema = SchemaCode.DB,
-                            physicalPlan = dbParsed.plan,
-                            detectionMessages = resolution.detectionMessages,
-                            joinWarnings = dbParsed.joinWarnings(),
-                        )
-                    if (!readsSavedQuery(request)) cache.record(key, cachedPlan)
-
+                if (dbParsed != null && dbParsed.messagesList.any { it.severity == Severity.ERROR }) {
                     return CompileResponse
                         .newBuilder()
-                        .setPlan(dbValidated.plan)
-                        .setContext(dbValidated.context)
-                        .addAllRequiredParameters(ParameterCheck.required(dbValidated.plan, context, dbParsed.context))
-                        .setPredictedSchemaFingerprint(predictedSchemaFingerprint)
-                        .addAllMessages(
-                            resolution.detectionMessages + dbParsed.joinWarnings() + dbValidated.compileMessages(),
-                        ).build()
+                        .setContext(context)
+                        .addAllMessages(dbParsed.messagesList)
+                        .build()
                 }
-                SchemaCode.ER,
-                SchemaCode.SCHEMA_CODE_UNSPECIFIED,
-                -> {
-                    val erParsed =
-                        parseErFirst(request, context) ?: return CompileResponse
+                val compiled = kept ?: compiledPlan(checkNotNull(dbParsed))
+
+                val dbValidated =
+                    validateDbPlanCompile(windowed(compiled.physicalPlan, window), context, window)
+                        ?: return CompileResponse
                             .newBuilder()
                             .setContext(context)
                             .addMessages(
                                 errorMessage(
-                                    "translator_unavailable",
-                                    "Failed to parse ER path",
+                                    "validator_unavailable",
+                                    "Failed to validate DB path",
                                 ),
                             ).build()
+                if (dbValidated.refused()) return dbValidated.refusalResponse(context, resolution.detectionMessages)
+                if (request.hasAllowedErReads()) {
+                    return CompileResponse
+                        .newBuilder()
+                        .setContext(context)
+                        .addMessages(errorMessage("out-of-scope-read", "read scope requires ER compilation"))
+                        .build()
+                }
+                if (kept == null && key != null && !readsSavedQuery(request)) cache.record(key, compiled)
 
-                    if (erParsed.messagesList.any { it.severity == Severity.ERROR }) {
-                        return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addAllMessages(erParsed.messagesList)
-                            .build()
-                    }
+                return CompileResponse
+                    .newBuilder()
+                    .setPlan(dbValidated.plan)
+                    .setContext(dbValidated.context)
+                    .addAllRequiredParameters(
+                        ParameterCheck.required(
+                            dbValidated.plan,
+                            context,
+                            dbParsed?.context ?: PipelineContext.getDefaultInstance(),
+                        ),
+                    ).setPredictedSchemaFingerprint(compiled.predictedSchemaFingerprint)
+                    .addAllMessages(
+                        resolution.detectionMessages + compiled.joinWarnings + dbValidated.compileMessages(),
+                    ).build()
+            }
+            SchemaCode.ER,
+            SchemaCode.SCHEMA_CODE_UNSPECIFIED,
+            -> {
+                val erParsed =
+                    parseErFirst(request, context, model) ?: return CompileResponse
+                        .newBuilder()
+                        .setContext(context)
+                        .addMessages(
+                            errorMessage(
+                                TRANSLATOR_UNAVAILABLE,
+                                "Failed to parse ER path",
+                            ),
+                        ).build()
 
-                    erPlan = erParsed.plan
+                if (erParsed.messagesList.any { it.severity == Severity.ERROR }) {
+                    return CompileResponse
+                        .newBuilder()
+                        .setContext(context)
+                        .addAllMessages(erParsed.messagesList)
+                        .build()
+                }
 
-                    val erValidated =
-                        validateErPlanCompile(windowed(erPlan, window), context, window) ?: return CompileResponse
+                val erValidated =
+                    validateErPlanCompile(windowed(erParsed.plan, window), context, window)
+                        ?: return CompileResponse
                             .newBuilder()
                             .setContext(context)
                             .addMessages(
@@ -877,138 +840,69 @@ class QueryServiceImpl(
                                     "Failed to validate ER plan",
                                 ),
                             ).build()
-                    if (erValidated.refused()) return erValidated.refusalResponse(context, resolution.detectionMessages)
-                    val erReads = runCatching { ErReads.inspect(erValidated.plan) }.getOrNull()
-                    if (request.hasAllowedErReads() &&
-                        (erReads == null || !request.allowedErReads.objectsList.containsAll(erReads.objectsList))
-                    ) {
-                        return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(
-                                errorMessage("out-of-scope-read", "validated ER reads exceed the declared scope"),
-                            ).build()
-                    }
-
-                    val dbParsed =
-                        translateToDbPlain(erValidated.plan, context) ?: return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(
-                                errorMessage(
-                                    "translator_unavailable",
-                                    "Failed to translate to DB",
-                                ),
-                            ).build()
-
-                    if (dbParsed.messagesList.any { it.severity == Severity.ERROR }) {
-                        return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addAllMessages(dbParsed.messagesList)
-                            .build()
-                    }
-
-                    predictedSchemaFingerprint = PredictedFingerprintComputer.compute(dbParsed.plan)
-
-                    val dbValidated =
-                        validateDbPlanCompile(dbParsed.plan, context, window) ?: return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(
-                                errorMessage(
-                                    "validator_unavailable",
-                                    "Failed to validate DB plan",
-                                ),
-                            ).build()
-                    if (dbValidated.refused()) return dbValidated.refusalResponse(context, resolution.detectionMessages)
-
-                    return CompileResponse
-                        .newBuilder()
-                        .setPlan(dbValidated.plan)
-                        .apply { erReads?.let { setErReads(it) } }
-                        .setContext(dbValidated.context)
-                        .addAllRequiredParameters(ParameterCheck.required(dbValidated.plan, context, dbParsed.context))
-                        .setPredictedSchemaFingerprint(predictedSchemaFingerprint)
-                        .addAllMessages(
-                            resolution.detectionMessages + dbParsed.joinWarnings() + dbValidated.compileMessages(),
-                        ).build()
-                }
-                else -> {
+                if (erValidated.refused()) return erValidated.refusalResponse(context, resolution.detectionMessages)
+                val erReads = runCatching { ErReads.inspect(erValidated.plan) }.getOrNull()
+                if (request.hasAllowedErReads() &&
+                    (erReads == null || !request.allowedErReads.objectsList.containsAll(erReads.objectsList))
+                ) {
                     return CompileResponse
                         .newBuilder()
                         .setContext(context)
-                        .addAllMessages(resolution.detectionMessages)
+                        .addMessages(
+                            errorMessage("out-of-scope-read", "validated ER reads exceed the declared scope"),
+                        ).build()
+                }
+
+                val dbParsed =
+                    translateToDbPlain(erValidated.plan, context, model) ?: return CompileResponse
+                        .newBuilder()
+                        .setContext(context)
+                        .addMessages(
+                            errorMessage(
+                                TRANSLATOR_UNAVAILABLE,
+                                "Failed to translate to DB",
+                            ),
+                        ).build()
+
+                if (dbParsed.messagesList.any { it.severity == Severity.ERROR }) {
+                    return CompileResponse
+                        .newBuilder()
+                        .setContext(context)
+                        .addAllMessages(dbParsed.messagesList)
                         .build()
                 }
+
+                val dbValidated =
+                    validateDbPlanCompile(dbParsed.plan, context, window) ?: return CompileResponse
+                        .newBuilder()
+                        .setContext(context)
+                        .addMessages(
+                            errorMessage(
+                                "validator_unavailable",
+                                "Failed to validate DB plan",
+                            ),
+                        ).build()
+                if (dbValidated.refused()) return dbValidated.refusalResponse(context, resolution.detectionMessages)
+
+                return CompileResponse
+                    .newBuilder()
+                    .setPlan(dbValidated.plan)
+                    .apply { erReads?.let { setErReads(it) } }
+                    .setContext(dbValidated.context)
+                    .addAllRequiredParameters(ParameterCheck.required(dbValidated.plan, context, dbParsed.context))
+                    .setPredictedSchemaFingerprint(PredictedFingerprintComputer.compute(dbParsed.plan))
+                    .addAllMessages(
+                        resolution.detectionMessages + dbParsed.joinWarnings() + dbValidated.compileMessages(),
+                    ).build()
+            }
+            else -> {
+                return CompileResponse
+                    .newBuilder()
+                    .setContext(context)
+                    .addAllMessages(resolution.detectionMessages)
+                    .build()
             }
         }
-
-        val erValidated =
-            validateErPlanCompile(windowed(erPlan, window), context, window) ?: return CompileResponse
-                .newBuilder()
-                .setContext(context)
-                .addMessages(
-                    errorMessage(
-                        "validator_unavailable",
-                        "Failed to validate ER plan",
-                    ),
-                ).build()
-        if (erValidated.refused()) return erValidated.refusalResponse(context, resolution.detectionMessages)
-        val erReads = runCatching { ErReads.inspect(erValidated.plan) }.getOrNull()
-        if (request.hasAllowedErReads() &&
-            (erReads == null || !request.allowedErReads.objectsList.containsAll(erReads.objectsList))
-        ) {
-            return CompileResponse
-                .newBuilder()
-                .setContext(context)
-                .addMessages(
-                    errorMessage("out-of-scope-read", "validated ER reads exceed the declared scope"),
-                ).build()
-        }
-
-        val dbParsed =
-            translateToDbPlain(erValidated.plan, context) ?: return CompileResponse
-                .newBuilder()
-                .setContext(context)
-                .addMessages(
-                    errorMessage(
-                        "translator_unavailable",
-                        "Failed to translate to DB",
-                    ),
-                ).build()
-
-        if (dbParsed.messagesList.any { it.severity == Severity.ERROR }) {
-            return CompileResponse
-                .newBuilder()
-                .setContext(context)
-                .addAllMessages(dbParsed.messagesList)
-                .build()
-        }
-
-        predictedSchemaFingerprint = PredictedFingerprintComputer.compute(dbParsed.plan)
-
-        val dbValidated =
-            validateDbPlanCompile(dbParsed.plan, context, window) ?: return CompileResponse
-                .newBuilder()
-                .setContext(context)
-                .addMessages(
-                    errorMessage(
-                        "validator_unavailable",
-                        "Failed to validate DB plan",
-                    ),
-                ).build()
-        if (dbValidated.refused()) return dbValidated.refusalResponse(context, resolution.detectionMessages)
-
-        return CompileResponse
-            .newBuilder()
-            .setPlan(dbValidated.plan)
-            .apply { erReads?.let { setErReads(it) } }
-            .setContext(dbValidated.context)
-            .addAllRequiredParameters(ParameterCheck.required(dbValidated.plan, context, dbParsed.context))
-            .setPredictedSchemaFingerprint(predictedSchemaFingerprint)
-            .addAllMessages(resolution.detectionMessages + dbParsed.joinWarnings() + dbValidated.messagesList)
-            .build()
     }
 
     private suspend fun parseSingle(
@@ -1017,20 +911,21 @@ class QueryServiceImpl(
         sourceSchema: SchemaCode,
         targetSchema: SchemaCode,
         context: PipelineContext,
+        model: QuestionModel,
     ): ParseResponse? {
         val result =
-            retry.execute("translator.parse_single") {
-                translator.parse(
-                    ParseRequest
-                        .newBuilder()
-                        .setSource(source)
-                        .setSourceLanguage(sourceLanguage)
-                        .setSourceSchema(sourceSchema)
-                        .setTargetSchema(targetSchema)
-                        .setContext(context)
-                        .build(),
-                )
-            }
+            parseStep(
+                "translator.parse_single",
+                ParseRequest
+                    .newBuilder()
+                    .setSource(source)
+                    .setSourceLanguage(sourceLanguage)
+                    .setSourceSchema(sourceSchema)
+                    .setTargetSchema(targetSchema)
+                    .setContext(context)
+                    .build(),
+                model,
+            )
         return when (result) {
             is RetryOutcome.Success -> result.value
             is RetryOutcome.Failure -> null
@@ -1044,11 +939,9 @@ class QueryServiceImpl(
     private suspend fun parseErFirst(
         request: RunRequest,
         context: PipelineContext,
+        model: QuestionModel,
     ): ParseResponse? {
-        val erParseResult =
-            retry.execute("translator.parse_to_rel.target_er") {
-                translator.parse(erParseRequest(request, context))
-            }
+        val erParseResult = parseStep("translator.parse_to_rel.target_er", erParseRequest(request, context), model)
         val erParsed =
             when (erParseResult) {
                 is RetryOutcome.Success -> erParseResult.value
@@ -1208,13 +1101,27 @@ class QueryServiceImpl(
             .build()
     }
 
-    private fun cacheKeyFor(request: RunRequest): CacheKey =
-        CacheKey(
-            modelVersion = request.context.modelVersion,
+    private fun cacheKeyFor(
+        request: RunRequest,
+        model: QuestionModel,
+    ): CacheKey? {
+        val identity = model.identity
+        if (request.sourceLanguage != Language.SQL || identity.isNullOrEmpty()) return null
+        return CacheKey(
+            modelVersion = identity,
             sourceHash = CompiledPlanCache.sourceHash(request.source),
             sourceLanguage = request.sourceLanguage,
             paramSignature = CompiledPlanCache.paramSignature(request.context.parametersList),
             sourceSchema = request.sourceSchema,
+        )
+    }
+
+    private fun compiledPlan(parsed: ParseResponse): CachedPlan =
+        CachedPlan(
+            physicalPlan = parsed.plan,
+            predictedSchemaFingerprint = PredictedFingerprintComputer.compute(parsed.plan),
+            cachedAt = Instant.now(),
+            joinWarnings = parsed.joinWarnings(),
         )
 
     /**
@@ -1490,7 +1397,10 @@ class QueryServiceImpl(
             activeRuns.incrementAndGet()
             val context = ensureCorrelationId(request.context)
             try {
-                val compiled = compileRowWrites(request, context)
+                // Only the compile is tried again; a write is dispatched once.
+                val compiled =
+                    withOneModel(context) { model -> compileRowWrites(request, context, model) }
+                        ?: modelChanged(context)
                 if (!compiled.hasPlan() || compiled.messagesList.any { it.severity == Severity.ERROR }) {
                     emit(
                         ResultBatch
@@ -1531,6 +1441,7 @@ class QueryServiceImpl(
     private suspend fun compileRowWrites(
         request: RunRequest,
         context: PipelineContext,
+        model: QuestionModel,
     ): CompileResponse {
         val response = CompileResponse.newBuilder().setContext(context)
 
@@ -1551,8 +1462,8 @@ class QueryServiceImpl(
         var workingContext = context
         for (schema in listOf(SchemaCode.ER, SchemaCode.DB)) {
             val parsed =
-                parseSingle(planSource, Language.REL_NODE, request.sourceSchema, schema, workingContext)
-                    ?: return refuse("translator_unavailable", "row_writes translation unavailable")
+                parseSingle(planSource, Language.REL_NODE, request.sourceSchema, schema, workingContext, model)
+                    ?: return refuse(TRANSLATOR_UNAVAILABLE, "row_writes translation unavailable")
             response.addAllMessages(parsed.messagesList)
             if (parsed.messagesList.any { it.severity == Severity.ERROR }) return response.build()
             if ((scopedReadAccess?.classify(parsed.plan, connectionId) ?: ScopedAccess.UNRELATED) !=
@@ -1607,9 +1518,14 @@ class QueryServiceImpl(
         return response.build()
     }
 
+    /**
+     * The schema step, for SQL. Its answer is the first to name the model, so it is asked for before the plan cache.
+     * The other languages have none: the caller's statement stands, and their plans are not kept.
+     */
     private suspend fun resolveSchema(
         request: RunRequest,
         ctx: PipelineContext,
+        model: QuestionModel,
     ): SchemaResolution {
         if (request.sourceLanguage != Language.SQL) {
             val fallback = request.sourceSchema
@@ -1630,6 +1546,7 @@ class QueryServiceImpl(
         return when (detectResp) {
             is RetryOutcome.Success -> {
                 val resp = detectResp.value
+                model.saw(resp.modelIdentity)
                 val isError =
                     resp.decision == SchemaDecision.AMBIGUOUS ||
                         resp.decision == SchemaDecision.UNKNOWN ||
@@ -1641,11 +1558,12 @@ class QueryServiceImpl(
                     SchemaCode.SCHEMA_CODE_UNSPECIFIED,
                     listOf(
                         errorMessage(
-                            "detector_unavailable",
+                            DETECTOR_UNAVAILABLE,
                             detectResp.cause.message ?: "translator unreachable",
                         ),
                     ),
                     isError = true,
+                    unavailable = true,
                 )
         }
     }
@@ -1654,15 +1572,23 @@ class QueryServiceImpl(
         val effectiveSchema: SchemaCode,
         val detectionMessages: List<ResponseMessage>,
         val isError: Boolean,
+        /** The step gave no verdict: Translate did not answer. */
+        val unavailable: Boolean = false,
     )
 
     companion object {
+        /** Codes that end in `_unavailable` tell a caller to ask again. */
+        private const val TRANSLATOR_UNAVAILABLE = "translator_unavailable"
+        private const val DETECTOR_UNAVAILABLE = "detector_unavailable"
+
+        /** The sentence that tells this from a Translate that did not answer. */
+        private const val MODEL_CHANGED = "The model changed while the question was translated; ask again."
+        private val OUTCOME = AttributeKey.stringKey("outcome")
+
         /**
          * LQ (L-28) — whether [request] is SQL that reads a saved query by name (`obj.<namespace>.<name>`). Translate
-         * inlines that query's stored plan as it parses, so a compiled plan would freeze the body as of this model,
-         * and the cache key's model version (the caller's, often unset) does not move with a model swap: like an
-         * expanded logical body, such a text is recompiled on every run. A match inside a string literal or a comment
-         * only costs a cache entry. A stored plan run by name (`REL_NODE`) is keyed by its own bytes and is cached.
+         * inlines that query's stored plan as it parses; such a text is recompiled on every run, like an expanded
+         * logical body. A match inside a string literal or a comment only costs a cache entry.
          */
         internal fun readsSavedQuery(request: RunRequest): Boolean =
             request.sourceLanguage == Language.SQL && SAVED_QUERY_REFERENCE.containsMatchIn(request.source)
