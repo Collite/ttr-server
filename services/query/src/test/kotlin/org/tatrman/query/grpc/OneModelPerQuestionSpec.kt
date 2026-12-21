@@ -362,6 +362,16 @@ class OneModelPerQuestionSpec :
             }
         }
 
+        "Dispatch fails: the question, or the write, is dispatched once and not asked again" {
+            for (ask in listOf(question, write)) {
+                val t = Translate("m1")
+                t.onDispatch = { throw StatusException(Status.UNAVAILABLE) }
+                t.run(ask).errors().size shouldBe 1
+                t.dispatched.size shouldBe 1
+                t.calls.count { it.startsWith("DB") } shouldBe 1
+            }
+        }
+
         "the model changes while the answer is read: the question is not asked again" {
             for (ask in listOf(question, write)) {
                 val t = Translate("m1")

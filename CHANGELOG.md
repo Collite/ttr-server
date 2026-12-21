@@ -29,8 +29,8 @@ outside this repo could notice is in.
   - Query needs Translate reachable for every question, so that a question always runs against the present model. When
     the schema step gets no answer, `Run` refuses with `detector_unavailable`, as `Compile` does; it said
     `detection_failed`. A verdict on the question (ambiguous, unknown or mixed names) stays `detection_failed`.
-  - Plans are kept for SQL only. A stored plan, the transformation DSL and the DataFrame DSL are translated each time, a
-    few milliseconds on a usual question.
+  - Plans are kept for SQL only. A stored plan, the transformation DSL and the DataFrame DSL are translated each time. For
+    a stored plan that is a few milliseconds on a usual question.
   - With an older `translate`, which names no model, `query` compares nothing and keeps no plans. The two can be
     updated in any order.
 
