@@ -175,10 +175,20 @@ class QueryServiceImplSpec :
             }
         }
 
-        "second identical Run hits the cache" {
+        // The questions whose compiled plan the cache keeps.
+        val dbDetect =
+            TranslatorDetectClient {
+                DetectSchemaResponse
+                    .newBuilder()
+                    .setDecision(org.tatrman.translate.v1.SchemaDecision.CONFIRMED)
+                    .setEffectiveSchema(org.tatrman.plan.v1.SchemaCode.DB)
+                    .build()
+            }
+
+        "second identical Run on a DB query hits the cache" {
             runBlocking {
                 val cache = CompiledPlanCache(100, Duration.ofMinutes(60))
-                val svc = service(cache = cache)
+                val svc = service(translatorDetect = dbDetect, cache = cache)
                 val req =
                     RunRequest
                         .newBuilder()
@@ -224,14 +234,6 @@ class QueryServiceImplSpec :
                             .newBuilder()
                             .setPlan(planFor(req.source))
                             .setContext(req.context)
-                            .build()
-                    }
-                val dbDetect =
-                    TranslatorDetectClient {
-                        DetectSchemaResponse
-                            .newBuilder()
-                            .setDecision(org.tatrman.translate.v1.SchemaDecision.CONFIRMED)
-                            .setEffectiveSchema(org.tatrman.plan.v1.SchemaCode.DB)
                             .build()
                     }
                 val svc =
@@ -296,7 +298,7 @@ class QueryServiceImplSpec :
                 val asEr = svc.run(req(org.tatrman.plan.v1.SchemaCode.ER)).toList()
                 asEr[0].context.warningsList.map { it.code } shouldContain "cache_miss"
                 stated shouldBe listOf(org.tatrman.plan.v1.SchemaCode.DB, org.tatrman.plan.v1.SchemaCode.ER)
-                cache.stats().entries shouldBe 2
+                cache.stats().entries shouldBe 1 // the DB plan; an ER plan is not kept
                 val again = svc.run(req(org.tatrman.plan.v1.SchemaCode.DB)).toList()
                 again[0].context.warningsList.map { it.code } shouldContain "cache_hit"
             }
@@ -315,7 +317,7 @@ class QueryServiceImplSpec :
                             .setContext(req.context)
                             .build()
                     }
-                val svc = service(translator = countingTranslator, cache = cache)
+                val svc = service(translator = countingTranslator, translatorDetect = dbDetect, cache = cache)
                 val req =
                     RunRequest
                         .newBuilder()
@@ -324,8 +326,10 @@ class QueryServiceImplSpec :
                         .setContext(PipelineContext.newBuilder().setUserId("u").setModelVersion("v"))
                         .build()
                 svc.run(req).toList()
+                svc.run(req).toList()
+                translatorCalls shouldBe 1
                 svc.run(req.toBuilder().setBypassCache(true).build()).toList()
-                translatorCalls shouldBe 4
+                translatorCalls shouldBe 2
             }
         }
 
@@ -895,15 +899,6 @@ class QueryServiceImplSpec :
         // ── the row window ──────────────────────────────────────────────────────────────────────
         // RunRequest.row_window goes on the plan as its root LimitOffset (the node the validator's
         // TopN rule reads) and into ValidationOptions.default_top_n (what the caller asked for).
-
-        val dbDetect =
-            TranslatorDetectClient {
-                DetectSchemaResponse
-                    .newBuilder()
-                    .setDecision(org.tatrman.translate.v1.SchemaDecision.CONFIRMED)
-                    .setEffectiveSchema(org.tatrman.plan.v1.SchemaCode.DB)
-                    .build()
-            }
 
         fun capturing(seen: MutableList<ValidateRequest>): ValidatorClient =
             ValidatorClient { req ->
@@ -1706,7 +1701,8 @@ class QueryServiceImplSpec :
 
         "an unnamed world is refused on a warm cache and with bypass_cache" {
             val dispatched = CopyOnWriteArrayList<DispatchRequest>()
-            val svc = service(dispatcher = capturing(dispatched), worlds = hartlandWorlds)
+            val svc =
+                service(translatorDetect = dbDetect, dispatcher = capturing(dispatched), worlds = hartlandWorlds)
             val first = worldRequest("hartland_us")
             val initial = svc.run(first).toList().flatMap { it.messagesList }
             initial.filter { it.severity == Severity.ERROR } shouldBe emptyList()

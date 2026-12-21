@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`query` compiles a question over entities on each request.** It no longer keeps the first-pass plan of such a
+  question, so a repeated question is always built from the model that is served now. Its answers carry `cache_miss`, and
+  the receipt says `cache_hit: false`. The compiled plans of questions over tables are kept as before.
+
 - **`docwh-pipeline`: a failed shadow step no longer holds back a reprocessing job.** `PromoteJob` promoted a document
   only when every step of its new plan had succeeded, so one failed mentor or auditor run kept all the document's new
   output from going live. Now only the other steps count, for a document and for a subject's round. The plan still reads
