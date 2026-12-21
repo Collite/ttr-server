@@ -4,6 +4,8 @@ Pipeline catalogues document assets, validates processing packs, dispatches work
 
 The hosted artifact writer emits the existing `protocol/v1.0` JSON. It preserves the processor section order, quoted 64-bit values, omitted scalar defaults and summary metadata. Worker-authored artifacts are read as stored, both while hot and after archival.
 
+A reprocessing job promotes a document when every step of its new plan is done or skipped, apart from shadow steps (families in the role `mentor` or `auditor`). A failed shadow step leaves the plan `PLAN_PARTIAL` and is not reused by later jobs: each later job over the document runs it again.
+
 ## Local checks
 
 ```sh
