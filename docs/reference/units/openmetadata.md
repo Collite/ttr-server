@@ -10,9 +10,9 @@ and annotates them, never creates or deletes them. How to run it: [sync to OpenM
 
 | | |
 |---|---|
-| CLI | `ttr-connect-openmetadata {plan,sync,check}` (package version 0.1.4, Python ≥ 3.12) |
+| CLI | `ttr-connect-openmetadata {plan,sync,check}` (package version 0.1.5, Python ≥ 3.12) |
 | Consumed | the model export over HTTP (`metadata`'s `/model/export` route) or a directory; the OM REST API (OM 2.0.6, SDK `openmetadata-ingestion==2.0.6`) |
-| Image | `ghcr.io/collite/connect-openmetadata` (entrypoint: the CLI; based on OM's `ingestion-base:2.0.6`, user `openmetadata`) |
+| Image | `ghcr.io/collite/connect-openmetadata` (entrypoint: the CLI; since 0.1.5 our own `python:3.13-slim` base with the packages of `connectors/openmetadata/uv.lock`, user `openmetadata`, uid and gid 1000; SDK `openmetadata-ingestion` 2.0.6.0, equal to the server) |
 | Helm value key | none: the connector is a batch job, not part of the umbrella chart |
 
 SDK and server facts the connector relies on (generated fields, pinned endpoints, glossary name uniqueness, metric

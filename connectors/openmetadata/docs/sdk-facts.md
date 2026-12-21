@@ -137,7 +137,8 @@ Verified against real OM 2.0.6 + PostgreSQL 16 + OpenSearch 3.4.0 on 2026-10-24.
   language tags are lossy. Default CN path is now **glossary**, as the prepared
   fallback requires. Explicit owl remains available.
 - ingestion-base:2.0.6 runs Python 3.12.15 / SDK 2.0.6.0 as nonroot user
-  **openmetadata**; there is no airflow user. The Dockerfile uses the actual user.
+  **openmetadata**; there is no airflow user. Since connect-openmetadata 0.1.5 the image no longer builds on it:
+  it is our own Python 3.13 base with the packages of `uv.lock`, and keeps that user (uid and gid 1000).
 - [OM 2.0 minimum requirements](https://docs.open-metadata.org/v2.0.x/deployment/minimum-requirements)
   require OpenSearch **>=3.4.0** due to older script_score failures.
 
