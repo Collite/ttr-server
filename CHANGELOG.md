@@ -16,6 +16,18 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **A new model is served only when its stored queries are parsed.** Metadata loads a model first and parses its stored
+  queries after that. If Translate read the model in between, every question about an entity over a stored query was
+  refused (`PlanNode case 'NODE_NOT_SET' …`) until Translate's next poll, up to 10 minutes. Now:
+  - Translate keeps the model it has and asks again every 5 s until the queries are parsed, for at most
+    `METADATA_UNPARSED_LIMIT_SECONDS` (120). After that it takes the model, warns with the names of the queries, and says
+    so on `/status` (`model_taken_unparsed`, `unparsed_query_count`, `waiting_for_parse`). A query that fails to parse
+    holds nothing back. This also works with an older Metadata.
+  - Translate's `POST /refresh` answers 202 with `status: waiting` in that moment. It answered 200 and took the model.
+  - A question that needs a stored query without a plan is refused with `saved_query_not_parsed` and the query's name.
+  - Metadata's `/ready` waits for the first model's queries too, for at most 120 s. `/status` has `queries_unparsed` and
+    `ready_note`. A later model never takes the service out of readiness.
+
 - **docwh-store — withdraw a document.** A new `POST /load/withdraw`, for the service credential only, removes one
   document's sources, units, annotations, vectors, memberships, full-text entries and live-graph nodes in one
   transaction. A page derived only from that document goes too; a page shared with another document stays. The

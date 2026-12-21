@@ -28,10 +28,13 @@ import org.tatrman.translate.v1.UnparseRequest
 import org.tatrman.translate.v1.UnparseResponse
 import org.slf4j.LoggerFactory
 import org.tatrman.translate.model.ModelHandleProvider
+import org.tatrman.translate.model.dotted
 import org.tatrman.translate.snapshot.withPlanNamespaces
 import org.tatrman.translator.framework.ModelHandle
+import org.tatrman.translator.framework.SavedQueryBody
 import org.tatrman.translator.codec.transdsl.TransDslCodec
 import org.tatrman.translator.joiner.JoinerMessages
+import org.tatrman.translator.joiner.JoinerPlanWalker
 import org.tatrman.translator.joiner.JoinerWarning
 import org.tatrman.translator.orchestrator.ParseResult
 import org.tatrman.translator.orchestrator.Translator
@@ -79,8 +82,9 @@ class TranslatorServiceImpl(
                 return builder.addMessages(errorMessage(e.code, e.message ?: "query_ref resolution failed")).build()
             }
         val handle = sourceHandle(modelProvider.current(), request.source, request.sourceLanguage)
+        val bodies = StoredBodies(handle)
         val result =
-            Translator(handle).parseToRelNode(
+            Translator(bodies).parseToRelNode(
                 source = request.source,
                 sourceLanguage = request.sourceLanguage,
                 targetSchema = request.targetSchema,
@@ -90,6 +94,12 @@ class TranslatorServiceImpl(
                 expandLogicalBodies = request.expandLogicalBodies,
                 refuseUnconditionedBareJoins = refuseUnconditionedBareJoins,
             )
+        val hole =
+            when (result) {
+                is ParseResult.Success -> hasHole(result.plan)
+                is ParseResult.Failure -> isHole(result.message)
+            }
+        if (hole) notParsed(bodies)?.let { return builder.addMessages(it).build() }
         return when (result) {
             is ParseResult.Success -> builder.setPlan(result.plan).addAllMessages(joinMessages(result.warnings)).build()
             is ParseResult.Failure -> {
@@ -178,8 +188,9 @@ class TranslatorServiceImpl(
             } catch (e: QueryRefResolutionException) {
                 return builder.addMessages(errorMessage(e.code, e.message ?: "query_ref resolution failed")).build()
             }
+        val bodies = StoredBodies(sourceHandle(modelProvider.current(), request.source, request.sourceLanguage))
         val result =
-            Translator(sourceHandle(modelProvider.current(), request.source, request.sourceLanguage)).translate(
+            Translator(bodies).translate(
                 source = request.source,
                 sourceLanguage = request.sourceLanguage,
                 targetLanguage = request.targetLanguage,
@@ -191,12 +202,47 @@ class TranslatorServiceImpl(
                 expandLogicalBodies = request.expandLogicalBodies,
                 refuseUnconditionedBareJoins = refuseUnconditionedBareJoins,
             )
+        if (result is TranslateResult.Failure && isHole(result.message)) {
+            notParsed(bodies)?.let { return builder.addMessages(it).build() }
+        }
         return when (result) {
             is TranslateResult.Success ->
                 builder.setOutput(result.output).addAllMessages(joinMessages(result.warnings)).build()
             is TranslateResult.Failure -> builder.addMessages(errorMessage(result.code, result.message)).build()
         }
     }
+
+    /** The model of one request, noting each stored query that was read and has no body. */
+    private class StoredBodies(
+        private val handle: ModelHandle,
+    ) : ModelHandle by handle {
+        val missing = LinkedHashSet<QualifiedName>()
+
+        override fun savedQueryBody(queryQname: QualifiedName): SavedQueryBody =
+            handle.savedQueryBody(queryQname).also {
+                if (it.planNode.nodeCase == PlanNode.NodeCase.NODE_NOT_SET) missing += queryQname
+            }
+    }
+
+    /** Whether [plan] has an empty node where a stored query's body belongs. */
+    private fun hasHole(plan: PlanNode): Boolean =
+        JoinerPlanWalker.anyNode(plan) { it.nodeCase == PlanNode.NodeCase.NODE_NOT_SET }
+
+    /** The translator's own words for an empty node it had to read. */
+    private fun isHole(message: String): Boolean = PlanNode.NodeCase.NODE_NOT_SET.name in message
+
+    /**
+     * The refusal for a plan with a hole in it, by the name of the query. It is given on the first call: the plan
+     * would otherwise go on to the validator and be refused later, without a name.
+     */
+    private fun notParsed(bodies: StoredBodies): ResponseMessage? =
+        bodies.missing.takeIf { it.isNotEmpty() }?.let { missing ->
+            errorMessage(
+                "saved_query_not_parsed",
+                "The question reads a stored query that has no plan: ${missing.joinToString { it.dotted() }}. " +
+                    "Metadata has not parsed it yet, or could not parse it",
+            )
+        }
 
     private fun sourceHandle(
         handle: ModelHandle,

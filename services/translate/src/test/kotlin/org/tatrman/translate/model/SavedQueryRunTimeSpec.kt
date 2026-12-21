@@ -125,6 +125,7 @@ class SavedQueryRunTimeSpec :
         // What translate runs on: the handle the provider builds from the metadata service's GetSnapshot.
         val provider =
             MetadataServiceModelHandleProvider(
+                unparsedLimitMs = 0, // taken with `not_yet` unparsed: this spec is about a model served that way
                 getSnapshot = {
                     GetSnapshotResponse
                         .newBuilder()
