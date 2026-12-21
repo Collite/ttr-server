@@ -53,6 +53,17 @@ CONFLICT = (
     "   > Could not resolve org.slf4j:slf4j-api:1.7.36.\n"
     "      > Conflict found for module 'org.slf4j:slf4j-api': between versions 2.0.13 and 1.7.36\n"
 ) + TRY
+OFFLINE = (
+    "* What went wrong:\nExecution failed for task ':services:geo:compileComponentTestKotlin'.\n"
+    "> Could not resolve all files for configuration ':services:geo:componentTestCompileClasspath'.\n"
+    "   > Could not download junit-jupiter-5.13.4.jar (org.junit.jupiter:junit-jupiter:5.13.4):"
+    " No cached version available for offline mode\n"
+) + TRY
+OFFLINE_POM = (
+    "* What went wrong:\nExecution failed for task ':services:chrono:compileKotlin'.\n"
+    "   > Could not resolve org.tatrman:ttr-translator:0.14.6.\n"
+    "      > No cached version of org.tatrman:ttr-translator:0.14.6 available for offline mode.\n"
+) + TRY
 REFUSED = TOO_MANY.replace("429 from server: Too Many Requests", "401 from server: Unauthorized")
 
 
@@ -71,6 +82,8 @@ class Reports(unittest.TestCase):
             "a failed test beside a failed download": TOO_MANY + TESTS,
             "refused credentials": REFUSED,
             "two versions in conflict": CONFLICT,
+            "a jar that is not there offline": OFFLINE,
+            "a library that is not there offline": OFFLINE_POM,
             "a missing jar, which Gradle remembers": JAR,
             "a failure outside Gradle": "Could not resolve org.example:thing:1.0.\nnpm error code E404\n",
             "nothing": "",
