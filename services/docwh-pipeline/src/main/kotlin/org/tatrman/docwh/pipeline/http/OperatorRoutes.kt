@@ -64,6 +64,7 @@ private val log = LoggerFactory.getLogger("org.tatrman.docwh.pipeline.http.Opera
  * | `GET /v1/jobs` · `GET /v1/jobs/{id}` · `GET /v1/jobs/{id}/affected` | `ListJobsResponse` · `ReprocessingJob` · `AffectedSet` |
  * | `POST /v1/jobs/{id}/{approve,promote,abort}` · `POST /v1/jobs/{id}/evaluation` | `ReprocessingJob` |
  * | `POST /v1/plans/{id}/retry` · `POST /v1/steps/{id}/retry` | `Plan` |
+ * | `POST /v1/subjects/retire-earlier` `{dryRun, subjectIds?}` | `{dryRun, retired: [{subjectId, family, round, runId, by}]}` — a person only |
  * | `POST /v1/documents/{id}/withdraw` `{reason}` | `{documentId, versions, state, alreadyWithdrawn, removed, kept, reversible}` — a person only |
  * | `GET /v1/catalogue?feed=&limit=` · `GET /v1/lineage/{assetId}` · `GET /v1/assets` | `GetCatalogueResponse` · `Lineage` · `ListAssetsResponse` |
  * | `GET /v1/assets/{assetId}/content` · `GET /v1/assets/content?assetRef=` | the asset's staged bytes, streamed (`AssetContentRoutes.kt`) |
@@ -150,6 +151,10 @@ fun Route.operatorRoutes(
         call.answer(
             auth,
         ) { c -> ops.promoteRun(c, PromoteRunRequest.newBuilder().setRunId(call.parameters["id"].orEmpty()).build()) }
+    }
+    post("/v1/subjects/retire-earlier") {
+        val body = call.receiveText()
+        call.raw(auth) { c -> ops.retireEarlierRounds(c, body) }
     }
     post("/v1/documents/{id}/withdraw") {
         val body = call.receiveText()

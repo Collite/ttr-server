@@ -1261,6 +1261,173 @@ class PipelineFlowSpec :
             ) shouldBe 16
         }
 
+        /** The supersede requests the warehouse has had, of [old] by [new] (WireMock keeps every test's requests). */
+        fun supersedes(
+            old: String,
+            new: String,
+        ): Int =
+            store
+                .findAll(
+                    postRequestedFor(urlPathEqualTo("/load/supersede"))
+                        .withRequestBody(matchingJsonPath("$.oldRunId", equalTo(old)))
+                        .withRequestBody(matchingJsonPath("$.newRunId", equalTo(new))),
+                ).size
+
+        /**
+         * Two live rounds of HL-1001 (review-001.en, then a second member) run through [consumer]: the subject families
+         * answered SUCCEEDED as docproc does after it loaded the run. The warehouse holds every run asked about ACTIVE.
+         */
+        fun twoLiveRounds(
+            loop: Loop,
+            consumer: CompletionConsumer,
+        ) {
+            // the warehouse holds every run asked about ACTIVE; a supersede is answered
+            store.stubFor(
+                post(urlPathEqualTo("/runs/states")).willReturn(
+                    aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withTransformers("response-template")
+                        .withBody(
+                            """{"runs":[{{#each (jsonPath request.body '$.runIds') as |id|}}{{#if @index}},{{/if}}""" +
+                                """{"runId":"{{id}}","state":"ACTIVE"}{{/each}}]}""",
+                        ),
+                ),
+            )
+            store.stubFor(
+                post(urlPathEqualTo("/load/supersede"))
+                    .willReturn(
+                        aResponse().withHeader("Content-Type", "application/json").withBody("""{"newRunId":"x"}"""),
+                    ),
+            )
+
+            fun member(
+                planId: String,
+                source: Long,
+                unit: Long,
+            ) {
+                loop.sql("UPDATE steps SET state = 'STEP_DONE' WHERE plan_id = '$planId' RETURNING 1") { }
+                loop.sql(
+                    "UPDATE plans SET source_id = $source, document_unit_id = $unit WHERE plan_id = '$planId' RETURNING 1",
+                ) { }
+            }
+
+            // the subject families' worker: each item answered SUCCEEDED, as docproc does after it loaded the run
+            fun subjectWork(): Int {
+                var handled = 0
+                for (f in listOf("consolidate-review", "records-review")) {
+                    for (q in listOf(Queues.work(f, hi = true), Queues.work(f))) {
+                        for (m in loop.pgmq.read(q, 30, 50)) {
+                            val item = DxReadJson.decodeFromString(WorkItem.serializer(), m.body)
+                            loop.pipelineDs.connection.use { c ->
+                                c.autoCommit = false
+                                loop.pgmq.send(
+                                    Queues.DONE,
+                                    DxJson.encodeToString(Completion.serializer(), done(item)),
+                                    conn = c,
+                                )
+                                loop.pgmq.delete(q, m.msgId, c)
+                                c.commit()
+                            }
+                            handled++
+                        }
+                    }
+                }
+                return handled
+            }
+
+            fun runRound() {
+                repeat(20) {
+                    loop.dispatcher.tick(loop.state)
+                    if (subjectWork() + consumer.pollOnce() == 0) return
+                }
+            }
+            val x = loop.registration.register(Registrations.of("review-001.en"))
+            member(x.planId, 500, 601)
+            runRound()
+            val other =
+                loop.registration.register(
+                    Registrations.of("review-002.cs") {
+                        document =
+                            document
+                                .toBuilder()
+                                .setSubjectId("HL-1001")
+                                .setDocumentId("review-003")
+                                .build()
+                    },
+                )
+            member(other.planId, 502, 603)
+            runRound()
+        }
+
+        "(r) a second live round retires the first: its consolidate run superseded, records-review untouched" {
+            val loop = Loop(TestPack.pack, debounce = Duration.ZERO)
+            // the service's wiring (Processing.kt): the consumer holds the Store
+            val consumer =
+                CompletionConsumer(
+                    loop.state,
+                    loop.pack,
+                    loop.planner,
+                    loop.dispatcher,
+                    vtSeconds = 2,
+                    lineage = LineageRecorder(loop.state, loop.catalog),
+                    store = loop.client,
+                )
+            val round1Id = "subject:HL-1001/g0.consolidate-review.subj/1"
+            val round2Id = "subject:HL-1001/g0/r2.consolidate-review.subj/1"
+            val before = supersedes(round1Id, round2Id)
+            twoLiveRounds(loop, consumer)
+            val scope = StepRow.subject("HL-1001")
+            val round1 = Planner.subjectPlanId("HL-1001", Planner.LIVE_GENERATION, 1)
+            val round2 = Planner.subjectPlanId("HL-1001", Planner.LIVE_GENERATION, 2)
+
+            fun runOf(stepId: String): String =
+                loop.sql("SELECT run_id FROM steps WHERE step_id = '$stepId'") { it.getString(1) }
+            val r1 = runOf(Planner.stepId(round1, "consolidate-review", scope))
+            val r2 = runOf(Planner.stepId(round2, "consolidate-review", scope))
+            loop.stepState(Planner.stepId(round1, "consolidate-review", scope)) shouldBe "STEP_SUPERSEDED"
+            loop.stepState(Planner.stepId(round2, "consolidate-review", scope)) shouldBe "STEP_DONE"
+            loop.stepState(Planner.stepId(round2, "records-review", scope)) shouldBe "STEP_DONE"
+            loop.sql("SELECT superseded_by FROM runs WHERE run_id = '$r1'") { it.getString(1) } shouldBe r2
+            (r1 to r2) shouldBe (round1Id to round2Id)
+            supersedes(r1, r2) - before shouldBe 1
+            // record-etl loads nothing: no supersede names a records-review run
+            store
+                .findAll(postRequestedFor(urlPathEqualTo("/load/supersede")))
+                .filter { it.bodyAsString.contains("records-review") } shouldBe emptyList()
+        }
+
+        "(s) the repair over Postgres: a dry run changes nothing, a run retires round 1, a repeat nothing more" {
+            val loop = Loop(TestPack.pack, debounce = Duration.ZERO)
+            // the Loop's consumer holds no Store, as a release from before earlier rounds were retired
+            twoLiveRounds(loop, loop.consumer)
+            val scope = StepRow.subject("HL-1001")
+            val round1 = Planner.subjectPlanId("HL-1001", Planner.LIVE_GENERATION, 1)
+            val round2 = Planner.subjectPlanId("HL-1001", Planner.LIVE_GENERATION, 2)
+
+            fun runOf(stepId: String): String =
+                loop.sql("SELECT run_id FROM steps WHERE step_id = '$stepId'") { it.getString(1) }
+            val r1 = runOf(Planner.stepId(round1, "consolidate-review", scope))
+            val r2 = runOf(Planner.stepId(round2, "consolidate-review", scope))
+            loop.stepState(Planner.stepId(round1, "consolidate-review", scope)) shouldBe "STEP_DONE"
+            val before = supersedes(r1, r2)
+            val lifecycle = RunLifecycle(loop.pack, loop.planner, loop.dispatcher, loop.state, loop.client)
+
+            val dry = lifecycle.retireEarlierRounds(null, dryRun = true)
+            dry.map { Triple(it.subjectId, it.runId, it.by) } shouldBe listOf(Triple("HL-1001", r1, r2))
+            supersedes(r1, r2) shouldBe before
+            loop.stepState(Planner.stepId(round1, "consolidate-review", scope)) shouldBe "STEP_DONE"
+            loop.count("SELECT count(*) FROM runs WHERE superseded_by IS NOT NULL") shouldBe 0
+
+            lifecycle.retireEarlierRounds(null, dryRun = false).map { it.runId to it.by } shouldBe listOf(r1 to r2)
+            supersedes(r1, r2) - before shouldBe 1
+            loop.stepState(Planner.stepId(round1, "consolidate-review", scope)) shouldBe "STEP_SUPERSEDED"
+            loop.sql("SELECT superseded_by FROM runs WHERE run_id = '$r1'") { it.getString(1) } shouldBe r2
+
+            lifecycle.retireEarlierRounds(null, dryRun = false) shouldBe emptyList()
+            lifecycle.retireEarlierRounds(listOf("HL-1001"), dryRun = false) shouldBe emptyList()
+            supersedes(r1, r2) - before shouldBe 1
+        }
+
         // ── an operator's withdrawal (the catalogue and the pipeline on Postgres, the Store a stub) ──────────────────
 
         /** sheet-001 run to the end in a fresh loop, and the Operations a withdrawal goes through. */

@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.docwh.pipeline.operator
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import io.grpc.Status
 import org.slf4j.LoggerFactory
 import com.google.protobuf.util.JsonFormat
@@ -8,11 +17,7 @@ import org.tatrman.docwh.pipeline.artefacts.ArtefactSweeper
 import org.tatrman.docwh.pipeline.catalog.AssetCatalog
 import org.tatrman.docwh.pipeline.catalog.AssetRecord
 import org.tatrman.docwh.pipeline.catalog.CatalogDocument
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import org.tatrman.docwh.pipeline.catalog.DocumentWithdrawal
 import org.tatrman.docwh.pipeline.clients.StoreClient
 import org.tatrman.docwh.pipeline.clients.StoreException
@@ -341,6 +346,59 @@ class Operations(
     ): ReprocessingJob {
         requireOperator(caller, "Reprocess")
         return job { reprocess(req.family, req.version, if (req.hasScopeJson()) req.scopeJson else null, req.priority) }
+    }
+
+    /**
+     * `POST /v1/subjects/retire-earlier` `{dryRun, subjectIds?}` ([RunLifecycle.retireEarlierRounds]): a person with
+     * docwh-operator only; the service identity is refused (`auth/person-required`). [dryRun] is required, a boolean.
+     * Answers `{dryRun, retired: [{subjectId, family, round, runId, by}]}`.
+     */
+    fun retireEarlierRounds(
+        caller: Caller,
+        body: String,
+    ): String {
+        requireOperator(caller, "RetireEarlierRounds")
+        if (caller.service) {
+            log.info("RetireEarlierRounds refused: the service identity")
+            throw OperationException(
+                Status.Code.PERMISSION_DENIED,
+                "auth/person-required",
+                "a retirement is a person's act: the service identity cannot retire earlier rounds",
+            )
+        }
+        val json = runCatching { Json.parseToJsonElement(body.ifBlank { "{}" }) as? JsonObject }.getOrNull()
+        val dryRun = (json?.get("dryRun") as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+        val ids = json?.get("subjectIds")
+        val subjectIds =
+            when (ids) {
+                null -> null
+                is JsonArray -> ids.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                else -> listOf(null)
+            }
+        if (json == null || dryRun == null || subjectIds?.any { it.isNullOrEmpty() } == true) {
+            throw OperationException(
+                Status.Code.INVALID_ARGUMENT,
+                "retire-earlier/request",
+                "dryRun is required (true or false); subjectIds, if given, is a list of subject ids",
+            )
+        }
+        val lc = lifecycle()
+        val retired = lifecycled { lc.retireEarlierRounds(subjectIds?.filterNotNull(), dryRun) }
+        log.info("RetireEarlierRounds by {} (dryRun {}): {} run(s)", caller.subject, dryRun, retired.size)
+        return buildJsonObject {
+            put("dryRun", dryRun)
+            putJsonArray("retired") {
+                retired.forEach { r ->
+                    addJsonObject {
+                        put("subjectId", r.subjectId)
+                        put("family", r.family)
+                        put("round", r.round)
+                        put("runId", r.runId)
+                        put("by", r.by)
+                    }
+                }
+            }
+        }.toString()
     }
 
     fun approveJob(

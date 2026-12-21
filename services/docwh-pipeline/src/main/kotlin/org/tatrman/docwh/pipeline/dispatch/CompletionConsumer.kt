@@ -14,6 +14,7 @@ import org.tatrman.docwh.pipeline.manifest.Pack
 import org.tatrman.docwh.pipeline.plan.Planner
 import org.tatrman.docwh.pipeline.queue.PipelineMetrics
 import org.tatrman.docwh.pipeline.state.ProcessingState
+import org.tatrman.docwh.pipeline.state.PlanRow
 import org.tatrman.docwh.pipeline.state.RunRow
 import org.tatrman.docwh.pipeline.state.StateTx
 import org.tatrman.docwh.pipeline.state.StepRow
@@ -262,7 +263,15 @@ class CompletionConsumer(
                     // an earlier attempt may have loaded output before it failed: retired first, so a throw
                     // here rolls this back and the redelivery retries it (idempotent by the run states)
                     retireEarlier(step, run)
-                    planner.onStepFinished(tx, step, StepState.STEP_DONE, c.childUnitIds)
+                    val next = planner.onStepFinished(tx, step, StepState.STEP_DONE, c.childUnitIds)
+                    // retired on arrival by a later round: its successors that have not started are skipped
+                    val by = retireEarlierRounds(tx, step, run)
+                    if (by == null) {
+                        next
+                    } else {
+                        val skipped = planner.skipSuccessors(tx, step, "round retired by the later round $by")
+                        next.filter { it.stepId !in skipped }
+                    }
                 }
                 CompletionStatus.FAILED -> {
                     val retries =
@@ -334,6 +343,70 @@ class CompletionConsumer(
         }
         live.forEach { store.supersede(it, new) }
         log.info("{} superseded the step's earlier attempts {} (they had loaded output)", new, live)
+    }
+
+    /**
+     * A subject's earlier live rounds retired: [run], the answered ACTIVE run of [step] in a live subject round, supersedes
+     * in the warehouse and here (`runs.superseded_by`, the step SUPERSEDED) the same family's run of every earlier live
+     * round of the subject that is DONE and live. Answered after a later round already was, [run] itself is retired at
+     * once by the newest such round — never the reverse. A family of [Planner.ACTIVE_ONLY_KINDS] (`record-etl`, …) loads
+     * nothing to retire. Called in the completion's transaction, as [retireEarlier]: a throw rolls it back for the
+     * redelivery, which the run states make idempotent. Answers the newest round's run when [run] was retired on
+     * arrival (its caller skips the round's successors that have not started), else null.
+     */
+    private fun retireEarlierRounds(
+        tx: StateTx,
+        step: StepRow,
+        run: RunRow,
+    ): String? {
+        if (step.visibility != Planner.ACTIVE) return null
+        if (pack.processors[step.family]?.manifest?.kind in Planner.ACTIVE_ONLY_KINDS) return null
+        val store = store ?: return null
+        val plan = tx.plan(step.planId) ?: return null
+        if (plan.kind != PlanRow.KIND_SUBJECT || plan.generation != Planner.LIVE_GENERATION) return null
+        val others =
+            tx
+                .plansOfSubject(plan.subjectId, plan.generation, PlanRow.KIND_SUBJECT)
+                .filter { it.planId != plan.planId }
+                .mapNotNull { p ->
+                    tx
+                        .steps(p.planId)
+                        .firstOrNull {
+                            it.family == step.family &&
+                                it.unitScope == step.unitScope &&
+                                it.state == StepState.STEP_DONE &&
+                                it.runId != null
+                        }?.let { p.round to it }
+                }
+        val newest = others.filter { it.first > plan.round }.maxByOrNull { it.first }?.second
+        val (by, retired) =
+            if (newest != null) {
+                newest.runId!! to listOf(run.runId)
+            } else {
+                run.runId to others.filter { it.first < plan.round }.map { it.second.runId!! }
+            }
+        val onArrival = by.takeIf { newest != null }
+        if (retired.isEmpty()) return onArrival
+        val states = store.runStates(retired + by)
+        // the Store half for the runs it still holds ACTIVE; one it superseded already (an attempt of this
+        // transaction that rolled back) or never knew (it loaded nothing) needs no call
+        val live = retired.filter { states[it]?.state == Planner.ACTIVE }
+        if (live.isNotEmpty() && states[by] == null) store.loadAnnotations(by, RunVisibility.ACTIVE, emptyList(), null)
+        live.forEach { store.supersede(it, by) }
+        // the pipeline half for every retired run not superseded here yet, whatever the Store said
+        val recorded =
+            retired.filter { old ->
+                val r = tx.run(old)?.takeIf { it.supersededBy == null } ?: return@filter false
+                tx.putRun(r.copy(supersededBy = by))
+                tx.step(r.stepId)?.takeIf { it.runId == old }?.let {
+                    tx.putStep(it.copy(state = StepState.STEP_SUPERSEDED, updatedAt = tx.now))
+                }
+                true
+            }
+        if (recorded.isNotEmpty()) {
+            log.info("{} retired the subject's earlier round run(s) {} (the Store superseded {})", by, recorded, live)
+        }
+        return onArrival
     }
 
     /** Fail [msg] without touching any plan: leave it for redelivery, archive it past [maxDeliveries]. */
