@@ -64,11 +64,14 @@ def test_a_non_canonical_file_is_found(dx: Path) -> None:
 def test_a_manifest_against_its_schema_is_found_in_each_manifest(dx: Path) -> None:
     pack = dx / "packs/hartland-mini"
     changed = []
-    for name in ("llm-mentions", "review-extract"):
+    for name, valid, invalid in (
+        ("llm-mentions", "profile: reasoning-low", "profile: 7"),
+        ("review-extract", "seed: 7,", 'seed: "7",'),
+    ):
         f = pack / "processors" / f"{name}.yaml"
         text = f.read_text(encoding="utf-8")
-        assert "seed: 7," in text
-        f.write_text(text.replace("seed: 7,", 'seed: "7",'), encoding="utf-8")
+        assert text.count(valid) == 1
+        f.write_text(text.replace(valid, invalid), encoding="utf-8")
         changed.append(str(f))
     found = {p.split(":")[0] for p in rules.pack_schemas(dx, pack)}
     assert found == set(changed)
