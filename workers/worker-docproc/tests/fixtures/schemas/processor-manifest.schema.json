@@ -271,10 +271,20 @@
       "properties": {
         "decoding": {
           "additionalProperties": false,
+          "description": "Either the name of a decoding profile the extractor knows (its values are the extractor's configuration), or the numbers themselves; never both.",
+          "if": {
+            "required": [
+              "profile"
+            ]
+          },
           "properties": {
             "max_output_tokens": {
               "minimum": 1,
               "type": "integer"
+            },
+            "profile": {
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "type": "string"
             },
             "seed": {
               "type": "integer"
@@ -283,6 +293,9 @@
               "minimum": 0,
               "type": "number"
             }
+          },
+          "then": {
+            "maxProperties": 1
           },
           "type": "object"
         },
