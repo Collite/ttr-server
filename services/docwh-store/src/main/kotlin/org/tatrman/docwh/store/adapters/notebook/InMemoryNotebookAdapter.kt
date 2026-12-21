@@ -49,6 +49,14 @@ class InMemoryNotebookAdapter :
         members.getOrPut(notebookId) { linkedSetOf() }.add(Member(nodeKind, nodeId))
     }
 
+    override fun removeMembers(
+        kind: NodeKind,
+        nodeIds: Collection<Long>,
+    ): Int {
+        val gone = nodeIds.map { Member(kind, it) }.toSet()
+        return members.values.sumOf { set -> gone.count { set.remove(it) } }
+    }
+
     override fun memberSourceIds(notebookId: String): Set<Long> =
         members[notebookId]
             .orEmpty()

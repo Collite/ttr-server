@@ -12,7 +12,8 @@ The step runs again, at most twice, only if EVERY failure Gradle reports is a do
 "What went wrong" part of Gradle's own report, not the rest of the output: a test may print "Could not
 resolve" as well, and a failed test must stay red after one run. Not run again either: refused
 credentials (401, 403), two versions of a library in conflict, which Gradle words as "could not resolve" too,
-and a missing jar of a library whose description was found, because Gradle remembers that answer.
+a library that Gradle, running offline, has no copy of, and a missing jar of a library whose description was
+found, because Gradle remembers that answer.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ _DOWNLOAD = re.compile(
     r"|^Plugin \[id: .*was not found in any of the following sources",
     re.M,
 )
-_LASTING = re.compile(r"Received status code 40[13] |> Conflict found ")
+_LASTING = re.compile(r"Received status code 40[13] |> Conflict found |available for offline mode")
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 

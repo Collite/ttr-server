@@ -86,7 +86,13 @@ fun Application.apiModule(services: CorpusServices) {
         browseRoutes(services.browse, services.identity)
         graphAdminRoutes(services.conceptMirror, services.graphMigration, services.identity)
         loadRoutes(services.ingestion, services.pageLoad, services.identity)
-        dxLoadRoutes(services.annotationLoad, services.ingestion, services.identity)
+        dxLoadRoutes(
+            services.annotationLoad,
+            services.ingestion,
+            services.identity,
+            services.withdraw,
+            services.graphArm,
+        )
         unitRoutes(services.reads, services.identity)
         adminRoutes(services.pageEmbedding, services.identity)
         lemmaAdminRoutes(services.lemmas, services.identity)

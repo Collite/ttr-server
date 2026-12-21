@@ -30,6 +30,12 @@ class PostgresFullTextAdapter : FullTextPort {
         // No-op: `units.content_tsv` is maintained by the V7 BEFORE-trigger.
     }
 
+    /** The tsv columns of `units` and `pages` leave with their rows. */
+    override fun remove(
+        partIds: Collection<Long>,
+        pageIds: Collection<Long>,
+    ) = Unit
+
     override fun indexPage(page: IndexedPage) {
         // No-op: `pages.content_tsv` is maintained by the V7 BEFORE-trigger.
     }

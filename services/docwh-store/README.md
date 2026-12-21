@@ -46,6 +46,25 @@ Named corpus reads continue to use the mart scope established by the gateway.
 Keep the service and its administration routes isolated from untrusted callers.
 The local catalog entry is experimental.
 
+## Withdraw a document
+
+`POST /load/withdraw` with `{"documentId": "..."}` removes one registered document from the corpus. It accepts the
+configured service credential only; any other bearer receives HTTP 401. The document pipeline calls it, after its
+own checks, and the route is not meant for people or agents.
+
+In one transaction it removes:
+- the document's sources and units;
+- their annotations, chunk vectors, notebook memberships and full-text entries;
+- their nodes and edges in the live graph arm.
+
+A page derived from this document alone is removed with its vector. A page also derived from another document stays,
+with only its edges to the other document, and is listed in `pagesKept`. The answer counts what went. A second call,
+or an unknown document, answers zeros.
+
+The route does not remove the pipeline's catalogue row or the staged original bytes, and it does not change the
+standby graph arm: when the live arm is the graph database, `standbyGraphStale` is `true` in the answer. A withdrawal
+cannot be undone.
+
 Applied migrations never change, comments included: a fix is a new version. The unit suite's
 `ReleasedMigrationsSpec` checks each one against the bytes recorded in
 `src/test/resources/released-migrations.sha256`.

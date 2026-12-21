@@ -656,3 +656,30 @@ data class PageDto(
     val derivedFromParts: List<Long> = emptyList(),
     val updatedAt: String = "",
 )
+
+/** `POST /load/withdraw`: the document whose every source leaves the warehouse. */
+@Serializable
+data class WithdrawRequestDto(
+    val documentId: String = "",
+)
+
+/**
+ * What the withdrawal removed. `pagesKept` are pages another document also feeds: they stay, minus their edges into
+ * this document, until their subject is compiled again. `graphArm` is the arm the nodes left; `standbyGraphStale`
+ * says the other arm (the postgres profile's standby) was not touched and is stale until the next `migrateGraph`.
+ * The Store keeps no record: a second call removes nothing and answers zeros.
+ */
+@Serializable
+data class WithdrawResponseDto(
+    val documentId: String = "",
+    val sourceIds: List<Long> = emptyList(),
+    val units: Int = 0,
+    val annotations: Int = 0,
+    val chunkVectors: Int = 0,
+    val pageVectors: Int = 0,
+    val memberships: Int = 0,
+    val pagesDropped: List<Long> = emptyList(),
+    val pagesKept: List<Long> = emptyList(),
+    val graphArm: String = "",
+    val standbyGraphStale: Boolean = false,
+)

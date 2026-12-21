@@ -374,6 +374,8 @@ class ParameterContractSpec :
             for (primeWithRun in listOf(true, false)) {
                 "Compile $schema isolates values after a ${if (primeWithRun) "Run" else "Compile"} cache fill" {
                     val h = Harness()
+                    // Only a DB plan is kept: the ER half is parsed again on every call.
+                    val kept = if (schema == SchemaCode.DB) 1 else 0
 
                     fun req(ctx: PipelineContext) =
                         request(ctx)
@@ -407,7 +409,7 @@ class ParameterContractSpec :
                     compiled.requiredParametersList.single().type shouldBe "int"
                     compiled.requiredParametersList.single().hasValue() shouldBe false
                     compiled.toString() shouldNotContain "4242"
-                    h.cache.stats().hits shouldBe hits + 1
+                    h.cache.stats().hits shouldBe hits + kept
                     val own =
                         b
                             .toBuilder()
@@ -424,7 +426,7 @@ class ParameterContractSpec :
         }
 
         for (schema in listOf(SchemaCode.DB, SchemaCode.ER)) {
-            "Compile $schema cache hit derives requirements from the plan, not the declarations" {
+            "Compile $schema, asked again, derives requirements from the plan, not the declarations" {
                 val h = Harness()
                 val ctx =
                     context()
@@ -444,7 +446,7 @@ class ParameterContractSpec :
                     .map { it.name } shouldBe listOf("id")
                 val hits = h.cache.stats().hits
                 val second = h.service.compile(req)
-                h.cache.stats().hits shouldBe hits + 1
+                h.cache.stats().hits shouldBe hits + if (schema == SchemaCode.DB) 1 else 0
                 second.requiredParametersList.map { it.name } shouldBe listOf("id")
             }
         }

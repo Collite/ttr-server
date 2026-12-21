@@ -122,6 +122,24 @@ class InMemoryAnnotationAdapter(
 
     override fun byUnit(unitId: Long): List<AnnotationRecord> = annotations.values.filter { it.unitId == unitId }
 
+    override fun idsOfUnits(unitIds: Collection<Long>): Set<Long> =
+        unitIds.toSet().let { wanted ->
+            annotations.values
+                .filter { it.unitId in wanted }
+                .map { it.id }
+                .toSet()
+        }
+
+    override fun deleteOfUnits(unitIds: Collection<Long>): Int {
+        val gone = idsOfUnits(unitIds)
+        // as Postgres's superseded_by FK: an annotation that stays may not point at one that goes
+        annotations.values.firstOrNull { it.id !in gone && it.supersededBy in gone }?.let {
+            error("annotation ${it.id} is superseded by ${it.supersededBy}, which a withdrawal would delete")
+        }
+        gone.forEach { annotations.remove(it) }
+        return gone.size
+    }
+
     override fun runState(runId: String): RunState? = runs[runId]
 
     override fun runStates(runIds: Collection<String>): Map<String, RunStateRow> =

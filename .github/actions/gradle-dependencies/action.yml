@@ -4,6 +4,7 @@ description: >-
   (compiled build scripts, unpacked plugins; every job would make them again). One entry for all jobs,
   written by the one job that needs the most (the last step of `build` in ci.yml) and only on master, so a
   branch cannot leave files for others. No task's output is in it: not Gradle's build cache.
+  A job that finds the entry for exactly its dependency files runs Gradle offline.
 
 # The key changes with every file that can name a dependency. An older entry of the same Gradle version is
 # better than none: the job downloads what is missing, and Gradle finds a compiled script by its content.
@@ -45,3 +46,12 @@ runs:
         files=$(find ~/.gradle/caches/modules-2/files-2.1 -type f | wc -l)
         echo "files=$files" >> "$GITHUB_OUTPUT"
         echo "$files dependency files restored"
+    # The entry holds what every job needs, so a job that has it asks no registry, and none can turn it red. If a job
+    # needs a library that the writer never downloads, it fails in the first run that finds the new entry (the runs after
+    # the merge), not on the day a registry refuses.
+    - if: inputs.writer != 'true' && steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      run: |
+        mkdir -p ~/.gradle/init.d
+        echo 'gradle.startParameter.offline = true' > ~/.gradle/init.d/offline.gradle
+        echo "Gradle runs offline. If it finds no cached version of a library, the build job has to download it too: see docs/how-to/run-the-ci.md"

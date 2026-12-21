@@ -112,6 +112,18 @@ class InMemoryRelationalAdapter(
 
     override fun getSource(id: Long): SourceRecord? = sources[id]
 
+    override fun deleteSources(sourceIds: Collection<Long>): Int {
+        val gone = sourceIds.toSet()
+        units.values.removeIf { it.sourceId in gone }
+        return gone.count { sources.remove(it) != null }
+    }
+
+    override fun deletePages(pageIds: Collection<Long>): Int {
+        val gone = pageIds.toSet()
+        pageLoads.values.removeIf { it in gone }
+        return gone.count { pages.remove(it) != null }
+    }
+
     override fun getUnit(id: Long): UnitRecord? = units[id]
 
     override fun getPage(id: Long): PageRecord? = pages[id]

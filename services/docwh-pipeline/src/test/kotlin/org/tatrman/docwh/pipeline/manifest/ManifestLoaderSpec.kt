@@ -163,6 +163,47 @@ class ManifestLoaderSpec :
             }
         }
 
+        "an llm-extract manifest names a decoding profile, or carries its own numbers, not both" {
+            val manifest = TestPack.dir.resolve("processors/llm-mentions.yaml").readText()
+            for (decoding in listOf(
+                "{ profile: reasoning-low }",
+                "{ profile: standard }",
+                "{ temperature: 0, seed: 7, max_output_tokens: 800 }",
+                "{ max_output_tokens: 800 }",
+                "{}",
+            )) {
+                withClue(decoding) { manifestViolations(withDecoding(manifest, decoding)) shouldBe emptyList() }
+            }
+            for (decoding in listOf(
+                "{ profile: reasoning-low, max_output_tokens: 800 }",
+                "{ profile: reasoning-low, seed: 7 }",
+                "{ profile: reasoning-low, temperature: 0 }",
+                "{ profile: '' }",
+                "{ profile: Reasoning Low }",
+                "{ profile: 3 }",
+                "{ profile: null }",
+                "{ reasoning_effort: low, max_output_tokens: 800 }",
+            )) {
+                withClue(decoding) {
+                    manifestViolations(withDecoding(manifest, decoding)).map {
+                        it.pointer.substringBefore("/profile")
+                    } shouldBe listOf("/engine/decoding")
+                }
+            }
+        }
+
+        "a pack whose family names a decoding profile loads: the name is not checked here" {
+            val root =
+                TestPack.with("processors/llm-mentions.yaml") {
+                    withDecoding(it, "{ profile: known-to-the-extractor-only }")
+                }
+            try {
+                PackLoader.load(root).processors.keys shouldBe TestPack.pack.processors.keys
+            } finally {
+                root.toFile().deleteRecursively()
+            }
+        }
+
         for (kind in listOf(
             "llm-classify",
             "decide",
@@ -371,4 +412,13 @@ private fun withSampling(
     val engineLine = "\nengine:\n"
     require(manifest.split(engineLine).size == 2) { "fixture has no single engine: line" }
     return manifest.replace(engineLine, "$engineLine  sample: $sample\n")
+}
+
+private fun withDecoding(
+    manifest: String,
+    decoding: String,
+): String {
+    val line = Regex("(?m)^  decoding: .*$")
+    require(line.findAll(manifest).count() == 1) { "fixture has no single decoding: line" }
+    return manifest.replace(line, "  decoding: $decoding")
 }
