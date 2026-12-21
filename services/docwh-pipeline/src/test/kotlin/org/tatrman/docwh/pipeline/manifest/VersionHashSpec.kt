@@ -128,6 +128,17 @@ class VersionHashSpec :
             hashOf(root, chunker) shouldNotBe c1
         }
 
+        "inline decoding numbers keep the hash they had before profiles; a profile's name is a version" {
+            val root = Files.createTempDirectory("vh-")
+
+            fun decoding(value: String) = hashOf(root, llm.replace("model: {", "decoding: $value, model: {"))
+            val inline = decoding("{ temperature: 0, seed: 7, max_output_tokens: 800 }")
+            inline shouldBe "sha256:87475369ae22e0f76c3ff4d3de9dd76d3f8c2d19c4500da2e4e36fd1b76f1081"
+            val low = decoding("{ profile: reasoning-low }")
+            low shouldNotBe inline
+            decoding("{ profile: reasoning-long }") shouldNotBe low
+        }
+
         "the few-shot golden set is hashed file by file" {
             hashes(TestPack.with("golden/mini-gold-v1/split.yaml") { "$it\n" }).getValue("review-extract") shouldNotBe
                 base.getValue("review-extract")

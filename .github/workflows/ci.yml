@@ -132,6 +132,13 @@ jobs:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # `build` never needs the component tests' libraries, but the jobs that run these tests read this job's cache.
+      - name: download the component tests' libraries
+        run: python3 scripts/ci_download_retry.py ./gradlew componentTestDependencies
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       # A build that ran into the time limit prints nothing about why. This says where its Java processes wait.
       - name: thread dump of a cancelled build
         if: cancelled()

@@ -78,7 +78,7 @@ def main() -> int:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Registry)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     version = uuid.uuid4().hex  # Gradle remembers what it resolved: never the same library twice
-    # One Gradle process for the four builds, shared with nobody (its arguments are its own); it ends by itself.
+    # One Gradle process for the five builds, shared with nobody (its arguments are its own); it ends by itself.
     own_daemon = ["--daemon", f"-Dorg.gradle.jvmargs=-Xmx512m -Dretry.check={version}",
                   "-Dorg.gradle.daemon.idletimeout=5000"]
     failures = []
@@ -89,10 +89,10 @@ def main() -> int:
         shutil.copytree(ROOT / "gradle" / "wrapper", project / "gradle" / "wrapper")
         (project / "settings.gradle.kts").write_text(SETTINGS % {"server": f"http://127.0.0.1:{server.server_port}/"})
 
-        def gradle(build: str, task: str) -> tuple[int, str]:
+        def gradle(build: str, *arguments: str) -> tuple[int, str]:
             (project / "build.gradle.kts").write_text(build)
             run = subprocess.run(
-                ["./gradlew", *own_daemon, "--console=plain", task], cwd=project, text=True,
+                ["./gradlew", *own_daemon, "--console=plain", *arguments], cwd=project, text=True,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )
             return run.returncode, run.stdout
@@ -109,6 +109,9 @@ def main() -> int:
                code == 0 and asked == REFUSALS + 1, output)
         code, output = gradle(RESOLVE % f"missing:library:{version}", "resolve")
         expect("a missing library is recognised as a failed download", code != 0 and only_downloads_failed(output), output)
+        code, output = gradle(RESOLVE % f"served:offline:{version}", "resolve", "--offline")
+        expect("a library that is not there offline is not", code != 0 and "available for offline mode" in output
+               and not only_downloads_failed(output), output)
         code, output = gradle(f'plugins {{ id("missing.plugin") version "{version}" }}', "help")
         expect("a missing plugin is recognised as a failed download", code != 0 and only_downloads_failed(output), output)
         code, output = gradle(
