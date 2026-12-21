@@ -3,6 +3,7 @@ package org.tatrman.docwh.store.adapters.vector
 
 import org.tatrman.docwh.store.adapters.annotation.AnnotationPort
 import org.tatrman.docwh.store.corpus.RunState
+import org.tatrman.docwh.store.tx.SnapshotStore
 import kotlin.math.sqrt
 
 /**
@@ -18,7 +19,8 @@ import kotlin.math.sqrt
  */
 class InMemoryVectorAdapter(
     private val annotations: AnnotationPort? = null,
-) : VectorPort {
+) : VectorPort,
+    SnapshotStore {
     private data class Key(
         val nodeKind: String,
         val nodeId: Long,
@@ -31,6 +33,25 @@ class InMemoryVectorAdapter(
 
     override fun upsert(vectors: List<NodeVectorRecord>) {
         vectors.forEach { store[Key(it.nodeKind, it.nodeId, it.modelId, it.modelVersion, it.runId)] = it }
+    }
+
+    override fun deleteNodes(
+        nodeKind: String,
+        nodeIds: Collection<Long>,
+    ): Int {
+        val gone = nodeIds.toSet()
+        val keys = store.keys.filter { it.nodeKind == nodeKind && it.nodeId in gone }
+        keys.forEach { store.remove(it) }
+        return keys.size
+    }
+
+    /** Joins the snapshot transactor: a withdrawal that throws must leave its deleted vectors in place. */
+    override fun snapshot(): () -> Unit {
+        val copy = LinkedHashMap(store)
+        return {
+            store.clear()
+            store.putAll(copy)
+        }
     }
 
     override fun knn(

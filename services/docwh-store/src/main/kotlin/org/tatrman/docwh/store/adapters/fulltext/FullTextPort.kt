@@ -19,6 +19,15 @@ interface FullTextPort {
     /** Index a page (the memory profile; a no-op on Postgres, as [index]). */
     fun indexPage(page: IndexedPage)
 
+    /**
+     * A withdrawal: forget [partIds] and [pageIds]. Where the text index is a column of the row (Postgres), it
+     * leaves with the row, and this does nothing.
+     */
+    fun remove(
+        partIds: Collection<Long>,
+        pageIds: Collection<Long>,
+    )
+
     fun search(
         query: FullTextQuery,
         allowedSourceIds: Set<Long>?,

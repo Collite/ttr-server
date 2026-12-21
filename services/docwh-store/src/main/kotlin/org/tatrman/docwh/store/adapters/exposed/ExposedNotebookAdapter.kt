@@ -67,6 +67,17 @@ class ExposedNotebookAdapter : NotebookPort {
             )
         }
 
+    /** `notebook_members.node_id` has no FK (V1). */
+    override fun removeMembers(
+        kind: NodeKind,
+        nodeIds: Collection<Long>,
+    ): Int =
+        updateByIds(
+            "DELETE FROM notebook_members WHERE node_kind = ? AND node_id = ANY(?)",
+            nodeIds,
+            kind.name.lowercase(),
+        )
+
     override fun addMember(
         notebookId: String,
         nodeKind: NodeKind,

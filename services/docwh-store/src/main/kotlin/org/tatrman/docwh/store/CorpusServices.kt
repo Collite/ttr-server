@@ -39,6 +39,8 @@ import org.tatrman.docwh.store.service.IngestionService
 import org.tatrman.docwh.store.service.NotebookService
 import org.tatrman.docwh.store.service.PageEmbeddingService
 import org.tatrman.docwh.store.service.PageLoadService
+import org.tatrman.docwh.store.service.WithdrawService
+import org.tatrman.docwh.store.bench.GraphArm
 import java.nio.file.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -67,6 +69,10 @@ class CorpusServices(
     val snapshotPoll: Duration,
     val lemmas: LemmaService,
     val vectorLoad: VectorLoadService,
+    /** A registered document leaves the warehouse (`POST /load/withdraw`). */
+    val withdraw: WithdrawService,
+    /** The graph arm wired, named in a withdrawal's answer. */
+    val graphArm: GraphArm,
 ) {
     companion object {
         /**
@@ -303,6 +309,17 @@ class CorpusServices(
                         tx,
                         stores.embedConfig.dimensions,
                     ),
+                withdraw =
+                    WithdrawService(
+                        stores.relational,
+                        stores.annotations,
+                        stores.vector,
+                        stores.notebooks,
+                        stores.graph,
+                        stores.fullText,
+                        tx,
+                    ),
+                graphArm = stores.graphArm,
                 identity = CallerIdentity.fromConfig(config),
             )
         }

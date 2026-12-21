@@ -17,6 +17,7 @@ import org.tatrman.docwh.store.adapters.exposed.ExposedGraphAdapter
 import org.tatrman.docwh.store.adapters.exposed.ExposedNotebookAdapter
 import org.tatrman.docwh.store.adapters.exposed.ExposedRelationalAdapter
 import org.tatrman.docwh.store.adapters.exposed.ExposedTransactor
+import io.kotest.assertions.throwables.shouldThrow
 import org.tatrman.docwh.store.adapters.graph.GraphConcept
 import org.tatrman.docwh.store.adapters.graph.GraphEdgeKind
 import org.tatrman.docwh.store.adapters.graph.GraphEdgeRef
@@ -98,6 +99,35 @@ class GraphPortContractSpec :
                             )
                         }.map { it.from } shouldContainExactlyInAnyOrder
                         listOf(s, page)
+                }
+
+                test("removeNodes takes the nodes and every edge touching them, and nothing else") {
+                    val arm = a()
+                    val g = arm.graph
+                    val s = GraphNodeRef("source", 9_001)
+                    val u1 = GraphNodeRef(GraphNodeRef.UNIT, 9_002)
+                    val u2 = GraphNodeRef(GraphNodeRef.UNIT, 9_003)
+                    val other = GraphNodeRef(GraphNodeRef.UNIT, 9_004)
+                    val page = GraphNodeRef("page", 9_100)
+                    val c = GraphNodeRef.concept("cn.Remove${armName.length}")
+                    arm.run {
+                        g.upsertConcept(GraphConcept(c.qname!!))
+                        g.relate(s, u1, GraphEdgeKind.CONTAINS)
+                        g.relate(s, u2, GraphEdgeKind.CONTAINS)
+                        // out of a gone node
+                        g.relate(u1, c, GraphEdgeKind.MENTIONS, properties = mapOf("annotation_id" to "9"))
+                        g.relate(page, u1, GraphEdgeKind.DERIVED_FROM) // into a gone node, from one that stays
+                        g.relate(page, other, GraphEdgeKind.DERIVED_FROM) // untouched
+                        g.relate(other, c, GraphEdgeKind.MENTIONS, properties = mapOf("annotation_id" to "10"))
+                    }
+                    arm.run { g.removeNodes(listOf(s, u1, u2, GraphNodeRef(GraphNodeRef.UNIT, 9_999))) }
+                    arm.run { g.neighbors(s, emptySet()) } shouldBe emptyList()
+                    arm.run { g.incoming(u1, emptySet()) } shouldBe emptyList()
+                    arm.run { g.neighbors(u1, emptySet()) } shouldBe emptyList()
+                    arm.run { g.neighbors(page, setOf(GraphEdgeKind.DERIVED_FROM)) }.map { it.to } shouldBe
+                        listOf(other)
+                    arm.run { g.incoming(c, setOf(GraphEdgeKind.MENTIONS)) }.map { it.from } shouldBe listOf(other)
+                    shouldThrow<IllegalArgumentException> { arm.run { g.removeNodes(listOf(c)) } }
                 }
 
                 test("edge upsert is idempotent") {

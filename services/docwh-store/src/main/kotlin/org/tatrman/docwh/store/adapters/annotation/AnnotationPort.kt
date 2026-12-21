@@ -53,6 +53,12 @@ interface AnnotationPort {
     /** Every annotation on [unitId], any run, by id. */
     fun byUnit(unitId: Long): List<AnnotationRecord>
 
+    /** The ids of every annotation on [unitIds], of any run and state (a withdrawal reads them first). */
+    fun idsOfUnits(unitIds: Collection<Long>): Set<Long>
+
+    /** A withdrawal: delete every annotation on [unitIds]; answers how many went. */
+    fun deleteOfUnits(unitIds: Collection<Long>): Int
+
     /** The state of [runId], or null when no load recorded it. */
     fun runState(runId: String): RunState?
 

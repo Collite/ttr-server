@@ -48,6 +48,16 @@ interface RelationalPort {
 
     fun getSource(id: Long): SourceRecord?
 
+    /**
+     * A withdrawal: delete [sourceIds] and every unit of their trees. Nothing else goes here: the caller removes
+     * the units' annotations, vectors, members and graph nodes first ([org.tatrman.docwh.store.service.WithdrawService]).
+     * Answers how many sources went.
+     */
+    fun deleteSources(sourceIds: Collection<Long>): Int
+
+    /** A withdrawal: delete [pageIds] with their `page_loads` rows; answers how many pages went. */
+    fun deletePages(pageIds: Collection<Long>): Int
+
     fun getUnit(id: Long): UnitRecord?
 
     fun getPage(id: Long): PageRecord?

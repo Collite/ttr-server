@@ -40,6 +40,7 @@ import org.tatrman.docwh.store.corpus.UnitRecord
 import org.tatrman.docwh.store.service.AnnotationLoadService
 import org.tatrman.docwh.store.service.BrowseService
 import org.tatrman.docwh.store.service.PageLoadService
+import org.tatrman.docwh.store.service.WithdrawService
 import org.tatrman.docwh.store.service.CorpusReadService
 import org.tatrman.docwh.store.service.IngestionService
 import org.tatrman.docwh.store.service.NodeVectorInput
@@ -68,12 +69,13 @@ class TestCorpus {
     val graph = InMemoryGraphAdapter()
     val vector = InMemoryVectorAdapter(annotations)
     val concepts = InMemoryConceptAdapter()
-    val tx = SnapshotTransactor(relational, annotations, fullText, notebooks, graph, concepts)
+    val tx = SnapshotTransactor(relational, annotations, fullText, notebooks, graph, concepts, vector)
     val ingestion = IngestionService(relational, fullText, notebooks, graph, annotations, tx)
     val annotationLoad = AnnotationLoadService(relational, annotations, tx, graph, concepts)
     val reads = CorpusReadService(relational, annotations, notebooks, tx)
     val pageLoad = PageLoadService(relational, graph, notebooks, tx, concepts, fullText)
     val browse = BrowseService(relational, notebooks, graph, concepts, tx)
+    val withdraw = WithdrawService(relational, annotations, vector, notebooks, graph, fullText, tx)
 
     /**
      * `getContext` over these stores with [embeddings] (the query's and the corpus's space), the profile [defaults],

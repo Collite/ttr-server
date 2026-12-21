@@ -130,6 +130,20 @@ class AgeGraphAdapter(
         }
     }
 
+    /** One `UNWIND … MATCH … DETACH DELETE` per label and per [BATCH] ids; a concept is refused (they are shared). */
+    override fun removeNodes(nodes: Collection<GraphNodeRef>) {
+        nodes.map { it.normalized() }.distinct().groupBy { labelOf(it) }.forEach { (labelKey, group) ->
+            val (label, key) = labelKey
+            require(label != "Concept") { "a withdrawal never removes a concept node (they are shared)" }
+            group.chunked(BATCH).forEach { chunk ->
+                session.cypher(
+                    "UNWIND \$ids AS k MATCH (n:$label {$key: k}) DETACH DELETE n",
+                    mapOf("ids" to chunk.map { keyValue(it) }),
+                )
+            }
+        }
+    }
+
     /** Whether the endpoint schema ([EndpointSchema]) declares [edge] — what `migrateGraph` skips when it does not. */
     fun accepts(edge: GraphEdgeRef): Boolean {
         val from = LABELS[edge.from.kind]?.first ?: return false

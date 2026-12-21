@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **docwh-store — withdraw a document.** A new `POST /load/withdraw`, for the service credential only, removes one
+  document's sources, units, annotations, vectors, memberships, full-text entries and live-graph nodes in one
+  transaction. A page derived only from that document goes too; a page shared with another document stays. The
+  pipeline's catalogue row and the staged bytes are not removed, nor is the standby graph arm. No migration.
+
 - **connect-openmetadata 0.1.5 — its own small image.** The image no longer builds on OpenMetadata's
   `ingestion-base:2.0.6`, which brought about 430 packages the connector never imports, among them `brotli` 1.2.0
   (CVE-2026-111497, critical). It is now our `python:3.13-slim` base, pinned by digest, with exactly the packages of

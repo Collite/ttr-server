@@ -153,6 +153,18 @@ class ExposedRelationalAdapter : RelationalPort {
         }
     }
 
+    /** The units go first, children before roots by `parent_id`'s cascade; `sources` would cascade them too (V1). */
+    override fun deleteSources(sourceIds: Collection<Long>): Int {
+        updateByIds("DELETE FROM units WHERE source_id = ANY(?)", sourceIds)
+        return updateByIds("DELETE FROM sources WHERE id = ANY(?)", sourceIds)
+    }
+
+    /** `page_loads.page_id` has no cascade (V10): its rows go first. */
+    override fun deletePages(pageIds: Collection<Long>): Int {
+        updateByIds("DELETE FROM page_loads WHERE page_id = ANY(?)", pageIds)
+        return updateByIds("DELETE FROM pages WHERE id = ANY(?)", pageIds)
+    }
+
     override fun getSource(id: Long): SourceRecord? =
         Sources
             .selectAll()
