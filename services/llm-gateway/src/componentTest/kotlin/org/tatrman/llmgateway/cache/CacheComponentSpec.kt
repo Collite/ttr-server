@@ -172,25 +172,25 @@ class CacheComponentSpec :
             return null
         }
 
-        /** How many keys the cache's Redis holds. */
-        fun cacheKeys(): Long =
+        /** How many response-cache entries the Redis holds (the rate limiter keeps its own keys there too). */
+        fun cacheKeys(): Int =
             redisC
-                .execInContainer("redis-cli", "DBSIZE")
+                .execInContainer("redis-cli", "--scan", "--pattern", "llm-gateway:chat:*")
                 .stdout
-                .trim()
-                .toLong()
+                .lines()
+                .count { it.isNotBlank() }
 
         /**
          * A stream's entry is stored after its last frame went out, so a client that asks again at once can miss it.
-         * Waits, bounded, until the cache holds more keys than [before].
+         * Waits, bounded, until the cache holds more entries than [before].
          */
-        suspend fun awaitCacheEntryAfter(before: Long) {
+        suspend fun awaitCacheEntryAfter(before: Int) {
             val appeared =
                 withTimeoutOrNull(10_000) {
                     while (cacheKeys() <= before) delay(25)
                     true
                 }
-            check(appeared == true) { "the stream's cache entry never appeared within 10 s (keys before: $before)" }
+            check(appeared == true) { "the stream's cache entry never appeared within 10 s (entries before: $before)" }
         }
 
         fun chat(
