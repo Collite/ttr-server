@@ -24,6 +24,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -171,6 +172,27 @@ class CacheComponentSpec :
             return null
         }
 
+        /** How many keys the cache's Redis holds. */
+        fun cacheKeys(): Long =
+            redisC
+                .execInContainer("redis-cli", "DBSIZE")
+                .stdout
+                .trim()
+                .toLong()
+
+        /**
+         * A stream's entry is stored after its last frame went out, so a client that asks again at once can miss it.
+         * Waits, bounded, until the cache holds more keys than [before].
+         */
+        suspend fun awaitCacheEntryAfter(before: Long) {
+            val appeared =
+                withTimeoutOrNull(10_000) {
+                    while (cacheKeys() <= before) delay(25)
+                    true
+                }
+            check(appeared == true) { "the stream's cache entry never appeared within 10 s (keys before: $before)" }
+        }
+
         fun chat(
             content: String,
             stream: Boolean = false,
@@ -232,6 +254,7 @@ class CacheComponentSpec :
                 environment { config = MapApplicationConfig() }
                 application { module(cfg, gateway()) }
 
+                val keysBefore = cacheKeys()
                 val first =
                     client.post("/v1/chat/completions") {
                         header(HttpHeaders.Authorization, "Bearer $key")
@@ -239,6 +262,7 @@ class CacheComponentSpec :
                     }
                 first.status shouldBe HttpStatusCode.OK
                 first.bodyAsText() shouldContain "streamed hi"
+                awaitCacheEntryAfter(keysBefore)
 
                 val second =
                     client.post("/v1/chat/completions") {
