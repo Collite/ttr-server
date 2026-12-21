@@ -12,6 +12,16 @@
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
   value: {{ .Values.telemetry.endpoint | quote }}
 {{- end }}
+{{- /* The address the tools advertise in the registry: this release's own service, in its own namespace.
+       An estate that names the variable in extraEnv keeps its value, and no second entry is rendered. */ -}}
+{{- $hasEndpoint := false }}
+{{- range .Values.extraEnv }}
+{{- if eq .name "DOCWH_MCP_SERVICE_ENDPOINT" }}{{- $hasEndpoint = true }}{{- end }}
+{{- end }}
+{{- if not $hasEndpoint }}
+- name: DOCWH_MCP_SERVICE_ENDPOINT
+  value: {{ printf "http://%s.%s.svc.cluster.local:%v" (include "tatrman-service.fullname" .) .Release.Namespace .Values.ports.http | quote }}
+{{- end }}
 {{- with .Values.extraEnv }}
 {{- toYaml . | nindent 0 }}
 {{- end }}

@@ -24,7 +24,8 @@ client, shared protobufs, Ktor, logging and telemetry libraries.
 Registration is disabled unless `CAPABILITIES_MCP_URL` is set. Use the
 exploded resources layout, as in Gradle's run task. The manifest loader
 enumerates a directory and does not discover tools inside a standalone JAR.
-By default the tools advertise `http://docwh-mcp:7262`. Set
-`DOCWH_MCP_SERVICE_ENDPOINT` when the registry needs another address.
+Run outside the chart, the tools advertise `http://docwh-mcp:7262`; set
+`DOCWH_MCP_SERVICE_ENDPOINT` when the registry needs another address. The chart sets
+it to the release's own service in its namespace, and an estate's value wins.
 A heartbeat 404 restores the same tool registration. Other errors leave its ID
 unchanged.

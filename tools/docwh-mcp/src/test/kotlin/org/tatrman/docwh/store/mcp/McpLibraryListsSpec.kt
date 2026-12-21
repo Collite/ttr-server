@@ -181,6 +181,7 @@ class McpLibraryListsSpec :
                 val r = call(tools, tool, """{"notebookId":"A","bearer":"${jwt("eve", listOf("platform-area-b"))}"}""")
                 r.isError shouldBe true
                 r.structuredContent!!["error"]!!.jsonPrimitive.content shouldBe "PERMISSION_DENIED"
+                r.structuredContent!!["errorCode"]!!.jsonPrimitive.content shouldBe "PERMISSION_DENIED"
                 store.seen.map { it.encodedPath } shouldContainExactly listOf("/notebooks/A")
                 meters.counter("docwh_mcp_mart_rls_denied_total").count() shouldBe 1.0
 

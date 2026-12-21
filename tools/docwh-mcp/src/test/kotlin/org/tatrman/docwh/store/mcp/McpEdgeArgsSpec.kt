@@ -76,6 +76,7 @@ class McpEdgeArgsSpec :
                     val r = call(tools, tool, """{"notebookId":"A","id":$id}""")
                     r.isError shouldBe true
                     r.structuredContent!!["error"]!!.jsonPrimitive.content shouldBe "INVALID_ARGUMENT"
+                    r.structuredContent!!["errorCode"]!!.jsonPrimitive.content shouldBe "INVALID_ARGUMENT"
                 }
                 store.seen.shouldBeEmpty()
             }

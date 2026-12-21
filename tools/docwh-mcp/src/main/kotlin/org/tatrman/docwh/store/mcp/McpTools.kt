@@ -387,6 +387,8 @@ class McpTools(
         val structured =
             buildJsonObject {
                 put("error", error)
+                // The shared wrapper logs `errorCode`; the callers read `error`. Both carry the code.
+                put("errorCode", error)
                 put("detail", detail)
             }
         return CallToolResult(

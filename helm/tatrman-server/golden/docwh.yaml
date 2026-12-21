@@ -915,6 +915,8 @@ spec:
               value: "docwh-mcp"
             - name: OTEL_ENABLED_DOCWH_MCP
               value: "false"
+            - name: DOCWH_MCP_SERVICE_ENDPOINT
+              value: "http://docwh-mcp.ttr-server.svc.cluster.local:7262"
             - name: DOCWH_MCP_STORE_HOST
               value: docwh-store
             - name: DOCWH_MCP_STORE_PORT
