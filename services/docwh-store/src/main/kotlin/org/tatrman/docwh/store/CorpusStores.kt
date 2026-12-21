@@ -152,6 +152,7 @@ class CorpusStores(
             val fullText = InMemoryFullTextAdapter()
             val graph = InMemoryGraphAdapter()
             val concepts = InMemoryConceptAdapter()
+            val vector = InMemoryVectorAdapter(annotations)
             val embedConfig = embedConfigOf(config)
             return CorpusStores(
                 relational = relational,
@@ -159,10 +160,10 @@ class CorpusStores(
                 fullText = fullText,
                 notebooks = notebooks,
                 graph = graph,
-                vector = InMemoryVectorAdapter(annotations),
+                vector = vector,
                 embeddings = embeddingsOf(config, embedConfig),
                 embedConfig = embedConfig,
-                transactor = SnapshotTransactor(relational, annotations, fullText, notebooks, graph, concepts),
+                transactor = SnapshotTransactor(relational, annotations, fullText, notebooks, graph, concepts, vector),
                 profile = "memory",
                 concepts = concepts,
             )

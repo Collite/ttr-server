@@ -28,6 +28,14 @@ class InMemoryFullTextAdapter :
         pages[page.pageId] = page
     }
 
+    override fun remove(
+        partIds: Collection<Long>,
+        pageIds: Collection<Long>,
+    ) {
+        partIds.forEach { index.remove(it) }
+        pageIds.forEach { pages.remove(it) }
+    }
+
     override fun searchPages(
         query: FullTextQuery,
         allowedPageIds: Set<Long>?,

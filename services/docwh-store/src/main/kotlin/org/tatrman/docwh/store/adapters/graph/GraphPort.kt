@@ -132,6 +132,12 @@ interface GraphPort {
      */
     fun unrelateAll(edges: List<GraphEdgeRef>)
 
+    /**
+     * A withdrawal: remove [nodes] and every edge that starts or ends at one of them, in this arm only. A node
+     * that is not there is skipped. Concept nodes are never passed here: they are shared.
+     */
+    fun removeNodes(nodes: Collection<GraphNodeRef>)
+
     /** 1-hop out-edges from [node] whose kind is in [edges] (all kinds if empty). */
     fun neighbors(
         node: GraphNodeRef,

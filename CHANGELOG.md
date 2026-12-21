@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **docwh-store — withdraw a document.** A new `POST /load/withdraw`, for the service credential only, removes one
+  document's sources, units, annotations, vectors, memberships, full-text entries and live-graph nodes in one
+  transaction. A page derived only from that document goes too; a page shared with another document stays. The
+  pipeline's catalogue row and the staged bytes are not removed, nor is the standby graph arm. No migration.
+
 - **`query` compiles a question over entities on each request.** It no longer keeps the first-pass plan of such a
   question, so a repeated question is always built from the model that is served now. Its answers carry `cache_miss`, and
   the receipt says `cache_hit: false`. The compiled plans of questions over tables are kept as before.
