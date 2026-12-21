@@ -64,6 +64,7 @@ data class DocumentWithdrawal(
     val doneAt: java.time.Instant? = null,
     val storeCounts: String? = null,
     val statusBefore: String? = null,
+    val rebuildJobId: String? = null,
 ) {
     companion object {
         const val PENDING = "pending"
@@ -185,6 +186,12 @@ interface AssetCatalog {
         at: java.time.Instant,
     ): DocumentWithdrawal
 
+    /** The rebuild job a done withdrawal prepared ([DocumentWithdrawal.rebuildJobId]), written once: a set one stays. */
+    fun recordRebuild(
+        documentId: String,
+        jobId: String,
+    ): DocumentWithdrawal
+
     /** A pending withdrawal turns [DocumentWithdrawal.DONE] with the Store's answer; a done one stays as it is. */
     fun finishWithdrawal(
         documentId: String,
@@ -304,6 +311,16 @@ class InMemoryAssetCatalog : AssetCatalog {
         return withdrawals.getOrPut(documentId) {
             DocumentWithdrawal(documentId, DocumentWithdrawal.PENDING, reason, withdrawnBy, at, statusBefore = before)
         }
+    }
+
+    @Synchronized
+    override fun recordRebuild(
+        documentId: String,
+        jobId: String,
+    ): DocumentWithdrawal {
+        val w = withdrawals.getValue(documentId)
+        if (w.rebuildJobId != null) return w
+        return w.copy(rebuildJobId = jobId).also { withdrawals[documentId] = it }
     }
 
     @Synchronized

@@ -16,6 +16,14 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`docwh-pipeline`: a withdrawal prepares its subjects' rebuild.** After `POST /v1/documents/{documentId}/withdraw`
+  is `done`, one reprocessing job is estimated over all the document's subjects, from the pack's first subject-level
+  families, and left `JOB_ESTIMATED` for a person to approve. The answer's new `rebuild` names the job, or says why
+  none was prepared: `refused` (`job/overlap`, with the open jobs that hold one of the subjects' documents and the
+  `pendingSubjects`), or `skipped`. A new body field `"prepareRebuild": false` opts out, to batch several withdrawals
+  into one `/v1/reprocess`. A repeat answers the same job. Nothing about the rebuild undoes or fails the withdrawal.
+  Migration: `db/catalog/V6__withdrawal_rebuild_job.sql` adds the nullable `rebuild_job_id` to `document_withdrawals`.
+
 - **`docwh-pipeline`: a subject's later live round retires its earlier rounds.** Before, every live round of a subject
   kept its consolidated output active, so readers saw the Records of all rounds. Now a live round's answer supersedes
   the same family's run of every earlier live round of the subject, in the document store and in the pipeline. A round

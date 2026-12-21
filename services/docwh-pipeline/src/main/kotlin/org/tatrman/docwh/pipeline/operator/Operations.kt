@@ -10,6 +10,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import io.grpc.Status
 import org.slf4j.LoggerFactory
 import com.google.protobuf.util.JsonFormat
@@ -676,6 +677,7 @@ class Operations(
         caller: Caller,
         documentId: String,
         reason: String,
+        prepareRebuild: Boolean = true,
     ): String {
         requireOperator(caller, "WithdrawDocument")
         if (caller.service) {
@@ -702,7 +704,14 @@ class Operations(
             store
                 ?: throw OperationException(Status.Code.FAILED_PRECONDITION, "store/not-configured", "no store client")
         catalog.withdrawal(documentId)?.takeIf { it.state == DocumentWithdrawal.DONE }?.let {
-            return withdrawalJson(it, versions, alreadyWithdrawn = true)
+            val subjects = subjectsOf(null, versions, documentId)
+            val rebuild =
+                when {
+                    it.rebuildJobId != null -> rebuildJson(it.rebuildJobId, subjects)
+                    subjects.isEmpty() -> skippedJson("no subjects", subjects)
+                    else -> skippedJson("already withdrawn", subjects)
+                }
+            return withdrawalJson(it, versions, alreadyWithdrawn = true, rebuild)
         }
         val now = java.time.Instant.now()
         state().tx {
@@ -740,8 +749,85 @@ class Operations(
                 java.time.Instant.now(),
             )
         log.info("WithdrawDocument {}: done ({} sources)", documentId, removed.sourceIds.size)
-        return withdrawalJson(done, versions, alreadyWithdrawn = false)
+        val rebuild = prepareRebuild(caller, done, subjectsOf(null, versions, documentId), prepareRebuild)
+        return withdrawalJson(catalog.withdrawal(documentId) ?: done, versions, alreadyWithdrawn = false, rebuild)
     }
+
+    /**
+     * After a withdrawal is `done`, never inside its lock: ONE job over every subject of the document,
+     * `JOB_ESTIMATED` ([RunLifecycle.prepareRebuild]), its id kept on the withdrawal row. Never undone and never failed
+     * by a rebuild that could not be prepared: a refusal (`job/overlap`, naming the open jobs that hold one of the
+     * subjects' documents) answers `refused` with the subjects still to rebuild.
+     */
+    private fun prepareRebuild(
+        caller: Caller,
+        w: DocumentWithdrawal,
+        subjects: List<String>,
+        prepare: Boolean,
+    ): JsonObject {
+        if (subjects.isEmpty()) return skippedJson("no subjects", subjects)
+        if (!prepare) return skippedJson("prepareRebuild=false", subjects)
+        val job =
+            try {
+                lifecycle().prepareRebuild(subjects)
+            } catch (e: LifecycleException) {
+                log.info("WithdrawDocument {}: no rebuild prepared ({}: {})", w.documentId, e.slug, e.jobs)
+                return buildJsonObject {
+                    put("refused", e.slug)
+                    putJsonArray("openJobs") { e.jobs.forEach { add(it) } }
+                    putJsonArray("pendingSubjects") { subjects.forEach { add(it) } }
+                }
+            } catch (e: OperationException) {
+                log.info("WithdrawDocument {}: no rebuild prepared ({})", w.documentId, e.slug)
+                return buildJsonObject {
+                    put("refused", e.slug)
+                    putJsonArray("openJobs") {}
+                    putJsonArray("pendingSubjects") { subjects.forEach { add(it) } }
+                }
+            }
+        catalog.recordRebuild(w.documentId, job.jobId)
+        log.info(
+            "WithdrawDocument {} by {}: rebuild job {} prepared ({}) for {}",
+            w.documentId,
+            caller.subject,
+            job.jobId,
+            job.status.name,
+            subjects,
+        )
+        return rebuildJson(job.jobId, subjects)
+    }
+
+    /** The rebuild job [jobId] as it stands now: its status, the subjects, its estimate. */
+    private fun rebuildJson(
+        jobId: String,
+        subjects: List<String>,
+    ): JsonObject {
+        val lc = lifecycle()
+        val job = state().tx { job(jobId) }
+        return buildJsonObject {
+            put("jobId", jobId)
+            job?.let { put("status", it.status.name) }
+            putJsonArray("subjects") { subjects.forEach { add(it) } }
+            if (job != null) {
+                putJsonObject("estimate") {
+                    put("documents", job.documents)
+                    put("costEstimateUsd", job.costEstimateUsd)
+                    putJsonArray("families") {
+                        lifecycled { lc.affectedSet(jobId).first.familiesTransitive }.forEach { add(it) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun skippedJson(
+        why: String,
+        subjects: List<String>,
+    ): JsonObject =
+        buildJsonObject {
+            put("skipped", why)
+            if (subjects.isNotEmpty()) putJsonArray("pendingSubjects") { subjects.forEach { add(it) } }
+        }
 
     /** The subjects [documentId] is a member of: its catalogued versions', and the pipeline's when [tx] is given. */
     private fun subjectsOf(
@@ -758,6 +844,7 @@ class Operations(
         w: DocumentWithdrawal,
         versions: List<CatalogDocument>,
         alreadyWithdrawn: Boolean,
+        rebuild: JsonObject,
     ): String =
         buildJsonObject {
             put("documentId", w.documentId)
@@ -773,6 +860,7 @@ class Operations(
             w.storeCounts?.let { put("removed", StoreJson.parseToJsonElement(it)) }
             putJsonArray("kept") { WITHDRAWAL_KEPT.forEach { add(it) } }
             put("reversible", false)
+            put("rebuild", rebuild)
         }.toString()
 
     /**

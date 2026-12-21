@@ -19,6 +19,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.longs.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
@@ -68,6 +69,7 @@ import org.tatrman.docwh.pipeline.state.JobRow
 import org.tatrman.docwh.pipeline.state.PlanRow
 import org.tatrman.docwh.pipeline.state.StateTx
 import org.tatrman.docwh.pipeline.state.StepRow
+import org.tatrman.docwh.pipeline.v1.JobStatus
 import org.tatrman.docwh.pipeline.v1.StepState
 import org.tatrman.dx.protocol.Completion
 import org.tatrman.dx.protocol.CompletionStatus
@@ -1280,7 +1282,7 @@ class PipelineFlowSpec :
         fun twoLiveRounds(
             loop: Loop,
             consumer: CompletionConsumer,
-        ) {
+        ): () -> Unit {
             // the warehouse holds every run asked about ACTIVE; a supersede is answered
             store.stubFor(
                 post(urlPathEqualTo("/runs/states")).willReturn(
@@ -1357,6 +1359,7 @@ class PipelineFlowSpec :
                 )
             member(other.planId, 502, 603)
             runRound()
+            return ::runRound
         }
 
         "(r) a second live round retires the first: its consolidate run superseded, records-review untouched" {
@@ -1669,6 +1672,112 @@ class PipelineFlowSpec :
             dispatch.join(10_000)
             order shouldBe listOf("withdrawal commits", "members read")
             members shouldBe emptyList()
+        }
+
+        "(w5) a withdrawal prepares its subject's rebuild: ESTIMATED, kept once; run and promoted, without the member" {
+            val loop = Loop(TestPack.pack, debounce = Duration.ZERO)
+            val consumer =
+                CompletionConsumer(
+                    loop.state,
+                    loop.pack,
+                    loop.planner,
+                    loop.dispatcher,
+                    vtSeconds = 2,
+                    lineage = LineageRecorder(loop.state, loop.catalog),
+                    store = loop.client,
+                )
+            val runRound = twoLiveRounds(loop, consumer)
+            val member = "reviews:HL-1001:2026-09"
+            store.stubFor(
+                post(urlPathEqualTo("/load/withdraw"))
+                    .withRequestBody(
+                        com.github.tomakehurst.wiremock.client.WireMock
+                            .containing(member),
+                    ).willReturn(
+                        aResponse()
+                            .withHeader("Content-Type", "application/json")
+                            .withBody("""{"documentId":"$member","sourceIds":[500]}"""),
+                    ),
+            )
+            // the job's generation plans the other member over its unit tree (source 502, unit 603: twoLiveRounds)
+            store.stubFor(
+                get(urlPathEqualTo("/sources/502/units")).willReturn(
+                    aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""{"sourceId":502,"units":[{"id":603,"kind":"DOCUMENT"}]}"""),
+                ),
+            )
+            val lifecycle = RunLifecycle(loop.pack, loop.planner, loop.dispatcher, loop.state, loop.client)
+            val ops =
+                Operations(
+                    PackState.Loaded(loop.pack),
+                    loop.catalog,
+                    loop.registration,
+                    loop.state,
+                    lifecycle,
+                    loop.planner,
+                    loop.dispatcher,
+                    store = loop.client,
+                )
+            val scope = StepRow.subject("HL-1001")
+            val earlier =
+                (1..2).map {
+                    val step =
+                        Planner.stepId(
+                            Planner.subjectPlanId("HL-1001", Planner.LIVE_GENERATION, it),
+                            "consolidate-review",
+                            scope,
+                        )
+                    loop.sql("SELECT run_id FROM steps WHERE step_id = '$step'") { r -> r.getString(1) }
+                }
+
+            // twoLiveRounds ends the member's document steps in SQL, not their runs: end them as docproc would have
+            loop.count(
+                "WITH u AS (UPDATE runs SET status = 'SUCCEEDED' WHERE document_id = '$member' AND status = '' " +
+                    "RETURNING 1) SELECT count(*) FROM u",
+            ) shouldBeGreaterThan 0
+            val answer = ops.withdrawDocument(person, member, "gdpr")
+            val jobId = Regex("\"jobId\":\"([^\"]+)\"").find(answer)!!.groupValues[1]
+            catalogue(loop, "SELECT rebuild_job_id FROM document_withdrawals WHERE document_id = '$member'") shouldBe
+                jobId
+            loop.sql("SELECT status FROM reprocessing_jobs WHERE job_id = '$jobId'") { it.getString(1) } shouldBe
+                "JOB_ESTIMATED"
+            loop.sql(
+                "SELECT scope->>'subjectIds' FROM reprocessing_jobs WHERE job_id = '$jobId'",
+            ) { it.getString(1) } shouldBe
+                """["HL-1001"]"""
+            // a repeat answers the same job, prepares no other, and leaves the column as it is
+            ops.withdrawDocument(person, member, "gdpr") shouldContain "\"jobId\":\"$jobId\""
+            loop.count("SELECT count(*) FROM reprocessing_jobs") shouldBe 1
+
+            val job = lifecycle.approve(jobId)
+            loop.state
+                .tx { affected(job.changeId) }
+                .single { !it.isSubject && it.documentId == member }
+                .state shouldBe AffectedRow.SKIPPED
+            runRound()
+
+            fun supersedesOf(old: String) =
+                store
+                    .findAll(
+                        postRequestedFor(urlPathEqualTo("/load/supersede"))
+                            .withRequestBody(matchingJsonPath("$.oldRunId", equalTo(old))),
+                    ).size
+            val newestBefore = supersedesOf(earlier[1]) // WireMock keeps the earlier cases' requests of these ids
+            lifecycle.promoteJob(jobId).status shouldBe JobStatus.JOB_PROMOTED
+            val rebuilt =
+                loop.state
+                    .tx { plansOfSubject("HL-1001", job.generation, PlanRow.KIND_SUBJECT) }
+                    .maxBy { it.createdAt }
+            loop.state.tx { Planner.membersOf(this, rebuilt) }.map { it.documentId } shouldBe listOf("review-003")
+            // both earlier live rounds' Records are retired: round 1 by round 2 when it answered, round 2 by the job
+            earlier.forEach { old ->
+                loop.sql(
+                    "SELECT superseded_by IS NOT NULL FROM runs WHERE run_id = '$old'",
+                ) { it.getBoolean(1) } shouldBe
+                    true
+            }
+            supersedesOf(earlier[1]) - newestBefore shouldBe 1
         }
     })
 
