@@ -61,19 +61,20 @@ class LifecycleException(
  *   a job left with nothing to promote is closed.
  * - [evaluate] — the gate's verdict (`POST /v1/jobs/{id}/evaluation`; the experiment machinery fills it later),
  *   `JOB_EVALUATED`. Until then an operator promotes by hand; a `no-go` holds the job back (`job/no-go`).
- * - [promoteJob] — per document whose candidate plan is COMPLETE: the warehouse's `POST /load/supersede {old, new}`
- *   for every pair of a re-run step and the live step it replaces (a pair the warehouse already flipped — read through
- *   `POST /runs/states` — is not sent again, so a retry never supersedes twice; a run the warehouse never recorded —
- *   docproc records one only when it loaded output — is registered empty first, and an unrecorded old run has nothing
- *   visible to retire), then ONE pipeline transaction: the runs flipped (`superseded_by`), the live steps
- *   SUPERSEDED, the document's current plan the candidate one, the job's `done` advanced, and the steps of
- *   [Planner.ACTIVE_ONLY_KINDS] (`record-etl`, `lemmatize`, `compile` — their sinks are not run-versioned, so a
- *   candidate wrote only its artefact, and the warehouse has nothing of theirs to flip) re-dispatched at ACTIVE. A
- *   candidate that reuses a run the warehouse has superseded since is refused `job/stale`. Then each subject of
- *   the job whose members are all promoted and whose candidate plan is COMPLETE is promoted the same way; one that is
- *   not done yet keeps the job `JOB_RUNNING` (PARTIAL or FAILED: named in the job's detail — `RetryPlan` or
- *   `AbortJob`). A warehouse failure stops the job there: what came before it is promoted, it and the rest untouched,
- *   the job `JOB_RUNNING`; the next [promoteJob] resumes at it. Every document and subject promoted → `JOB_PROMOTED`.
+ * - [promoteJob] — per document whose candidate plan is COMPLETE, or PARTIAL through SHADOW steps alone
+ *   ([promotable]): the warehouse's `POST /load/supersede {old, new}` for every pair of a re-run step and the live
+ *   step it replaces (a pair the warehouse already flipped — read through `POST /runs/states` — is not sent again, so
+ *   a retry never supersedes twice; a run the warehouse never recorded — docproc records one only when it loaded
+ *   output — is registered empty first, and an unrecorded old run has nothing visible to retire), then ONE pipeline
+ *   transaction: the runs flipped (`superseded_by`), the live steps SUPERSEDED, the document's current plan the
+ *   candidate one, the job's `done` advanced, and the steps of [Planner.ACTIVE_ONLY_KINDS] (`record-etl`,
+ *   `lemmatize`, `compile` — their sinks are not run-versioned, so a candidate wrote only its artefact, and the
+ *   warehouse has nothing of theirs to flip) re-dispatched at ACTIVE. A candidate that reuses a run the warehouse has
+ *   superseded since is refused `job/stale`. Then each subject of the job whose members are all promoted and whose
+ *   candidate plan is so too is promoted the same way; one that is not done yet keeps the job `JOB_RUNNING` (PARTIAL
+ *   or FAILED: named in the job's detail — `RetryPlan` or `AbortJob`). A warehouse failure stops the job there: what
+ *   came before it is promoted, it and the rest untouched, the job `JOB_RUNNING`; the next [promoteJob] resumes at
+ *   it. Every document and subject promoted → `JOB_PROMOTED`.
  * - [promoteRun] — one candidate run (a chunk run with the embed runs that embed it), the same way, outside any job's
  *   counters; never an aborted job's, nor a no-go job's. [abort] — `JOB_ABORTED`; the candidate
  *   runs stay CANDIDATE (never visible), and the boot does not detect the change again.
@@ -367,8 +368,9 @@ class RunLifecycle(
         }
         advance(jobId)
         for (row in state.tx { affected(job.changeId) }.filter { !it.isSubject && it.state == AffectedRow.PLANNED }) {
-            val plan = state.tx { row.planId?.let { plan(it) } } ?: continue
-            if (plan.status != PlanStatus.PLAN_COMPLETE) {
+            val (plan, promotable) =
+                state.tx { row.planId?.let { plan(it) }?.let { it to promotable(this, it) } } ?: continue
+            if (!promotable) {
                 log.info("{}: {} is {} — not promoted yet", jobId, row.documentId, plan.status.name)
                 continue
             }
@@ -379,6 +381,18 @@ class RunLifecycle(
         }
         return state.tx { job(jobId)!! }
     }
+
+    /**
+     * Whether [plan] can be promoted: it is COMPLETE, or PARTIAL through SHADOW steps alone. A mentor or an auditor gates
+     * nobody, so its failure does not hold back what the other steps wrote; the plan stays PARTIAL, which shows it.
+     */
+    private fun promotable(
+        tx: StateTx,
+        plan: PlanRow,
+    ): Boolean =
+        plan.status == PlanStatus.PLAN_COMPLETE ||
+            plan.status == PlanStatus.PLAN_PARTIAL &&
+            tx.steps(plan.planId).all { it.terminalOk || it.visibility == Planner.SHADOW }
 
     /** A warehouse failure on [what] stops the job there (`job/promote-interrupted`); a refusal passes as it is. */
     private fun interruptible(
@@ -683,7 +697,7 @@ class RunLifecycle(
                 }
                 val members = Planner.membersOf(this, plan)
                 if (members.any { m -> document(m.documentId, m.version)?.planId != m.planId }) return@tx null
-                if (plan.status != PlanStatus.PLAN_COMPLETE) {
+                if (!promotable(this, plan)) {
                     if (plan.status == PlanStatus.PLAN_PARTIAL || plan.status == PlanStatus.PLAN_FAILED) {
                         val j = lockJob(jobId)!!
                         val why =
@@ -752,8 +766,8 @@ class RunLifecycle(
 
     /**
      * The re-run steps of [candidate] that ran (DONE), each with the live run it replaces (null = none); a SKIPPED one,
-     * or a SHADOW one whose live step was ACTIVE (a family demoted to mentor or auditor), retires the live run
-     * through an empty `<step>/retire` run.
+     * or a SHADOW one whose live step was ACTIVE (a family demoted to mentor or auditor, whether its run answered or
+     * failed), retires the live run through an empty `<step>/retire` run.
      */
     private fun pairsOf(
         tx: StateTx,
@@ -767,6 +781,8 @@ class RunLifecycle(
             fun retire() = old!!.runId to s.copy(runId = s.stepId + RETIRE, visibility = Planner.CANDIDATE)
             when {
                 s.state == StepState.STEP_SKIPPED -> listOfNotNull(old?.let { retire() })
+                s.state == StepState.STEP_FAILED && s.visibility == Planner.SHADOW ->
+                    listOfNotNull(old?.takeIf { it.visibility == Planner.ACTIVE }?.let { retire() })
                 s.state != StepState.STEP_DONE || s.runId == null || s.visibility == Planner.ACTIVE -> emptyList()
                 s.visibility == Planner.SHADOW ->
                     listOfNotNull(null to s, old?.takeIf { it.visibility == Planner.ACTIVE }?.let { retire() })

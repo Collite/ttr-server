@@ -21,6 +21,19 @@ outside this repo could notice is in.
   transaction. A page derived only from that document goes too; a page shared with another document stays. The
   pipeline's catalogue row and the staged bytes are not removed, nor is the standby graph arm. No migration.
 
+- **`docwh-pipeline`: a failed shadow step no longer holds back a reprocessing job.** `PromoteJob` promoted a document
+  only when every step of its new plan had succeeded, so one failed mentor or auditor run kept all the document's new
+  output from going live. Now only the other steps count, for a document and for a subject's round. The plan still reads
+  `PLAN_PARTIAL` and the step `STEP_FAILED`, and the step can be retried. A failed step of any other role holds the
+  document as before. A family that was demoted to mentor or auditor in the same job loses its old live output even when
+  its first shadow run failed.
+
+- **docwh-store — retrieval ties go to a match, not to a walk-only neighbour.** When two candidates reach exactly the
+  same fused score, one with a match of its own (a vector or keyword signal, or a mention of a concept the call named)
+  now ranks before one the structural walk reached alone; before, the graph-led candidate won the tie. A tie between two
+  matches is decided as before: the graph-led one, then document order. No score, label, grounding rule or response
+  field changes: only the order within an exact tie, and with it which passages fill the last places of a short answer.
+
 - **connect-openmetadata 0.1.5 — its own small image.** The image no longer builds on OpenMetadata's
   `ingestion-base:2.0.6`, which brought about 430 packages the connector never imports, among them `brotli` 1.2.0
   (CVE-2026-111497, critical). It is now our `python:3.13-slim` base, pinned by digest, with exactly the packages of
