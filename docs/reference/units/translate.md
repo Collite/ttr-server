@@ -33,8 +33,9 @@ a `JOIN_*` warning naming the sides.
 waits for them: it keeps the model it has (at start, `/ready` stays 503) and asks again every
 `METADATA_INITIAL_RETRY_SECONDS`. A query that fails to parse does not hold the model back. After
 `METADATA_UNPARSED_LIMIT_SECONDS` it takes the model as it is, logs a warning with the names of the unparsed queries,
-sets `model_taken_unparsed` on `/status`, and keeps asking at the short interval. A question about an entity over a
-stored query without a plan is refused with `saved_query_not_parsed` and the query's name.
+sets `model_taken_unparsed` on `/status`, and keeps asking at the short interval. If Metadata cannot be reached in
+between, that time starts anew. A question about an entity over a stored query without a plan is refused with
+`saved_query_not_parsed` and the query's name.
 
 ## HTTP routes
 

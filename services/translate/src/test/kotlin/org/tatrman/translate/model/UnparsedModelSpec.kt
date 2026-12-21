@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.translate.model
 
+import io.grpc.Status
+import io.grpc.StatusRuntimeException
 import io.kotest.assertions.nondeterministic.eventually
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
@@ -66,12 +69,14 @@ class UnparsedModelSpec :
         class Estate(
             var answer: GetSnapshotResponse,
         ) {
+            var away = false
             var clock = 0L
             val calls = AtomicInteger()
             val provider =
                 MetadataServiceModelHandleProvider(
                     getSnapshot = { request ->
                         calls.incrementAndGet()
+                        if (away) throw StatusRuntimeException(Status.UNAVAILABLE)
                         if (request.ifNoneMatch == answer.etag) {
                             GetSnapshotResponse
                                 .newBuilder()
@@ -170,6 +175,27 @@ class UnparsedModelSpec :
             e.clock = 240_000
             e.provider.refreshOnce() shouldBe Outcome.TAKEN
             e.version shouldBe "v2"
+        }
+
+        "the limit starts anew after Metadata was away; it goes on over several versions" {
+            val e = Estate(answer("v1", parsed))
+            e.provider.refreshOnce() shouldBe Outcome.TAKEN
+            e.answer = answer("v2", pending)
+            e.provider.refreshOnce() shouldBe Outcome.WAITING
+            e.away = true
+            e.clock = 600_000
+            shouldThrow<StatusRuntimeException> { e.provider.refreshOnce() }
+            e.provider.waitingForParse() shouldBe false
+            e.away = false
+            e.answer = answer("v3", pending)
+            e.provider.refreshOnce() shouldBe Outcome.WAITING
+            e.version shouldBe "v1"
+            e.clock = 719_999
+            e.answer = answer("v4", pending)
+            e.provider.refreshOnce() shouldBe Outcome.WAITING
+            e.clock = 720_000
+            e.provider.refreshOnce() shouldBe Outcome.TAKEN
+            e.version shouldBe "v4"
         }
 
         "a model taken unparsed is asked for at the short interval" {

@@ -118,6 +118,16 @@ class FirstParseGateSpec :
             }
         }
 
+        "swapped in, the parse state still that of the model before: 503" {
+            val e = Estate()
+            e.registry.addListener { e.state.reset("the model before", emptyList()) }
+            e.swap("v1")
+            e.probe {
+                ready() shouldBe HttpStatusCode.ServiceUnavailable
+                status().text("queries_unparsed") shouldBe "2"
+            }
+        }
+
         "a later model is unparsed: the service stays ready" {
             val e = Estate()
             e.swap("v1")

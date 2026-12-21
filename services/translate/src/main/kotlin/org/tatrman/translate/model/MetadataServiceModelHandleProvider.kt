@@ -83,7 +83,11 @@ class MetadataServiceModelHandleProvider(
 
     private val held = AtomicReference(Held(fallback))
 
-    /** When the snapshots Metadata offers were first found unfinished, on [nowMs]' clock; null = not waiting. */
+    /**
+     * When the snapshots Metadata offers were first found unfinished, on [nowMs]' clock; null = not waiting. It counts
+     * across model versions, so that a source that changes all the time cannot keep Translate waiting for ever, and
+     * starts anew after a failed fetch.
+     */
     @Volatile
     private var waitingSince: Long? = null
 
@@ -114,7 +118,14 @@ class MetadataServiceModelHandleProvider(
     private suspend fun fetch(): Outcome =
         fetching.withLock {
             val before = held.get()
-            val resp = getSnapshot(GetSnapshotRequest.newBuilder().setIfNoneMatch(before.etag).build())
+            val resp =
+                try {
+                    getSnapshot(GetSnapshotRequest.newBuilder().setIfNoneMatch(before.etag).build())
+                } catch (e: Exception) {
+                    // Metadata was away: it may have started again, so its next model gets the whole wait.
+                    waitingSince = null
+                    throw e
+                }
             when {
                 resp.notModified -> {
                     waitingSince = null

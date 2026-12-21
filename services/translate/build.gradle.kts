@@ -93,6 +93,8 @@ dependencies {
 
     testImplementation(libs.bundles.kotest)
     testImplementation(libs.mockk)
+    // The model routes in a test host.
+    testImplementation(libs.ktor.server.test.host)
 
     // Component tier (WS-C1 T2) — the golden-SQL PostgreSQL unparse matrix over the four TPC-DS
     // curated shapes. No container: it drives the **real** ttr-translator parse→RelNode→unparse
