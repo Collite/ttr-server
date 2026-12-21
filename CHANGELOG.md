@@ -16,13 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
-- **connect-openmetadata 0.1.5 — its own small image.** The image no longer builds on OpenMetadata's
-  `ingestion-base:2.0.6`, which brought about 430 packages the connector never imports, among them `brotli` 1.2.0
-  (CVE-2026-111497, critical). It is now our `python:3.13-slim` base, pinned by digest, with exactly the packages of
-  `connectors/openmetadata/uv.lock`, so the tested lock is what runs. The SDK stays `openmetadata-ingestion` 2.0.6.0,
-  equal to the server; the user stays `openmetadata`, uid and gid 1000; the entry point is unchanged. Python moves from
-  3.12 to 3.13, and the runtime carries no pip. A scan with Trivy 0.77.0 (linux/amd64) finds no critical and no high in
-  the connector's packages; the high findings left are the base image's Debian packages, unfixed upstream.
+- **docwh-store — retrieval ties go to a match, not to a walk-only neighbour.** When two candidates reach exactly the
+  same fused score, one with a match of its own (a vector or keyword signal, or a mention of a concept the call named)
+  now ranks before one the structural walk reached alone; before, the graph-led candidate won the tie. A tie between two
+  matches is decided as before: the graph-led one, then document order. No score, label, grounding rule or response
+  field changes: only the order within an exact tie, and with it which passages fill the last places of a short answer.
 
 - **The `docwh-postgres` image is built on Debian 13.** Debian 12 has no fix for critical findings in its SQLite and
   zlib packages. PostgreSQL 18.7, pgvector 0.8.7 and Apache AGE 1.8.0 are unchanged, and a data directory written by the
