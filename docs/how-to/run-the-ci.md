@@ -30,20 +30,23 @@ Monday at 05:00 UTC (the OpenMetadata conformance).
 ## Failed downloads and the dependency cache
 
 The steps that run Gradle go through `scripts/ci_download_retry.py`. It repeats a step, at most three times, only when
-every failure in Gradle's report is a failed download. A failed test or a compile error stays red after one run. Below
-that, `gradle.properties` makes Gradle itself try a busy registry six times instead of three, and the wrapper tries its
+every failure in Gradle's report is a failed download: after one minute, then after five more. The log says when the next
+run starts. A failed test or a compile error stays red after one run. Below that, `gradle.properties` makes Gradle itself try a busy registry six times instead of three, and the wrapper tries its
 own download again. The standalone build `scripts/verify-grounding-kernel` does not read that file, so there only the
 script helps. To reproduce a step, run the command without the script.
 
-The jobs that run Gradle have a time limit (60 minutes for `build`, 45 for `component-test`, 40 for `docwh-store-db`,
-20 for the others), because a build that hangs does not fail by itself. A `build` job that runs into it prints a
+The jobs that run Gradle have a time limit (90 minutes for `build`, 45 for `component-test`, 40 for `docwh-store-db`,
+30 for `conformance`, 20 for the others), because a build that hangs does not fail by itself. It must leave room for
+the longest step to run three times, with the waits. A `build` job that runs into it prints a
 thread dump of its Java processes in the step "thread dump of a cancelled build".
 
 Every job reads the dependency cache through `.github/actions/gradle-dependencies`, and only the `build` job on
 `master` writes it, because that job resolves the most. The cache holds downloaded dependencies, the Gradle
 distribution and Gradle's folder for that version (compiled build scripts, unpacked plugins), never the output of a
 task. Its key changes with the version catalog, the wrapper and the build scripts, and a new Gradle version starts
-without an entry. GitHub removes an entry that nothing has read for seven days, or the ones read longest ago when the
+without an entry. With a new key a job starts from an older entry of the same Gradle version, except the `build` job on
+`master`, so that the entry it writes holds nothing old. If that job did restore something old,
+it saves nothing and ends red. GitHub removes an entry that nothing has read for seven days, or the ones read longest ago when the
 repository is over its limit. A job that finds no entry downloads what it needs.
 
 ## Release and maintenance workflows
