@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The `morph/v*` lane, asserted from the repo rather than from a runner.
 
-There is no actionlint in this repo's CI, and the failures these tests catch are
+actionlint reads a workflow's text, and the failures these tests catch are
 ones a workflow file cannot report about itself — it only runs when a tag is
 already cut, which is the wrong moment to find out that the tag also started a
 module image build that has nothing to build.
