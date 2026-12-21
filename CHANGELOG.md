@@ -69,6 +69,9 @@ outside this repo could notice is in.
   the structural type registry and schemas and the `hartland-mini` pack now have one source,
   `shared/proto/fixtures/dx`; `worker-docproc`'s tests read it in place instead of their own copy. A repository that
   tests against these fixtures depends on this artefact instead of keeping a copy.
+- **The `hartland-mini` fixture pack: `llm-mentions` names the decoding profile `reasoning-low`** instead of its own
+  numbers, and its prompt says what counts as a product mention and which fields stay null. Only `llm-mentions` gets a new
+  version hash. A `docwh-pipeline` before 0.13.0 refuses this pack; the service that runs the family must know the profile.
 - **An `llm-extract` manifest can name a decoding profile:** `decoding: { profile: reasoning-low }` instead of
   `temperature`, `seed` and `max_output_tokens`. The values behind a name are the configuration of the service that runs
   the family, so `docwh-pipeline` accepts any well-formed name and does not check that it exists. A manifest that has a
