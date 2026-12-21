@@ -10,6 +10,7 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.javatime.timestampWithTimeZone
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
@@ -104,6 +105,7 @@ internal object DocumentWithdrawals : Table("document_withdrawals") {
     val doneAt = timestampWithTimeZone("done_at").nullable()
     val storeCounts = jsonb("store_counts", { it }, { it }).nullable()
     val statusBefore = jsonb("status_before", { it }, { it }).nullable()
+    val rebuildJobId = text("rebuild_job_id").nullable()
     override val primaryKey = PrimaryKey(documentId)
 }
 
@@ -364,6 +366,19 @@ class PostgresAssetCatalog(
             withdrawalRow(documentId)!!
         }
 
+    override fun recordRebuild(
+        documentId: String,
+        jobId: String,
+    ): DocumentWithdrawal =
+        transaction(database) {
+            DocumentWithdrawals.update({
+                (DocumentWithdrawals.documentId eq documentId) and DocumentWithdrawals.rebuildJobId.isNull()
+            }) {
+                it[rebuildJobId] = jobId
+            }
+            withdrawalRow(documentId)!!
+        }
+
     override fun finishWithdrawal(
         documentId: String,
         storeCounts: String,
@@ -396,6 +411,7 @@ class PostgresAssetCatalog(
                     doneAt = it[DocumentWithdrawals.doneAt]?.toInstant(),
                     storeCounts = it[DocumentWithdrawals.storeCounts],
                     statusBefore = it[DocumentWithdrawals.statusBefore],
+                    rebuildJobId = it[DocumentWithdrawals.rebuildJobId],
                 )
             }
 

@@ -89,12 +89,17 @@ class OperatorRoutesSpec :
         fun escaped(id: String) = id.encodeURLPathPart()
 
         /** sheet-001 run to the end, the hartland-public mart readable by the role `hartland-reader`. */
-        fun corpus(): Pair<Harness, org.tatrman.docwh.pipeline.v1.Asset> {
+        fun corpus(subject: String = ""): Pair<Harness, org.tatrman.docwh.pipeline.v1.Asset> {
             val h = Harness()
             recordVersions(h.state, h.pack)
             h.store.notebooks["hartland-public"] =
                 StoreNotebook("hartland-public", "owner-1", listOf("hartland-reader"))
-            val asset = h.register(Registrations.of("sheet-001.en"))
+            val asset =
+                h.register(
+                    Registrations.of("sheet-001.en") {
+                        if (subject.isNotEmpty()) document = document.toBuilder().setSubjectId(subject).build()
+                    },
+                )
             h.runToEnd()
             return h to asset
         }
@@ -518,8 +523,8 @@ class OperatorRoutesSpec :
             }
         }
 
-        "a withdrawal: 401, 403 for the service token and a non-operator, 400 on no reason, 502, then done" {
-            val (h, _) = corpus()
+        "a withdrawal: 401, 403 for a service token or non-operator, 400 for no reason or bad prepareRebuild, 502" {
+            val (h, _) = corpus(subject = "HL-1001")
             val x =
                 h.state
                     .tx { documents() }
@@ -570,18 +575,27 @@ class OperatorRoutesSpec :
                 }
                 post(path, """{"reason":" "}""", operator).status shouldBe HttpStatusCode.BadRequest
                 post(path, "", operator).status shouldBe HttpStatusCode.BadRequest
+                for (v in listOf("\"no\"", "\"false\"", "\"true\"", "0", "null", "[]")) {
+                    post(path, """{"reason":"gdpr","prepareRebuild":$v}""", operator).let {
+                        it.status shouldBe HttpStatusCode.BadRequest
+                        it.obj()["error"]!!.jsonPrimitive.content shouldBe "withdraw/request"
+                    }
+                }
                 h.catalog.withdrawal(x) shouldBe null
 
                 post(path, """{"reason":"gdpr"}""", operator).let {
                     it.status shouldBe HttpStatusCode.BadGateway
                     it.obj()["error"]!!.jsonPrimitive.content shouldBe "store/unavailable"
                 }
-                post(path, """{"reason":"gdpr"}""", operator).let {
+                post(path, """{"reason":"gdpr","prepareRebuild":false}""", operator).let {
                     it.status shouldBe HttpStatusCode.OK
                     val body = it.obj()
                     body["state"]!!.jsonPrimitive.content shouldBe "done"
                     body["reversible"]!!.jsonPrimitive.content shouldBe "false"
                     body["withdrawnBy"]!!.jsonPrimitive.content shouldBe "ops-person"
+                    // false reaches the withdrawal: a document of a subject, nothing prepared
+                    body["rebuild"]!!.jsonObject["skipped"]!!.jsonPrimitive.content shouldBe "prepareRebuild=false"
+                    h.state.tx { jobs(10) } shouldBe emptyList()
                 }
             }
         }

@@ -6,6 +6,7 @@ import com.google.protobuf.InvalidProtocolBufferException
 import com.google.protobuf.Message
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.grpc.Status
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
@@ -16,6 +17,8 @@ import io.ktor.server.routing.post
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -65,7 +68,7 @@ private val log = LoggerFactory.getLogger("org.tatrman.docwh.pipeline.http.Opera
  * | `POST /v1/jobs/{id}/{approve,promote,abort}` · `POST /v1/jobs/{id}/evaluation` | `ReprocessingJob` |
  * | `POST /v1/plans/{id}/retry` · `POST /v1/steps/{id}/retry` | `Plan` |
  * | `POST /v1/subjects/retire-earlier` `{dryRun, subjectIds?}` | `{dryRun, retired: [{subjectId, family, round, runId, by}]}` — a person only |
- * | `POST /v1/documents/{id}/withdraw` `{reason}` | `{documentId, versions, state, alreadyWithdrawn, removed, kept, reversible}` — a person only |
+ * | `POST /v1/documents/{id}/withdraw` `{reason, prepareRebuild?}` | `{documentId, versions, state, alreadyWithdrawn, removed, kept, reversible, rebuild}` — a person only |
  * | `GET /v1/catalogue?feed=&limit=` · `GET /v1/lineage/{assetId}` · `GET /v1/assets` | `GetCatalogueResponse` · `Lineage` · `ListAssetsResponse` |
  * | `GET /v1/assets/{assetId}/content` · `GET /v1/assets/content?assetRef=` | the asset's staged bytes, streamed (`AssetContentRoutes.kt`) |
  */
@@ -159,16 +162,19 @@ fun Route.operatorRoutes(
     post("/v1/documents/{id}/withdraw") {
         val body = call.receiveText()
         call.raw(auth) { c ->
-            val reason =
-                runCatching {
-                    Json
-                        .parseToJsonElement(body)
-                        .jsonObject["reason"]
-                        ?.jsonPrimitive
-                        ?.contentOrNull
-                }.getOrNull()
-                    .orEmpty()
-            ops.withdrawDocument(c, call.parameters["id"].orEmpty(), reason)
+            val o = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+            val reason = runCatching { o?.get("reason")?.jsonPrimitive?.contentOrNull }.getOrNull().orEmpty()
+            // absent = true; present, only a JSON boolean — never read as "no" from a string or a number
+            val prepare =
+                when (val v = o?.get("prepareRebuild")) {
+                    null -> true
+                    else -> (v as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+                } ?: throw OperationException(
+                    Status.Code.INVALID_ARGUMENT,
+                    "withdraw/request",
+                    "prepareRebuild, when given, is a JSON boolean",
+                )
+            ops.withdrawDocument(c, call.parameters["id"].orEmpty(), reason, prepare)
         }
     }
     post("/v1/reprocess") {

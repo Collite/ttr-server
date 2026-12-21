@@ -35,6 +35,8 @@ class LifecycleException(
     val kind: Kind,
     val slug: String,
     detail: String,
+    /** `job/overlap`: every open job that holds one of the documents. */
+    val jobs: List<String> = emptyList(),
 ) : RuntimeException("$slug: $detail") {
     enum class Kind { NOT_FOUND, INVALID, PRECONDITION, UNAVAILABLE }
 }
@@ -135,6 +137,37 @@ class RunLifecycle(
             )
         }
         return state.tx { estimate(this, listOf(family), scope, scopeJson, detected = false) }
+    }
+
+    /**
+     * The families a subject's rebuild starts at: the subject-level families no other subject-level family feeds
+     * (`consolidate-review` in hartland-mini; the affected set brings the ones after it). Read from the pack.
+     */
+    fun subjectRebuildRoots(): List<String> =
+        pack.feeds.values
+            .flatMap { g ->
+                val subjectLevel =
+                    g.processors
+                        .filter { it.role != RETIRED_ROLE && it.manifest.graph.unit == SUBJECT_UNIT }
+                        .map { it.family }
+                        .toSet()
+                g.processors.filter { p ->
+                    p.family in subjectLevel && planner.dependsOn(g, p).none { it in subjectLevel && it != p.family }
+                }
+            }.map { it.family }
+            .distinct()
+
+    /**
+     * A withdrawal's rebuild of [subjectIds]: ONE job over all of them, `JOB_ESTIMATED` as [reprocess] leaves it, from
+     * [subjectRebuildRoots], scoped `{"subjectIds": [...]}`. Never approved here. `job/overlap` (its [LifecycleException.jobs]
+     * the open jobs that hold one of the subjects' documents) as [reprocess] refuses it.
+     */
+    fun prepareRebuild(subjectIds: List<String>): JobRow {
+        val roots = subjectRebuildRoots()
+        if (roots.isEmpty()) refuse("rebuild/no-subject-family", "the pack has no subject-level family to rebuild")
+        val scopeJson = JsonObject(mapOf("subjectIds" to JsonArray(subjectIds.map(::JsonPrimitive)))).toString()
+        val scope = ReprocessScope(subjectIds = subjectIds.toSet())
+        return state.tx { estimate(this, roots, scope, scopeJson, detected = false) }
     }
 
     /**
@@ -628,28 +661,31 @@ class RunLifecycle(
         holding: Set<JobStatus>,
     ) {
         if (documents.isEmpty()) return
-        for (other in tx.jobs(OPEN_JOBS).filter { it.status in holding && it.jobId != jobId }) {
-            val shared =
+        val holders =
+            tx.jobs(OPEN_JOBS).filter { it.status in holding && it.jobId != jobId }.mapNotNull { other ->
                 tx
                     .affected(other.changeId)
                     .filter { !it.isSubject && it.state in UNFINISHED && it.documentId in documents }
                     .map { it.documentId }
-            if (shared.isNotEmpty()) {
-                val then =
-                    if (jobId == null) {
-                        "promote or abort it first"
-                    } else {
-                        "approve $jobId once ${other.jobId} is promoted or aborted: $jobId then re-runs every " +
-                            "family it was estimated with, those it shares with ${other.jobId} included (its " +
-                            "estimate counts them)"
-                    }
-                refuse(
-                    "job/overlap",
-                    "${other.jobId} (${other.status.name}) holds ${shared.size} of these documents " +
-                        "(${shared.take(3).joinToString()}…): $then",
-                )
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { other to it }
             }
-        }
+        val (other, shared) = holders.firstOrNull() ?: return
+        val then =
+            if (jobId == null) {
+                "promote or abort it first"
+            } else {
+                "approve $jobId once ${other.jobId} is promoted or aborted: $jobId then re-runs every " +
+                    "family it was estimated with, those it shares with ${other.jobId} included (its " +
+                    "estimate counts them)"
+            }
+        throw LifecycleException(
+            LifecycleException.Kind.PRECONDITION,
+            "job/overlap",
+            "${other.jobId} (${other.status.name}) holds ${shared.size} of these documents " +
+                "(${shared.take(3).joinToString()}…): $then",
+            holders.map { it.first.jobId },
+        )
     }
 
     private fun rootKey(family: String): String {
@@ -1138,6 +1174,8 @@ class RunLifecycle(
         const val ACTIVE = "ACTIVE"
         const val SUPERSEDED = "SUPERSEDED"
         const val RETIRE = "/retire"
+        private const val RETIRED_ROLE = "retired"
+        private const val SUBJECT_UNIT = "subject"
         const val OPEN_JOBS = 1000
 
         const val RUNS_PAGE = 1000
