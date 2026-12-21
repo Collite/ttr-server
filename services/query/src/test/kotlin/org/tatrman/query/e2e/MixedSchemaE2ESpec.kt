@@ -281,7 +281,7 @@ class MixedSchemaE2ESpec :
             }
         }
 
-        "second run hits cache and does not re-parse" {
+        "second run parses both halves again: an ER plan is not kept" {
             runBlocking {
                 val erPlan = erJoinPlan(customers, orders)
                 val dbPlan = dbJoinPlan(customersDb, ordersDb)
@@ -351,7 +351,7 @@ class MixedSchemaE2ESpec :
 
                 svc.run(req).toList()
 
-                parseCalls shouldBe parseBefore + 1
+                parseCalls shouldBe parseBefore + 2
                 validatorCalls shouldBe 4
             }
         }

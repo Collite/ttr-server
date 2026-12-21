@@ -109,7 +109,7 @@ class LogicalQueryExpansionE2ESpec :
 
         class Harness(
             detected: SchemaCode = SchemaCode.ER,
-            erPlan: PlanNode = expandedEr,
+            var erPlan: PlanNode = expandedEr,
         ) {
             val parses = mutableListOf<ParseRequest>()
             val validated = mutableListOf<PlanNode>()
@@ -167,7 +167,7 @@ class LogicalQueryExpansionE2ESpec :
             h.validated.first() shouldBe expandedEr
         }
 
-        "Run — an expanded ER plan is not cached: its body would freeze in it; each run recompiles" {
+        "Run — an expanded ER plan is not cached: each run recompiles" {
             val h = Harness()
             h.service.run(request).toList()
             h.service.run(request).toList()
@@ -175,12 +175,26 @@ class LogicalQueryExpansionE2ESpec :
             h.validated.filter { it.hasProject() && it.project.hasExpandedFrom() }.size shouldBe 2
         }
 
-        "Run — a plan with no stacked entity is cached as before" {
+        "Run — a plan with no stacked entity is not cached either: each run recompiles" {
             val plain = expandedEr.project.input
             val h = Harness(erPlan = plain)
             h.service.run(request).toList()
             h.service.run(request).toList()
-            h.parses.count { it.targetSchema == SchemaCode.ER } shouldBe 1
+            h.parses.count { it.targetSchema == SchemaCode.ER } shouldBe 2
+        }
+
+        "Run and Compile — the model changes between two equal requests: the second is built from the new model" {
+            val asked: List<suspend (Harness) -> Unit> =
+                listOf({ it.service.run(request).toList() }, { it.service.compile(request) })
+            for (ask in asked) {
+                val h = Harness(erPlan = expandedEr.project.input)
+                ask(h)
+                h.validated.first() shouldBe expandedEr.project.input
+                h.validated.clear()
+                h.erPlan = expandedEr
+                ask(h)
+                h.validated.first() shouldBe expandedEr
+            }
         }
 
         "the DB-source path (pass 2 only) is unchanged: one DB parse, no expansion" {

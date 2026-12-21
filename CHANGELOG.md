@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`query` compiles a question over entities on each request.** It no longer keeps the first-pass plan of such a
+  question, so a repeated question is always built from the model that is served now. Its answers carry `cache_miss`, and
+  the receipt says `cache_hit: false`. The compiled plans of questions over tables are kept as before.
+
 - **An `llm-extract` manifest can name a decoding profile:** `decoding: { profile: reasoning-low }` instead of
   `temperature`, `seed` and `max_output_tokens`. The values behind a name are the configuration of the service that runs
   the family, so `docwh-pipeline` accepts any well-formed name and does not check that it exists. A manifest that has a
