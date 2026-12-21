@@ -127,6 +127,14 @@ class RegisterAssetService(
                 graph,
             )?.let { throw AssetRefusedException("plan/unplannable", Status.Code.FAILED_PRECONDITION, it) }
         checkBundle(req.initialBundleList, loaded.registry)
+        // a withdrawn document takes no version again, these bytes or others: before anything is staged or planned
+        catalog.withdrawal(d.documentId)?.let { w ->
+            throw AssetRefusedException(
+                "asset/withdrawn",
+                Status.Code.FAILED_PRECONDITION,
+                "${d.documentId} was withdrawn (${w.requestedAt}): it is not registered again",
+            )
+        }
 
         val hasContent = !req.content.isEmpty
         val hasRef = req.contentRef.isNotEmpty()

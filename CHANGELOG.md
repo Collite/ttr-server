@@ -34,6 +34,16 @@ outside this repo could notice is in.
   - With an older `translate`, which names no model, `query` compares nothing and keeps no plans. The two can be
     updated in any order.
 
+- **`docwh-pipeline` — withdraw a document.** A new `POST /v1/documents/{documentId}/withdraw` with
+  `{"reason": "…"}` withdraws every version of a registered document. It needs a person with `docwh-operator` who sees
+  the document's mart; the service token is refused (`auth/person-required`). While a run of the document or of a
+  subject it belongs to is in flight, the request is refused with 409 `document/runs-in-flight`. The catalogue and the
+  pipeline mark the versions `withdrawn`, then `docwh-store` removes the document (`POST /load/withdraw`); a failed
+  Store call leaves the withdrawal `pending` and the same request completes it. Afterwards no run starts for the
+  document, it is no subject's member, and a registration of any of its versions is refused (`asset/withdrawn`). The
+  catalogue rows, the staged bytes and the run history are kept. Needs the `docwh-store` release with
+  `POST /load/withdraw`. Migration: `db/catalog/V5__document_withdrawals.sql`.
+
 - **A new model is served only when its stored queries are parsed.** Metadata loads a model first and parses its stored
   queries after that. If Translate read the model in between, every question about an entity over a stored query was
   refused (`PlanNode case 'NODE_NOT_SET' …`) until Translate's next poll, up to 10 minutes. Now:

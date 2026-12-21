@@ -63,7 +63,8 @@ class WorkItemDispatcher(
      * Sends a work item for each of [steps] (READY); answers the ones held back (still READY). A step that cannot be
      * dispatched fails, never the transaction (that would roll back the caller's completion and loop): a family the
      * loaded pack no longer has (`family/not-in-pack`), a work item over [MAX_BYTES] (`workitem/too-large`) — both
-     * through the planner, so the plan's status follows — or a plan that is gone.
+     * through the planner, so the plan's status follows — a plan that is gone, or a withdrawn document's step
+     * (`document/withdrawn`, its status read under a share lock, so a withdrawal in progress is waited for).
      */
     fun dispatch(
         tx: StateTx,
@@ -75,6 +76,11 @@ class WorkItemDispatcher(
             if (plan == null) {
                 log.error("step {}: its plan {} is gone — the step fails", s.stepId, s.planId)
                 tx.putStep(s.copy(state = StepState.STEP_FAILED, error = "plan/gone", updatedAt = tx.now))
+                continue
+            }
+            if (plan.documentId.isNotEmpty() && tx.documentWithdrawn(plan.documentId)) {
+                log.info("step {}: document {} is withdrawn — the step fails", s.stepId, plan.documentId)
+                planner.onStepFinished(tx, s, StepState.STEP_FAILED, error = "document/withdrawn")
                 continue
             }
             val def = pack.processors[s.family]
@@ -218,7 +224,8 @@ class WorkItemDispatcher(
         val unitIds =
             when {
                 s.unitId != null -> listOf(s.unitId)
-                plan.kind == PlanRow.KIND_SUBJECT -> Planner.membersOf(tx, plan).mapNotNull { it.documentUnitId }
+                plan.kind == PlanRow.KIND_SUBJECT ->
+                    Planner.membersOf(tx, plan, locked = true).mapNotNull { it.documentUnitId }
                 else -> listOfNotNull(plan.documentUnitId)
             }
         val budget = def.manifest.budget

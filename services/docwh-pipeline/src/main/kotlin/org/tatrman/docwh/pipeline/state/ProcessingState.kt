@@ -103,6 +103,45 @@ interface StateTx {
 
     fun runs(q: RunQuery): List<RunRow>
 
+    /** Every version row of [documentId]. */
+    fun documentsOf(documentId: String): List<DocumentState> = documents().filter { it.documentId == documentId }
+
+    /**
+     * Holds every version row of [documentId] until the transaction ends (`FOR UPDATE`): a withdrawal checks for runs in
+     * flight and writes the status under it, so no run starts in between. The in-memory twin needs none (one lock).
+     */
+    fun lockDocument(documentId: String) {}
+
+    /**
+     * Whether [documentId] is withdrawn, read under `FOR KEY SHARE`: a run start waits for a withdrawal in progress
+     * (`FOR UPDATE`) and then sees its status, while the planner's own row updates (no key change) do not wait on it.
+     */
+    fun documentWithdrawn(documentId: String): Boolean =
+        documentsOf(documentId).any {
+            it.status ==
+                DocumentState.WITHDRAWN
+        }
+
+    /** The ids of [documentId]'s runs still in flight (no completion yet). */
+    fun inFlightRuns(documentId: String): List<String> =
+        runs(RunQuery(documentId = documentId, limit = Int.MAX_VALUE)).filter { it.status == null }.map { it.runId }
+
+    /**
+     * The ids of the runs still in flight of [subjectIds]' subject plans, every generation: a subject run reads every
+     * member, so a member's withdrawal waits for it.
+     */
+    fun inFlightSubjectRuns(subjectIds: Collection<String>): List<String> =
+        if (subjectIds.isEmpty()) {
+            emptyList()
+        } else {
+            runs(RunQuery(limit = Int.MAX_VALUE))
+                .filter { r ->
+                    r.status == null &&
+                        plan(r.planId)?.let { it.kind == PlanRow.KIND_SUBJECT && it.subjectId in subjectIds } == true
+                }.map { it.runId }
+                .sorted()
+        }
+
     fun putBundle(
         ref: String,
         planId: String,

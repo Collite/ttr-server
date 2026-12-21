@@ -15,6 +15,10 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
 import org.tatrman.docwh.pipeline.operator.Caller
 import org.tatrman.docwh.pipeline.operator.OperationException
@@ -60,6 +64,7 @@ private val log = LoggerFactory.getLogger("org.tatrman.docwh.pipeline.http.Opera
  * | `GET /v1/jobs` · `GET /v1/jobs/{id}` · `GET /v1/jobs/{id}/affected` | `ListJobsResponse` · `ReprocessingJob` · `AffectedSet` |
  * | `POST /v1/jobs/{id}/{approve,promote,abort}` · `POST /v1/jobs/{id}/evaluation` | `ReprocessingJob` |
  * | `POST /v1/plans/{id}/retry` · `POST /v1/steps/{id}/retry` | `Plan` |
+ * | `POST /v1/documents/{id}/withdraw` `{reason}` | `{documentId, versions, state, alreadyWithdrawn, removed, kept, reversible}` — a person only |
  * | `GET /v1/catalogue?feed=&limit=` · `GET /v1/lineage/{assetId}` · `GET /v1/assets` | `GetCatalogueResponse` · `Lineage` · `ListAssetsResponse` |
  * | `GET /v1/assets/{assetId}/content` · `GET /v1/assets/content?assetRef=` | the asset's staged bytes, streamed (`AssetContentRoutes.kt`) |
  */
@@ -145,6 +150,21 @@ fun Route.operatorRoutes(
         call.answer(
             auth,
         ) { c -> ops.promoteRun(c, PromoteRunRequest.newBuilder().setRunId(call.parameters["id"].orEmpty()).build()) }
+    }
+    post("/v1/documents/{id}/withdraw") {
+        val body = call.receiveText()
+        call.raw(auth) { c ->
+            val reason =
+                runCatching {
+                    Json
+                        .parseToJsonElement(body)
+                        .jsonObject["reason"]
+                        ?.jsonPrimitive
+                        ?.contentOrNull
+                }.getOrNull()
+                    .orEmpty()
+            ops.withdrawDocument(c, call.parameters["id"].orEmpty(), reason)
+        }
     }
     post("/v1/reprocess") {
         val body = call.receiveText()
@@ -261,7 +281,7 @@ private suspend fun ApplicationCall.respond(
     try {
         respondText(withContext(Dispatchers.IO) { block(caller) }, ContentType.Application.Json, status)
     } catch (e: OperationException) {
-        refuse(httpOf(e.code), e.slug, e.message.orEmpty())
+        refuse(e.http?.let(HttpStatusCode::fromValue) ?: httpOf(e.code), e.slug, e.message.orEmpty())
     } catch (e: Exception) {
         log.error("{} {} failed", request.local.method.value, request.local.uri, e)
         refuse(HttpStatusCode.InternalServerError, "operator/internal", e.message.orEmpty())

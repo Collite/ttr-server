@@ -6,6 +6,21 @@ The hosted artifact writer emits the existing `protocol/v1.0` JSON. It preserves
 
 A reprocessing job promotes a document when every step of its new plan is done or skipped, apart from shadow steps (families in the role `mentor` or `auditor`). A failed shadow step leaves the plan `PLAN_PARTIAL` and is not reused by later jobs: each later job over the document runs it again.
 
+## Withdrawing a document
+
+`POST /v1/documents/{documentId}/withdraw` with `{"reason": "…"}` withdraws every version of a registered document. It is REST only. The caller must be a person with `docwh-operator` who sees the document's mart: the service token is refused with 403 `auth/person-required`, and a blank reason with 400.
+
+The steps run in this order, and each one is safe to repeat:
+
+1. While a run of the document, or a run of a subject it belongs to, is in flight, the request is refused with 409 `document/runs-in-flight`, naming the runs. That check holds the document's row lock in the pipeline database. A run start of the document, and a subject step's reading of its members, read the document's status under the same lock, so no such run starts between the check and the next step, and a subject run started after the withdrawal leaves the document out.
+2. The catalogue records the withdrawal as `pending` and sets the status `withdrawn` on every version; the pipeline database then sets the same status. The withdrawal record keeps each version's status from before, as the connector had set it (`statusBefore` in the answer), and a repeated request does not change it.
+3. The Store removes the document (`POST /load/withdraw`). If it fails, the answer is 502 `store/unavailable`, the withdrawal stays `pending`, and the same request completes it.
+4. The withdrawal turns `done`, with the Store's counts. A request on a `done` withdrawal answers its record with `alreadyWithdrawn: true` and does not call the Store.
+
+Afterwards no run starts for the document, it is no subject's member, a reprocess marks it `skipped`, a step or plan retry is refused with 409 `document/withdrawn`, and a registration of any version (the same bytes, a new version, or recovery of a lost plan) is refused with `asset/withdrawn`.
+
+Withdrawn does not mean erased. The answer lists what is kept: the catalogue rows, the staged bytes and the run history (runs, steps, run artefacts and lineage, which name ids that no longer exist). It also names the subjects the document was a member of (`subjects`): what their earlier rounds built from it stays until each subject's next round, namely the subject's consolidated `Record.<entity>` annotations, written on another member's unit, and its rows in the world database. A withdrawal does not start that round; `POST /v1/reprocess` of the subject's consolidating family, scoped with `{"subjectIds": [...]}`, rebuilds the subject's world-database rows without the document once its job is promoted, and replaces the Record of the subject's newest live round. The Records of the subject's earlier live rounds stay visible, with the document's share: today neither a later live round nor a promoted job retires them (a known gap). A compiled page that other documents also feed is kept, still holding the withdrawn document's share of its text until its subject is compiled again (`/v1/reprocess`). A withdrawal cannot be undone (`reversible: false`).
+
 ## Local checks
 
 ```sh

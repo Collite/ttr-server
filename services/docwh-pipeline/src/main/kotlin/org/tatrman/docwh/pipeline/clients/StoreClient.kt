@@ -91,6 +91,32 @@ data class StoreSource(
     val metadata: Map<String, StoreMetadataValue> = emptyMap(),
 )
 
+/**
+ * What `POST /load/withdraw` removed, as the Store answers it: every source of the document and, from them, its
+ * units, annotations, vectors and notebook memberships, its graph nodes in [graphArm], and the pages only it fed
+ * ([pagesDropped]). [pagesKept] are pages another document also feeds: they stay, minus their edges to this one,
+ * until their subject is compiled again. A second call answers zeros (the Store keeps no record).
+ */
+@Serializable
+data class StoreWithdrawn(
+    val documentId: String = "",
+    val sourceIds: List<Long> = emptyList(),
+    val units: Int = 0,
+    val annotations: Int = 0,
+    val chunkVectors: Int = 0,
+    val pageVectors: Int = 0,
+    val memberships: Int = 0,
+    val pagesDropped: List<Long> = emptyList(),
+    val pagesKept: List<Long> = emptyList(),
+    val graphArm: String = "",
+    val standbyGraphStale: Boolean = false,
+)
+
+@Serializable
+private data class WithdrawBody(
+    val documentId: String,
+)
+
 @Serializable
 private data class SourceTreeBody(
     val notebookId: String,
@@ -333,6 +359,9 @@ interface StoreClient {
 
     /** `POST /runs/states`: each recorded run's state and generation; an unknown run is absent. */
     fun runStates(runIds: List<String>): Map<String, StoreRunState>
+
+    /** `POST /load/withdraw`: every source of [documentId] leaves the warehouse (the operator's withdrawal). */
+    fun withdraw(documentId: String): StoreWithdrawn
 }
 
 /** [StoreClient] over docwh-store's REST surface with the pipeline's service bearer. */
@@ -494,6 +523,15 @@ class HttpStoreClient(
     }
 
     // store.proto's GetRunStatesRequest/Response, not a hand-rolled shape beside them
+    override fun withdraw(documentId: String): StoreWithdrawn =
+        call("POST /load/withdraw", StoreWithdrawn.serializer()) {
+            http.post("$base/load/withdraw") {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody(DxJson.encodeToString(WithdrawBody.serializer(), WithdrawBody(documentId)))
+            }
+        }
+
     override fun runStates(runIds: List<String>): Map<String, StoreRunState> =
         runIds
             .distinct()

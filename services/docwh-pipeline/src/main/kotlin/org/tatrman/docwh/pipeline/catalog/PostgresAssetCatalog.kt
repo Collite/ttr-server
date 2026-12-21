@@ -15,6 +15,7 @@ import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
 import org.jetbrains.exposed.v1.json.jsonb
 import org.tatrman.docwh.pipeline.v1.Context
@@ -92,6 +93,18 @@ internal object CatalogDocuments : Table("documents") {
     val initialBundle = jsonb("initial_bundle", { it }, { it })
     val registeredAt = timestampWithTimeZone("registered_at")
     override val primaryKey = PrimaryKey(documentId, version)
+}
+
+internal object DocumentWithdrawals : Table("document_withdrawals") {
+    val documentId = text("document_id")
+    val state = text("state")
+    val reason = text("reason")
+    val withdrawnBy = text("withdrawn_by")
+    val requestedAt = timestampWithTimeZone("requested_at")
+    val doneAt = timestampWithTimeZone("done_at").nullable()
+    val storeCounts = jsonb("store_counts", { it }, { it }).nullable()
+    val statusBefore = jsonb("status_before", { it }, { it }).nullable()
+    override val primaryKey = PrimaryKey(documentId)
 }
 
 /**
@@ -308,6 +321,83 @@ class PostgresAssetCatalog(
                 .orderBy(CatalogDocuments.documentId to SortOrder.ASC, CatalogDocuments.registeredAt to SortOrder.ASC)
                 .map { it.toDocument() }
         }
+
+    override fun versionsOf(documentId: String): List<CatalogDocument> =
+        transaction(database) {
+            CatalogDocuments
+                .selectAll()
+                .where { CatalogDocuments.documentId eq documentId }
+                .orderBy(CatalogDocuments.registeredAt to SortOrder.ASC)
+                .map { it.toDocument() }
+        }
+
+    override fun withdrawal(documentId: String): DocumentWithdrawal? =
+        transaction(database) { withdrawalRow(documentId) }
+
+    override fun beginWithdrawal(
+        documentId: String,
+        reason: String,
+        withdrawnBy: String,
+        at: java.time.Instant,
+    ): DocumentWithdrawal =
+        transaction(database) {
+            // read before the update below: on a first request these are the connector's statuses (insertIgnore
+            // keeps a repeat's row, and its status_before, as they are)
+            val before =
+                statusBeforeJson(
+                    CatalogDocuments
+                        .selectAll()
+                        .where { CatalogDocuments.documentId eq documentId }
+                        .map { it.toDocument() },
+                )
+            DocumentWithdrawals.insertIgnore {
+                it[DocumentWithdrawals.documentId] = documentId
+                it[state] = DocumentWithdrawal.PENDING
+                it[DocumentWithdrawals.reason] = reason
+                it[DocumentWithdrawals.withdrawnBy] = withdrawnBy
+                it[requestedAt] = at.atOffset(java.time.ZoneOffset.UTC)
+                it[statusBefore] = before
+            }
+            CatalogDocuments.update({ CatalogDocuments.documentId eq documentId }) {
+                it[status] = DocumentWithdrawal.WITHDRAWN
+            }
+            withdrawalRow(documentId)!!
+        }
+
+    override fun finishWithdrawal(
+        documentId: String,
+        storeCounts: String,
+        at: java.time.Instant,
+    ): DocumentWithdrawal =
+        transaction(database) {
+            DocumentWithdrawals.update({
+                (DocumentWithdrawals.documentId eq documentId) and
+                    (DocumentWithdrawals.state eq DocumentWithdrawal.PENDING)
+            }) {
+                it[state] = DocumentWithdrawal.DONE
+                it[doneAt] = at.atOffset(java.time.ZoneOffset.UTC)
+                it[DocumentWithdrawals.storeCounts] = storeCounts
+            }
+            withdrawalRow(documentId)!!
+        }
+
+    private fun withdrawalRow(documentId: String): DocumentWithdrawal? =
+        DocumentWithdrawals
+            .selectAll()
+            .where { DocumentWithdrawals.documentId eq documentId }
+            .singleOrNull()
+            ?.let {
+                DocumentWithdrawal(
+                    documentId = it[DocumentWithdrawals.documentId],
+                    state = it[DocumentWithdrawals.state],
+                    reason = it[DocumentWithdrawals.reason],
+                    withdrawnBy = it[DocumentWithdrawals.withdrawnBy],
+                    requestedAt = it[DocumentWithdrawals.requestedAt].toInstant(),
+                    doneAt = it[DocumentWithdrawals.doneAt]?.toInstant(),
+                    storeCounts = it[DocumentWithdrawals.storeCounts],
+                    statusBefore = it[DocumentWithdrawals.statusBefore],
+                )
+            }
 
     override fun pages(assetId: String): List<Long> =
         transaction(database) {

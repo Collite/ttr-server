@@ -106,6 +106,8 @@ fun main() {
     val wiring = wire(config, pack, registrySync, martSync, http, storeBase, catalog, stage, meterRegistry, background)
     val processing = wiring.processing
 
+    // One Store client for the operator's door: the callers' mart reads and the withdrawal's call
+    val operatorStore = HttpStoreClient(http, storeBase, configOr(config, "docwh.pipeline.store.service-token", ""))
     val operations =
         Operations(
             pack,
@@ -116,13 +118,14 @@ fun main() {
             processing?.planner,
             processing?.dispatcher,
             processing?.artefacts,
+            store = operatorStore,
         )
     // The operator REST's callers: the service token, or a Keycloak bearer (marts via the store's ACLs)
     val auth =
         OperatorAuth(
             configOr(config, "docwh.pipeline.store.service-token", ""),
             operatorAuthenticator(config),
-            HttpStoreClient(http, storeBase, configOr(config, "docwh.pipeline.store.service-token", "")),
+            operatorStore,
             adminRole = operatorAdminRole(config),
         )
     val service = PipelineServiceImpl(operations)

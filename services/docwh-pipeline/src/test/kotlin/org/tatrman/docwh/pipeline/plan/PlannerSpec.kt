@@ -22,6 +22,8 @@ import org.tatrman.docwh.pipeline.manifest.TestPack
 import org.tatrman.docwh.pipeline.manifest.TestPack.cloneFamily
 import org.tatrman.docwh.pipeline.manifest.TestPack.edit
 import org.tatrman.docwh.pipeline.state.InMemoryProcessingState
+import org.tatrman.docwh.pipeline.state.StateTx
+import org.tatrman.docwh.pipeline.InterceptedState
 import org.tatrman.docwh.pipeline.state.PlanRow
 import org.tatrman.docwh.pipeline.state.StepRow
 import org.tatrman.docwh.pipeline.v1.PlanStatus
@@ -323,6 +325,40 @@ class PlannerSpec :
             h.drain()
             h.step(subject, "records-review", StepRow.subject("HL-1001")).state shouldBe StepState.STEP_QUEUED
         }
+
+        "a subject dispatch reads each member's status through documentWithdrawn (the locked read): one withdrawn " +
+            "meanwhile is left out of the work item" {
+                val h = subjectHarness()
+                val x = h.register(Registrations.of("review-001.en"))
+                h.clock.advance(5)
+                val b =
+                    h.register(
+                        Registrations.of("review-002.cs") {
+                            document =
+                                document.toBuilder().setSubjectId("HL-1001").build()
+                        },
+                    )
+                val subject = Planner.subjectPlanId("HL-1001", Planner.LIVE_GENERATION, 1)
+                h.drainHosted()
+                h.settle()
+                h.clock.advance(31)
+                val xDoc = h.plan(x.planId).documentId
+                val asked = mutableListOf<String>()
+                // X's withdrawal committed while the dispatch waited on its row: only the locked read can see it
+                val withdrawnMeanwhile =
+                    InterceptedState(h.state) { tx ->
+                        object : StateTx by tx {
+                            override fun documentWithdrawn(documentId: String): Boolean {
+                                asked += documentId
+                                return documentId == xDoc || tx.documentWithdrawn(documentId)
+                            }
+                        }
+                    }
+                h.dispatcher.tick(withdrawnMeanwhile)
+                h.step(subject, "consolidate-review", StepRow.subject("HL-1001")).state shouldBe StepState.STEP_QUEUED
+                asked shouldContain xDoc
+                h.queued("consolidate-review").single().unitIds shouldBe listOf(h.plan(b.planId).documentUnitId!!)
+            }
 
         "a third document within the debounce re-arms not_before: still one step" {
             val h = subjectHarness()
