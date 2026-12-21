@@ -10,8 +10,8 @@ import org.tatrman.docwh.store.corpus.SpanRecord
 
 /**
  * Fusion at chunk grain: the profile's weights over the graph signal and the max-normalized recall
- * planes, a recall match then the graph-led candidate winning ties, a chunk's share of its unit's keyword credit, grounding by recall or by a named
- * concept, and a hub concept's corroboration.
+ * planes, a match then the graph-led candidate winning ties, a chunk's share of its unit's keyword credit, grounding
+ * by recall or by a named concept, and a hub concept's corroboration.
  */
 class HybridFusionSpec :
     StringSpec({

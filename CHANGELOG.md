@@ -22,6 +22,14 @@ outside this repo could notice is in.
   matches is decided as before: the graph-led one, then document order. No score, label, grounding rule or response
   field changes: only the order within an exact tie, and with it which passages fill the last places of a short answer.
 
+- **connect-openmetadata 0.1.5 — its own small image.** The image no longer builds on OpenMetadata's
+  `ingestion-base:2.0.6`, which brought about 430 packages the connector never imports, among them `brotli` 1.2.0
+  (CVE-2026-111497, critical). It is now our `python:3.13-slim` base, pinned by digest, with exactly the packages of
+  `connectors/openmetadata/uv.lock`, so the tested lock is what runs. The SDK stays `openmetadata-ingestion` 2.0.6.0,
+  equal to the server; the user stays `openmetadata`, uid and gid 1000; the entry point is unchanged. Python moves from
+  3.12 to 3.13, and the runtime carries no pip. A scan with Trivy 0.77.0 (linux/amd64) finds no critical and no high in
+  the connector's packages; the high findings left are the base image's Debian packages, unfixed upstream.
+
 - **The `docwh-postgres` image is built on Debian 13.** Debian 12 has no fix for critical findings in its SQLite and
   zlib packages. PostgreSQL 18.7, pgvector 0.8.7 and Apache AGE 1.8.0 are unchanged, and a data directory written by the
   previous image opens on it. A database created with a libc locale other than `C` warns of a collation version mismatch

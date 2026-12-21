@@ -50,10 +50,11 @@ data class FusionConfig(
  * one scale — and `g = max(graph, corroboration · max(vec, kw))`, already in [0, 1]: a hub concept lifts a candidate
  * as far as recall found it relevant. Each candidate is labelled by how it surfaced: `GRAPH` when the walk reached it,
  * else the larger recall plane (a corroborated candidate surfaced through recall).
- * Ties go to a candidate with a match of its own (a vector or keyword signal, or a named concept), then to the graph-led one, then
- * document order (ids). The first key reads the recall planes, not the label: a candidate the walk reached that also
- * matched the query is labelled `GRAPH` and still counts as a match, and so does a unit mentioning a concept the call
- * named; one reached only by the structural walk does not, so it can no longer take a tied place from a match.
+ * Ties go to a candidate with a match of its own (a vector or keyword signal, or a named concept), then to the
+ * graph-led one, then document order (ids). The first key reads the candidate's signals, not the label: a candidate
+ * the walk reached that also matched the query is labelled `GRAPH` and still counts as a match, and so does a unit
+ * mentioning a concept the call named; one reached only by the structural walk does not, so it can no longer take a
+ * tied place from a match.
  *
  * Grounding is the RECALL signal plus the caller's concepts: a query grounds iff some candidate's ABSOLUTE vector or
  * keyword relevance clears `min-score`, or a unit mentions (a page is about) a concept the call named. Structural
