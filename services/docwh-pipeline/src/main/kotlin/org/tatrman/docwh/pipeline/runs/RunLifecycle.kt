@@ -15,6 +15,7 @@ import org.tatrman.docwh.pipeline.plan.Planner
 import org.tatrman.docwh.pipeline.plan.ReprocessRefusedException
 import org.tatrman.docwh.pipeline.state.AffectedRow
 import org.tatrman.docwh.pipeline.state.ChangeRow
+import org.tatrman.docwh.pipeline.state.DocumentState
 import org.tatrman.docwh.pipeline.state.JobRow
 import org.tatrman.docwh.pipeline.state.PlanRow
 import org.tatrman.docwh.pipeline.state.ProcessingState
@@ -277,7 +278,10 @@ class RunLifecycle(
         row: AffectedRow,
     ) {
         val doc =
-            tx.document(row.documentId, row.version) ?: return tx.putAffected(row.copy(state = AffectedRow.SKIPPED))
+            tx.document(row.documentId, row.version)?.takeIf { _ ->
+                tx.documentsOf(row.documentId).none { it.status == DocumentState.WITHDRAWN }
+            }
+                ?: return tx.putAffected(row.copy(state = AffectedRow.SKIPPED))
         val live = tx.plan(doc.planId) ?: return tx.putAffected(row.copy(state = AffectedRow.SKIPPED))
         val graph =
             pack.feeds[doc.feed]

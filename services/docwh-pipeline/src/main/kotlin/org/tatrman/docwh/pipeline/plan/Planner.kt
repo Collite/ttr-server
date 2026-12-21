@@ -1000,19 +1000,29 @@ class Planner(
          * The members of the subject plan [subjectPlan]: the newest plan (by `created_at`, ties by
          * `plan_id`) of each `document_id` among the subject's document plans in its generation, oldest first — an
          * older version's plan neither gates nor feeds the subject step. The planner's gating, its `when:` scope and
-         * the work item's `unitIds` all read this one list. A `withdrawn` document status is not a membership rule
-         * yet: a withdrawn document's newest plan still counts.
+         * the work item's `unitIds` all read this one list. A withdrawn document is no member. With [locked] (the
+         * subject dispatch's read of the members it sends) its status is read under `FOR KEY SHARE`
+         * ([StateTx.documentWithdrawn]): the dispatch waits for a withdrawal in progress and leaves the document out,
+         * and a withdrawal sees the subject run that dispatch wrote (`document/runs-in-flight`). Without it the read
+         * takes no lock, so read-only transactions (the operator's job reads) can call this too.
          */
         fun membersOf(
             tx: StateTx,
             subjectPlan: PlanRow,
+            locked: Boolean = false,
         ): List<PlanRow> =
             tx
                 .plansOfSubject(subjectPlan.subjectId, subjectPlan.generation, PlanRow.KIND_DOCUMENT)
                 .groupBy { it.documentId }
                 .values
                 .map { versions -> versions.maxWith(compareBy<PlanRow>({ it.createdAt }, { it.planId })) }
-                .sortedWith(compareBy({ it.createdAt }, { it.planId }))
+                .filterNot { p ->
+                    if (locked) {
+                        tx.documentWithdrawn(p.documentId)
+                    } else {
+                        tx.documentsOf(p.documentId).any { it.status == DocumentState.WITHDRAWN }
+                    }
+                }.sortedWith(compareBy({ it.createdAt }, { it.planId }))
 
         fun documentPlanId(
             documentId: String,

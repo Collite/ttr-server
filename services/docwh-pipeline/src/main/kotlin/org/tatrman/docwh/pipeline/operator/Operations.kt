@@ -8,6 +8,16 @@ import org.tatrman.docwh.pipeline.artefacts.ArtefactSweeper
 import org.tatrman.docwh.pipeline.catalog.AssetCatalog
 import org.tatrman.docwh.pipeline.catalog.AssetRecord
 import org.tatrman.docwh.pipeline.catalog.CatalogDocument
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import org.tatrman.docwh.pipeline.catalog.DocumentWithdrawal
+import org.tatrman.docwh.pipeline.clients.StoreClient
+import org.tatrman.docwh.pipeline.clients.StoreException
+import org.tatrman.docwh.pipeline.clients.StoreWithdrawn
+import org.tatrman.docwh.pipeline.state.DocumentState
 import org.tatrman.docwh.pipeline.dispatch.WorkItemDispatcher
 import org.tatrman.docwh.pipeline.plan.Planner
 import org.tatrman.docwh.pipeline.v1.CatalogueDocument
@@ -61,11 +71,26 @@ import org.tatrman.docwh.pipeline.v1.ReprocessingJob
 import org.tatrman.docwh.pipeline.v1.Run
 import org.tatrman.docwh.store.v1.RunVisibility
 
-/** An operation refused: [code] is its gRPC status (the REST mirror maps it to HTTP), [slug] the answer. */
+/** What a withdrawal keeps, as its answer names it: never read "withdrawn" as "erased". */
+val WITHDRAWAL_KEPT =
+    listOf(
+        "catalogue row",
+        "staged bytes",
+        "run history",
+        "subject outputs until the subject's next round (its consolidated Record annotations, world-database rows)",
+    )
+
+private val StoreJson = Json { encodeDefaults = true }
+
+/**
+ * An operation refused: [code] is its gRPC status (the REST mirror maps it to HTTP), [slug] the answer. [http], when
+ * set, is the REST status where no gRPC code has the right twin (502: the warehouse behind the pipeline failed).
+ */
 class OperationException(
     val code: Status.Code,
     val slug: String,
     detail: String,
+    val http: Int? = null,
 ) : RuntimeException("$slug: $detail")
 
 /**
@@ -113,6 +138,7 @@ class Operations(
     private val planner: Planner? = null,
     private val dispatcher: WorkItemDispatcher? = null,
     private val artefacts: ArtefactSweeper? = null,
+    private val store: StoreClient? = null,
 ) {
     private val log = LoggerFactory.getLogger(Operations::class.java)
 
@@ -545,6 +571,7 @@ class Operations(
         val (pl, d) = planning()
         val planId =
             state().tx {
+                step(req.stepId)?.let { s -> plan(s.planId) }?.let { refuseWithdrawn(this, it.documentId) }
                 val ready =
                     pl.retry(this, req.stepId)
                         ?: throw OperationException(Status.Code.FAILED_PRECONDITION, "step/not-failed", req.stepId)
@@ -562,13 +589,133 @@ class Operations(
         requireOperator(caller, "RetryPlan")
         val (pl, d) = planning()
         state().tx {
-            plan(req.planId) ?: throw OperationException(Status.Code.NOT_FOUND, "plan/not-found", req.planId)
+            val plan = plan(req.planId) ?: throw OperationException(Status.Code.NOT_FOUND, "plan/not-found", req.planId)
+            refuseWithdrawn(this, plan.documentId)
             steps(req.planId).filter { it.state == StepState.STEP_FAILED }.forEach { s ->
                 pl.retry(this, s.stepId)?.let { d.dispatch(this, it) }
             }
         }
         return getPlan(caller, GetPlanRequest.newBuilder().setPlanId(req.planId).build())
     }
+
+    // ── withdrawal ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Withdraws every version of [documentId] (REST only, `POST /v1/documents/{id}/withdraw`): a person with
+     * docwh-operator who sees the document; the service identity is refused (`auth/person-required`).
+     *
+     * The order, every step safe to repeat: (1) under the document's row lock in the pipeline DB, refuse while a run
+     * of it is in flight (409 `document/runs-in-flight`), else write the withdrawal `pending` and the status
+     * `withdrawn` in the catalogue, then the status in the pipeline DB, which commits with the lock; a run start reads
+     * the status under that lock ([WorkItemDispatcher]). (2) The Store removes the document; when it fails the answer
+     * is 502 `store/unavailable`, the withdrawal stays `pending`, and the same request finishes it. (3) The
+     * withdrawal turns `done` with the Store's counts. A request on a `done` one answers its record,
+     * `alreadyWithdrawn: true`, without calling the Store.
+     *
+     * The answer says what stays (`kept`) and that it is not undone (`reversible: false`).
+     */
+    fun withdrawDocument(
+        caller: Caller,
+        documentId: String,
+        reason: String,
+    ): String {
+        requireOperator(caller, "WithdrawDocument")
+        if (caller.service) {
+            log.info("WithdrawDocument {} refused: the service identity", documentId)
+            throw OperationException(
+                Status.Code.PERMISSION_DENIED,
+                "auth/person-required",
+                "a withdrawal is a person's act: the service identity cannot withdraw a document",
+            )
+        }
+        if (reason.isBlank()) {
+            throw OperationException(
+                Status.Code.INVALID_ARGUMENT,
+                "withdraw/reason-required",
+                "a non-blank reason is required",
+            )
+        }
+        val versions = catalog.versionsOf(documentId)
+        if (versions.isEmpty()) throw OperationException(Status.Code.NOT_FOUND, "document/not-found", documentId)
+        if (!versions.all { sees(caller, it) }) {
+            throw OperationException(Status.Code.PERMISSION_DENIED, "document/not-visible", documentId)
+        }
+        val store =
+            store
+                ?: throw OperationException(Status.Code.FAILED_PRECONDITION, "store/not-configured", "no store client")
+        catalog.withdrawal(documentId)?.takeIf { it.state == DocumentWithdrawal.DONE }?.let {
+            return withdrawalJson(it, versions, alreadyWithdrawn = true)
+        }
+        val now = java.time.Instant.now()
+        state().tx {
+            lockDocument(documentId)
+            val inFlight = inFlightRuns(documentId) + inFlightSubjectRuns(subjectsOf(this, versions, documentId))
+            if (inFlight.isNotEmpty()) {
+                throw OperationException(
+                    Status.Code.FAILED_PRECONDITION,
+                    "document/runs-in-flight",
+                    "$documentId has runs in flight (its own, or its subject's): ${inFlight.joinToString()}; " +
+                        "withdraw it once they have ended",
+                )
+            }
+            catalog.beginWithdrawal(documentId, reason.trim(), caller.subject, now)
+            documentsOf(documentId).forEach { putDocument(it.copy(status = DocumentState.WITHDRAWN)) }
+        }
+        log.info("WithdrawDocument {} by {}: pending, calling the store", documentId, caller.subject)
+        val removed =
+            try {
+                store.withdraw(documentId)
+            } catch (e: StoreException) {
+                log.warn("WithdrawDocument {}: the store failed ({}); the withdrawal stays pending", documentId, e.slug)
+                throw OperationException(
+                    Status.Code.UNAVAILABLE,
+                    "store/unavailable",
+                    "the warehouse did not remove $documentId (${e.slug}); the withdrawal stays pending: " +
+                        "send the same request again",
+                    http = 502,
+                )
+            }
+        val done =
+            catalog.finishWithdrawal(
+                documentId,
+                StoreJson.encodeToString(StoreWithdrawn.serializer(), removed),
+                java.time.Instant.now(),
+            )
+        log.info("WithdrawDocument {}: done ({} sources)", documentId, removed.sourceIds.size)
+        return withdrawalJson(done, versions, alreadyWithdrawn = false)
+    }
+
+    /** The subjects [documentId] is a member of: its catalogued versions', and the pipeline's when [tx] is given. */
+    private fun subjectsOf(
+        tx: StateTx?,
+        versions: List<CatalogDocument>,
+        documentId: String,
+    ): List<String> =
+        (versions.map { it.document.subjectId } + tx?.documentsOf(documentId).orEmpty().map { it.subjectId })
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sorted()
+
+    private fun withdrawalJson(
+        w: DocumentWithdrawal,
+        versions: List<CatalogDocument>,
+        alreadyWithdrawn: Boolean,
+    ): String =
+        buildJsonObject {
+            put("documentId", w.documentId)
+            putJsonArray("versions") { versions.forEach { add(it.document.version) } }
+            putJsonArray("subjects") { subjectsOf(null, versions, w.documentId).forEach { add(it) } }
+            put("state", w.state)
+            put("alreadyWithdrawn", alreadyWithdrawn)
+            put("reason", w.reason)
+            put("withdrawnBy", w.withdrawnBy)
+            put("requestedAt", w.requestedAt.toString())
+            w.doneAt?.let { put("doneAt", it.toString()) }
+            w.statusBefore?.let { put("statusBefore", StoreJson.parseToJsonElement(it)) }
+            w.storeCounts?.let { put("removed", StoreJson.parseToJsonElement(it)) }
+            putJsonArray("kept") { WITHDRAWAL_KEPT.forEach { add(it) } }
+            put("reversible", false)
+        }.toString()
 
     /**
      * One manifest by its hash — the version a queued step carries, not only the loaded one (what
@@ -814,6 +961,16 @@ class Operations(
                 }
             throw OperationException(code, e.slug, e.message.orEmpty())
         }
+
+    /** A step of a withdrawn document never runs again (409 `document/withdrawn`); a subject plan has no document. */
+    private fun refuseWithdrawn(
+        tx: StateTx,
+        documentId: String,
+    ) {
+        if (documentId.isNotEmpty() && tx.documentsOf(documentId).any { it.status == DocumentState.WITHDRAWN }) {
+            throw OperationException(Status.Code.FAILED_PRECONDITION, "document/withdrawn", "$documentId was withdrawn")
+        }
+    }
 
     /** Whether [caller] sees the asset of [doc]: its marts; with no catalogued document, every mart only. */
     private fun sees(

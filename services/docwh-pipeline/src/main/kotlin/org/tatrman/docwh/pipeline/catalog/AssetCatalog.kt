@@ -49,6 +49,31 @@ data class LineageRun(
     val visibility: String = "",
 )
 
+/**
+ * An operator's withdrawal of [documentId], every version at once (`document_withdrawals`): [state] [PENDING] from the
+ * moment the catalogue says `withdrawn` until the warehouse has removed the document, then [DONE] with the Store's
+ * answer ([storeCounts], its JSON). Never undone: the catalogue rows and the staged bytes stay. [statusBefore] is
+ * each version's status as the connector had set it (`{"<version>": "<status>"}`), written once with the row.
+ */
+data class DocumentWithdrawal(
+    val documentId: String,
+    val state: String,
+    val reason: String,
+    val withdrawnBy: String,
+    val requestedAt: java.time.Instant,
+    val doneAt: java.time.Instant? = null,
+    val storeCounts: String? = null,
+    val statusBefore: String? = null,
+) {
+    companion object {
+        const val PENDING = "pending"
+        const val DONE = "done"
+
+        /** The status every catalogued version of a withdrawn document carries. */
+        const val WITHDRAWN = "withdrawn"
+    }
+}
+
 /** A world row a `record-etl` run wrote. */
 data class RecordRowRef(
     val entity: String,
@@ -136,6 +161,36 @@ interface AssetCatalog {
 
     /** Every catalogued document version (the operator's catalogue, recovery), by document id and registration. */
     fun documents(): List<CatalogDocument>
+
+    /** Every catalogued version of [documentId], oldest registration first. */
+    fun versionsOf(documentId: String): List<CatalogDocument> =
+        documents().filter {
+            it.document.documentId ==
+                documentId
+        }
+
+    /** [documentId]'s withdrawal, or null: one was ever requested iff this is not null. */
+    fun withdrawal(documentId: String): DocumentWithdrawal?
+
+    /**
+     * In one transaction: [documentId]'s withdrawal row, [DocumentWithdrawal.PENDING] (kept as it is when one is
+     * there: the first request's reason, person and [DocumentWithdrawal.statusBefore] stay), and the status
+     * `withdrawn` on every catalogued version.
+     * Answers the row as it now is.
+     */
+    fun beginWithdrawal(
+        documentId: String,
+        reason: String,
+        withdrawnBy: String,
+        at: java.time.Instant,
+    ): DocumentWithdrawal
+
+    /** A pending withdrawal turns [DocumentWithdrawal.DONE] with the Store's answer; a done one stays as it is. */
+    fun finishWithdrawal(
+        documentId: String,
+        storeCounts: String,
+        at: java.time.Instant,
+    ): DocumentWithdrawal
 }
 
 class InMemoryAssetCatalog : AssetCatalog {
@@ -218,6 +273,53 @@ class InMemoryAssetCatalog : AssetCatalog {
     @Synchronized
     override fun documents(): List<CatalogDocument> = documents.values.toList()
 
+    private val withdrawals = linkedMapOf<String, DocumentWithdrawal>()
+
+    @Synchronized
+    override fun withdrawal(documentId: String): DocumentWithdrawal? = withdrawals[documentId]
+
+    @Synchronized
+    override fun beginWithdrawal(
+        documentId: String,
+        reason: String,
+        withdrawnBy: String,
+        at: java.time.Instant,
+    ): DocumentWithdrawal {
+        val before =
+            withdrawals[documentId]?.statusBefore
+                ?: statusBeforeJson(documents.values.filter { it.document.documentId == documentId })
+        documents.replaceAll { (id, _), d ->
+            if (id != documentId) {
+                d
+            } else {
+                d.copy(
+                    document =
+                        d.document
+                            .toBuilder()
+                            .setStatus(DocumentWithdrawal.WITHDRAWN)
+                            .build(),
+                )
+            }
+        }
+        return withdrawals.getOrPut(documentId) {
+            DocumentWithdrawal(documentId, DocumentWithdrawal.PENDING, reason, withdrawnBy, at, statusBefore = before)
+        }
+    }
+
+    @Synchronized
+    override fun finishWithdrawal(
+        documentId: String,
+        storeCounts: String,
+        at: java.time.Instant,
+    ): DocumentWithdrawal {
+        val w = withdrawals.getValue(documentId)
+        if (w.state == DocumentWithdrawal.DONE) return w
+        return w.copy(state = DocumentWithdrawal.DONE, doneAt = at, storeCounts = storeCounts).also {
+            withdrawals[documentId] =
+                it
+        }
+    }
+
     override fun record(asset: AssetRecord): AssetRecord {
         assets[asset.id] = asset
         return asset
@@ -247,3 +349,10 @@ class InMemoryAssetCatalog : AssetCatalog {
         return true
     }
 }
+
+/** `{"<version>": "<status>"}` of [versions], as `document_withdrawals.status_before` keeps it. */
+internal fun statusBeforeJson(versions: List<CatalogDocument>): String =
+    kotlinx.serialization.json
+        .buildJsonObject {
+            versions.forEach { put(it.document.version, kotlinx.serialization.json.JsonPrimitive(it.document.status)) }
+        }.toString()

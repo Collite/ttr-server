@@ -133,6 +133,47 @@ class ExposedProcessingState(
                 .singleOrNull()
                 ?.toPlan()
 
+        override fun documentsOf(documentId: String): List<DocumentState> =
+            Documents
+                .selectAll()
+                .where { Documents.documentId eq documentId }
+                .orderBy(Documents.registeredAt to SortOrder.ASC)
+                .map { it.toDocument() }
+
+        override fun lockDocument(documentId: String) {
+            jdbc.prepareStatement("SELECT version FROM documents WHERE document_id = ? FOR UPDATE").use { ps ->
+                ps.setString(1, documentId)
+                ps.executeQuery().use { while (it.next()) Unit }
+            }
+        }
+
+        override fun documentWithdrawn(documentId: String): Boolean =
+            jdbc.prepareStatement("SELECT status FROM documents WHERE document_id = ? FOR KEY SHARE").use { ps ->
+                ps.setString(1, documentId)
+                ps.executeQuery().use { rs ->
+                    var withdrawn = false
+                    while (rs.next()) if (rs.getString(1) == DocumentState.WITHDRAWN) withdrawn = true
+                    withdrawn
+                }
+            }
+
+        override fun inFlightRuns(documentId: String): List<String> =
+            jdbc.prepareStatement(IN_FLIGHT_RUNS).use { ps ->
+                ps.setString(1, documentId)
+                ps.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
+            }
+
+        override fun inFlightSubjectRuns(subjectIds: Collection<String>): List<String> =
+            if (subjectIds.isEmpty()) {
+                emptyList()
+            } else {
+                jdbc.prepareStatement(IN_FLIGHT_SUBJECT_RUNS).use { ps ->
+                    ps.setString(1, PlanRow.KIND_SUBJECT)
+                    ps.setArray(2, jdbc.createArrayOf("text", subjectIds.toTypedArray()))
+                    ps.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
+                }
+            }
+
         override fun lockPlan(planId: String): PlanRow? {
             jdbc.prepareStatement("SELECT plan_id FROM plans WHERE plan_id = ? FOR UPDATE").use { ps ->
                 ps.setString(1, planId)
@@ -685,3 +726,11 @@ class ExposedProcessingState(
 
 /** The advisory-lock key of [StateTx.lockApprovals] (`docwhap` in ASCII) — one key for the whole database. */
 private const val APPROVAL_LOCK = 0x646F6377686170L
+
+/** A document's runs in flight: `status` is empty until the run's completion is recorded. */
+private const val IN_FLIGHT_RUNS = "SELECT run_id FROM runs WHERE document_id = ? AND status = '' ORDER BY run_id"
+
+/** The runs in flight of the subject plans of some subjects (every generation). */
+private const val IN_FLIGHT_SUBJECT_RUNS =
+    "SELECT r.run_id FROM runs r JOIN plans p ON p.plan_id = r.plan_id " +
+        "WHERE p.kind = ? AND p.subject_id = ANY(?) AND r.status = '' ORDER BY r.run_id"
