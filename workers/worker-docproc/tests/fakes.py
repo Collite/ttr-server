@@ -28,9 +28,9 @@ from docproc.sdk.models import (
     Unit,
 )
 from docproc.sdk.store import StoreError, own_units
-from tests.conftest import CONTRACTS, WORKER
+from tests.conftest import CONTRACTS, DX
 
-PACK = WORKER / "tests/fixtures/packs/hartland-mini"
+PACK = DX / "packs/hartland-mini"
 
 
 def _response(name: str) -> dict[str, Any]:
@@ -239,7 +239,7 @@ class PackManager:
                     "feedsRecords": model_entries[key]["feeds_records"],
                 }
             )
-        engine_root = WORKER / "tests/fixtures/types"
+        engine_root = DX / "types"
         if (engine_root / "engine.yaml").exists():
             engine = yaml.safe_load((engine_root / "engine.yaml").read_text())
             for entry in engine["types"]:

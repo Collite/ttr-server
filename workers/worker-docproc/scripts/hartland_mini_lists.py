@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-PACK = Path(__file__).resolve().parents[1] / "tests/fixtures/packs/hartland-mini"
+PACK = Path(__file__).resolve().parents[3] / "shared/proto/fixtures/dx/packs/hartland-mini"
 MODIFIERS = [
     ("dříve", "temporal_context"),
     ("předtím", "temporal_context"),

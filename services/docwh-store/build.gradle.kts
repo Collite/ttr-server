@@ -57,14 +57,15 @@ jib {
     }
 }
 
-val workerFixtures = rootProject.file("workers/worker-docproc/tests/fixtures")
-val dxContracts = workerFixtures.resolve("contracts")
+// The DX fixtures have one source: the contracts at the top of shared/proto/fixtures/dx, the pack below.
+val dxFixtures = rootProject.file("shared/proto/fixtures/dx")
+val dxContracts = dxFixtures
 
 tasks.test {
     useJUnitPlatform()
     systemProperty("file.encoding", "UTF-8")
 
-    val pack = workerFixtures.resolve("packs/hartland-mini")
+    val pack = dxFixtures.resolve("packs/hartland-mini")
     inputs.dir(dxContracts).withPropertyName("dxFixtures").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(pack).withPropertyName("dxPack").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("dx.fixtures", dxContracts.absolutePath)

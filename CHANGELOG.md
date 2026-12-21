@@ -25,6 +25,11 @@ outside this repo could notice is in.
   question, so a repeated question is always built from the model that is served now. Its answers carry `cache_miss`, and
   the receipt says `cache_hit: false`. The compiled plans of questions over tables are kept as before.
 
+- **New artefact `org.tatrman:dx-fixtures`:** the document extraction fixtures, released whole as resources under
+  `dx-fixtures/` with a sha256 index (`dx-fixtures/INDEX.sha256`). The work-item, completion and Store wire samples,
+  the structural type registry and schemas and the `hartland-mini` pack now have one source,
+  `shared/proto/fixtures/dx`; `worker-docproc`'s tests read it in place instead of their own copy. A repository that
+  tests against these fixtures depends on this artefact instead of keeping a copy.
 - **An `llm-extract` manifest can name a decoding profile:** `decoding: { profile: reasoning-low }` instead of
   `temperature`, `seed` and `max_output_tokens`. The values behind a name are the configuration of the service that runs
   the family, so `docwh-pipeline` accepts any well-formed name and does not check that it exists. A manifest that has a

@@ -15,6 +15,7 @@ is listed in the generated [unit catalog](../catalog/units.md).
 | [diagnostics](#diagnostics) | not published | The registry of `RG-*` diagnostics shared by the understanding services. |
 | [doc-parser](#doc-parser) | `org.tatrman:doc-parser` | Parses Markdown, HTML, PDF, plain text and JSON sections into a document node tree. |
 | [docwh-operator-auth](#docwh-operator-auth) | `org.tatrman:docwh-operator-auth` | Resolves operator bearer identities and realm roles for the document warehouse Pipeline. |
+| [dx-fixtures](#dx-fixtures) | `org.tatrman:dx-fixtures` | The document extraction fixtures as resources, with a sha256 index. |
 | [dx-protocol](#dx-protocol) | `org.tatrman:dx-protocol` | Document extraction work items and completions, the structural type registry, the pack YAML parser. |
 | [execution-receipt](#execution-receipt) | not published | The one builder of a `worker.v1.ExecutionReceipt`. |
 | [fuzzy-common](#fuzzy-common) | `org.tatrman:fuzzy-common` | The serializable result types of a fuzzy match (the lex-matcher REST shape). |
@@ -131,6 +132,13 @@ Package `org.tatrman.docwh.pipeline.auth`. `BearerAuthenticator` resolves a bear
 against the keys of an `HttpJwksProvider`, a future expiry, and the configured issuer and audience.
 Fixture mode (`verifySignature = false`) decodes local test bearers and is for tests only.
 `CallerIdentity.toString()` redacts the bearer. The Pipeline owns role checks and visibility.
+
+## dx-fixtures
+
+No code: the document extraction fixtures of `shared/proto/fixtures/dx` (their one source) as resources under
+`dx-fixtures/`, unchanged. The work-item, completion and Store wire samples, the structural type registry and
+schemas and the `hartland-mini` pack. `dx-fixtures/INDEX.sha256` lists every file with its
+sha256. A repository that tests against the fixtures unpacks this artefact instead of keeping a copy.
 
 ## dx-protocol
 

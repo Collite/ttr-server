@@ -1,0 +1,2 @@
+description = "Releases the document extraction fixtures, their one source, as resources with a sha256 index."
+lifecycle = "experimental"

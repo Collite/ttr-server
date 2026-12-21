@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The DX message models, held to the shared JSON fixtures (``tests/fixtures/contracts``).
+"""The DX message models, held to the shared JSON fixtures (``shared/proto/fixtures/dx``).
 
 The JSON rules every model follows — the same as the Kotlin side (``dx-protocol``) and
 the proto3 JSON mapping: camelCase keys; a field at its default (None, "", 0, an empty

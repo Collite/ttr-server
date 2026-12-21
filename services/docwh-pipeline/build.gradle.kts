@@ -73,25 +73,16 @@ tasks.register<JavaExec>("docwhCli") {
     standardInput = System.`in`
 }
 
-val workerFixtures = rootProject.file("workers/worker-docproc/tests/fixtures")
+// The DX fixtures have one source: the contracts at the top of shared/proto/fixtures/dx, the pack, types and schemas below.
+val dxFixtures = rootProject.file("shared/proto/fixtures/dx")
 
 fun Test.docwhFixtures() {
     useJUnitPlatform()
     systemProperty("file.encoding", "UTF-8")
-    val contracts = workerFixtures.resolve("contracts")
-    val pack = workerFixtures.resolve("packs/hartland-mini")
-    val registry = rootProject.file("shared/proto/fixtures/dx")
-    systemProperty("dx.fixtures", contracts.absolutePath)
-    systemProperty("dx.pack.dir", pack.absolutePath)
-    systemProperty("dx.registry.fixtures", registry.absolutePath)
-    inputs.dir(contracts).withPropertyName("docwhContracts").withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.dir(pack).withPropertyName("docwhPack").withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.dir(registry.resolve("types")).withPropertyName("docwhTypes").withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs
-        .dir(
-            registry.resolve("schemas"),
-        ).withPropertyName("docwhSchemas")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("dx.fixtures", dxFixtures.absolutePath)
+    systemProperty("dx.pack.dir", dxFixtures.resolve("packs/hartland-mini").absolutePath)
+    systemProperty("dx.registry.fixtures", dxFixtures.absolutePath)
+    inputs.dir(dxFixtures).withPropertyName("dxFixtures").withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 tasks.test {

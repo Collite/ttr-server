@@ -10,11 +10,11 @@ Classic SnakeYAML 2.5 preserves the authored pack's PyYAML-compatible scalar typ
 and duplicate-key and unsafe-value refusals; the version is held, and `PackYamlSpec` says by what. Server's YAML Engine stays in its
 existing consumers.
 
-`shared/proto/fixtures/dx` contains four synthetic JSON samples and the registry
-and schema resources used by these modules. Compare the samples with
-`workers/worker-docproc/tests/fixtures/contracts` and the registry and schemas
-with `workers/worker-docproc/src/docproc/_data`. This module packages only
-`dx/types` and `dx/schemas` as production resources.
+`shared/proto/fixtures/dx` is the one source of the DX fixtures: the wire samples, the
+registry and schema resources, the `hartland-mini` pack. `dx-fixtures` releases it whole;
+the worker's packaged `workers/worker-docproc/src/docproc/_data` is held equal to its
+registry and schemas. This module packages only `dx/types` and `dx/schemas` as
+production resources.
 
 Run `./gradlew :shared:libs:kotlin:dx-protocol:test :shared:libs:kotlin:dx-protocol:ktlintCheck`.
 The module is published as `org.tatrman:dx-protocol` with the server libraries.

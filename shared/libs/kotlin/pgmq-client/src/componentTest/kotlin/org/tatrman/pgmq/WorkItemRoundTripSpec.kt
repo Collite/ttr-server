@@ -211,7 +211,7 @@ class WorkItemRoundTripSpec :
                     "--queue",
                     "work_noop_pk",
                     "--file",
-                    "tests/fixtures/contracts/workItem.json",
+                    File(fixtures, "workItem.json").absolutePath,
                 ) shouldContain
                     "\"sent\""
                 // the Python producer's message body is the fixture, key for key
