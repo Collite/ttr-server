@@ -48,6 +48,12 @@ outside this repo could notice is in.
   document as before. A family that was demoted to mentor or auditor in the same job loses its old live output even when
   its first shadow run failed.
 
+- **docwh-mcp — a refused call carries `errorCode`, and the chart sets the advertised address.** A refusal (an invalid
+  argument, a mart the caller may not read, a caller that is not authenticated) now has an `errorCode` field beside
+  `error`, with the same string, so the pod log shows the code; `error` and `detail` are unchanged. The chart sets
+  `DOCWH_MCP_SERVICE_ENDPOINT` to the release's own service in its namespace unless `extraEnv` already names it; an
+  estate that sets the full address renders as before.
+
 - **docwh-store — retrieval ties go to a match, not to a walk-only neighbour.** When two candidates reach exactly the
   same fused score, one with a match of its own (a vector or keyword signal, or a mention of a concept the call named)
   now ranks before one the structural walk reached alone; before, the graph-led candidate won the tie. A tie between two
