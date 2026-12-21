@@ -16,6 +16,12 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **docwh-store — retrieval ties go to a match, not to a walk-only neighbour.** When two candidates reach exactly the
+  same fused score, one with a match of its own (a vector or keyword signal, or a mention of a concept the call named)
+  now ranks before one the structural walk reached alone; before, the graph-led candidate won the tie. A tie between two
+  matches is decided as before: the graph-led one, then document order. No score, label, grounding rule or response
+  field changes: only the order within an exact tie, and with it which passages fill the last places of a short answer.
+
 - **connect-openmetadata 0.1.5 — its own small image.** The image no longer builds on OpenMetadata's
   `ingestion-base:2.0.6`, which brought about 430 packages the connector never imports, among them `brotli` 1.2.0
   (CVE-2026-111497, critical). It is now our `python:3.13-slim` base, pinned by digest, with exactly the packages of
