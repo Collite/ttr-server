@@ -4,7 +4,7 @@ import json
 from docproc.runtime.registry import RunContext
 from docproc.sdk.models import Completion, CompletionStatus, Unit, WorkItem, canonical
 from docproc.sdk.protocol import ProtocolWriter
-from tests.conftest import CONTRACTS
+from tests.conftest import CONTRACTS, WORKER
 from tests.fakes import PackManager
 
 
@@ -19,7 +19,7 @@ def test_canonical_noop_summary_and_errors() -> None:
     )
     document = ProtocolWriter().document(context, completion)
     text = canonical(document)
-    assert text == (CONTRACTS.parent / "protocol/noop.json").read_text()
+    assert text == (WORKER / "tests/fixtures/protocol/noop.json").read_text()
     assert "private source text" not in text and "payloadJson" not in text
     assert document["scope"] == {"turnId": item.run_id} and len(document["turns"]) == 1
     completion.status, completion.error = CompletionStatus.FAILED, "timeout"

@@ -40,8 +40,10 @@ serialized path. `METADATA_STRICT_SWAP=false` restores partial publication for d
 
 **No bundled model.** With no content source configured, startup exits non-zero with `no_model_source_configured`.
 With a source that cannot load, the service starts unready: `/ready` answers 503 until every configured source has
-loaded once, and a never-loaded source is retried every 5 s, backing off to 60 s. Once a source has loaded, a later
-failure keeps the last good model and readiness stays up. An offline fallback is opt-in:
+loaded once, and a never-loaded source is retried every 5 s, backing off to 60 s. It also stays unready until the stored
+queries of that first model are parsed, for at most 120 s; ready after the limit, `/status` says why in `ready_note`.
+Once a source has loaded, a later failure keeps the last good model and readiness stays up. A later model does not take
+the service out of readiness while its queries are parsed; `queries_unparsed` on `/status` counts them. An offline fallback is opt-in:
 `METADATA_GIT_FALLBACK=local-model` with `METADATA_TTR_ROOT=<dir>` serves that directory while the repository is
 unavailable (never merged with it), and `/status` reports `serving_fallback: true`.
 
@@ -73,8 +75,8 @@ Read routes return 503 `{"error":"model not loaded"}` before the first model is 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | liveness |
-| GET | `/ready` | 200 once every configured source has loaded; 503 with the reason otherwise |
-| GET | `/status` | serving model, last attempt and success, source board, issues (see above) |
+| GET | `/ready` | 200 once every configured source has loaded and the first model's stored queries are parsed; 503 with the reason otherwise |
+| GET | `/status` | serving model, last attempt and success, source board, issues, `queries_unparsed`, `ready_note` (see above) |
 | GET | `/metrics` | Prometheus scrape |
 | POST | `/refresh` | reload now; optional `branch` and `source_id`. Answers `status` (`ok`, `partial`, `failed`, `rejected`), `model_version`, `swapped`, per-source results |
 | POST | `/admin/reload-stop-words` | reload the search stop-word lists; needs header `X-Admin-Token` equal to `metadata.admin.token` (unset refuses every call) |

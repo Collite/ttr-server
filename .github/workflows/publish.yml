@@ -11,7 +11,7 @@ name: Publish server libraries (GH Packages)
 #     db-common · data-formatter · lex-matcher-core · text · fuzzy-common ·
 #     whois-common · keycloak-auth · meta-client · llm-client · transfer-core ·
 #     grounding-core · grounding-lexicon ·
-#     proto-docwh · dx-protocol · pgmq-client · doc-parser · docwh-operator-auth
+#     proto-docwh · dx-protocol · dx-fixtures · pgmq-client · doc-parser · docwh-operator-auth
 #   (capabilities-client trimmed — no external consumer; see build.gradle.kts.)
 #   FZ-P3 added lex-matcher-core (the extracted fuzzy engine, consumed by a downstream platform)
 #   and text (its S-2 fold dependency — the RG-P0.S3 cross-repo consumer landed).
@@ -22,7 +22,8 @@ name: Publish server libraries (GH Packages)
 #   service in ttr-platform builds on them as published artefacts (OL-C28). Their only project
 #   edges are server-proto and text, both already in the set.
 #   The document warehouse added its five libraries: proto-docwh, dx-protocol, pgmq-client,
-#   doc-parser and docwh-operator-auth.
+#   doc-parser and docwh-operator-auth; then dx-fixtures, the DX fixtures released as one
+#   artefact so that no other repository keeps a copy.
 #
 # Version comes from the tag via -Ptatrman-server.version (the build reads that
 # gradle property, NOT -Pversion). RO-24: never re-cut an existing version.

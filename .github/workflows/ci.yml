@@ -445,8 +445,8 @@ jobs:
   # DX-P3 S3.1 — worker-docproc: runtime, clients, shared fixtures, pgmq bus
   # and the message models. ruff + mypy --strict + pytest, the component tier included (testcontainers-python
   # on postgres:18-alpine with the automation service's vendored pgmq SQL). Runs on every PR from the day the
-  # module exists, so it never becomes another dark tier. The kantheon fixture-identity checks skip here (no
-  # kantheon checkout); they run where both repos sit side by side.
+  # module exists, so it never becomes another dark tier. Its fixtures are the one source in shared/proto/fixtures/dx,
+  # read in place.
   worker-docproc:
     runs-on: ubuntu-latest
     permissions:

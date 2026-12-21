@@ -11,7 +11,7 @@ from docproc.kinds.link import Link
 from docproc.kinds.nlp_pipeline import NlpPipeline
 from docproc.runtime.registry import KindResult, RunContext
 from docproc.sdk.models import Annotation, Span, Unit, UnitKind, canonical
-from tests.conftest import WORKER
+from tests.conftest import DX
 from tests.extraction import registry
 from tests.fakes import FakeWarehouse, concept_page, page_hit
 from tests.fakes_lexmatcher import RecordedLexMatcher, recorded_lexmatcher
@@ -524,12 +524,12 @@ def test_confident_links_are_unchanged_by_candidates_on_abstain(doc: str) -> Non
     assert all(a.payload().get("linkMethod") != "abstain" for a in outputs[0])
 
 
-LINK_PICK_INPUT = WORKER / "tests/fixtures/contracts/link.abstained.json"
+LINK_PICK_INPUT = DX / "link.abstained.json"
 
 
 def link_pick_input() -> dict[str, list[dict[str, Any]]]:
-    """What link-pick reads after this linker ran (S4.1f T3, mirrored byte for byte into kantheon's
-    `shared/proto/fixtures/dx/`): the Mentions of two real Hartland replays (hartland.json) the linker abstains on, a
+    """What link-pick reads after this linker ran (S4.1f T3, `shared/proto/fixtures/dx/`, released in
+    `org.tatrman:dx-fixtures`): the Mentions of two real Hartland replays (hartland.json) the linker abstains on, a
     five-way tie at 1.006 ("sluchátka", a margin abstain) and a best of 0.348 ("Aurora lamp", below `abstain_below`),
     then the first PX mention it links (review-002), all as the store lists them (ids, producer, run)."""
     from google.protobuf.json_format import ParseDict
@@ -573,7 +573,7 @@ def link_pick_input() -> dict[str, list[dict[str, Any]]]:
 
 def test_the_link_pick_input_fixture_is_this_linkers_output() -> None:
     """kantheon's link-pick spec reads only linker-produced Mentions (S4.1f: no hand-written candidates). Re-record
-    with DX_RECORD=1 and copy the file to kantheon's shared/proto/fixtures/dx/ (fixtures-check holds them equal)."""
+    with DX_RECORD=1; the file is the one source in shared/proto/fixtures/dx/."""
     import os
 
     want = link_pick_input()

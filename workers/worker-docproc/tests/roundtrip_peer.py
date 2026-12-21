@@ -4,7 +4,7 @@
 cross-language legs::
 
     python tests/roundtrip_peer.py setup    --dsn URL
-    python tests/roundtrip_peer.py produce  --dsn URL --queue work_noop --file tests/fixtures/contracts/workItem.json
+    python tests/roundtrip_peer.py produce  --dsn URL --queue work_noop --file ../../shared/proto/fixtures/dx/workItem.json
     python tests/roundtrip_peer.py consume  --dsn URL --queue work_noop --vt 5 [--crash-before-ack]
 
 ``consume`` is a ``noop`` step: it "writes annotations" (one ``fake_silver`` row keyed by
