@@ -141,6 +141,20 @@ subprojects {
             }
         }
 
+        // What the component tests need beyond the unit build, downloaded without compiling or running them. The CI job
+        // that saves the dependency cache runs it: the jobs that run the component tests read that cache offline.
+        tasks.register("componentTestDependencies") {
+            group = "verification"
+            description = "Downloads the libraries of the component tests."
+            val libraries =
+                files(
+                    configurations.named("componentTestCompileClasspath"),
+                    configurations.named("componentTestRuntimeClasspath"),
+                )
+            inputs.files(libraries)
+            doLast { logger.info("{} files", libraries.files.size) }
+        }
+
         // The unit `test` gate must never run a component/integration spec.
         // Fail fast if either higher tier's output leaks onto the unit classpath.
         val higherTierClassesDirs =

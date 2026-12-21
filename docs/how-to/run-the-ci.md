@@ -49,6 +49,15 @@ without an entry. With a new key a job starts from an older entry of the same Gr
 it saves nothing and ends red. GitHub removes an entry that nothing has read for seven days, or the ones read longest ago when the
 repository is over its limit. A job that finds no entry downloads what it needs.
 
+A job that finds the entry for exactly its dependency files runs Gradle offline, so no registry of libraries can turn it
+red. Only `build` always runs online. If a job fails with "No cached version … available for offline mode", it needs a
+library that `build` never downloads. Such a change passes its own pull request, because a new library also changes the
+key; the first red run comes after the merge. Make `build` download the library before it saves the cache, with a Gradle
+task such as `componentTestDependencies`. The task belongs in a `.gradle.kts` file: that changes the key, and without a
+new key `build` finds the old entry and saves nothing. If only a workflow changes, raise `v1` in the `key` and the
+`restore-keys` of `.github/actions/gradle-dependencies`. `--offline` shows the same failure locally, unless your own Gradle cache already
+holds the library.
+
 ## Release and maintenance workflows
 
 | Workflow | Trigger | What it does |
