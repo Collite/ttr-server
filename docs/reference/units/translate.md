@@ -29,14 +29,21 @@ through [query-mcp](query-mcp.md). Image `ghcr.io/collite/translate`; Helm value
 refused with `join_unconditioned` instead of running as a Cartesian product. A comma list or a `CROSS JOIN` runs, with
 a `JOIN_*` warning naming the sides.
 
+**Stored queries of a new model.** Metadata serves a model before it has parsed the model's stored queries. Translate
+waits for them: it keeps the model it has (at start, `/ready` stays 503) and asks again every
+`METADATA_INITIAL_RETRY_SECONDS`. A query that fails to parse does not hold the model back. After
+`METADATA_UNPARSED_LIMIT_SECONDS` it takes the model as it is, logs a warning with the names of the unparsed queries,
+sets `model_taken_unparsed` on `/status`, and keeps asking at the short interval. A question about an entity over a
+stored query without a plan is refused with `saved_query_not_parsed` and the query's name.
+
 ## HTTP routes
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | liveness |
 | GET | `/ready` | 200 once the first model snapshot has loaded (or in fixture mode); 503 `OUT_OF_SERVICE` while it serves the boot fixture |
-| GET | `/status` | model version, gRPC port, entity, relation and saved-query counts, time of the last successful refresh |
-| POST | `/refresh` | re-poll metadata now, so a new model version reaches the plans translate emits |
+| GET | `/status` | model version, gRPC port, entity, relation and saved-query counts, `model_taken_unparsed`, `unparsed_query_count`, `waiting_for_parse`, time of the last successful refresh |
+| POST | `/refresh` | re-poll metadata now, so a new model version reaches the plans translate emits. 202 with `status: waiting` while metadata is still parsing the new model's stored queries: the model served so far stays, and the new one follows by itself |
 
 ## Configuration
 
@@ -48,7 +55,8 @@ a `JOIN_*` warning naming the sides.
 | `METADATA_GRPC_HOST`, `METADATA_GRPC_PORT` | `localhost`, `7261` | metadata |
 | `METADATA_POLL_INTERVAL_SECONDS` | `600` | steady-state model poll |
 | `METADATA_SNAPSHOT_DEADLINE_SECONDS` | `30` | deadline of the `GetSnapshot` fetch |
-| `METADATA_INITIAL_RETRY_SECONDS` | `5` | retry interval until the first model has loaded |
+| `METADATA_INITIAL_RETRY_SECONDS` | `5` | retry interval until the first model has loaded, and while a model's stored queries are unparsed |
+| `METADATA_UNPARSED_LIMIT_SECONDS` | `120` | how long translate waits for the stored queries of a new model |
 | `TRANSLATE_PLACED_PACKAGES` | empty | comma-separated packages whose unbound entities own the same-name table in the connection's schema |
 | `TRANSLATE_PLACED_ENTITIES` | empty | the same, for single entities |
 | `TRANSLATE_REFUSE_UNCONDITIONED_BARE_JOINS` | `true` | refuse an unconditioned bare `JOIN`; `false` runs it with a warning |

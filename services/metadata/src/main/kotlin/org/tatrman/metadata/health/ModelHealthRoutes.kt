@@ -31,12 +31,15 @@ const val NO_MODEL_SOURCE_HELP =
         "with METADATA_TTR_ROOT=<model dir>, " +
         "or use -Dmetadata.sources.local-model.enabled=true with METADATA_TTR_ROOT=<model dir>"
 
+/** The reason while the model is served and its stored queries are not parsed yet. */
+internal const val PARSING = "stored queries are being parsed"
+
 /**
  * `/ready` and `/status` (ttr-server#180).
  *
- * `/ready` answers 200 only when every configured source has loaded at least once and the model
- * built from those loads is swapped in ([SourceLoadBoard.isReady]); until then it answers 503 with
- * a one-line reason.
+ * `/ready` answers 200 only when every configured source has loaded at least once, the model
+ * built from those loads is swapped in ([SourceLoadBoard.isReady]) and the stored queries of that first
+ * model are parsed ([FirstParseGate]); until then it answers 503 with a one-line reason.
  * `/status` always answers 200 and carries the per-source detail: what each source is, whether it
  * has loaded, when it last tried and succeeded, and the last error. `strict_swap` advertises the
  * configured publication policy. `issues` includes rejected model diagnostics as well as optional
@@ -47,10 +50,12 @@ fun Route.modelHealthRoutes(
     registry: MetadataRegistry,
     board: SourceLoadBoard,
     refresher: GuardedRefresher? = null,
+    firstParse: FirstParseGate? = null,
 ) {
     get("/ready") {
         val (snap, ready) = synchronized(registry) { registry.read().let { it to board.isReady(it?.swappedAt) } }
-        if (snap != null && ready) {
+        val open = snap != null && ready && firstParse?.isOpen(snap) != false
+        if (snap != null && open) {
             call.respondJson(
                 buildJsonObject {
                     put("status", "UP")
@@ -61,7 +66,7 @@ fun Route.modelHealthRoutes(
             call.respondJson(
                 buildJsonObject {
                     put("status", "NOT_READY")
-                    put("reason", notReadyReason(board))
+                    put("reason", if (snap != null && ready) PARSING else notReadyReason(board))
                 },
                 HttpStatusCode.ServiceUnavailable,
             )
@@ -124,11 +129,13 @@ fun Route.modelHealthRoutes(
                 }
                 put("service", "metadata")
                 put("strict_swap", board.strictSwap)
-                put("ready", ready)
+                put("ready", ready && (snap == null || firstParse?.isOpen(snap) != false))
+                put("ready_note", snap?.let { firstParse?.note(it) }.orEmpty())
                 put("model_loaded", snap != null)
                 put("model_version", snap?.model?.version?.value ?: "")
                 put("object_count", snap?.graph?.size() ?: 0)
                 put("queries_total", snap?.model?.queries?.size ?: 0)
+                put("queries_unparsed", snap?.let { firstParse?.unparsed(it)?.size } ?: 0)
                 if (sourceStates.isEmpty()) put("error", NO_MODEL_SOURCE)
                 putJsonArray("issues") {
                     sourceStates

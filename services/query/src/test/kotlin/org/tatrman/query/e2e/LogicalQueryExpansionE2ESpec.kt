@@ -4,8 +4,11 @@ package org.tatrman.query.e2e
 import com.google.protobuf.kotlin.toByteString
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
+import org.tatrman.common.v1.ResponseMessage
+import org.tatrman.common.v1.Severity
 import org.tatrman.plan.v1.ColumnRef
 import org.tatrman.plan.v1.Expression
 import org.tatrman.plan.v1.NamedExpression
@@ -113,15 +116,14 @@ class LogicalQueryExpansionE2ESpec :
         ) {
             val parses = mutableListOf<ParseRequest>()
             val validated = mutableListOf<PlanNode>()
+            var refusal: ResponseMessage? = null
             val service =
                 QueryServiceImpl(
                     TranslatorClient { req ->
                         synchronized(parses) { parses += req }
-                        ParseResponse
-                            .newBuilder()
-                            .setPlan(if (req.targetSchema == SchemaCode.ER) erPlan else physical)
-                            .setContext(req.context)
-                            .build()
+                        val answer = ParseResponse.newBuilder().setContext(req.context)
+                        refusal?.let { answer.addMessages(it).build() }
+                            ?: answer.setPlan(if (req.targetSchema == SchemaCode.ER) erPlan else physical).build()
                     },
                     if (detected == SchemaCode.ER) {
                         detect
@@ -173,6 +175,32 @@ class LogicalQueryExpansionE2ESpec :
             h.service.run(request).toList()
             h.parses.count { it.targetSchema == SchemaCode.ER } shouldBe 2
             h.validated.filter { it.hasProject() && it.project.hasExpandedFrom() }.size shouldBe 2
+        }
+
+        // Translate refuses while the model's stored queries are unparsed; the refusal must not outlive that moment.
+        "Run — a refused question is not cached: once the query is parsed, the same text runs its expanded plan" {
+            val h = Harness()
+            h.refusal =
+                ResponseMessage
+                    .newBuilder()
+                    .setSeverity(Severity.ERROR)
+                    .setCode("saved_query_not_parsed")
+                    .setHumanMessage("The question reads a stored query that has no plan: er.query.shopper_revenue")
+                    .build()
+            val refused = h.service.run(request).toList()
+            refused.flatMap { it.messagesList }.single { it.severity == Severity.ERROR }.let {
+                it.code shouldBe "translator_rejected"
+                it.humanMessage shouldContain "er.query.shopper_revenue"
+            }
+            h.validated shouldBe emptyList()
+
+            h.refusal = null
+            h.service
+                .run(request)
+                .toList()
+                .flatMap { it.messagesList }
+                .none { it.severity == Severity.ERROR } shouldBe true
+            h.validated.first() shouldBe expandedEr
         }
 
         "Run — a plan with no stacked entity is cached as before" {

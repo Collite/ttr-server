@@ -46,6 +46,7 @@ import org.tatrman.metadata.cn.PromotionTarget
 import org.tatrman.metadata.cn.VocabularySource
 import org.tatrman.metadata.cn.candidateRoutes
 import org.tatrman.metadata.export.metadataExportRoutes
+import org.tatrman.metadata.health.FirstParseGate
 import org.tatrman.metadata.health.SourceLoadBoard
 import org.tatrman.metadata.health.NO_MODEL_SOURCE
 import org.tatrman.metadata.health.NO_MODEL_SOURCE_HELP
@@ -210,6 +211,7 @@ fun Application.module(config: Config) {
     // against the new model in the background; the gRPC surface reads the live status from here.
     val parseState = QueryParseState()
     val parseWorker = QueryParseWorker()
+    val firstParse = FirstParseGate(parseState)
     registry.addListener { snapshot ->
         parseState.reset(snapshot.model.version.value, snapshot.model.queries.keys)
         parseWorker.parseAll(snapshot.model, parseState, snapshot.bindingPackages())
@@ -296,7 +298,7 @@ fun Application.module(config: Config) {
     routing {
         get("/health") { call.respond(buildJsonObject { put("status", "UP") }) }
         // ttr-server#180 — /ready waits for the configured source; /status says what each source did.
-        modelHealthRoutes(registry, loadBoard, refresher)
+        modelHealthRoutes(registry, loadBoard, refresher, firstParse)
         // Phase 09 B4 / DF-M16 — Prometheus scrape endpoint.
         get("/metrics") {
             call.respondText(meterRegistry.scrape(), ContentType.Text.Plain)

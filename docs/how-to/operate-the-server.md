@@ -37,6 +37,12 @@ curl -fsS -X POST http://translate:7275/refresh   # re-read the model from metad
 curl -fsS -X POST http://query:7305/refresh       # drop every cached compiled plan
 ```
 
+`metadata` parses the new model's stored queries after it has loaded the model. If `translate` answers 202 with
+`status: waiting`, it takes the new model by itself as soon as they are parsed: wait until `waiting_for_parse` on its
+`GET /status` is `false`, then refresh `query`. An older `translate` has no such field and takes the model unparsed.
+There, compare `saved_query_count` on its `GET /status` with the count from before, and post `/refresh` again until it
+is back; a lower count means that entities over stored queries are refused until the next poll.
+
 The refresh routes are unauthenticated; keep the HTTP ports inside the cluster.
 
 `chrono`, `geo`, `money`, `lex-matcher` and `charon` have their own `/refresh`. `POST /admin/reload-stop-words` on

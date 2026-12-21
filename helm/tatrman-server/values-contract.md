@@ -316,8 +316,8 @@ Keep each env name unique across the two legacy lists themselves. No cluster-spe
 
 **No fallback model (ttr-server#180).** Metadata bundles no model. If the repository can't be loaded (a
 bad token, a wrong branch or sub-path, no network), Metadata serves no model and its `/ready` answers 503
-until the source has loaded once; `GET /status` on Metadata shows the source and its last error. A
-source that loads but finds no model objects has not loaded.
+until the source has loaded once and its stored queries are parsed (for at most 120 s); `GET /status` on
+Metadata shows the source and its last error. A source that loads but finds no model objects has not loaded.
 
 ---
 

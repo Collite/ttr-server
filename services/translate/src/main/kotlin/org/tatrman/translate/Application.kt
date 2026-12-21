@@ -188,12 +188,20 @@ fun Application.module(config: Config) {
                     .filter { it.isNotEmpty() }
                     .toSet()
 
+            val unparsedLimitSeconds =
+                if (config.hasPath("metadata.unparsed-limit-seconds")) {
+                    config.getInt("metadata.unparsed-limit-seconds")
+                } else {
+                    120
+                }
+
             MetadataServiceModelHandleProvider(
                 getSnapshot = { req: GetSnapshotRequest ->
                     stub.withDeadlineAfter(snapshotDeadlineSeconds.toLong(), TimeUnit.SECONDS).getSnapshot(req)
                 },
                 refreshIntervalMs = pollSeconds * 1_000L,
                 initialRetryIntervalMs = initialRetrySeconds * 1_000L,
+                unparsedLimitMs = unparsedLimitSeconds * 1_000L,
                 endpoint = "$host:$port",
                 placedPackages = csvSet("translate.placed-packages"),
                 placedEntities = csvSet("translate.placed-entities"),
@@ -253,7 +261,7 @@ fun Application.module(config: Config) {
                 buildJsonObject {
                     put("status", JsonPrimitive(if (ready) "UP" else "OUT_OF_SERVICE"))
                     put("model_version", JsonPrimitive(modelProvider.current().currentVersion()))
-                    if (!ready) put("reason", JsonPrimitive("metadata not yet loaded; serving boot fixture"))
+                    if (!ready) put("reason", JsonPrimitive(notReadyReason(metadataProvider)))
                 },
             )
         }
@@ -262,7 +270,9 @@ fun Application.module(config: Config) {
             val erEntityCount = handle.entities(org.tatrman.plan.v1.SchemaCode.ER, "entity").size
             val erRelationCount = handle.relations().size
             val savedQueryCount = handle.savedQueries(org.tatrman.plan.v1.SchemaCode.OBJ, "query").size
-            val lastRefreshTs = (modelProvider as? MetadataServiceModelHandleProvider)?.lastSuccessfulRefreshTimestamp()
+            val metadataProvider = modelProvider as? MetadataServiceModelHandleProvider
+            val lastRefreshTs = metadataProvider?.lastSuccessfulRefreshTimestamp()
+            val unparsed = metadataProvider?.unparsedQueries().orEmpty()
             call.respond(
                 buildJsonObject {
                     put("service", JsonPrimitive("translate"))
@@ -271,6 +281,11 @@ fun Application.module(config: Config) {
                     put("er_entity_count", JsonPrimitive(erEntityCount))
                     put("er_relation_count", JsonPrimitive(erRelationCount))
                     put("saved_query_count", JsonPrimitive(savedQueryCount))
+                    // The model was taken before Metadata had parsed every stored query (the limit ran out).
+                    put("model_taken_unparsed", JsonPrimitive(unparsed.isNotEmpty()))
+                    put("unparsed_query_count", JsonPrimitive(unparsed.size))
+                    // Metadata offers a newer model and is still parsing its stored queries.
+                    put("waiting_for_parse", JsonPrimitive(metadataProvider?.waitingForParse() ?: false))
                     lastRefreshTs?.let { put("last_successful_refresh_timestamp", JsonPrimitive(it)) }
                 },
             )
@@ -293,10 +308,14 @@ fun Application.module(config: Config) {
                 return@post
             }
             runCatching { provider.refreshOnce() }.fold(
-                onSuccess = {
+                onSuccess = { outcome ->
+                    val waiting = outcome == MetadataServiceModelHandleProvider.Outcome.WAITING
                     call.respond(
+                        if (waiting) HttpStatusCode.Accepted else HttpStatusCode.OK,
                         buildJsonObject {
-                            put("status", JsonPrimitive("ok"))
+                            // waiting: Metadata is still parsing the new model's stored queries; the model named
+                            // here is the one served so far, and the new one follows without another call.
+                            put("status", JsonPrimitive(if (waiting) "waiting" else "ok"))
                             put("model_version", JsonPrimitive(modelProvider.current().currentVersion()))
                             provider.lastSuccessfulRefreshTimestamp()?.let {
                                 put("last_successful_refresh_timestamp", JsonPrimitive(it))
@@ -324,3 +343,10 @@ fun Application.module(config: Config) {
         grpcServer.shutdown()
     }
 }
+
+private fun notReadyReason(provider: MetadataServiceModelHandleProvider?): String =
+    if (provider?.waitingForParse() == true) {
+        "metadata has not parsed the model's stored queries yet; serving boot fixture"
+    } else {
+        "metadata not yet loaded; serving boot fixture"
+    }
