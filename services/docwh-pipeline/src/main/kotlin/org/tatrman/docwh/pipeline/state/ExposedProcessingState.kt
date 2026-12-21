@@ -217,6 +217,22 @@ class ExposedProcessingState(
                 .orderBy(Plans.createdAt to SortOrder.ASC, Plans.round to SortOrder.ASC, Plans.planId to SortOrder.ASC)
                 .map { it.toPlan() }
 
+        override fun subjectsWithPlans(
+            generation: String,
+            kind: String,
+            atLeast: Int,
+        ): List<String> =
+            Plans
+                .selectAll()
+                .where { (Plans.generation eq generation) and (Plans.kind eq kind) }
+                .map { it[Plans.subjectId] }
+                .filter { it.isNotEmpty() }
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it >= atLeast }
+                .keys
+                .sorted()
+
         override fun step(stepId: String): StepRow? =
             Steps
                 .selectAll()

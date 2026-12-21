@@ -161,6 +161,19 @@ class InMemoryProcessingState(
                 .filter { it.subjectId == subjectId && it.generation == generation && it.kind == kind }
                 .sortedWith(compareBy({ it.createdAt }, { it.round }, { it.planId }))
 
+        override fun subjectsWithPlans(
+            generation: String,
+            kind: String,
+            atLeast: Int,
+        ): List<String> =
+            d.plans.values
+                .filter { it.generation == generation && it.kind == kind && it.subjectId.isNotEmpty() }
+                .groupingBy { it.subjectId }
+                .eachCount()
+                .filterValues { it >= atLeast }
+                .keys
+                .sorted()
+
         override fun step(stepId: String): StepRow? = d.steps[stepId]
 
         override fun steps(planId: String): List<StepRow> = d.steps.values.filter { it.planId == planId }

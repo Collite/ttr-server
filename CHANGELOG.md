@@ -34,6 +34,23 @@ outside this repo could notice is in.
   - With an older `translate`, which names no model, `query` compares nothing and keeps no plans. The two can be
     updated in any order.
 
+- **`docwh-pipeline`: a subject's later live round retires its earlier rounds.** Before, every live round of a subject
+  kept its consolidated output active, so readers saw the Records of all rounds. Now a live round's answer supersedes
+  the same family's run of every earlier live round of the subject, in the document store and in the pipeline. A round
+  that answers after a later one is retired at once, and its steps that have not started are skipped. A later round's
+  `record-etl` step waits while an earlier round's is still running. A promoted reprocessing job retires every earlier
+  live round, not only the newest. `record-etl` families are not retired: they load nothing.
+
+- **`docwh-pipeline`: `POST /v1/subjects/retire-earlier` retires earlier live rounds left active by an earlier
+  release.** Body `{"dryRun": true|false, "subjectIds": [...]}`; `dryRun` is required. It needs `docwh-operator` and a
+  person's bearer; the service token is refused (`auth/person-required`). A dry run lists the runs and changes nothing;
+  the call is safe to repeat.
+
+- **`docwh-pipeline` refuses a pack whose `compile` family does not run per document (behaviour change).** A pack with
+  a `compile` at `unit: subject` or any other unit but `document` loaded before; it is now refused with
+  `manifest/compile-unit`. A compile's pages are not tied to the run that loaded them, so each live round of a subject
+  would leave its own pages and nothing could retire them. Compile at `unit: document`.
+
 - **`docwh-pipeline` — withdraw a document.** A new `POST /v1/documents/{documentId}/withdraw` with
   `{"reason": "…"}` withdraws every version of a registered document. It needs a person with `docwh-operator` who sees
   the document's mart; the service token is refused (`auth/person-required`). While a run of the document or of a

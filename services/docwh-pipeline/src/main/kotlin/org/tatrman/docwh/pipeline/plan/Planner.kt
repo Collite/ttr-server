@@ -227,6 +227,35 @@ class Planner(
         return ready
     }
 
+    /**
+     * Skips, with [why], every step of [step]'s plan downstream of it that has not started (WAITING or READY): the
+     * round [step] belongs to was retired on arrival by a later round, so its successors have nothing to add. A
+     * successor already QUEUED or RUNNING is left to finish. Answers the skipped step ids.
+     */
+    fun skipSuccessors(
+        tx: StateTx,
+        step: StepRow,
+        why: String,
+    ): Set<String> {
+        val steps = tx.steps(step.planId).associateBy { it.stepId }
+        val readers = readersOf(steps.values)
+        val skipped = linkedSetOf<String>()
+        val queue = ArrayDeque(listOf(step))
+        while (queue.isNotEmpty()) {
+            val src = queue.removeFirst()
+            for (id in readers[src.family].orEmpty()) {
+                val e = steps[id] ?: continue
+                if (id in skipped || !isSource(src, e)) continue
+                if (e.state != StepState.STEP_WAITING && e.state != StepState.STEP_READY) continue
+                tx.putStep(e.copy(state = StepState.STEP_SKIPPED, error = why, notBefore = null, updatedAt = tx.now))
+                skipped += id
+                queue.addLast(e)
+            }
+        }
+        if (skipped.isNotEmpty()) refreshStatus(tx, step.planId)
+        return skipped
+    }
+
     /** The WAITING subject steps whose `not_before` has passed, oldest first (the dispatcher's tick decides each). */
     fun dueSteps(
         tx: StateTx,
@@ -681,8 +710,31 @@ class Planner(
                 if (steps.any { !it.terminalOk }) return null
             }
         }
+        if (def.manifest.kind == RECORD_ETL_KIND && earlierRoundInFlight(tx, plan, s)) return null
         noRecords(tx, plan, s, def)?.let { return it }
         return evaluate(tx, def, s, plan, members)
+    }
+
+    /**
+     * A live round's `record-etl` step waits while an earlier live round of the subject has the same family's step in
+     * flight: that run read its round's Records already, and written after this one it would put the retired view back.
+     */
+    private fun earlierRoundInFlight(
+        tx: StateTx,
+        plan: PlanRow,
+        s: StepRow,
+    ): Boolean {
+        if (plan.generation != LIVE_GENERATION) return false
+        return tx
+            .plansOfSubject(plan.subjectId, plan.generation, PlanRow.KIND_SUBJECT)
+            .filter { it.round < plan.round }
+            .any { p ->
+                tx.steps(p.planId).any {
+                    it.family == s.family &&
+                        it.unitScope == s.unitScope &&
+                        (it.state == StepState.STEP_QUEUED || it.state == StepState.STEP_RUNNING)
+                }
+            }
     }
 
     /**

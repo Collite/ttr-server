@@ -317,6 +317,19 @@ class ManifestLoaderSpec :
             )
         }
 
+        "manifest/compile-unit — compile runs per document: a compile at any other unit is refused, saying why" {
+            for (unit in listOf("subject", "section")) {
+                val e =
+                    TestPack.refused(
+                        TestPack.with("processors/compile.yaml") { it.replace("unit: document", "unit: $unit") },
+                        "manifest/compile-unit",
+                        "processors/compile.yaml",
+                    )
+                e.detail shouldContain "unit: document"
+                e.detail shouldContain "nothing can retire them"
+            }
+        }
+
         "manifest/family-stem — family is the file's stem" {
             TestPack.refused(
                 TestPack.with("processors/lemmatize.yaml") {

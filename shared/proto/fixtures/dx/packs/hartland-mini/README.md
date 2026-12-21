@@ -8,7 +8,7 @@ pack**: the products, customers and claims are invented for the fixtures, in Har
 Module tests read it in place: their builds set the system property `dx.pack.dir` to this directory, so no module
 copies it. **This is its one source:** `org.tatrman:dx-fixtures` releases it, and a repository that tests against it
 unpacks that artefact instead of keeping a copy. `worker-docproc`'s `tests/test_pack_mirror.py` holds its JSON canonical
-and its documents NFC; Kantheon's `just fixtures-check` holds it to the rest of its rules.
+and its documents NFC; its `tests/test_dx_fixture_rules.py` holds it to the rest of the fixtures' rules.
 
 ## Feeds
 
@@ -44,7 +44,7 @@ cd <ttr-core> && just render-types --model <ttr-server>/shared/proto/fixtures/dx
     --entities review,claim --out <ttr-server>/shared/proto/fixtures/dx/packs/hartland-mini
 ```
 
-`index.json` pins `snapshotHash`, the content hash of `model/` (contracts §6). `fixtures-check` recomputes it, and each
+`index.json` pins `snapshotHash`, the content hash of `model/` (contracts §6). `test_dx_fixture_rules.py` recomputes it, and each
 file's sha256. `types/registry.yaml` holds the four model types; the structural set is P1 S1.1's `types/engine.yaml`.
 
 ## The golden reference (`golden/mini-gold-v1/`)
@@ -65,7 +65,7 @@ EN and CZ: two only a concept walk answers, two in colloquial Czech.
 (section), `c` (chunk), `m` (mention), `i` (import fact) or `st` (statement); `<n>` counts within the document. Tests
 resolve golden ids. They are never DB ids. Inside a statement payload, `spans[].unitId` is the section's `idx`.
 
-**Offsets** are Unicode code points over the section's NFC text, end exclusive. `fixtures-check` slices every mention
+**Offsets** are Unicode code points over the section's NFC text, end exclusive. `test_dx_fixture_rules.py` slices every mention
 span against its `surface`, and every statement span against its `verbatim`.
 
 **How the sections are cut.** This is the rule P2 S2.2's `split` is held to. Sections are built on docwh-store's

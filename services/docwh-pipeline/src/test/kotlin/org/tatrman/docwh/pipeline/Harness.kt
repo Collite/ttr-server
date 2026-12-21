@@ -52,6 +52,8 @@ class Harness(
     extraKinds: Map<String, HostedKind>? = null,
     shared: Harness? = null,
     lostState: Boolean = false,
+    /** False: a consumer without the warehouse, which retires nothing — a release from before earlier rounds were retired. */
+    consumerRetires: Boolean = true,
 ) {
     val clock: TestClock = shared?.clock ?: TestClock()
 
@@ -72,7 +74,7 @@ class Harness(
             dispatcher,
             metrics,
             lineage = LineageRecorder(state, catalog),
-            store = store,
+            store = store.takeIf { consumerRetires },
         )
     val hosted =
         HostedWorker(
