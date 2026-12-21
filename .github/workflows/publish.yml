@@ -107,6 +107,19 @@ jobs:
           echo "public=${PUBLIC}" >> "$GITHUB_OUTPUT"
           echo "Publishing server libraries version ${VERSION} (public=${PUBLIC})"
 
+      # A -RELEASE reaches people who have Maven Central only, while our builds take org.tatrman from GitHub
+      # Packages and never notice a dependency Central lacks. Asked before anything is published, so that a refusal
+      # leaves the version unused.
+      - name: Refuse a -RELEASE whose org.tatrman dependencies are not on Maven Central
+        if: ${{ steps.ver.outputs.public == 'true' }}
+        run: |
+          ./gradlew --no-configuration-cache -Ptatrman-server.version=${{ steps.ver.outputs.version }} generatePomFileForMavenPublication
+          mapfile -t poms < <(find shared -path '*/build/publications/maven/pom-default.xml' | sort)
+          python3 scripts/check_central_deps.py "${poms[@]}"
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Publish to GH Packages (staging lane)
         # GH-Packages-SPECIFIC task, not the generic `publish` aggregate: vanniktech
         # registers a `mavenCentral` repository, so `publish` now also pulls in

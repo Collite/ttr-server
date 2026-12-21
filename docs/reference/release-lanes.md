@@ -56,7 +56,14 @@ Maven Central is an output of the ecosystem, never an input. Every build in the 
 from GitHub Packages only: `settings.gradle.kts` excludes the group from Maven Central, so the two lanes cannot race
 and no build comes to depend on a public release by accident. The one exception is
 [`scripts/verify-public-resolution`](https://github.com/Collite/ttr-server/tree/master/scripts/verify-public-resolution),
-a standalone build whose only repository is Maven Central; it proves the public lane resolves anonymously.
+a standalone build whose only repository is Maven Central. A workflow started by hand runs it (publication to Central is paused
+until a general release, so it is not scheduled): every `org.tatrman` artifact on Central, at its newest release,
+resolved on its own without credentials.
+
+Because no build of ours reads Central, a `server-libs` `-RELEASE` tag is checked before it publishes anything:
+every `org.tatrman` dependency of the libraries, direct or not, must be among them or already on Central
+(`scripts/check_central_deps.py`). The run fails and names what is missing. Nothing has been published at that
+point; release the named artifacts to Central first (they come from `ttr-core`), or depend on versions that are there.
 
 ## The `server-libs` set
 
