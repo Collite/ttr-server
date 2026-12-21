@@ -24,6 +24,13 @@ outside this repo could notice is in.
   3.12 to 3.13, and the runtime carries no pip. A scan with Trivy 0.77.0 (linux/amd64) finds no critical and no high in
   the connector's packages; the high findings left are the base image's Debian packages, unfixed upstream.
 
+- **The `docwh-postgres` image is built on Debian 13.** Debian 12 has no fix for critical findings in its SQLite and
+  zlib packages. PostgreSQL 18.7, pgvector 0.8.7 and Apache AGE 1.8.0 are unchanged, and a data directory written by the
+  previous image opens on it. A database created with a libc locale other than `C` warns of a collation version mismatch
+  (the C library moves from 2.36 to 2.41): rebuild its indexes on text, then run
+  `ALTER DATABASE … REFRESH COLLATION VERSION`. A database in the `C` collation, the CloudNativePG default, is
+  unaffected.
+
 - **ER-to-DB translation preserves the namespace of explicitly mapped tables in the plan.** This adopts Core grammar and
   metadata 0.22.22 with translator and plan-proto 0.14.6. PostgreSQL SQL continues to use unqualified table names and
   rejects statements in which distinct tables would resolve to the same unqualified name.
