@@ -95,6 +95,21 @@ class ExposedGraphAdapter :
         }
     }
 
+    /** Per stored kind: the edges out of the nodes, the edges into them, then the nodes; a concept is refused. */
+    override fun removeNodes(nodes: Collection<GraphNodeRef>) {
+        nodes.groupBy { kindOf(it) }.forEach { (kind, group) ->
+            require(kind != GraphNodeRef.CONCEPT) { "a withdrawal never removes a concept node (they are shared)" }
+            val ids = group.map { it.id }
+            updateByIds(
+                "DELETE FROM graph_edges WHERE from_kind = ? AND from_qname = '' AND from_id = ANY(?)",
+                ids,
+                kind,
+            )
+            updateByIds("DELETE FROM graph_edges WHERE to_kind = ? AND to_qname = '' AND to_id = ANY(?)", ids, kind)
+            updateByIds("DELETE FROM graph_nodes WHERE kind = ? AND qname = '' AND id = ANY(?)", ids, kind)
+        }
+    }
+
     override fun neighbors(
         node: GraphNodeRef,
         edges: Set<GraphEdgeKind>,

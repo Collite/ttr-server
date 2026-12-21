@@ -1,0 +1,32 @@
+# What actionlint is told to leave alone, one entry per file and per rule, each with its reason.
+# Never a whole file or a whole rule. The scripts below work as they are; nothing proves an edit before the
+# workflow runs, so they are not rewritten for a style hint. Counts are those of the first run.
+paths:
+  # SC2174 (warning): mkdir -m with -p sets the mode of the deepest directory only, which is the one wanted here.
+  .github/workflows/n8n-base-mirror.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2174:.+'
+  # SC2010 (warning), two scripts: ls piped to grep over the names of the built wheels, which are plain.
+  .github/workflows/publish-python.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2010:.+'
+  # SC2001 (style): a sed where a ${variable//search/replace} would do.
+  .github/workflows/rehome-images.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2001:.+'
+  # SC2086 (info), two scripts: $OCI_LABELS is left unquoted on purpose, it is several arguments (the workflow says so).
+  .github/workflows/release-image.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2086:.+'
+  # SC2018 and SC2019 (info): tr over ASCII names, no accents or foreign alphabets in them.
+  .github/workflows/release-nlp-backends.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC201[89]:.+'
+  # SC2034 (warning): the counter of a retry loop, which the loop body does not read.
+  .github/workflows/release-private-automation-internal-0.11.54.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2034:.+'
+  # SC2016 (info): a yq expression in single quotes: it is meant for yq, not for the shell.
+  .github/workflows/scan-image.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2016:.+'

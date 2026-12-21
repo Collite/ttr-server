@@ -17,6 +17,12 @@ interface VectorPort {
     /** Idempotent upsert keyed by `(nodeKind, nodeId, modelId, modelVersion, runId)`. */
     fun upsert(vectors: List<NodeVectorRecord>)
 
+    /** A withdrawal: delete the vectors of [nodeIds] of [nodeKind], of every model and run; answers how many. */
+    fun deleteNodes(
+        nodeKind: String,
+        nodeIds: Collection<Long>,
+    ): Int
+
     /**
      * KNN recall (cosine) among the vectors of the model that embedded [query] ([modelId] + [modelVersion]), of the
      * [nodeKinds] asked (`chunk`, `page`), whose run is ACTIVE:

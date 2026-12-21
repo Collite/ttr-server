@@ -27,6 +27,12 @@ import org.tatrman.docwh.store.adapters.vector.VectorPort
  * chunking family) are bound.
  */
 class PgVectorAdapter : VectorPort {
+    /** `doc_vectors` lost its FK in V5, so nothing cascades here. */
+    override fun deleteNodes(
+        nodeKind: String,
+        nodeIds: Collection<Long>,
+    ): Int = updateByIds("DELETE FROM doc_vectors WHERE node_kind = ? AND node_id = ANY(?)", nodeIds, nodeKind)
+
     override fun upsert(vectors: List<NodeVectorRecord>) {
         if (vectors.isEmpty()) return
         val tx = TransactionManager.current()

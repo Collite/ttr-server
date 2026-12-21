@@ -27,6 +27,12 @@ interface NotebookPort {
     /** Source ids that are members of the mart — the keyword `query` scope. */
     fun memberSourceIds(notebookId: String): Set<Long>
 
+    /** A withdrawal: remove [nodeIds] of [kind] from every mart; answers how many memberships went. */
+    fun removeMembers(
+        kind: NodeKind,
+        nodeIds: Collection<Long>,
+    ): Int
+
     /** Each source's marts (its SOURCE memberships); a source in no mart is absent. */
     fun martsOfSources(sourceIds: Set<Long>): Map<Long, Set<String>>
 

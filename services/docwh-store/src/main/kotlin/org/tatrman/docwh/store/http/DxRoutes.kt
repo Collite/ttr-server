@@ -4,6 +4,8 @@ package org.tatrman.docwh.store.http
 import org.tatrman.docwh.compat.LegacyWarningJson
 import org.tatrman.docwh.store.service.NodeVectorInput
 import org.tatrman.docwh.store.service.VectorLoadService
+import org.tatrman.docwh.store.service.WithdrawService
+import org.tatrman.docwh.store.bench.GraphArm
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -42,8 +44,44 @@ fun Route.dxLoadRoutes(
     annotationLoad: AnnotationLoadService,
     ingestion: IngestionService,
     identity: CallerIdentity,
+    withdraw: WithdrawService? = null,
+    graphArm: GraphArm = GraphArm.MEMORY,
 ) {
     route("/load") {
+        // The pipeline's withdrawal of a registered document (its operator route calls this one)
+        post("/withdraw") {
+            if (!call.serviceOrRefuse(identity, "POST /load/withdraw")) return@post
+            val service =
+                withdraw ?: return@post call.respond(
+                    HttpStatusCode.NotImplemented,
+                    ErrorDto("withdraw_unavailable", "no withdrawal is wired in this profile"),
+                )
+            val req = call.dxBody(WithdrawRequestDto.serializer()) ?: return@post
+            if (req.documentId.isBlank()) {
+                return@post call.respond(
+                    HttpStatusCode.BadRequest,
+                    ErrorDto("document_id_required", "documentId is blank"),
+                )
+            }
+            val r = service.withdraw(req.documentId)
+            call.respondDx(
+                HttpStatusCode.OK,
+                WithdrawResponseDto.serializer(),
+                WithdrawResponseDto(
+                    documentId = r.documentId,
+                    sourceIds = r.sourceIds,
+                    units = r.units,
+                    annotations = r.annotations,
+                    chunkVectors = r.chunkVectors,
+                    pageVectors = r.pageVectors,
+                    memberships = r.memberships,
+                    pagesDropped = r.pagesDropped,
+                    pagesKept = r.pagesKept,
+                    graphArm = graphArm.name.lowercase(),
+                    standbyGraphStale = graphArm != GraphArm.MEMORY,
+                ),
+            )
+        }
         post("/annotations") {
             if (!call.serviceOrRefuse(identity, "POST /load/annotations")) return@post
             val req = call.dxBody(LoadAnnotationsRequestDto.serializer()) ?: return@post

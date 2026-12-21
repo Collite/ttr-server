@@ -36,7 +36,9 @@ import org.tatrman.docwh.pipeline.v1.StepState
 import org.tatrman.dx.protocol.Completion
 import org.tatrman.dx.protocol.CompletionStatus
 import org.tatrman.dx.protocol.RunVisibility
+import org.tatrman.dx.protocol.WorkItem
 import org.slf4j.LoggerFactory
+import java.nio.file.Path
 import ch.qos.logback.classic.Logger as LogbackLogger
 
 /**
@@ -244,6 +246,190 @@ class PromoteJobSpec :
                 it.status shouldBe JobStatus.JOB_RUNNING
             }
             h.store.superseded.shouldBeEmpty()
+        }
+
+        /** A copy of the PX pack with chunk-sentence's twin as a mentor in mini-rag; [v2] bumps it with chunk-recursive. */
+        fun mentored(v2: Boolean = false): Path {
+            val root = TestPack.copy()
+            val twin =
+                root
+                    .resolve("processors/chunk-sentence.yaml")
+                    .toFile()
+                    .readText()
+                    .replace("family: chunk-sentence", "family: chunk-sentence-mentor")
+                    .replace("role: primary", "role: mentor")
+            root
+                .write("processors/chunk-sentence-mentor.yaml", twin)
+                .edit(
+                    "pack.yaml",
+                ) { it.replace("chunk-sentence, lemmatize", "chunk-sentence, chunk-sentence-mentor, lemmatize") }
+            if (v2) {
+                for (family in listOf("chunk-recursive", "chunk-sentence-mentor")) {
+                    root.edit("processors/$family.yaml") { it.replace("version: 1", "version: 2") }
+                }
+            }
+            return root
+        }
+
+        fun Harness.failing(vararg families: String): (WorkItem) -> Completion =
+            { item ->
+                if (item.family in families) {
+                    Completion(
+                        item.runId,
+                        item.stepId,
+                        CompletionStatus.FAILED,
+                        error = "answer/empty",
+                        permanent = true,
+                    )
+                } else {
+                    docproc(item)
+                }
+            }
+
+        "a failed mentor step does not hold the document: promoted, the plan still PARTIAL" {
+            val h1 = Harness(PackLoader.load(mentored()))
+            Reprocessing.sheets(h1)
+            val pack = PackLoader.load(mentored(v2 = true))
+            val h = Harness(pack, shared = h1)
+            val job =
+                h.lifecycle.approve(
+                    h.lifecycle
+                        .detectChanges()
+                        .single()
+                        .jobId,
+                )
+            h.runToEnd(h.failing("chunk-sentence-mentor"))
+            val g1 =
+                h.lifecycle
+                    .affectedSet(job.jobId)
+                    .second
+                    .map { it.planId!! }
+            g1.size shouldBe 2
+            g1.forEach { h.plan(it).status shouldBe PlanStatus.PLAN_PARTIAL }
+
+            h.lifecycle.promoteJob(job.jobId).let {
+                it.status shouldBe JobStatus.JOB_PROMOTED
+                it.done shouldBe 2
+            }
+            h.state.tx { documents().map { it.planId } }.toSet() shouldBe g1.toSet()
+            for (planId in g1) {
+                h.plan(planId).status shouldBe PlanStatus.PLAN_PARTIAL
+                val steps = h.steps(planId)
+                steps.filter { it.family == "chunk-recursive" }.also { it.shouldNotBeEmpty() }.forEach {
+                    activeAt(h, it) shouldBe listOf(it.runId)
+                }
+                steps.filter { it.family == "chunk-sentence-mentor" }.also { it.shouldNotBeEmpty() }.forEach {
+                    it.state shouldBe StepState.STEP_FAILED
+                    it.visibility shouldBe "SHADOW"
+                    it.error shouldBe "answer/empty"
+                    activeAt(h, it).shouldBeEmpty()
+                }
+            }
+            // the failed mentor is at the pack's version: the next boot finds no change
+            Harness(pack, shared = h).lifecycle.detectChanges().shouldBeEmpty()
+        }
+
+        "a failed step of a primary family holds the document, with a failed mentor beside it too" {
+            for (failed in listOf(arrayOf("chunk-recursive"), arrayOf("chunk-recursive", "chunk-sentence-mentor"))) {
+                val h1 = Harness(PackLoader.load(mentored()))
+                Reprocessing.sheets(h1)
+                val live = h1.state.tx { documents().associate { it.documentId to it.planId } }
+                val h = Harness(PackLoader.load(mentored(v2 = true)), shared = h1)
+                val job =
+                    h.lifecycle.approve(
+                        h.lifecycle
+                            .detectChanges()
+                            .single()
+                            .jobId,
+                    )
+                h.runToEnd(h.failing(*failed))
+
+                h.lifecycle.promoteJob(job.jobId).let {
+                    it.status shouldBe JobStatus.JOB_RUNNING
+                    it.done shouldBe 0
+                }
+                h.state.tx { documents().associate { it.documentId to it.planId } } shouldBe live
+                h.store.superseded.shouldBeEmpty()
+            }
+        }
+
+        "a subject's failed mentor step does not hold its round" {
+            fun pack(v2: Boolean): Pack {
+                val root = TestPack.copy()
+                val twin =
+                    root
+                        .resolve("processors/consolidate-review.yaml")
+                        .toFile()
+                        .readText()
+                        .replace("family: consolidate-review", "family: consolidate-review-mentor")
+                        .replace("role: primary", "role: mentor")
+                root
+                    .write("processors/consolidate-review-mentor.yaml", twin)
+                    .edit("pack.yaml") {
+                        it.replace(
+                            "    - consolidate-review\n",
+                            "    - consolidate-review\n    - consolidate-review-mentor\n",
+                        )
+                    }
+                if (v2) {
+                    for (family in listOf("consolidate-review", "consolidate-review-mentor")) {
+                        root.edit("processors/$family.yaml") { it.replace("version: 1", "version: 2") }
+                    }
+                }
+                return PackLoader.load(root)
+            }
+            val h1 = Harness(pack(v2 = false))
+            val subject = h1.register(Registrations.of("review-001.en")).document.subjectId
+            h1.runToEnd()
+            val h = Harness(pack(v2 = true), shared = h1)
+            val job =
+                h.lifecycle.approve(
+                    h.lifecycle
+                        .detectChanges()
+                        .single()
+                        .jobId,
+                )
+            h.runToEnd(h.failing("consolidate-review-mentor"))
+            val round = h.state.tx { plansOfSubject(subject, "g1", PlanRow.KIND_SUBJECT) }.single()
+            h.plan(round.planId).status shouldBe PlanStatus.PLAN_PARTIAL
+
+            h.lifecycle.promoteJob(job.jobId).status shouldBe JobStatus.JOB_PROMOTED
+            val steps = h.steps(round.planId).associateBy { it.family }
+            h.state.tx { run(steps.getValue("consolidate-review").runId!!)!! }.visibility shouldBe "ACTIVE"
+            steps.getValue("consolidate-review-mentor").state shouldBe StepState.STEP_FAILED
+        }
+
+        "a primary demoted to mentor is retired in the warehouse although its first mentor run failed" {
+            val h1 = Harness()
+            Reprocessing.sheets(h1)
+            val oldRuns =
+                h1.state
+                    .tx { documents().flatMap { steps(it.planId) } }
+                    .filter { it.family == "chunk-sentence" }
+                    .mapNotNull { it.runId }
+            oldRuns.shouldNotBeEmpty()
+            val demoted =
+                PackLoader.load(
+                    TestPack.copy().edit(
+                        "processors/chunk-sentence.yaml",
+                    ) { it.replace("role: primary", "role: mentor") },
+                )
+            val h = Harness(demoted, shared = h1)
+            val job =
+                h.lifecycle.approve(
+                    h.lifecycle
+                        .detectChanges()
+                        .single()
+                        .jobId,
+                )
+            h.runToEnd(h.failing("chunk-sentence"))
+            h.lifecycle.promoteJob(job.jobId).status shouldBe JobStatus.JOB_PROMOTED
+            oldRuns
+                .map {
+                    h.store.runState
+                        .getValue(it)
+                        .first
+                }.toSet() shouldBe setOf("SUPERSEDED")
         }
 
         "PromoteRun: one candidate run active, the live one superseded; the job's counters untouched" {

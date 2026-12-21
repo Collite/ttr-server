@@ -49,6 +49,15 @@ without an entry. With a new key a job starts from an older entry of the same Gr
 it saves nothing and ends red. GitHub removes an entry that nothing has read for seven days, or the ones read longest ago when the
 repository is over its limit. A job that finds no entry downloads what it needs.
 
+A job that finds the entry for exactly its dependency files runs Gradle offline, so no registry of libraries can turn it
+red. Only `build` always runs online. If a job fails with "No cached version … available for offline mode", it needs a
+library that `build` never downloads. Such a change passes its own pull request, because a new library also changes the
+key; the first red run comes after the merge. Make `build` download the library before it saves the cache, with a Gradle
+task such as `componentTestDependencies`. The task belongs in a `.gradle.kts` file: that changes the key, and without a
+new key `build` finds the old entry and saves nothing. If only a workflow changes, raise `v1` in the `key` and the
+`restore-keys` of `.github/actions/gradle-dependencies`. `--offline` shows the same failure locally, unless your own Gradle cache already
+holds the library.
+
 ## Release and maintenance workflows
 
 | Workflow | Trigger | What it does |
@@ -65,6 +74,7 @@ repository is over its limit. A job that finds no entry downloads what it needs.
 | `gradle-retry.yml` | changes to `gradle.properties`, the Gradle wrapper or the retry scripts | `python3 scripts/check_gradle_retry.py`: Gradle still retries as configured, and the script still recognises a failed download |
 | `mirror-base-images.yml` | weekly, dispatch | mirrors upstream base images to GHCR |
 | `n8n-base-mirror.yml` | dispatch | mirrors the pinned n8n base image |
+| `actionlint.yml` | pull requests and master pushes that change anything under `.github/` | reads every workflow with actionlint and its `run:` scripts with shellcheck, and checks each call of a local action against the inputs and outputs the action declares (the inside of an `action.yml` is not read); the version and the sha256 of its release archive are two lines of the file, taken from the release page when it is bumped; `.github/actionlint.yaml` lists what is left alone, one file and one rule at a time, with its reason; to run it by hand: `actionlint`, which needs a `.git` directory at the root |
 | `validate-central-token.yml` | dispatch | checks that the Maven Central token works |
 
 The lanes these publish to are in [release lanes](../reference/release-lanes.md). The `release-private-*.yml` and

@@ -207,6 +207,16 @@ class ExposedAnnotationAdapter : AnnotationPort {
         setState(newRunId, RunState.ACTIVE)
     }
 
+    override fun idsOfUnits(unitIds: Collection<Long>): Set<Long> =
+        idsByIds("SELECT id FROM annotations WHERE unit_id = ANY(?)", unitIds)
+
+    /**
+     * One statement, so `superseded_by` between two of them is checked at its end: only an annotation that stays and
+     * points at one that goes fails, and the withdrawal's transaction rolls back whole.
+     */
+    override fun deleteOfUnits(unitIds: Collection<Long>): Int =
+        updateByIds("DELETE FROM annotations WHERE unit_id = ANY(?)", unitIds)
+
     override fun byUnit(unitId: Long): List<AnnotationRecord> =
         Annotations
             .selectAll()

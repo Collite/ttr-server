@@ -53,6 +53,15 @@ class InMemoryGraphAdapter :
         }
     }
 
+    override fun removeNodes(nodes: Collection<GraphNodeRef>) {
+        val gone = nodes.map { it.normalized() }.toSet()
+        require(gone.none { it.kind == GraphNodeRef.CONCEPT }) {
+            "a withdrawal never removes a concept node (they are shared)"
+        }
+        edges.removeAll { it.from in gone || it.to in gone }
+        this.nodes.removeAll(gone)
+    }
+
     override fun allNodes(): List<GraphNodeRef> = nodes.toList()
 
     override fun allEdges(): List<GraphEdgeRef> = edges.toList()
