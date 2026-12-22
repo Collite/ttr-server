@@ -16,6 +16,24 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **All translation steps of a question use one model.** Translate names the model it answered from: a new field
+  `model_identity` in `ParseResponse` and `DetectSchemaResponse`, additive, set on refusals too. It is a mark to compare
+  for equality, not a version. `query` compares the marks within one question. What a caller of `query` can notice:
+  - If the model changes while a question is translated, the question is asked again from the start, once. If it changes
+    again, the question is refused `translator_unavailable` with "The model changed while the question was translated; ask
+    again." Nothing has been dispatched then, no write either. The counter `query_model_changed_total` has both cases
+    (`outcome` = `asked_again` or `refused`).
+  - A kept plan of a question over tables belongs to the model it was compiled from, by that mark. Callers that send
+    different versions in `context.model_version`, or none, now share it. `current_model_version` in the cache status is
+    the mark.
+  - Query needs Translate reachable for every question, so that a question always runs against the present model. When
+    the schema step gets no answer, `Run` refuses with `detector_unavailable`, as `Compile` does; it said
+    `detection_failed`. A verdict on the question (ambiguous, unknown or mixed names) stays `detection_failed`.
+  - Plans are kept for SQL only. A stored plan, the transformation DSL and the DataFrame DSL are translated each time. For
+    a stored plan that is a few milliseconds on a usual question.
+  - With an older `translate`, which names no model, `query` compares nothing and keeps no plans. The two can be
+    updated in any order.
+
 - **`docwh-pipeline`: a withdrawal prepares its subjects' rebuild.** After `POST /v1/documents/{documentId}/withdraw`
   is `done`, one reprocessing job is estimated over all the document's subjects, from the pack's first subject-level
   families, and left `JOB_ESTIMATED` for a person to approve. The answer's new `rebuild` names the job, or says why

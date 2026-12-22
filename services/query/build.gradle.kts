@@ -127,6 +127,8 @@ dependencies {
 
     testImplementation(libs.bundles.kotest)
     testImplementation(libs.mockk)
+    // Reads the service's own counters.
+    testImplementation(libs.opentelemetry.sdk.testing)
     // The stock Flight SQL JDBC driver (shaded) — the round-trip test makes DBeaver's metadata calls with it.
     testImplementation(libs.arrow.flight.sql.jdbc.driver)
     // The receipts route in a test host.

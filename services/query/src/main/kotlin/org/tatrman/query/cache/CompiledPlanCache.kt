@@ -22,15 +22,17 @@ import java.util.concurrent.atomic.AtomicLong
  * cache fanout.
  *
  * Key components:
- *   - `modelVersion`: snapshot the plan was compiled against. Changing the
- *     metadata version invalidates every entry.
+ *   - `modelVersion`: the model the plan was compiled from, by the name
+ *     Translate gives it (`model_identity`). The first lookup with another
+ *     name invalidates every entry.
  *   - `sourceHash`: SHA-256 of the source text (lowercase hex).
  *   - `sourceLanguage`: proto enum value as int.
  *   - `paramSignature`: SHA-256 of `name:type` pairs joined with `|`,
  *     sorted by name. Names + TYPES only — values vary per execution while
  *     the compiled plan stays valid.
  *
- * `record(key, plan)` overwrites; the eviction listener counts LRU evictions
+ * `record(key, plan)` overwrites, and invalidates nothing: a plan of an
+ * earlier model that comes late is dropped. The eviction listener counts LRU evictions
  * separately from explicit invalidations.
  */
 class CompiledPlanCache(
@@ -71,8 +73,8 @@ class CompiledPlanCache(
         key: CacheKey,
         plan: CachedPlan,
     ) {
-        invalidateIfModelVersionChanged(key.modelVersion)
-        cache.put(key, plan)
+        currentModelVersion.compareAndSet("", key.modelVersion)
+        if (key.modelVersion == currentModelVersion.get()) cache.put(key, plan)
     }
 
     fun stats(): Stats =
@@ -166,15 +168,12 @@ data class CacheKey(
 )
 
 data class CachedPlan(
-    val erPlan: PlanNode,
+    val physicalPlan: PlanNode,
     val predictedSchemaFingerprint: String,
     val cachedAt: Instant,
-    val effectiveSchema: SchemaCode = SchemaCode.SCHEMA_CODE_UNSPECIFIED,
-    val physicalPlan: PlanNode? = null,
-    val detectionMessages: List<ResponseMessage> = emptyList(),
     /**
      * ttr-server#232 — the translator's WARNINGs on [physicalPlan] (a join it could not condition), so a cache hit
-     * says what the miss said. An ER plan keeps none: its DB re-entry runs on every call and warns afresh.
+     * says what the miss said.
      */
     val joinWarnings: List<ResponseMessage> = emptyList(),
 )

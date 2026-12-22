@@ -26,7 +26,7 @@ class CompiledPlanCacheSpec :
 
         fun cached(fingerprint: String = "fp"): CachedPlan =
             CachedPlan(
-                erPlan = PlanNode.getDefaultInstance(),
+                physicalPlan = PlanNode.getDefaultInstance(),
                 predictedSchemaFingerprint = fingerprint,
                 cachedAt = Instant.now(),
             )
@@ -68,6 +68,17 @@ class CompiledPlanCacheSpec :
             c.stats().invalidations shouldBe 2
             c.stats().currentModelVersion shouldBe "v2"
             c.stats().entries shouldBe 0
+        }
+
+        "a plan of an earlier model that comes late is not kept and leaves the present model's plans alone" {
+            val c = CompiledPlanCache(maxEntries = 100, expireAfterWrite = Duration.ofMinutes(60))
+            c.lookup(key(modelVersion = "v1", source = "slow")) shouldBe null
+            c.lookup(key(modelVersion = "v2", source = "Q1")) shouldBe null
+            c.record(key(modelVersion = "v2", source = "Q1"), cached("new"))
+            c.record(key(modelVersion = "v1", source = "slow"), cached("old"))
+            c.stats().currentModelVersion shouldBe "v2"
+            c.stats().entries shouldBe 1
+            c.lookup(key(modelVersion = "v2", source = "Q1"))?.predictedSchemaFingerprint shouldBe "new"
         }
 
         "clear() drops every entry and counts them as invalidations (operator refresh)" {

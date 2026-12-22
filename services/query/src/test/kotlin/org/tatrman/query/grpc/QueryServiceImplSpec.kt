@@ -145,8 +145,8 @@ class QueryServiceImplSpec :
             worlds: Worlds = Worlds.NONE,
         ): QueryServiceImpl =
             QueryServiceImpl(
-                translator,
-                translatorDetect,
+                translator.namingTheModel(),
+                translatorDetect.namingTheModel(),
                 translatorTranslate,
                 validator,
                 dispatcher,

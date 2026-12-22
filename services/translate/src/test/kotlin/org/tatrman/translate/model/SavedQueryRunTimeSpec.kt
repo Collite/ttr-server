@@ -234,7 +234,16 @@ class SavedQueryRunTimeSpec :
                 "SELECT sale.customer_id, sale.amount FROM sale WHERE sale.amount > 10" to SchemaCode.ER,
             )) {
                 val expected = runBlocking { plain.parseToRelNode(parseRequest(sql, schema)) }
-                parse(sql, schema).toByteArray().toList() shouldBe expected.toByteArray().toList()
+
+                // The two are different models by name, so the name is left out of the comparison.
+                fun bytes(answer: ParseResponse) =
+                    answer
+                        .toBuilder()
+                        .clearModelIdentity()
+                        .build()
+                        .toByteArray()
+                        .toList()
+                bytes(parse(sql, schema)) shouldBe bytes(expected)
             }
         }
         // query.Run detects the schema first and refuses UNKNOWN; a reader's text has to get through it to the parse.

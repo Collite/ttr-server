@@ -45,8 +45,9 @@ flowchart LR
    entities, relations, physical bindings, saved queries, roles. A refused model change never replaces the model
    being served.
 2. **query** is the door. It takes a query in any supported language (SQL, the transformation DSL, the DataFrame DSL
-   or a RelNode), runs it through the steps below and streams Arrow result batches back. It caches compiled plans by
-   model version, source text and parameter names and types, so a repeated query skips translation. `Compile` runs
+   or a RelNode), runs it through the steps below and streams Arrow result batches back. It keeps the compiled
+   plans of questions over tables by model, source text and parameter names and types, so a repeated one is not
+   compiled again. All translation steps of a question use one model. `Compile` runs
    only the front of the path and returns the validated plan without executing it.
 3. **translate** turns the source into a canonical relational plan against the model (`ParseToRelNode`), mapping
    entities to the tables they are bound to. It refuses a join it cannot condition rather than running a Cartesian

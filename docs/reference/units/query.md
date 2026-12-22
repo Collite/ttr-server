@@ -40,10 +40,20 @@ inspected, is refused `out-of-scope-read`. An empty list permits no model reads.
 **Row caps.** When the row cap cut an answer, the last batch carries `top_n_applied` as a WARNING and as a typed
 notice (`requested`, `applied`). The cap itself is validate's ([row caps](validate.md#row-caps)).
 
-**Plan cache.** Caffeine LRU keyed by model version, the SHA-256 of the source, the source language and the parameter
-names and types (not values). A model-version change empties it; `POST /refresh` empties it on request. It keeps the
-compiled plans of questions over tables. A question over entities is compiled from the served model on each request.
-Caller-dependent validation is never cached.
+**One model per question.** A question can take several calls to translate, and each answer names the model it was made
+from. When the names within one question differ, query asks the question again from the start, once. If the model
+changes again, it refuses with `translator_unavailable` and "The model changed while the question was translated; ask
+again." This holds for `Run`, `Compile` and row writes, and always before anything is dispatched. The counter
+`query_model_changed_total` has the attribute `outcome`: `asked_again` or `refused`. A translate that names no model is
+not compared.
+
+**Plan cache.** Caffeine LRU of the compiled plans of SQL questions over tables, keyed by the model's name as translate
+gives it, the SHA-256 of the source, the stated schema and the parameter names and types (not values). The first
+question that meets another model empties it; `POST /refresh` empties it on request. A question over entities, and any
+source that is not SQL, is compiled on each request, and so is every question when translate names no model.
+Caller-dependent validation is never cached. Query needs Translate reachable for every question, so that a question
+always runs against the present model: without it, a question with a kept plan is refused `detector_unavailable` too, and
+the kept plan is used again when translate is back.
 
 **Identity.** Roles travel in `PipelineContext.auth_roles`, set by the door that verified the caller (query-mcp or the
 Flight SQL edge), and go to validate unchanged. Query does not parse tokens on its gRPC port.
