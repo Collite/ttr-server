@@ -240,6 +240,7 @@ subprojects {
             rootProject.libs.json.smart,
             rootProject.libs.httpcore5.asProvider(),
             rootProject.libs.httpcore5.h2,
+            rootProject.libs.httpclient5,
             rootProject.libs.bouncycastle,
         ).forEach { floor ->
             dependencies.constraints.add("implementation", floor) { because("security floor") }
