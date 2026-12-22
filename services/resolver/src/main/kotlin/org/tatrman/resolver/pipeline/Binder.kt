@@ -635,12 +635,15 @@ object Binder {
      * The containment collapse touches these and only these: `M:` rows are data values, and one
      * value being stored in a table the other names is not the same relation at all.
      */
-    private fun isModelObject(c: ClassedMatch): Boolean = c.match.source != SourceTag.MEMBER
+    private fun isModelObject(c: ClassedMatch): Boolean =
+        c.match.source != SourceTag.MEMBER && DeclaredMembers.of(c.match) == null
 
     /**
-     * What makes two candidates the same THING: a member is its VALUE within its vocabulary, anything
-     * else is its declared target ref. Two rows that agree here are one answer reached twice, not a
-     * tie.
+     * What makes two candidates the same THING: a member (whether a DB data row or a declared ER
+     * value label, [DeclaredMembers]) is its VALUE within its vocabulary (`M:<attribute>#<code>`);
+     * anything else is its declared target ref (`V:<targetRef>`). Two rows that agree here are one
+     * answer reached twice, not a tie — so a data member and its own value label never compete as
+     * two contenders.
      *
      * ✅ MV (A-MV-15, review-104 F2/F3) — `(vocabulary, value)`: the category AND the id, spelled as
      * the binding's own ref (`<category>#<id>`). It used to be the id alone, which was a data PK and
@@ -651,7 +654,12 @@ object Binder {
      * value, not N rows in a tie band.
      */
     fun identityKey(m: FuzzyMatch): String =
-        if (m.source == SourceTag.MEMBER) "M:${m.category}#${m.candidateId}" else "V:${m.targetRef}"
+        if (m.source == SourceTag.MEMBER) {
+            "M:${m.category}#${m.candidateId}"
+        } else {
+            DeclaredMembers.of(m)?.let { (attr, code) -> "M:${attr.lowercase()}#$code" }
+                ?: "V:${m.targetRef}"
+        }
 }
 
 /**

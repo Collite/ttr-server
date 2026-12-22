@@ -59,15 +59,21 @@ object EvidenceClasses {
         // author TOKENS on a term, but only the matcher can see how many targets it reaches.
         if (match.hasAutoBindable() && !match.autoBindable) return EvidenceClass.EVIDENCE_CLASS_WEAK
 
-        // ✅MH-D5 — a row met through the mention's DICTIONARY form (`LemmaLookup`): the estate's own
-        // term, reached through morphology rather than as written. At most an alias — never EXACT,
-        // which is a claim about the written form — the class a TYPOS hit on a profile-less declared
-        // row already has. Ahead of the authored method on purpose: the method it carries is `EXACT`.
+        // ✅MH-D5 — a row met through the span's DICTIONARY form (`LemmaLookup`): reached through
+        // morphology rather than as written. Never EXACT, which is a claim about the written form:
+        // a declared/learned row is at most its alias class, and a data MEMBER row stays on the
+        // data-layer fuzzy rung (with the strong floor), never promoted to DECLARED_ALIAS or EXACT.
+        // Ahead of the authored method on purpose: the method it carries is `EXACT`.
         if (LemmaLookup.isLemmaHit(match)) {
-            return if (match.source == SourceTag.LEARNED) {
-                EvidenceClass.EVIDENCE_CLASS_LEARNED_ALIAS
-            } else {
-                EvidenceClass.EVIDENCE_CLASS_DECLARED_ALIAS
+            return when (match.source) {
+                SourceTag.LEARNED -> EvidenceClass.EVIDENCE_CLASS_LEARNED_ALIAS
+                SourceTag.MEMBER ->
+                    when {
+                        match.score < thresholds.strong -> EvidenceClass.EVIDENCE_CLASS_WEAK
+                        anchored -> EvidenceClass.EVIDENCE_CLASS_ANCHORED_FUZZY_STRONG
+                        else -> EvidenceClass.EVIDENCE_CLASS_UNANCHORED_FUZZY_STRONG
+                    }
+                else -> EvidenceClass.EVIDENCE_CLASS_DECLARED_ALIAS
             }
         }
 

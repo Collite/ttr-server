@@ -224,24 +224,22 @@ class CoordinatedPlacesTest :
             turn.answers()
         }
 
-        "„Tržby v Brně a Liberci v roce 2025“ — no store row reaches „Liberci“, so there is nothing to intersect" {
+        "„Tržby v Brně a Liberci v roce 2025“ — declined 1-word dual readings reach both stores via dictionary form" {
             // `store_name` is matched TYPOS(1) on the WRITTEN form, and „Liberci“ is two edits from
-            // "Liberec": lex-matcher returns no row for it at all, whatever its lemma axis scores. With no
-            // reading, the conjunct takes no part, and „Brně“ (the store at 0.86, "Brno DC" at 0.8568, one
-            // band) keeps the measure's scope. Pinned as it reads today, so that a fix to how a declined
-            // name reaches a TYPOS vocabulary changes it on purpose.
+            // "Liberec", so the written slot returns no row for it. `LemmaLookup` asks the dual
+            // reading's dictionary form ("Liberec"), which reaches the store, so both conjuncts
+            // intersect on `er.entity.store` and bind their respective stores.
             val turn = resolve(V_BRNE_A_LIBERCI)
 
             turn.lattice.summary() shouldContainExactly
                 listOf(
                     "M Tržby → $REVENUE [SUBJECT, MEASURE]",
                     "M roce → $CHRONO [FILTER]",
-                    "V Brně LITERAL → $WAREHOUSE_NAME#Brno DC",
-                    "V Liberci GROUNDED → ",
+                    "V Brně LITERAL → $STORE_NAME#Brno",
+                    "V Liberci LITERAL → $STORE_NAME#Liberec",
                     "V 2025 GROUNDED → $CAL_DATE ⟵ $CHRONO",
                 )
-            turn.lattice.gapsList.map { it.kind to it.span.text } shouldContainExactly
-                listOf(GapKind.GAP_KIND_G3_UNATTRIBUTED to "Liberci")
+            turn.answers()
             ROWS.getValue(SCOPED).getValue("liberci") shouldBe emptyList()
         }
 

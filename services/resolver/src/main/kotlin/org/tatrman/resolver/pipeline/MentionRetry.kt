@@ -318,6 +318,7 @@ object MentionRetry {
         thresholds: ResolverThresholds,
     ): Boolean =
         match.source != SourceTag.MEMBER &&
+            DeclaredMembers.of(match) == null &&
             match.score >= thresholds.bind &&
             PredicateTriggers.coversWholeForm(1, match)
 
