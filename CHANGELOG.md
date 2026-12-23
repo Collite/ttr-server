@@ -20,7 +20,8 @@ outside this repo could notice is in.
   `mini-rag` has three more steps: `classify-sheet`, `sheet-mentions` and `sheet-item`. A section that does
   not name the item, such as a table of dimensions, now carries it as a `Mention` with `kind: sheet_item`,
   `linkMethod: inherited` and no span. What a consumer can notice:
-  - The steps ask no language model and embed nothing. They need the language service, which the feed already uses.
+  - The steps ask no language model and embed nothing. They need the language service with the pipeline
+    `hartland-mini-mentions` and its name lists, which so far only `mini-extract` used.
   - The link comes from the item's name and carries no member. Nothing checks the name, so the feed is for product
     sheets only.
   - No other step's version changes, so loading the pack opens no job. A document loaded before gets the steps by a
