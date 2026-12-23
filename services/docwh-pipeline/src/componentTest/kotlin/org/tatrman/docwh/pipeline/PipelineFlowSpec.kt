@@ -1753,8 +1753,8 @@ class PipelineFlowSpec :
             val job = lifecycle.approve(jobId)
             loop.state
                 .tx { affected(job.changeId) }
-                .single { !it.isSubject && it.documentId == member }
-                .state shouldBe AffectedRow.SKIPPED
+                .filter { !it.isSubject }
+                .map { it.documentId to it.state } shouldBe listOf("review-003" to AffectedRow.PLANNED)
             runRound()
 
             fun supersedesOf(old: String) =
