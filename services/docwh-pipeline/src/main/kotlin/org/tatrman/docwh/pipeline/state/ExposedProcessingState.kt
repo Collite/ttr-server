@@ -396,6 +396,22 @@ class ExposedProcessingState(
             msgId: Long,
         ): Boolean = pgmq.archive(queue, msgId, jdbc)
 
+        // a read of the message locks its row and moves `vt` on: this delete waits for it, checks `vt` again and keeps it
+        override fun deleteUnheld(
+            queue: String,
+            runIds: Collection<String>,
+        ): Map<String, Int> {
+            if (runIds.isEmpty()) return emptyMap()
+            // the queue's name is an identifier (Queues.checked), never user input
+            val sql =
+                "DELETE FROM pgmq.q_${org.tatrman.pgmq.Queues.checked(queue)} " +
+                    "WHERE message->>'runId' = ANY(?) AND vt <= clock_timestamp() RETURNING message->>'runId', read_ct"
+            return jdbc.prepareStatement(sql).use { ps ->
+                ps.setArray(1, jdbc.createArrayOf("text", runIds.toTypedArray()))
+                ps.executeQuery().use { rs -> buildMap { while (rs.next()) put(rs.getString(1), rs.getInt(2)) } }
+            }
+        }
+
         override fun putChange(c: ChangeRow) {
             Changes.upsert {
                 it[changeId] = c.changeId

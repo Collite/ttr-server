@@ -49,6 +49,20 @@ class VersionHashSpec :
             base.values.toSet().size shouldBe base.size
         }
 
+        "a cost limit is not a version: stating one opens no job" {
+            val root =
+                TestPack.with("processors/compile.yaml") {
+                    it.replace("budget: {", "budget: { max_cost_per_run_usd: 0.05,")
+                }
+            PackLoader
+                .load(root)
+                .processors
+                .getValue("compile")
+                .manifest.budget
+                ?.maxCostPerRunUsd shouldBe 0.05
+            hashes(root) shouldBe base
+        }
+
         "a whitespace or style reformat of the YAML is not a version" {
             val root =
                 TestPack.with("processors/chunk-recursive.yaml") {

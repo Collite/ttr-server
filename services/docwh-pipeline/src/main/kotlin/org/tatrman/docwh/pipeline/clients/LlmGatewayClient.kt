@@ -13,6 +13,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration
@@ -30,7 +31,35 @@ interface LlmGatewayClient {
         systemPrompt: String,
         userPrompt: String,
     ): String
+
+    /** [complete] with what the gateway says about the call; [maxOutputTokens] caps the answer (null = no cap). */
+    suspend fun chat(
+        systemPrompt: String,
+        userPrompt: String,
+        maxOutputTokens: Int? = null,
+    ): ChatAnswer = ChatAnswer(complete(systemPrompt, userPrompt))
 }
+
+/**
+ * A chat answer: its [content], the call's tokens, what it cost ([costUsd]: 0 when the gateway has no price; on a
+ * [cached] answer the cost it saved), the [model] that answered, and whether the answer was cut at the cap.
+ */
+data class ChatAnswer(
+    val content: String,
+    val tokensIn: Long = 0,
+    val tokensOut: Long = 0,
+    val costUsd: Double = 0.0,
+    val cached: Boolean = false,
+    val model: String = "",
+    val finishReason: String = "",
+) {
+    val cutAtCap: Boolean get() = finishReason == "length"
+}
+
+/** The gateway refused the call with a 4xx: nothing was asked of a provider. */
+class LlmGatewayRefusedException(
+    message: String,
+) : IllegalArgumentException(message)
 
 @Serializable
 private data class ChatMessage(
@@ -42,20 +71,36 @@ private data class ChatMessage(
 private data class ChatBody(
     val model: String,
     val messages: List<ChatMessage>,
+    @SerialName("max_tokens")
+    val maxTokens: Int? = null,
 )
 
 @Serializable
 private data class ChatReply(
     val choices: List<Choice> = emptyList(),
+    val model: String? = null,
+    val cached: Boolean? = null,
+    val usage: TokenUsage? = null,
 ) {
     @Serializable
     data class Choice(
         val message: Message = Message(),
+        @SerialName("finish_reason")
+        val finishReason: String? = null,
+    )
+
+    @Serializable
+    data class TokenUsage(
+        @SerialName("prompt_tokens")
+        val promptTokens: Long? = null,
+        @SerialName("completion_tokens")
+        val completionTokens: Long? = null,
+        val cost: Double? = null,
     )
 
     @Serializable
     data class Message(
-        val content: String = "",
+        val content: String? = null,
     )
 }
 
@@ -89,7 +134,13 @@ class HttpLlmGatewayClient(
     override suspend fun complete(
         systemPrompt: String,
         userPrompt: String,
-    ): String {
+    ): String = chat(systemPrompt, userPrompt).content
+
+    override suspend fun chat(
+        systemPrompt: String,
+        userPrompt: String,
+        maxOutputTokens: Int?,
+    ): ChatAnswer {
         val resp: HttpResponse =
             http.post("$baseUrl/v1/chat/completions") {
                 timeout { requestTimeoutMillis = requestTimeout.inWholeMilliseconds }
@@ -103,20 +154,30 @@ class HttpLlmGatewayClient(
                                 ChatMessage("system", systemPrompt),
                                 ChatMessage("user", userPrompt),
                             ),
+                        maxTokens = maxOutputTokens,
                     ),
                 )
             }
+        if (resp.status.value in CLIENT_ERRORS) {
+            throw LlmGatewayRefusedException("LLM-gateway chat failed: ${resp.status}")
+        }
         require(resp.status.isSuccess()) { "LLM-gateway chat failed: ${resp.status}" }
-        return json
-            .decodeFromString<ChatReply>(resp.bodyAsText())
-            .choices
-            .firstOrNull()
-            ?.message
-            ?.content
-            ?: ""
+        val reply = json.decodeFromString<ChatReply>(resp.bodyAsText())
+        val choice = reply.choices.firstOrNull()
+        return ChatAnswer(
+            content = choice?.message?.content.orEmpty(),
+            tokensIn = reply.usage?.promptTokens ?: 0,
+            tokensOut = reply.usage?.completionTokens ?: 0,
+            costUsd = reply.usage?.cost ?: 0.0,
+            cached = reply.cached == true,
+            model = reply.model.orEmpty(),
+            finishReason = choice?.finishReason.orEmpty(),
+        )
     }
 
     companion object {
+        private val CLIENT_ERRORS = 400..499
+
         /** A compile prompt's answer; CIO's 15 s default degraded every live compile. */
         val DEFAULT_REQUEST_TIMEOUT: Duration = 120.seconds
 

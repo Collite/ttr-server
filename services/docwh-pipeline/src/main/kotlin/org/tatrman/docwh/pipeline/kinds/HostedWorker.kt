@@ -20,12 +20,15 @@ import org.tatrman.docwh.pipeline.dispatch.isTransient
 import org.tatrman.docwh.pipeline.manifest.KindHosts
 import org.tatrman.docwh.pipeline.manifest.Pack
 import org.tatrman.docwh.pipeline.manifest.ProcessorDef
+import org.tatrman.docwh.pipeline.runs.JOB_ABORTED
+import org.tatrman.docwh.pipeline.runs.abortedJobOf
 import org.tatrman.docwh.pipeline.state.ProcessingState
 import org.tatrman.docwh.pipeline.state.StateTx
 import org.tatrman.dx.protocol.Completion
 import org.tatrman.dx.protocol.CompletionStatus
 import org.tatrman.dx.protocol.DxJson
 import org.tatrman.dx.protocol.DxReadJson
+import org.tatrman.dx.protocol.Usage
 import org.tatrman.dx.protocol.WorkItem
 import org.tatrman.dx.protocol.unspecifiedFields
 import org.tatrman.pgmq.PgmqMessage
@@ -57,6 +60,9 @@ fun interface HostedKind {
         item: WorkItem,
         def: ProcessorDef,
     ): HostedResult
+
+    /** What [item]'s run has spent so far, for the completion of a run that failed; null = nothing known. */
+    fun spent(item: WorkItem): Usage? = null
 }
 
 /** [SplitKind] as a [HostedKind]: the completion commits with the plan's tree ids and the staged bundle. */
@@ -86,7 +92,8 @@ fun SplitKind.hosted(): HostedKind =
  * posts FAILED `deliveries exhausted: …`; a work item with an `*_UNSPECIFIED` field (a newer producer — another
  * pod may know it) is never run and bounded the same way. A **kind's own** failure (any other exception) is
  * redelivered while read at most `budget.retries + 1` times, then FAILED. A deterministic refusal is
- * FAILED at once: a [KindRefusedException] is posted **permanent** (the step fails without a retry); a warehouse 400/404/409/422 is not, and the planner's retry rule decides. A kind
+ * FAILED at once, and so is a step whose job was aborted before it started (`job/aborted`, the kind never run): a
+ * [KindRefusedException] is posted **permanent** (the step fails without a retry); a warehouse 400/404/409/422 is not, and the planner's retry rule decides. A kind
  * this release does not host yet answers FAILED `kind/not-in-this-release`. Posting the answer is bounded too
  *: a post whose transaction throws on every delivery is FAILED `post/unrecoverable` past
  * [maxDeliveries]. A body that is not a WorkItem is archived;
@@ -174,6 +181,10 @@ class HostedWorker(
         val kind = kinds[item.kind]
         val result =
             try {
+                if (state.tx { plan(item.planId)?.let { abortedJobOf(it) } } != null) {
+                    // read before the abort, not started: up to [pollOnce]'s qty messages are held at once
+                    throw KindRefusedException(JOB_ABORTED, "not started")
+                }
                 kind?.run(item, def) ?: failed(item, "kind/not-in-this-release: ${item.kind}")
             } catch (e: KindRefusedException) {
                 failed(item, e.message.orEmpty(), permanent = true)
@@ -293,6 +304,7 @@ class HostedWorker(
             status = CompletionStatus.FAILED,
             error = error,
             permanent = permanent,
+            usage = kinds[item.kind]?.spent(item) ?: Usage(),
         ),
     )
 
