@@ -4,16 +4,17 @@ kind: classify
 host: docproc
 role: primary
 description: >-
-  SectionKind by heading or JSON field. In mini-extract every section that no rule names is part of a claim, so the
-  default is claim_body (sheets do not enter this feed).
+  SectionKind by the connector's recorded fact or by heading. A section that carries an Import.review is a review's:
+  split anchors the fact on the section it cut from that review. In mini-extract every section that no rule names is
+  part of a claim, so the default is claim_body (sheets do not enter this feed).
 graph:
   unit: section
   when: ""
-  consumes: [Section]
+  consumes: [Section, "Import.review"]
   produces: [SectionKind]
 engine:
   rules:
-    - { when_field: body, kind: review_body }
+    - { where: "exists(Import.review)", kind: review_body }
     - { when_heading: "(?i)^(specifications|technické parametry|elektrické parametry|rozměry a hmotnost)$", kind: spec_table }
     - { when_heading: "(?i)^warranty claim", kind: other }
   default: claim_body

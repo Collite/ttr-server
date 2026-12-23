@@ -288,6 +288,29 @@ class PlannerSpec :
                     ),
             )
 
+        "a section is classified once import has answered: its label reads the connector's fact" {
+            val h = subjectHarness()
+            val planId = h.register(Registrations.of("review-001.en")).planId
+            h.drainHosted()
+
+            fun labels() = h.steps(planId).filter { it.family == "classify-sections" }.map { it.state }
+            h.step(planId, "import").state shouldBe StepState.STEP_QUEUED
+            labels() shouldBe listOf(StepState.STEP_WAITING, StepState.STEP_WAITING)
+            h.work("import")
+            h.drain()
+            labels() shouldBe listOf(StepState.STEP_QUEUED, StepState.STEP_QUEUED)
+        }
+
+        "a document registered without facts: import is skipped, and its sections are classified" {
+            val h = subjectHarness()
+            val planId = h.register(Registrations.of("claim-002.en")).planId
+            h.drainHosted()
+            h.step(planId, "import").state shouldBe StepState.STEP_SKIPPED
+            val labels = h.steps(planId).filter { it.family == "classify-sections" }
+            labels shouldHaveSize 4
+            labels.map { it.state }.toSet() shouldBe setOf(StepState.STEP_QUEUED)
+        }
+
         "two documents of one subject: ONE consolidate step, fired only when both documents' steps are done" {
             val h = subjectHarness()
             h.register(Registrations.of("review-001.en"))

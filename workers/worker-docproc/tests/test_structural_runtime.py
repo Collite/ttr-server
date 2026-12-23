@@ -14,6 +14,7 @@ import yaml
 from docproc.bus.pgmq import DONE, PgmqBus, work_queue
 from docproc.config import Config
 from docproc.kinds import register_structural
+from docproc.kinds.common import meta
 from docproc.runtime.registry import KindRegistry, TypeRegistryClient
 from docproc.runtime.runner import ProcessorRunner
 from docproc.sdk.models import Annotation, Completion, CompletionStatus, RunVisibility, Unit, payload_text
@@ -95,7 +96,7 @@ def test_mini_rag_worker_half(
             id=700 + u.idx,
             unit_id=u.id,
             type="Section",
-            payload_json=payload_text({"title": u.metadata["title"].single or ""}),
+            payload_json=payload_text({"title": meta(u, "title")}),
             run_id="split",
         )
         for u in units[1:]
