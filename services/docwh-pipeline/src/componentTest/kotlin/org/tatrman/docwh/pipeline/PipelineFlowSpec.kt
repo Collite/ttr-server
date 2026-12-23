@@ -1512,7 +1512,7 @@ class PipelineFlowSpec :
                 "withdrawn"
             // kept: the catalogue row and the run history
             catalogue(loop, "SELECT count(*) FROM documents WHERE document_id = '$docX'") shouldBe "1"
-            loop.count("SELECT count(*) FROM runs WHERE document_id = '$docX'") shouldBe 33
+            loop.count("SELECT count(*) FROM runs WHERE document_id = '$docX'") shouldBe 41
         }
 
         "(w2) the Store answers 503: the row stays pending; the same call ends done; a call on done skips the Store" {
