@@ -18,7 +18,7 @@ import org.tatrman.dx.protocol.PackYaml
  */
 class ManifestLoaderSpec :
     StringSpec({
-        "the PX pack loads: fifteen manifests, both feeds" {
+        "the PX pack loads: nineteen manifests, both feeds" {
             val pack = TestPack.pack
             pack.name shouldBe "hartland-mini"
             pack.version shouldBe "1"
@@ -39,13 +39,27 @@ class ManifestLoaderSpec :
                     "consolidate-review",
                     "records-review",
                     "compile",
+                    "classify-sheet",
+                    "sheet-mentions",
+                    "link-sheet",
+                    "sheet-item",
                 )
             pack.feeds.keys.toList() shouldContainExactly listOf("mini-rag", "mini-extract")
             pack.feeds
                 .getValue("mini-rag")
                 .processors
                 .map { it.family } shouldContainExactly
-                listOf("split", "chunk-recursive", "chunk-sentence", "lemmatize", "embed-chunks")
+                listOf(
+                    "split",
+                    "chunk-recursive",
+                    "chunk-sentence",
+                    "lemmatize",
+                    "embed-chunks",
+                    "classify-sheet",
+                    "sheet-mentions",
+                    "link-sheet",
+                    "sheet-item",
+                )
         }
 
         "a manifest keeps its file text (Processor.manifest_yaml) and its parsed fields" {
@@ -364,7 +378,7 @@ class ManifestLoaderSpec :
                 TestPack.pack.processors.keys + "rerank-local"
             val inFeed =
                 loose.edit("pack.yaml") {
-                    it.replace("lemmatize, embed-chunks]", "lemmatize, embed-chunks, rerank-local]")
+                    it.replace("lemmatize, embed-chunks,", "lemmatize, embed-chunks, rerank-local,")
                 }
             TestPack.refused(inFeed, "manifest/retrieval-kind", "processors/rerank-local.yaml")
         }
@@ -401,14 +415,14 @@ class ManifestLoaderSpec :
         "pack/invalid and graph/unknown-family — the feed list itself" {
             TestPack.refused(
                 TestPack.with("pack.yaml") {
-                    it.replace("lemmatize, embed-chunks]", "lemmatize, lemmatize]")
+                    it.replace("lemmatize, embed-chunks,", "lemmatize, lemmatize,")
                 },
                 "pack/invalid",
                 "pack.yaml",
             )
             TestPack.refused(
                 TestPack.with("pack.yaml") {
-                    it.replace("lemmatize, embed-chunks]", "lemmatize, embed-pages]")
+                    it.replace("lemmatize, embed-chunks,", "lemmatize, embed-pages,")
                 },
                 "graph/unknown-family",
             )

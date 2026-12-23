@@ -116,7 +116,7 @@ class CompletionConsumerSpec :
             failed.error shouldBe "boom"
             h.queued("chunk-recursive").none { it.stepId == item.stepId } shouldBe true
             // the other branches go on; the failed one's successor stays blocked; the plan ends PARTIAL
-            for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize")) h.work(f)
+            for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize", "classify-sheet")) h.work(f)
             h.drain()
             h.drainHosted() // the other sections' embeds
             embedOf(h, item).state shouldBe StepState.STEP_WAITING
@@ -137,7 +137,7 @@ class CompletionConsumerSpec :
                     .forEach { m -> h.state.tx { delete(q, m.msgId) } }
             }
             h.clock.advance(61)
-            for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize")) h.work(f)
+            for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize", "classify-sheet")) h.work(f)
             h.drain()
             h.drainHosted()
             h.plan(planId).status shouldBe PlanStatus.PLAN_RUNNING // the held chunk is still out
@@ -349,6 +349,8 @@ class CompletionConsumerSpec :
             val h = whenHarness()
             val planId = h.split()
             val item = h.firstChunk()
+            h.work("classify-sheet") // its successor's when: reads the section too — decided before the refusals
+            h.drain()
             h.store.refuseAnnotationsOf = setOf(item.unitIds.single()) // embed(item's section)'s when: read → 400
             for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize")) h.work(f)
             h.drain()
@@ -389,7 +391,7 @@ class CompletionConsumerSpec :
             val h = whenHarness()
             val planId = h.split()
             val item = h.firstChunk()
-            for (f in listOf("chunk-sentence", "lemmatize")) h.work(f)
+            for (f in listOf("chunk-sentence", "lemmatize", "classify-sheet")) h.work(f)
             h.drain()
             h.work("chunk-recursive")
             // docwh-store is down (503 — transient) for longer than max-deliveries × vt (~5 minutes)

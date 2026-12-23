@@ -14,8 +14,16 @@ and its documents NFC; its `tests/test_dx_fixture_rules.py` holds it to the rest
 
 | feed | families | documents |
 |---|---|---|
-| `mini-rag` | `split` · `chunk-recursive` · `chunk-sentence` · `lemmatize` · `embed-chunks`. The RAG profile (DX-D6), which needs no model. | the two sheets |
-| `mini-extract` | `mini-rag` plus `import` · `classify-sections` · `cz-mentions` (primary) + `llm-mentions` (mentor) · `link-mentions` · `normalize-review` (primary) + `review-extract` (mentor) · `consolidate-review` · `records-review` · `compile` | the reviews and claims |
+| `mini-rag` | `split` · `chunk-recursive` · `chunk-sentence` · `lemmatize` · `embed-chunks`. The RAG profile (DX-D6), then the item each sheet is about: `classify-sheet` · `sheet-mentions` · `link-sheet` · `sheet-item`. It needs no language model. | the two sheets |
+| `mini-extract` | `mini-rag`'s first five plus `import` · `classify-sections` · `cz-mentions` (primary) + `llm-mentions` (mentor) · `link-mentions` · `normalize-review` (primary) + `review-extract` (mentor) · `consolidate-review` · `records-review` · `compile` | the reviews and claims |
+
+**The item of a sheet.** `cz-mentions` finds an item only where a section names it, and a sheet's tables do not. So
+`sheet-item`, a rule over the whole document, puts the item that any section of the sheet links to on every section: a
+`Mention[sheet_item]` with `linkMethod: inherited` and no span. A review or claim gets none.
+
+- `link-sheet` links by the lexicon alone. It never asks for neighbours, so it embeds nothing.
+- A sheet in which nothing links gives nothing to its sections.
+- **The limit:** a sheet that names two items puts both on every section. The rule language has no "only one".
 
 ## Documents
 
@@ -51,10 +59,12 @@ file's sha256. `types/registry.yaml` holds the four model types; the structural 
 
 The human truth, per document in `<doc>.expected.json`:
 
-- **`sections`, for all six documents.** Each has its exact NFC text, `contentHash`, `sectionPath` and, for
-  mini-extract documents, the expected `sectionKind`.
+- **`sections`, for all six documents.** Each has its exact NFC text, `contentHash`, `sectionPath` and the
+  expected `sectionKind` (for a sheet, `classify-sheet`'s).
 - **`chunks`.** `chunk-recursive` boundaries for the two sheets.
-- **`mentions`.** Spans, surfaces and the linked member, for the four review and claim documents.
+- **`mentions`.** Spans, surfaces and the linked member, for all six documents.
+- **`sheetItems`.** For the two sheets: the item each section inherits, with the wording of the mention it comes from.
+  No span, because the section may not name it.
 - **`imports` and `statements`.** For the two review files.
 
 `records/review.rows.json` holds the expected `review` table rows. `split.yaml` is the eval slice: train and test by

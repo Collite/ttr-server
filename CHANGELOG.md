@@ -16,6 +16,17 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`dx-fixtures`: in the `hartland-mini` pack, every section of a product sheet is linked to the sheet's item.** The feed
+  `mini-rag` has four more steps: `classify-sheet`, `sheet-mentions`, `link-sheet` and `sheet-item`. A section that does
+  not name the item, such as a table of dimensions, now carries it as a `Mention` with `kind: sheet_item`,
+  `linkMethod: inherited` and no span. What a consumer can notice:
+  - The steps ask no language model and embed nothing. They need the language service and the lex-matcher, which
+    `mini-extract` already uses.
+  - No other step's version changes, so loading the pack opens no job. A document loaded before gets the steps by a
+    reprocess, for example of `lemmatize` with the scope `{"feed":"mini-rag"}`.
+  - A sheet that names two items gives both to every section.
+  - The golden files of the two sheets have `sectionKind`, `mentions` and a new key, `sheetItems`.
+
 - **`docwh-pipeline`: a withdrawn document is no longer counted in a reprocessing job.** Its steps stay at the versions
   they ran with, so after a pack change every start found it out of date again and opened another estimated job, which
   also took in the live documents of its subject. Now a detected change, a reprocess and the rebuild a withdrawal

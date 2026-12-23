@@ -3,9 +3,10 @@
 name: hartland-mini
 version: 1
 feeds:
-  # The RAG profile (DX-D6): split, chunk, lemmatize, embed. Needs no model.
-  mini-rag: [split, chunk-recursive, chunk-sentence, lemmatize, embed-chunks]
-  # mini-rag plus the extraction line: import, classify, mentions (rule primary + LLM mentor), link, normalize,
+  # The RAG profile (DX-D6): split, chunk, lemmatize, embed; then the item each product sheet is about, on every one of
+  # its sections. Needs no language model.
+  mini-rag: [split, chunk-recursive, chunk-sentence, lemmatize, embed-chunks, classify-sheet, sheet-mentions, link-sheet, sheet-item]
+  # The RAG profile's first five plus the extraction line: import, classify, mentions (rule primary + LLM mentor), link, normalize,
   # consolidate, the record ETL, the wiki compile and the LLM statement extractor.
   mini-extract:
     - split

@@ -635,7 +635,7 @@ class PromoteJobSpec :
                             .replace("role: primary", "role: mentor"),
                     ).edit(
                         "pack.yaml",
-                    ) { it.replace("lemmatize, embed-chunks]", "lemmatize, embed-chunks, embed-chunks-mentor]") }
+                    ) { it.replace("lemmatize, embed-chunks,", "lemmatize, embed-chunks, embed-chunks-mentor,") }
             val pack = PackLoader.load(mentor(TestPack.copy()))
             val candidate =
                 PackLoader.load(

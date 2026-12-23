@@ -1,0 +1,20 @@
+# sheet-item v1 (the rule DSL; schema shared/proto/fixtures/dx/schemas/rules.schema.json).
+# One Mention[sheet_item] per section of a product sheet and item linked anywhere in the sheet. It has no span: the
+# section need not name the item, and `surface` is the wording of the section that does (`derived_from` names that
+# mention). Only a linked mention counts; an abstaining link passes nothing on. A sheet that links two items gives both
+# to every section: the language has no "only one".
+version: 1
+rules:
+  - id: sheet-item
+    match: { name: kind, type: SectionKind, unit: section, where: "SectionKind.kind in [sheet_body, spec_table]" }
+    with:
+      - { name: item, type: "Mention[item]", rel: same_document, where: 'Mention[item].linkMethod = "lexicon"' }
+    emit:
+      type: "Mention[sheet_item]"
+      spans: none
+      payload:
+        kind: sheet_item
+        surface: "${item.payload.surface}"
+        concept: "${item.payload.concept}"
+        member: "${item.payload.member}"
+        linkMethod: inherited

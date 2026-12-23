@@ -473,7 +473,8 @@ class OperatorRoutesSpec :
                 val units = l["unitIds"]!!.jsonArray
                 units.all { (it as JsonPrimitive).isString.not() } shouldBe true
                 units.size shouldBe 1 + h.store.sectionsOf("sheet:HL-1001:en").size
-                l["runIds"]!!.jsonArray.size shouldBe h.steps(asset.planId).size
+                // a step whose when: is false (no mention in the stand-in's sheet) is skipped: it has no run
+                l["runIds"]!!.jsonArray.size shouldBe h.steps(asset.planId).count { it.runId != null }
                 get("/v1/lineage/nope").status shouldBe HttpStatusCode.NotFound
             }
         }

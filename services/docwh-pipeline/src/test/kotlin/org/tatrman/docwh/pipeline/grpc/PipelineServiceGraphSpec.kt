@@ -62,7 +62,7 @@ class PipelineServiceGraphSpec :
         "a Processor carries its manifest text, version hash and role" {
             val (s, ch) = stub(loaded)
             val all = s.listProcessors(ListProcessorsRequest.getDefaultInstance()).processorsList
-            all.size shouldBe 15
+            all.size shouldBe 19
             val mentor = all.single { it.family == "llm-mentions" }
             mentor.role shouldBe ProcessorRole.ROLE_MENTOR
             mentor.host shouldBe "docproc-llm"
@@ -78,7 +78,17 @@ class PipelineServiceGraphSpec :
             s.listProcessors(ListProcessorsRequest.newBuilder().setFeed("mini-rag").build()).processorsList.map {
                 it.family
             } shouldContainExactly
-                listOf("split", "chunk-recursive", "chunk-sentence", "lemmatize", "embed-chunks")
+                listOf(
+                    "split",
+                    "chunk-recursive",
+                    "chunk-sentence",
+                    "lemmatize",
+                    "embed-chunks",
+                    "classify-sheet",
+                    "sheet-mentions",
+                    "link-sheet",
+                    "sheet-item",
+                )
             ch.shutdownNow()
         }
 

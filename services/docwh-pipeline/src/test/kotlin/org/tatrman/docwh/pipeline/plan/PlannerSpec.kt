@@ -83,10 +83,16 @@ class PlannerSpec :
             r.ready.map { it.family } shouldBe listOf("split")
             r.plan.status shouldBe PlanStatus.PLAN_PLANNING
             val steps = b.steps(r.plan.planId).associateBy { it.family }
-            steps.keys shouldBe setOf("split", "chunk-recursive", "chunk-sentence", "lemmatize", "embed-chunks")
+            steps.keys shouldBe
+                b.pack.feeds
+                    .getValue("mini-rag")
+                    .processors
+                    .map { it.family }
+                    .toSet()
             steps.getValue("split").state shouldBe StepState.STEP_READY
             (steps - "split").values.map { it.state }.toSet() shouldBe setOf(StepState.STEP_WAITING)
-            (steps - "split").values.map { it.unitScope }.toSet() shouldBe setOf(StepRow.SECTION_PENDING)
+            (steps - "split" - "sheet-item").values.map { it.unitScope }.toSet() shouldBe setOf(StepRow.SECTION_PENDING)
+            steps.getValue("sheet-item").unitScope shouldBe StepRow.DOCUMENT
             steps.getValue("embed-chunks").dependsOn shouldBe listOf("split", "chunk-recursive")
         }
 
@@ -95,7 +101,7 @@ class PlannerSpec :
             val planId = b.plan(sheet).plan.planId
             val ready = b.split(planId, listOf(101, 102, 103))
             ready.map { it.family to it.unitScope } shouldContainExactlyInAnyOrder
-                listOf("chunk-recursive", "chunk-sentence", "lemmatize").flatMap { f ->
+                listOf("chunk-recursive", "chunk-sentence", "lemmatize", "classify-sheet").flatMap { f ->
                     listOf(101L, 102L, 103L).map {
                         f to
                             "section:$it"
@@ -211,7 +217,7 @@ class PlannerSpec :
                     .cloneFamily("chunk-sentence", "chunker")
                     .edit("pack.yaml") {
                         it
-                            .replace("lemmatize, embed-chunks]", "lemmatize, embed-chunks, chunker]")
+                            .replace("lemmatize, embed-chunks,", "lemmatize, embed-chunks, chunker,")
                             .replace("    - embed-chunks\n", "    - embed-chunks\n    - chunker\n")
                     }.edit("processors/lemmatize.yaml") { it.replace("when: \"\"", "when: \"exists(Chunk[chunker])\"") }
             val b = Bare(PackLoader.load(root))
