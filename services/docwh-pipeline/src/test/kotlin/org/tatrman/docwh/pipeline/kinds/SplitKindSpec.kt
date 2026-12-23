@@ -6,6 +6,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.google.protobuf.ByteString
+import io.kotest.assertions.fail
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
@@ -17,10 +18,15 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.slf4j.LoggerFactory
 import org.tatrman.docwh.pipeline.FakeStore
 import org.tatrman.docwh.pipeline.MemoryStage
@@ -38,6 +44,7 @@ import org.tatrman.dx.protocol.InputSelector
 import org.tatrman.dx.protocol.RunVisibility
 import org.tatrman.dx.protocol.WorkItem
 import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 
 /**
@@ -104,6 +111,29 @@ class SplitKindSpec :
             "sha256:" +
                 MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
+        val pretty =
+            Json {
+                prettyPrint = true
+                prettyPrintIndent = "  "
+            }
+
+        fun metadataJson(unit: StoreUnit): JsonObject =
+            buildJsonObject {
+                for ((key, value) in unit.metadata.toSortedMap()) {
+                    val single = value.single
+                    if (single != null) {
+                        put(key, single)
+                    } else {
+                        putJsonArray(key) {
+                            value.list
+                                ?.values
+                                .orEmpty()
+                                .forEach { add(it) }
+                        }
+                    }
+                }
+            }
+
         fun StoreUnit.list(key: String) = metadata[key]?.list?.values.orEmpty()
 
         fun cpSlice(
@@ -156,6 +186,52 @@ class SplitKindSpec :
                     .getValue(out.sourceId)
                     .source.metadata
                     .mapValues { it.value.single } shouldBe written
+            }
+        }
+
+        "split-units.json is what split writes: the units' metadata and the facts it anchored, for every document" {
+            // The worker's tests build their units from this file, so a key split does not write cannot reach them.
+            val written =
+                buildJsonObject {
+                    for (doc in docs.sorted()) {
+                        val rig = Rig()
+                        val out = rig.kind.run(rig.register(Registrations.of(doc.substringBeforeLast('.'))), def)
+                        val units = rig.store.unitsOfSource(out.sourceId)
+                        val sections = units.filter { it.kind == "SECTION" }.sortedBy { it.idx }
+                        val idxOf = sections.associate { it.id to it.idx }
+                        put(
+                            doc,
+                            buildJsonObject {
+                                putJsonArray("anchors") {
+                                    for (a in out.bundle?.annotations.orEmpty()) {
+                                        addJsonObject {
+                                            put("section", idxOf.getValue(a.unitId))
+                                            putJsonArray("spans") {
+                                                for (s in a.spans) {
+                                                    addJsonObject {
+                                                        put("end", s.end)
+                                                        put("section", idxOf.getValue(s.unitId))
+                                                        put("start", s.start)
+                                                    }
+                                                }
+                                            }
+                                            put("type", a.type)
+                                        }
+                                    }
+                                }
+                                put("document", metadataJson(units.single { it.kind == "DOCUMENT" }))
+                                putJsonArray("sections") { sections.forEach { add(metadataJson(it)) } }
+                            },
+                        )
+                    }
+                }
+            val recorded = TestPack.fixtures.resolve("split-units.json")
+            if (!Files.exists(recorded) || Json.parseToJsonElement(Files.readString(recorded)) != written) {
+                val actual = Files.createDirectories(Path.of("build/dx")).resolve("split-units.json")
+                Files.writeString(actual, pretty.encodeToString(JsonObject.serializer(), written) + "\n")
+                fail(
+                    "split writes other units than $recorded records; what it writes now is in ${actual.toAbsolutePath()}",
+                )
             }
         }
 

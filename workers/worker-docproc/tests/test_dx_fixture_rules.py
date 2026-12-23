@@ -66,7 +66,7 @@ def test_a_manifest_against_its_schema_is_found_in_each_manifest(dx: Path) -> No
     changed = []
     for name, valid, invalid in (
         ("llm-mentions", "profile: reasoning-low", "profile: 7"),
-        ("review-extract", "seed: 7,", 'seed: "7",'),
+        ("review-extract", "profile: reasoning-low", "profile: 7"),
     ):
         f = pack / "processors" / f"{name}.yaml"
         text = f.read_text(encoding="utf-8")

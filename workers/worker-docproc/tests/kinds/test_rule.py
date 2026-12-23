@@ -13,7 +13,7 @@ from docproc.sdk.models import Annotation, Span
 from tests.conftest import WORKER
 from tests.extraction import registry
 from tests.fakes import PACK, FakeWarehouse
-from tests.pack import assert_golden, bundle_of, context, new_context, units_of
+from tests.pack import assert_golden, bundle_of, context, new_context, section_context, units_of
 
 
 @pytest.mark.parametrize("doc", ["review-001.en.json", "review-002.cs.json"])
@@ -38,7 +38,7 @@ def test_px_dsl_produces_sparse_statements_and_lineage(doc: str) -> None:
         )
     for n, a in enumerate(facts):
         a.id = 200 + n
-    labels = Classify(str(PACK)).run(context(doc, "classify-sections")).annotations
+    labels = Classify(str(PACK)).run(section_context(doc)).annotations
     for n, a in enumerate(labels):
         a.id = 300 + n
     ctx = replace(ctx, annotations=facts + labels + linked)

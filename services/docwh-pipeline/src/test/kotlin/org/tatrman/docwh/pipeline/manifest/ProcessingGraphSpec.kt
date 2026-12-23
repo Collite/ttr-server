@@ -104,7 +104,7 @@ class ProcessingGraphSpec :
         "graph/cycle — the cycle's path is named" {
             val root =
                 TestPack.copy().edit("processors/classify-sections.yaml") {
-                    it.replace("consumes: [Section]", "consumes: [Section, \"Mention[item]\"]")
+                    it.replace("consumes: [Section, \"Import.review\"]", "consumes: [Section, \"Mention[item]\"]")
                 }
             TestPack.refused(root, "graph/cycle").detail shouldContain
                 "classify-sections → cz-mentions → link-mentions → classify-sections"

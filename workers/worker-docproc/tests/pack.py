@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""PX section trees (split's future output), test work and reviewed golden comparison."""
+"""PX section trees as split writes them, test work and reviewed golden comparison.
+
+The units' metadata and the anchored facts come from `split-units.json`, which docwh-pipeline's SplitKindSpec holds to
+what split writes. Nothing is added to them here: a key split does not write must not reach a test.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +13,7 @@ from typing import Any
 
 from docproc.runtime.registry import RunContext
 from docproc.sdk.models import Annotation, MetadataValue, Processor, StringList, Unit, UnitKind, WorkItem
-from tests.conftest import CONTRACTS, WORKER
+from tests.conftest import CONTRACTS, DX, WORKER
 from tests.fakes import PACK, PackManager, split_source_metadata
 
 DOCS = tuple(
@@ -29,8 +33,13 @@ def metadata(**values: str | list[str]) -> dict[str, MetadataValue]:
     }
 
 
+def split_record(doc: str) -> dict[str, Any]:
+    result: dict[str, Any] = json.loads((DX / "split-units.json").read_text())[doc]
+    return result
+
+
 def units_of(doc: str, source_id: int = 100) -> list[Unit]:
-    reg = json.loads((PACK / "registrations" / (doc.rsplit(".", 1)[0] + ".json")).read_text())
+    record = split_record(doc)
     sections = expected(doc)["sections"]
     root = Unit(
         id=source_id * 100,
@@ -39,24 +48,12 @@ def units_of(doc: str, source_id: int = 100) -> list[Unit]:
         content_text="\n\n".join(s["text"] for s in sections),
         # split's DOCUMENT unit (SplitKind): title and lang only. documentId, version, recordedAt, feed and subjectId
         # are the Source's (`FakeWarehouse.register`, `split_source_metadata`; review-257 F15)
-        metadata=metadata(title=doc, lang=reg["document"]["lang"]),
+        metadata=metadata(**record["document"]),
     )
     out = [root]
-    reviews = json.loads((PACK / "documents" / doc).read_text()) if ".json" in doc else []
+    assert len(record["sections"]) == len(sections), f"split-units.json has other sections of {doc} than its golden"
     for s in sections:
         text = s["text"]
-        meta = metadata(
-            title=s.get("title", s.get("sectionPath", [""])[-1]),
-            lang=reg["document"]["lang"],
-            sectionPath=s.get("sectionPath", [s.get("title", "")]),
-            headings=[],
-            pageBreaks=[],
-            tables=[],
-        )
-        fixture_meta = json.loads((WORKER / "tests/fixtures/unit-metadata.json").read_text())[doc][str(s["idx"])]
-        meta.update(metadata(**fixture_meta))
-        if reviews:
-            meta["field"] = MetadataValue(single="body")
         out.append(
             Unit(
                 id=root.id + 1 + s["idx"],
@@ -66,7 +63,7 @@ def units_of(doc: str, source_id: int = 100) -> list[Unit]:
                 parent_id=root.id,
                 content_text=text,
                 content_hash=s["contentHash"],
-                metadata=meta,
+                metadata=metadata(**record["sections"][s["idx"]]),
             )
         )
     root.content_hash = "sha256:" + hashlib.sha256(root.content_text.encode()).hexdigest()
@@ -160,19 +157,20 @@ def assert_golden(kind: str, doc: str, annotations: list[Annotation], units: dic
 
 def bundle_of(doc: str, units: list[Unit]) -> list[Annotation]:
     reg = json.loads((PACK / "registrations" / (doc.rsplit(".", 1)[0] + ".json")).read_text())
-    facts = [Annotation.model_validate(a) for a in reg["initialBundle"]]
-    # JSON connector spans refer to the original rendering. split re-anchors by
-    # the stable reviewId; the fixture fake performs that same projection using
-    # the recorded body's exact text, without trusting the extraction golden.
-    rows = json.loads((PACK / "documents" / doc).read_text())
-    by_id = {row["reviewId"]: row for row in rows}
-    for fact in facts:
-        row = by_id[fact.payload()["reviewId"]]
-        body = row["body"]
-        unit = next(u for u in units[1:] if body in u.content_text)
-        for span in fact.spans:
-            assert span.end - span.start == len(body)
-            start = unit.content_text.index(body)
-            span.unit_id, span.start, span.end = unit.id, start, start + len(body)
-        fact.unit_id = unit.id
+    facts = [Annotation.model_validate(a) for a in reg.get("initialBundle", [])]
+    # The connector's spans refer to the original rendering; split anchors them on the sections it cuts.
+    by_idx = {u.idx: u.id for u in units[1:]}
+    for fact, anchor in zip(facts, split_record(doc)["anchors"], strict=True):
+        assert fact.type == anchor["type"]
+        fact.unit_id = by_idx[anchor["section"]]
+        for span, at in zip(fact.spans, anchor["spans"], strict=True):
+            span.unit_id, span.start, span.end = by_idx[at["section"]], at["start"], at["end"]
     return facts
+
+
+def section_context(doc: str) -> RunContext:
+    """classify-sections' work over a document: its sections, with the facts split anchored on them."""
+    from dataclasses import replace
+
+    ctx = context(doc, "classify-sections")
+    return replace(ctx, annotations=bundle_of(doc, units_of(doc)))
