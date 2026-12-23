@@ -16,6 +16,13 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`docwh-pipeline`: a withdrawn document is no longer counted in a reprocessing job.** Its steps stay at the versions
+  they ran with, so after a pack change every start found it out of date again and opened another estimated job, which
+  also took in the live documents of its subject. Now a detected change, a reprocess and the rebuild a withdrawal
+  prepares leave withdrawn documents out: `documents`, the affected list and the cost estimate cover the live ones
+  only, and a change that only withdrawn documents are behind opens no job. A job estimated before the withdrawal is
+  unchanged; at its approval the document is marked `skipped`, as before.
+
 - **All translation steps of a question use one model.** Translate names the model it answered from: a new field
   `model_identity` in `ParseResponse` and `DetectSchemaResponse`, additive, set on refusals too. It is a mark to compare
   for equality, not a version. `query` compares the marks within one question. What a caller of `query` can notice:

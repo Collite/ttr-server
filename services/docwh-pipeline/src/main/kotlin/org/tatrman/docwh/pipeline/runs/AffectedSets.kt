@@ -36,8 +36,8 @@ class AffectedDocument(
  * supplies nobody, so it only ever follows.
  *
  * The documents are the **newest registered version** of each document ([newestVersions]; an older version
- * neither gates nor feeds) whose current plan — or its subject's current plan ([currentSubjectPlan]) — holds a step of
- * one of the families; for a detected change only those whose step of a changed family is not at the
+ * neither gates nor feeds, and a withdrawn document is left out) whose current plan — or its subject's current plan
+ * ([currentSubjectPlan]) — holds a step of one of the families; for a detected change only those whose step of a changed family is not at the
  * pack's version hash and visibility yet ([isStale]). When a subject-level family follows, every member of an affected
  * subject is affected too: the generation's subject plan consolidates over its own members only, so it must see all of
  * them.
@@ -187,12 +187,14 @@ class AffectedSets(
 
         /**
          * The newest registered version of each document (`registered_at`, ties by version): what an affected
-         * set, a detected change and recovery read — an older version neither gates nor feeds.
+         * set and a detected change read — an older version neither gates nor feeds. A withdrawn document is left
+         * out: nothing is planned for it, so its steps stay at their old versions and would be detected at every start.
          */
         fun newestVersions(docs: List<DocumentState>): List<DocumentState> =
             docs
                 .groupBy { it.documentId }
                 .values
+                .filter { versions -> versions.none { it.status == DocumentState.WITHDRAWN } }
                 .map { versions -> versions.maxWith(compareBy({ it.registeredAt }, { it.version })) }
     }
 }

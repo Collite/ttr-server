@@ -189,8 +189,8 @@ class WithdrawPreparesRebuildSpec :
                 h.state
                     .tx { affected(job.changeId) }
                     .filter { !it.isSubject }
-                    .associateBy { it.documentId }
-            rows.getValue(x).state shouldBe AffectedRow.SKIPPED
+                    .associate { it.documentId to it.state }
+            rows shouldBe mapOf(other to AffectedRow.PLANNED) // the withdrawn member is not in the job
             h.runToEnd()
             h.lifecycle.promoteJob(jobId).status shouldBe JobStatus.JOB_PROMOTED
             val rebuilt =

@@ -175,9 +175,9 @@ class RunLifecycle(
      * plans of the newest document versions ([AffectedSets.isStale]) is a change — all of them together ONE change and
      * one job in `JOB_ESTIMATED` (two jobs over one document would promote each other's superseded
      * runs), over the documents not at it yet that have split (one that has not is refused
-     * `reprocess/not-split`, so its job would close empty at every boot). A family an open job covers is left to it; a
-     * family at a hash whose job was aborted is not detected again (an explicit [reprocess] still is). A split change
-     * opens nothing: it applies to new registrations. Never runs anything.
+     * `reprocess/not-split`, so its job would close empty at every boot) and are not withdrawn. A family an
+     * open job covers is left to it; a family at a hash whose job was aborted is not detected again (an explicit
+     * [reprocess] still is). A split change opens nothing: it applies to new registrations. Never runs anything.
      */
     fun detectChanges(): List<JobRow> =
         state.tx {

@@ -352,12 +352,14 @@ class WithdrawDocumentSpec :
             lost.state.tx { documentsOf(x) }.shouldBeEmpty()
         }
 
-        "a reprocess marks the withdrawn document skipped and plans the other" {
+        "a job estimated before the withdrawal marks the document skipped at its approval and plans the other" {
             val h = Harness()
             val (x, y) = twoDone(h)
-            ops(h).withdrawDocument(person, x, "gdpr")
             val v2 = Harness(Reprocessing.chunkV2, shared = h)
-            val job = v2.lifecycle.approve(v2.lifecycle.reprocess("chunk-recursive", "2", null, "").jobId)
+            val estimated = v2.lifecycle.reprocess("chunk-recursive", "2", null, "")
+            estimated.documents shouldBe 2
+            ops(h).withdrawDocument(person, x, "gdpr")
+            val job = v2.lifecycle.approve(estimated.jobId)
             val rows = v2.state.tx { affected(job.changeId) }.associateBy { it.documentId }
             rows.getValue(x).state shouldBe AffectedRow.SKIPPED
             rows.getValue(y).state shouldBe AffectedRow.PLANNED
