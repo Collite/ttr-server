@@ -98,7 +98,9 @@ outside this repo could notice is in.
 - **The `hartland-mini` fixture pack labels review sections by the connector's fact.** `classify-sections` reads
   `Import.review` and calls the section that carries one `review_body`. It asked for a metadata key that the split does
   not write, so every review section was labelled `claim_body`, and `normalize-review` and `review-extract` found
-  nothing to do. A classification now waits for `import`. A review registered without facts is still `claim_body`.
+  nothing to do. A classification now waits for `import`. If the `import` step fails for good, the classification and
+  what follows it (the mentions, `compile` and `embed-chunks`) wait as well, so the document is not embedded until that
+  step is retried; the retry releases them all. A review registered without facts is still `claim_body`.
 - **In the same pack, `review-extract` names the decoding profile `reasoning-low`** instead of its own numbers.
   Both families get a new version hash, so a `docwh-pipeline` that starts with this pack estimates a reprocessing job
   for the documents it already holds. The service that runs `review-extract` must know the profile.
