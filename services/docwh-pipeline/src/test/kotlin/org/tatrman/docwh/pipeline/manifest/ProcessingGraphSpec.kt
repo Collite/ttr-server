@@ -102,8 +102,6 @@ class ProcessingGraphSpec :
                     "work_classify_sheet_hi",
                     "work_sheet_mentions",
                     "work_sheet_mentions_hi",
-                    "work_link_sheet",
-                    "work_link_sheet_hi",
                     "work_sheet_item",
                     "work_sheet_item_hi",
                 )

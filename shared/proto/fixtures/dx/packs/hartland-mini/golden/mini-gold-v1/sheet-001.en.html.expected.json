@@ -248,88 +248,144 @@
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
       "section": "g:sheet-001.en:s0",
       "surface": "Aurora Desk Lamp"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
+      "section": "g:sheet-001.en:s0",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "section": "g:sheet-001.en:s0",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-001.en:s1",
       "surface": "Aurora Desk Lamp"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
+      "section": "g:sheet-001.en:s1",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "section": "g:sheet-001.en:s1",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-001.en:s2",
       "surface": "Aurora Desk Lamp"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
+      "section": "g:sheet-001.en:s2",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "section": "g:sheet-001.en:s2",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-001.en:s3",
       "surface": "Aurora Desk Lamp"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
+      "section": "g:sheet-001.en:s3",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "section": "g:sheet-001.en:s3",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-001.en:s4",
       "surface": "Aurora Desk Lamp"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
+      "section": "g:sheet-001.en:s4",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "section": "g:sheet-001.en:s4",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-001.en:s5",
       "surface": "Aurora Desk Lamp"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
+      "section": "g:sheet-001.en:s5",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "section": "g:sheet-001.en:s5",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-001.en:s6",
       "surface": "Aurora Desk Lamp"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
+      "section": "g:sheet-001.en:s6",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "section": "g:sheet-001.en:s6",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "section": "g:sheet-001.en:s7",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "section": "g:sheet-001.en:s7",
+      "surface": "Aurora Desk Lamp"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-001.en:s7",
       "surface": "Aurora Desk Lamp"
     }

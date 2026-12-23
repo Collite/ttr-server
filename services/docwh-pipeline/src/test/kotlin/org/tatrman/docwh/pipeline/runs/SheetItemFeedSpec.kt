@@ -7,8 +7,6 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.doubles.shouldBeExactly
 import io.kotest.matchers.shouldBe
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.docwh.pipeline.Harness
 import org.tatrman.docwh.pipeline.Registrations
 import org.tatrman.docwh.pipeline.manifest.PackLoader
@@ -20,10 +18,10 @@ import org.tatrman.docwh.pipeline.v1.StepState
 import org.tatrman.dx.protocol.WorkItem
 import java.nio.file.Files
 
-/** mini-rag's four item steps: what they may call, and how a corpus that was loaded without them gets them. */
+/** mini-rag's three item steps: what they may call, and how a corpus that was loaded without them gets them. */
 class SheetItemFeedSpec :
     StringSpec({
-        val added = listOf("classify-sheet", "sheet-mentions", "link-sheet", "sheet-item")
+        val added = listOf("classify-sheet", "sheet-mentions", "sheet-item")
 
         /** The pack as it was: mini-rag without its item steps. */
         val before by lazy {
@@ -47,17 +45,14 @@ class SheetItemFeedSpec :
                 docproc(item)
             }
 
-        "no step of a sheet's plan calls a language model, and the linker takes its candidates from the lexicon only" {
+        "no step of a sheet's plan calls a language model or links: the item comes from the mention's name" {
             val rag =
                 TestPack.pack.feeds
                     .getValue("mini-rag")
                     .processors
             rag.map { it.manifest.kind }.toSet() shouldBe
-                setOf("split", "chunk", "lemmatize", "embed", "classify", "nlp-pipeline", "link", "rule")
+                setOf("split", "chunk", "lemmatize", "embed", "classify", "nlp-pipeline", "rule")
             rag.filter { it.manifest.host !in setOf("pipeline", "docproc") }.shouldBeEmpty()
-            val link = rag.single { it.manifest.kind == "link" }.manifest.engine
-            link["candidates"] shouldBe JsonArray(listOf(JsonPrimitive("lexicon")))
-            link["pick"] shouldBe JsonPrimitive("rule")
         }
 
         "the item steps change no other family's version: a loaded corpus opens no job" {
@@ -75,7 +70,7 @@ class SheetItemFeedSpec :
             Harness(shared = h1).lifecycle.detectChanges().shouldBeEmpty()
         }
 
-        "a new sheet: the item step waits for every section's link and runs once" {
+        "a new sheet: the item step waits for every section's mentions and runs once" {
             val h = Harness()
             val asked = mutableListOf<Pair<String, String>>()
             val plan = h.register(Registrations.of("sheet-002.cs")).planId
@@ -83,7 +78,8 @@ class SheetItemFeedSpec :
             h.plan(plan).status shouldBe PlanStatus.PLAN_COMPLETE
             h.steps(plan).map { it.state }.toSet() shouldBe setOf(StepState.STEP_DONE)
             asked.count { it.first == "sheet-item" } shouldBe 1
-            asked.indexOfLast { it.first == "link-sheet" } shouldBe asked.indexOfFirst { it.first == "sheet-item" } - 1
+            asked.indexOfLast { it.first == "sheet-mentions" } shouldBe
+                asked.indexOfFirst { it.first == "sheet-item" } - 1
         }
 
         "a reprocess of lemmatize over mini-rag gives a loaded corpus the item steps — no chunk, no vector, no cost" {

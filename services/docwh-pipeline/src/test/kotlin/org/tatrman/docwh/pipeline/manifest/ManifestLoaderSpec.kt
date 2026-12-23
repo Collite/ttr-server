@@ -18,7 +18,7 @@ import org.tatrman.dx.protocol.PackYaml
  */
 class ManifestLoaderSpec :
     StringSpec({
-        "the PX pack loads: nineteen manifests, both feeds" {
+        "the PX pack loads: eighteen manifests, both feeds" {
             val pack = TestPack.pack
             pack.name shouldBe "hartland-mini"
             pack.version shouldBe "1"
@@ -41,7 +41,6 @@ class ManifestLoaderSpec :
                     "compile",
                     "classify-sheet",
                     "sheet-mentions",
-                    "link-sheet",
                     "sheet-item",
                 )
             pack.feeds.keys.toList() shouldContainExactly listOf("mini-rag", "mini-extract")
@@ -57,7 +56,6 @@ class ManifestLoaderSpec :
                     "embed-chunks",
                     "classify-sheet",
                     "sheet-mentions",
-                    "link-sheet",
                     "sheet-item",
                 )
         }

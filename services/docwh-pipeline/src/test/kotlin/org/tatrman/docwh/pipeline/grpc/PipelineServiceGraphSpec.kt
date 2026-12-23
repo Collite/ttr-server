@@ -62,7 +62,7 @@ class PipelineServiceGraphSpec :
         "a Processor carries its manifest text, version hash and role" {
             val (s, ch) = stub(loaded)
             val all = s.listProcessors(ListProcessorsRequest.getDefaultInstance()).processorsList
-            all.size shouldBe 19
+            all.size shouldBe 18
             val mentor = all.single { it.family == "llm-mentions" }
             mentor.role shouldBe ProcessorRole.ROLE_MENTOR
             mentor.host shouldBe "docproc-llm"
@@ -86,7 +86,6 @@ class PipelineServiceGraphSpec :
                     "embed-chunks",
                     "classify-sheet",
                     "sheet-mentions",
-                    "link-sheet",
                     "sheet-item",
                 )
             ch.shutdownNow()

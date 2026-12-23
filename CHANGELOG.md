@@ -17,11 +17,12 @@ outside this repo could notice is in.
 ## Unreleased
 
 - **`dx-fixtures`: in the `hartland-mini` pack, every section of a product sheet is linked to the sheet's item.** The feed
-  `mini-rag` has four more steps: `classify-sheet`, `sheet-mentions`, `link-sheet` and `sheet-item`. A section that does
+  `mini-rag` has three more steps: `classify-sheet`, `sheet-mentions` and `sheet-item`. A section that does
   not name the item, such as a table of dimensions, now carries it as a `Mention` with `kind: sheet_item`,
   `linkMethod: inherited` and no span. What a consumer can notice:
-  - The steps ask no language model and embed nothing. They need the language service and the lex-matcher, which
-    `mini-extract` already uses.
+  - The steps ask no language model and embed nothing. They need the language service, which the feed already uses.
+  - The link comes from the item's name and carries no member. Nothing checks the name, so the feed is for product
+    sheets only.
   - No other step's version changes, so loading the pack opens no job. A document loaded before gets the steps by a
     reprocess, for example of `lemmatize` with the scope `{"feed":"mini-rag"}`.
   - A sheet that names two items gives both to every section.

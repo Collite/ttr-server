@@ -190,68 +190,74 @@
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Breeze Tower Fan",
-        "id": "HL-2040"
-      },
       "section": "g:sheet-002.cs:s0",
       "surface": "Sloupový ventilátor Breeze"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Breeze Tower Fan",
-        "id": "HL-2040"
-      },
+      "section": "g:sheet-002.cs:s0",
+      "surface": "sloupový ventilátor Breeze"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-002.cs:s1",
       "surface": "Sloupový ventilátor Breeze"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Breeze Tower Fan",
-        "id": "HL-2040"
-      },
+      "section": "g:sheet-002.cs:s1",
+      "surface": "sloupový ventilátor Breeze"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-002.cs:s2",
       "surface": "Sloupový ventilátor Breeze"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Breeze Tower Fan",
-        "id": "HL-2040"
-      },
+      "section": "g:sheet-002.cs:s2",
+      "surface": "sloupový ventilátor Breeze"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-002.cs:s3",
       "surface": "Sloupový ventilátor Breeze"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Breeze Tower Fan",
-        "id": "HL-2040"
-      },
+      "section": "g:sheet-002.cs:s3",
+      "surface": "sloupový ventilátor Breeze"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-002.cs:s4",
       "surface": "Sloupový ventilátor Breeze"
     },
     {
       "concept": "cn.Item",
       "kind": "sheet_item",
-      "member": {
-        "category": "er.entity.item",
-        "display": "Breeze Tower Fan",
-        "id": "HL-2040"
-      },
+      "section": "g:sheet-002.cs:s4",
+      "surface": "sloupový ventilátor Breeze"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
       "section": "g:sheet-002.cs:s5",
       "surface": "Sloupový ventilátor Breeze"
+    },
+    {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "section": "g:sheet-002.cs:s5",
+      "surface": "sloupový ventilátor Breeze"
     }
   ]
 }

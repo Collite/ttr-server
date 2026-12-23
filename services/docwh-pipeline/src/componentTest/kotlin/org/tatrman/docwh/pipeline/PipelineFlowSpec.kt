@@ -344,10 +344,10 @@ class PipelineFlowSpec :
             loop.sql("SELECT status FROM plans WHERE plan_id = '${asset.planId}'") { it.getString(1) } shouldBe
                 "PLAN_COMPLETE"
             // split + 8 sections × (chunk-recursive, chunk-sentence, lemmatize, embed-chunks, classify-sheet), all DONE;
-            // the worker's stand-in finds no mention: sheet-mentions and link-sheet × 8 and sheet-item are skipped
-            loop.count("SELECT count(*) FROM steps WHERE plan_id = '${asset.planId}'") shouldBe 41 + 17
+            // the worker's stand-in finds no mention: sheet-mentions × 8 and sheet-item are skipped
+            loop.count("SELECT count(*) FROM steps WHERE plan_id = '${asset.planId}'") shouldBe 41 + 9
             loop.count("SELECT count(*) FROM steps WHERE state = 'STEP_DONE'") shouldBe 41
-            loop.count("SELECT count(*) FROM steps WHERE state = 'STEP_SKIPPED'") shouldBe 17
+            loop.count("SELECT count(*) FROM steps WHERE state = 'STEP_SKIPPED'") shouldBe 9
             loop.count("SELECT count(*) FROM runs WHERE status = 'SUCCEEDED'") shouldBe 41
             loop.count("SELECT count(*) FROM applied_completions") shouldBe 41
             loop.sql("SELECT document_unit_id FROM plans WHERE plan_id = '${asset.planId}'") { it.getLong(1) } shouldBe
@@ -381,7 +381,7 @@ class PipelineFlowSpec :
             loop.sql("SELECT remaining FROM steps WHERE step_id = '$embed'") { it.getInt(1) } shouldBe 8
             loop.settle()
             loop.stepState(embed) shouldBe "STEP_DONE"
-            loop.count("SELECT count(*) FROM steps WHERE plan_id = '${asset.planId}'") shouldBe 1 + 6 * 8 + 2
+            loop.count("SELECT count(*) FROM steps WHERE plan_id = '${asset.planId}'") shouldBe 1 + 5 * 8 + 2
             loop.sql("SELECT status FROM plans WHERE plan_id = '${asset.planId}'") { it.getString(1) } shouldBe
                 "PLAN_COMPLETE"
         }
@@ -504,7 +504,7 @@ class PipelineFlowSpec :
             waited.size shouldBe 2
             planIds.distinct() shouldBe listOf(target)
             loop.count("SELECT count(*) FROM plans") shouldBe 1
-            loop.count("SELECT count(*) FROM steps WHERE plan_id = '$target'") shouldBe 9
+            loop.count("SELECT count(*) FROM steps WHERE plan_id = '$target'") shouldBe 8
             loop.count("SELECT count(*) FROM pgmq.q_work_split_hi") shouldBe 1
         }
 
@@ -607,7 +607,7 @@ class PipelineFlowSpec :
             job.status.name shouldBe "JOB_RUNNING"
             val g1 = Planner.documentPlanId("sheet:HL-1001:en", "1", job.generation)
             // split, chunk-sentence, lemmatize and the item steps are reused; chunk-recursive and embed-chunks re-run
-            loop.count("SELECT count(*) FROM steps WHERE plan_id = '$g1' AND reused") shouldBe 1 + 5 * 8 + 1
+            loop.count("SELECT count(*) FROM steps WHERE plan_id = '$g1' AND reused") shouldBe 1 + 4 * 8 + 1
             loop.count("SELECT count(*) FROM pgmq.q_work_chunk_recursive") shouldBe 8
             loop.count("SELECT count(*) FROM pgmq.q_work_chunk_recursive_hi") shouldBe 0
             loop.sql("SELECT rerun FROM plans WHERE plan_id = '$g1'") { it.getString(1) } shouldBe

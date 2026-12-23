@@ -5,11 +5,6 @@
       "concept": "cn.Item",
       "kind": "sheet_item",
       "linkMethod": "inherited",
-      "member": {
-        "category": "er.entity.item.product_name",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
@@ -22,16 +17,11 @@
       "concept": "cn.Item",
       "kind": "sheet_item",
       "linkMethod": "inherited",
-      "member": {
-        "category": "er.entity.item.product_name",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
     "type": "Mention[sheet_item]",
-    "unit": "g:sheet-001.en:s1"
+    "unit": "g:sheet-001.en:s0"
   },
   {
     "id": "g:sheet-001.en:2",
@@ -39,16 +29,11 @@
       "concept": "cn.Item",
       "kind": "sheet_item",
       "linkMethod": "inherited",
-      "member": {
-        "category": "er.entity.item.product_name",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
     "type": "Mention[sheet_item]",
-    "unit": "g:sheet-001.en:s2"
+    "unit": "g:sheet-001.en:s0"
   },
   {
     "id": "g:sheet-001.en:3",
@@ -56,16 +41,11 @@
       "concept": "cn.Item",
       "kind": "sheet_item",
       "linkMethod": "inherited",
-      "member": {
-        "category": "er.entity.item.product_name",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
     "type": "Mention[sheet_item]",
-    "unit": "g:sheet-001.en:s3"
+    "unit": "g:sheet-001.en:s1"
   },
   {
     "id": "g:sheet-001.en:4",
@@ -73,16 +53,11 @@
       "concept": "cn.Item",
       "kind": "sheet_item",
       "linkMethod": "inherited",
-      "member": {
-        "category": "er.entity.item.product_name",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
     "type": "Mention[sheet_item]",
-    "unit": "g:sheet-001.en:s4"
+    "unit": "g:sheet-001.en:s1"
   },
   {
     "id": "g:sheet-001.en:5",
@@ -90,16 +65,11 @@
       "concept": "cn.Item",
       "kind": "sheet_item",
       "linkMethod": "inherited",
-      "member": {
-        "category": "er.entity.item.product_name",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
     "type": "Mention[sheet_item]",
-    "unit": "g:sheet-001.en:s5"
+    "unit": "g:sheet-001.en:s1"
   },
   {
     "id": "g:sheet-001.en:6",
@@ -107,16 +77,11 @@
       "concept": "cn.Item",
       "kind": "sheet_item",
       "linkMethod": "inherited",
-      "member": {
-        "category": "er.entity.item.product_name",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
     "type": "Mention[sheet_item]",
-    "unit": "g:sheet-001.en:s6"
+    "unit": "g:sheet-001.en:s2"
   },
   {
     "id": "g:sheet-001.en:7",
@@ -124,11 +89,198 @@
       "concept": "cn.Item",
       "kind": "sheet_item",
       "linkMethod": "inherited",
-      "member": {
-        "category": "er.entity.item.product_name",
-        "display": "Aurora Desk Lamp",
-        "id": "HL-1001"
-      },
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s2"
+  },
+  {
+    "id": "g:sheet-001.en:8",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s2"
+  },
+  {
+    "id": "g:sheet-001.en:9",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s3"
+  },
+  {
+    "id": "g:sheet-001.en:10",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s3"
+  },
+  {
+    "id": "g:sheet-001.en:11",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s3"
+  },
+  {
+    "id": "g:sheet-001.en:12",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s4"
+  },
+  {
+    "id": "g:sheet-001.en:13",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s4"
+  },
+  {
+    "id": "g:sheet-001.en:14",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s4"
+  },
+  {
+    "id": "g:sheet-001.en:15",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s5"
+  },
+  {
+    "id": "g:sheet-001.en:16",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s5"
+  },
+  {
+    "id": "g:sheet-001.en:17",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s5"
+  },
+  {
+    "id": "g:sheet-001.en:18",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s6"
+  },
+  {
+    "id": "g:sheet-001.en:19",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s6"
+  },
+  {
+    "id": "g:sheet-001.en:20",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s6"
+  },
+  {
+    "id": "g:sheet-001.en:21",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s7"
+  },
+  {
+    "id": "g:sheet-001.en:22",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
+      "surface": "Aurora Desk Lamp"
+    },
+    "spans": [],
+    "type": "Mention[sheet_item]",
+    "unit": "g:sheet-001.en:s7"
+  },
+  {
+    "id": "g:sheet-001.en:23",
+    "payload": {
+      "concept": "cn.Item",
+      "kind": "sheet_item",
+      "linkMethod": "inherited",
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
