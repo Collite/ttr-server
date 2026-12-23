@@ -51,6 +51,37 @@ A second withdrawal from a subject that an earlier withdrawal's job already cove
 
 Documents withdrawn before this release prepared no job: rebuild their subjects with `/v1/reprocess` the same way.
 
+## Reprocessing jobs: cost and abort
+
+### The estimate
+A job is estimated before anybody approves it. `cost_estimate_usd` is the sum of `budget.max_cost_per_run_usd` over the affected steps, for one attempt of each. A step that the promotion runs again (`compile`, `lemmatize`, `record-etl`, and what reads them) is counted twice. The job's `detail` says the rest: the sum with every retry of the manifests used, and the families without an enforced limit, whose cost comes on top. An `embed` family is always one of those. It is a plan, not a bill: `pipeline_run_cost_usd` counts what the runs reported.
+
+### A limit for each run of `compile`
+State `budget.max_cost_per_run_usd` in the manifest. It is not part of the version hash, so stating one opens no job. The deployment needs three settings; without them a limited `compile` fails with `compile/limit-not-configured` before its first call, and the start logs a warning:
+
+| Setting | Meaning |
+|---|---|
+| `DOCWH_PIPELINE_LLM_GATEWAY_PRICE_IN_PER_M`, `DOCWH_PIPELINE_LLM_GATEWAY_PRICE_OUT_PER_M` | USD per million tokens of the dearest model that `DOCWH_PIPELINE_LLM_GATEWAY_MODEL` can reach, the gateway's fallbacks included |
+| `DOCWH_PIPELINE_COMPILE_MAX_OUTPUT_TOKENS` | the cap on one answer, sent as `max_tokens`. For a reasoning model it covers the reasoning too. An answer cut at it becomes a mechanical summary, so leave room for the longest real one |
+
+Set the prices and the cap first, then the limit. Before each call the worst case is added to what the run has spent: the prompt's bytes as tokens, plus the cap. If that could pass the limit, the call is not made: the step fails at once with `compile/cost-limit`, is not tried again and writes no pages.
+
+What it does not cover:
+- The limit holds for one run. A step tried again starts from zero.
+- The count goes on over redeliveries of a run, in memory. A restart forgets it.
+- The gateway repeats a failed request itself. If the provider charged for a try that timed out, the gateway does not report it.
+
+### Aborting a job
+`POST /v1/jobs/{id}/abort` sets `JOB_ABORTED` and then cancels every step of the job that no worker holds: `STEP_FAILED` with the error `job/aborted`, its message removed, its run closed. The job's `detail` says how many were cancelled and how many a worker held.
+
+- **A held step runs to its end.** Its cost is recorded, and nothing starts after it.
+- **"Read before":** a run can outlive its hold on a message. A step whose message was read before is cancelled too, and the detail counts it apart, because its run may still go on and cost.
+- **What the job had promoted stays,** and the steps of those documents still run, so that they keep their pages.
+- **An approval or a promotion still going on** stops at the next document.
+- **A cancelled step is not retried:** 409 `job/aborted`. Reprocess again instead.
+- The same abort can be sent again. It finishes one that was cut off; so does the next start.
+- `pipeline_steps_total{state="failed"}` does not count the steps an abort cancels.
+
 ## Local checks
 
 ```sh

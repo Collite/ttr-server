@@ -45,8 +45,10 @@ import org.tatrman.docwh.pipeline.grpc.PackProtos
 import org.tatrman.docwh.pipeline.grpc.PlanProtos
 import org.tatrman.docwh.pipeline.manifest.Pack
 import org.tatrman.docwh.pipeline.manifest.PackState
+import org.tatrman.docwh.pipeline.runs.JOB_ABORTED
 import org.tatrman.docwh.pipeline.runs.LifecycleException
 import org.tatrman.docwh.pipeline.runs.RunLifecycle
+import org.tatrman.docwh.pipeline.runs.abortedJobOf
 import org.tatrman.docwh.pipeline.state.AffectedRow
 import org.tatrman.docwh.pipeline.state.ChangeRow
 import org.tatrman.docwh.pipeline.state.JobRow
@@ -630,7 +632,10 @@ class Operations(
         val (pl, d) = planning()
         val planId =
             state().tx {
-                step(req.stepId)?.let { s -> plan(s.planId) }?.let { refuseWithdrawn(this, it.documentId) }
+                step(req.stepId)?.let { s -> plan(s.planId) }?.let {
+                    refuseWithdrawn(this, it.documentId)
+                    refuseAborted(this, it)
+                }
                 val ready =
                     pl.retry(this, req.stepId)
                         ?: throw OperationException(Status.Code.FAILED_PRECONDITION, "step/not-failed", req.stepId)
@@ -650,6 +655,7 @@ class Operations(
         state().tx {
             val plan = plan(req.planId) ?: throw OperationException(Status.Code.NOT_FOUND, "plan/not-found", req.planId)
             refuseWithdrawn(this, plan.documentId)
+            refuseAborted(this, plan)
             steps(req.planId).filter { it.state == StepState.STEP_FAILED }.forEach { s ->
                 pl.retry(this, s.stepId)?.let { d.dispatch(this, it) }
             }
@@ -812,6 +818,7 @@ class Operations(
                 putJsonObject("estimate") {
                     put("documents", job.documents)
                     put("costEstimateUsd", job.costEstimateUsd)
+                    job.detail?.let { put("detail", it) }
                     putJsonArray("families") {
                         lifecycled { lc.affectedSet(jobId).first.familiesTransitive }.forEach { add(it) }
                     }
@@ -1115,6 +1122,20 @@ class Operations(
     ) {
         if (documentId.isNotEmpty() && tx.documentsOf(documentId).any { it.status == DocumentState.WITHDRAWN }) {
             throw OperationException(Status.Code.FAILED_PRECONDITION, "document/withdrawn", "$documentId was withdrawn")
+        }
+    }
+
+    /** A cancelled step does not come back: the way on is a new reprocess. */
+    private fun refuseAborted(
+        tx: StateTx,
+        plan: PlanRow,
+    ) {
+        tx.abortedJobOf(plan)?.let {
+            throw OperationException(
+                Status.Code.FAILED_PRECONDITION,
+                JOB_ABORTED,
+                "${plan.planId} is of ${it.jobId}, which was aborted; Reprocess starts it again",
+            )
         }
     }
 

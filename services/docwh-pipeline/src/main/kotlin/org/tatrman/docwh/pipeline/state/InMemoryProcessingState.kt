@@ -56,11 +56,13 @@ class InMemoryProcessingState(
 
     override fun queuedRunIds(queue: String): Set<String> =
         messages(queue)
-            .mapNotNull { RUN_ID.find(it)?.groupValues?.get(1) }
+            .mapNotNull(::runIdOf)
             .toSet()
 
     private companion object {
         val RUN_ID = Regex(""""runId"\s*:\s*"([^"]+)"""")
+
+        fun runIdOf(body: String): String? = RUN_ID.find(body)?.groupValues?.get(1)
     }
 
     override fun <T> tx(block: StateTx.() -> T): T =
@@ -280,6 +282,16 @@ class InMemoryProcessingState(
                     archived = d.archived + (queue to d.archived[queue].orEmpty() + m),
                 )
             return true
+        }
+
+        override fun deleteUnheld(
+            queue: String,
+            runIds: Collection<String>,
+        ): Map<String, Int> {
+            val q = d.queues[queue].orEmpty()
+            val removed = q.filter { !it.vt.isAfter(now) && runIdOf(it.body) in runIds }
+            d = d.copy(queues = d.queues + (queue to q - removed.toSet()))
+            return removed.associate { runIdOf(it.body)!! to it.readCount }
         }
 
         override fun putChange(c: ChangeRow) {

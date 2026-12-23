@@ -6,6 +6,8 @@ import org.tatrman.docwh.pipeline.manifest.Pack
 import org.tatrman.docwh.pipeline.manifest.ProcessorDef
 import org.tatrman.docwh.pipeline.plan.Planner
 import org.tatrman.docwh.pipeline.queue.PipelineMetrics
+import org.tatrman.docwh.pipeline.runs.JOB_ABORTED
+import org.tatrman.docwh.pipeline.runs.abortedJobOf
 import org.tatrman.docwh.pipeline.state.PlanRow
 import org.tatrman.docwh.pipeline.state.ProcessingState
 import org.tatrman.docwh.pipeline.state.RunRow
@@ -63,8 +65,9 @@ class WorkItemDispatcher(
      * Sends a work item for each of [steps] (READY); answers the ones held back (still READY). A step that cannot be
      * dispatched fails, never the transaction (that would roll back the caller's completion and loop): a family the
      * loaded pack no longer has (`family/not-in-pack`), a work item over [MAX_BYTES] (`workitem/too-large`) — both
-     * through the planner, so the plan's status follows — a plan that is gone, or a withdrawn document's step
-     * (`document/withdrawn`, its status read under a share lock, so a withdrawal in progress is waited for).
+     * through the planner, so the plan's status follows — a plan that is gone, a withdrawn document's step
+     * (`document/withdrawn`, its status read under a share lock, so a withdrawal in progress is waited for), or a step
+     * of an aborted job (`job/aborted`: a retry, or a step made ready while the abort ran).
      */
     fun dispatch(
         tx: StateTx,
@@ -81,6 +84,11 @@ class WorkItemDispatcher(
             if (plan.documentId.isNotEmpty() && tx.documentWithdrawn(plan.documentId)) {
                 log.info("step {}: document {} is withdrawn — the step fails", s.stepId, plan.documentId)
                 planner.onStepFinished(tx, s, StepState.STEP_FAILED, error = "document/withdrawn")
+                continue
+            }
+            if (tx.abortedJobOf(plan) != null) {
+                log.info("step {}: its job is aborted — the step fails", s.stepId)
+                planner.onStepFinished(tx, s, StepState.STEP_FAILED, error = JOB_ABORTED)
                 continue
             }
             val def = pack.processors[s.family]

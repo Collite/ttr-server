@@ -79,8 +79,9 @@ class LifecycleException(
  *   came before it is promoted, it and the rest untouched, the job `JOB_RUNNING`; the next [promoteJob] resumes at
  *   it. Every document and subject promoted → `JOB_PROMOTED`.
  * - [promoteRun] — one candidate run (a chunk run with the embed runs that embed it), the same way, outside any job's
- *   counters; never an aborted job's, nor a no-go job's. [abort] — `JOB_ABORTED`; the candidate
- *   runs stay CANDIDATE (never visible), and the boot does not detect the change again.
+ *   counters; never an aborted job's, nor a no-go job's. [abort] — `JOB_ABORTED`; the
+ *   steps no worker holds are cancelled, the candidate runs stay CANDIDATE (never visible), and the boot does not
+ *   detect the change again.
  *
  * A step the candidate SKIPPED (its `when:` turned false) whose live step had output retires that output: an empty
  * run (`<step>/retire`) is loaded and supersedes it — and so does a family demoted to mentor or auditor, whose
@@ -97,6 +98,7 @@ class RunLifecycle(
 ) {
     private val log = LoggerFactory.getLogger(RunLifecycle::class.java)
     private val affectedSets = AffectedSets(pack, planner)
+    private val cancellation = StepCancellation(planner, state)
 
     init {
         // a page of 0 runs never comes back short, and the read would never end
@@ -281,6 +283,7 @@ class RunLifecycle(
         }
         state.tx {
             val j = lockJob(jobId)!!
+            if (j.status == JobStatus.JOB_ABORTED) return@tx
             val rows = affected(j.changeId)
             when {
                 rows.none { it.state == AffectedRow.PENDING || it.state == AffectedRow.PLANNED } &&
@@ -310,6 +313,8 @@ class RunLifecycle(
         change: ChangeRow,
         row: AffectedRow,
     ) {
+        // the job's row held to the end: an abort waits for this document, or this document sees the abort
+        if (tx.lockJob(job.jobId)?.status == JobStatus.JOB_ABORTED) return
         val doc =
             tx.document(row.documentId, row.version)?.takeIf { _ ->
                 tx.documentsOf(row.documentId).none { it.status == DocumentState.WITHDRAWN }
@@ -368,17 +373,62 @@ class RunLifecycle(
                 ).also(::putJob)
         }
 
-    fun abort(jobId: String): JobRow =
-        state.tx {
-            val job = lockJob(jobId) ?: notFound(jobId)
-            if (job.status == JobStatus.JOB_PROMOTED) refuse("job/promoted", jobId)
-            job
-                .copy(
-                    status = JobStatus.JOB_ABORTED,
-                    updatedAt = now,
-                    detail = "aborted: a boot does not open this change again; Reprocess opens it explicitly",
-                ).also(::putJob)
+    /**
+     * `JOB_ABORTED`, then every step of the job that no worker holds is cancelled ([StepCancellation]; the plans of what
+     * the job has promoted are left alone). A step a worker holds is answered as usual, its cost recorded, and nothing
+     * starts after it. The detail counts both. The same abort again finishes one that was cut off after the status, and
+     * so does the next start ([finishAborts]).
+     */
+    fun abort(jobId: String): JobRow {
+        val (job, change) =
+            state.tx {
+                val job = lockJob(jobId) ?: notFound(jobId)
+                if (job.status == JobStatus.JOB_PROMOTED) refuse("job/promoted", jobId)
+                val aborted =
+                    if (job.status == JobStatus.JOB_ABORTED) {
+                        job
+                    } else {
+                        job
+                            .copy(
+                                status = JobStatus.JOB_ABORTED,
+                                updatedAt = now,
+                                detail = ABORTED_DETAIL,
+                            ).also(::putJob)
+                    }
+                aborted to change(job.changeId)
+            }
+        if (job.generation.isEmpty() || change == null) return job // never approved: no step of it exists
+        val steps = cancellation.cancel(job, change)
+        val detail =
+            "aborted: ${steps.cancelled} steps cancelled" +
+                (if (steps.mayRun > 0) " (${steps.mayRun} read before, whose runs may still go on)" else "") +
+                ", ${steps.held} held by a worker (what has started runs to its " +
+                "end, and its cost is recorded); $NOT_DETECTED_AGAIN"
+        log.info("{}: {}", jobId, detail)
+        return state.tx {
+            val current = lockJob(jobId)!!
+            if (current.detail == detail) current else current.copy(detail = detail, updatedAt = now).also(::putJob)
         }
+    }
+
+    /** At the start: every aborted job that still has open steps is cancelled to its end (an abort that was cut off). */
+    fun finishAborts() {
+        val open =
+            state.tx {
+                jobs(OPEN_JOBS).filter { j ->
+                    j.status == JobStatus.JOB_ABORTED &&
+                        j.generation.isNotEmpty() &&
+                        change(j.changeId)?.let { cancellation.unfinished(this, j, it) } == true
+                }
+            }
+        open.forEach { j ->
+            runCatching {
+                abort(
+                    j.jobId,
+                )
+            }.onFailure { log.error("finishing the abort of {}: {}", j.jobId, it.message, it) }
+        }
+    }
 
     fun job(jobId: String): JobRow = state.tx { job(jobId) } ?: notFound(jobId)
 
@@ -405,6 +455,7 @@ class RunLifecycle(
         }
         advance(jobId)
         for (row in state.tx { affected(job.changeId) }.filter { !it.isSubject && it.state == AffectedRow.PLANNED }) {
+            refuseAborted(jobId)
             val (plan, promotable) =
                 state.tx { row.planId?.let { plan(it) }?.let { it to promotable(this, it) } } ?: continue
             if (!promotable) {
@@ -414,9 +465,15 @@ class RunLifecycle(
             interruptible(jobId, job, row.documentId) { promoteDocument(jobId, row, plan) }
         }
         for (row in state.tx { affected(job.changeId) }.filter { it.isSubject && it.state == AffectedRow.PLANNED }) {
+            refuseAborted(jobId)
             interruptible(jobId, job, row.documentId) { promoteSubject(jobId, row, job.generation) }
         }
         return state.tx { job(jobId)!! }
+    }
+
+    /** An abort during a promotion stops it before the next document; what was promoted before stays promoted. */
+    private fun refuseAborted(jobId: String) {
+        if (state.tx { job(jobId) }?.status == JobStatus.JOB_ABORTED) refuse(JOB_ABORTED, jobId)
     }
 
     /**
@@ -621,16 +678,7 @@ class RunLifecycle(
                 ),
             )
         }
-        val cost =
-            docs.sumOf { d ->
-                d.steps.sumOf { s ->
-                    pack.processors[s.family]
-                        ?.manifest
-                        ?.budget
-                        ?.maxCostPerRunUsd
-                        ?: 0.0
-                }
-            }
+        val cost = CostEstimate.of(pack, planner, affectedSets, docs.flatMap { d -> d.steps.map { it.family } })
         return JobRow(
             jobId = "job-$n",
             family = first.family,
@@ -639,13 +687,17 @@ class RunLifecycle(
             scopeJson = scopeJson,
             documents = docs.size.toLong(),
             done = 0,
-            costEstimateUsd = cost,
+            costEstimateUsd = cost.usd,
             status = JobStatus.JOB_ESTIMATED,
             changeId = change.changeId,
             priority = WorkItemDispatcher.LO,
             createdAt = tx.now,
             updatedAt = tx.now,
-            detail = if (roots.size > 1) "one change for ${roots.size} families: ${change.roots}" else null,
+            detail =
+                listOfNotNull(
+                    if (roots.size > 1) "one change for ${roots.size} families: ${change.roots}" else null,
+                    cost.text(),
+                ).joinToString("; ").ifEmpty { null },
         ).also(tx::putJob)
     }
 
@@ -814,7 +866,11 @@ class RunLifecycle(
                         val j = lockJob(jobId)!!
                         val why =
                             "subject ${row.subjectId}: ${plan.planId} is ${plan.status.name} — RetryPlan or AbortJob"
-                        if (j.detail != why) putJob(j.copy(detail = why, updatedAt = now))
+                        if (j.detail != why &&
+                            j.status != JobStatus.JOB_ABORTED
+                        ) {
+                            putJob(j.copy(detail = why, updatedAt = now))
+                        }
                     }
                     log.info("{}: subject {} is {} — not promoted yet", jobId, row.subjectId, plan.status.name)
                     return@tx null
@@ -844,6 +900,8 @@ class RunLifecycle(
         val left = tx.affected(j.changeId).count { it.state in UNFINISHED }
         val status =
             when {
+                // aborted while the warehouse switched this one: it is promoted, the job stays aborted
+                j.status == JobStatus.JOB_ABORTED -> j.status
                 left == 0 -> JobStatus.JOB_PROMOTED
                 j.status == JobStatus.JOB_APPROVED -> JobStatus.JOB_RUNNING
                 else -> j.status
@@ -1180,6 +1238,8 @@ class RunLifecycle(
 
         const val RUNS_PAGE = 1000
         const val NO_GO = "no-go"
+        private const val NOT_DETECTED_AGAIN = "a boot does not open this change again; Reprocess opens it explicitly"
+        private const val ABORTED_DETAIL = "aborted: $NOT_DETECTED_AGAIN"
         val OPEN =
             setOf(JobStatus.JOB_ESTIMATED, JobStatus.JOB_APPROVED, JobStatus.JOB_RUNNING, JobStatus.JOB_EVALUATED)
 

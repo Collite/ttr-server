@@ -312,7 +312,7 @@ message ReprocessingJob {
   string generation = 4;                // the candidate generation, g<n>; empty until approved
   int64 documents = 5;
   int64 done = 6;                       // documents promoted
-  double cost_estimate_usd = 7;         // Σ affected steps × their budget.max_cost_per_run_usd
+  double cost_estimate_usd = 7;         // Σ affected steps × their budget.max_cost_per_run_usd, one attempt each (a step the promotion runs again twice); the detail names the families without a limit
   JobStatus status = 8;
   string change_id = 9;
   string created_at = 10;

@@ -32,7 +32,9 @@ import org.tatrman.docwh.pipeline.clients.HttpCorpusPageWriter
 import org.tatrman.docwh.pipeline.clients.HttpEmbeddingsClient
 import org.tatrman.docwh.pipeline.clients.HttpLlmGatewayClient
 import org.tatrman.docwh.pipeline.clients.StoreClient
+import org.tatrman.docwh.pipeline.compile.CompileCost
 import org.tatrman.docwh.pipeline.compile.ContradictionDetector
+import org.tatrman.docwh.pipeline.compile.ModelPrices
 import org.tatrman.docwh.pipeline.compile.WikiCompiler
 import org.tatrman.docwh.pipeline.kinds.compile.CompileKind
 import org.tatrman.docwh.pipeline.kinds.EmbedKind
@@ -266,6 +268,12 @@ internal fun startProcessing(
             ),
             maxDeliveries,
         )
+    unkeptLimits(pack, compileCostOf(config)).forEach {
+        log.warn(
+            "{} has a cost limit, and there are no prices or no cap on output tokens: every run of it will fail",
+            it,
+        )
+    }
     val queues = (pack.feeds.values.flatMap { it.queues() } + hosted.queues() + Queues.DONE).distinct()
     state.ensureQueues(queues)
     log.info(
@@ -299,6 +307,8 @@ internal fun startProcessing(
     // recovery: a lost (or partly lost) pipeline DB is rebuilt from the catalogue and the warehouse, before the loops start
     runCatching { Recovery(pack, planner, dispatcher, state, store, catalog).run() }
         .onFailure { log.error("recovery failed: {}", it.message, it) }
+    runCatching { lifecycle.finishAborts() }
+        .onFailure { log.error("finishing the aborted jobs failed: {}", it.message, it) }
     // a pack reload: what changed since the current plans ran becomes a job, JOB_ESTIMATED (never run unapproved)
     runCatching { lifecycle.detectChanges() }.onFailure { log.error("change detection failed: {}", it.message, it) }
     val jobs =
@@ -353,6 +363,7 @@ internal fun compileKind(
     catalog: AssetCatalog,
 ): CompileKind {
     val llm = llmGatewayOf(config, http)
+    val cost = compileCostOf(config)
     val budget =
         if (config.hasPath(
                 "docwh.pipeline.compile.token-budget",
@@ -368,8 +379,46 @@ internal fun compileKind(
         HttpCorpusPageWriter(http, storeBase, token),
         WikiCompiler(llm, tokenBudget = budget),
         ContradictionDetector(llm),
+        cost = cost,
     )
 }
+
+/**
+ * The prices of the compile's model and the cap on an answer's tokens, for `budget.max_cost_per_run_usd` of the compile
+ * family; each empty by default. One price without the other, or a value that is no number, is refused at boot.
+ */
+internal fun compileCostOf(config: Config): CompileCost {
+    fun <T : Any> read(
+        path: String,
+        parse: (String) -> T?,
+    ): T? =
+        configOr(config, path, "").trim().takeIf { it.isNotEmpty() }?.let {
+            requireNotNull(parse(it)) { "$path is not a number (was '$it')" }
+        }
+
+    val inPerM = read(PRICE_IN, String::toDoubleOrNull)
+    val outPerM = read(PRICE_OUT, String::toDoubleOrNull)
+    require((inPerM == null) == (outPerM == null)) { "$PRICE_IN and $PRICE_OUT are set together, or neither" }
+    return CompileCost(
+        if (inPerM != null && outPerM != null) ModelPrices(inPerM, outPerM) else null,
+        read(MAX_OUTPUT_TOKENS, String::toIntOrNull),
+    )
+}
+
+/** The compile families of [pack] whose cost limit this deployment cannot keep: each fails before its first call. */
+internal fun unkeptLimits(
+    pack: Pack,
+    cost: CompileCost,
+): List<String> =
+    pack.processors.values
+        .filter { it.manifest.kind == Planner.COMPILE_KIND && it.manifest.budget?.maxCostPerRunUsd != null }
+        .map { it.family }
+        .takeIf { cost.prices == null || cost.maxOutputTokens == null }
+        .orEmpty()
+
+private const val PRICE_IN = "docwh.pipeline.llmgateway.price-in-per-m"
+private const val PRICE_OUT = "docwh.pipeline.llmgateway.price-out-per-m"
+private const val MAX_OUTPUT_TOKENS = "docwh.pipeline.compile.max-output-tokens"
 
 /**
  * The compile's chat client: the gateway's tier, its key, and the call's own request timeout

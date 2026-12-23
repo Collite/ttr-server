@@ -7,6 +7,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldStartWith
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -17,7 +18,9 @@ import org.tatrman.docwh.pipeline.Harness
 import org.tatrman.docwh.pipeline.Registrations
 import org.tatrman.docwh.pipeline.catalog.DocumentWithdrawal
 import org.tatrman.docwh.pipeline.clients.StoreException
+import org.tatrman.docwh.pipeline.manifest.PackLoader
 import org.tatrman.docwh.pipeline.manifest.PackState
+import org.tatrman.docwh.pipeline.manifest.TestPack
 import org.tatrman.docwh.pipeline.plan.Planner
 import org.tatrman.docwh.pipeline.state.AffectedRow
 import org.tatrman.docwh.pipeline.state.PlanRow
@@ -91,6 +94,22 @@ class WithdrawPreparesRebuildSpec :
                 listOf("consolidate-review", "records-review")
             h.catalog.withdrawal(x)!!.rebuildJobId shouldBe jobId
             jobs(h).map { it.jobId } shouldBe listOf(jobId)
+        }
+
+        "the rebuild a withdrawal prepares carries the estimate's text" {
+            val h =
+                Harness(
+                    PackLoader.load(
+                        TestPack.with("processors/consolidate-review.yaml") {
+                            it.replace("budget: {", "budget: { max_cost_per_run_usd: 0.01,")
+                        },
+                    ),
+                )
+            twoMembers(h)
+            val r = withdraw(h).rebuild()
+            r["estimate"]!!.jsonObject["detail"]!!.jsonPrimitive.content shouldBe
+                h.lifecycle.job(r["jobId"]!!.jsonPrimitive.content).detail
+            r["estimate"]!!.jsonObject["detail"]!!.jsonPrimitive.content shouldStartWith "cost up to "
         }
 
         "a document of no subject prepares nothing" {
