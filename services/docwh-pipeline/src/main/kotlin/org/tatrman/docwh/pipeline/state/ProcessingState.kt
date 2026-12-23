@@ -174,6 +174,16 @@ interface StateTx {
         msgId: Long,
     ): Boolean
 
+    /**
+     * Deletes the messages of [runIds] on [queue] that no worker holds (visible now); answers each run id it removed
+     * with how often its message had been read. A read going on at the same time wins: the message it takes stays. One
+     * read before may still have a run that outlived its hold.
+     */
+    fun deleteUnheld(
+        queue: String,
+        runIds: Collection<String>,
+    ): Map<String, Int>
+
     // ── The runs lifecycle ──────────────────────────────────────────────────────────────────────────────────
 
     fun putChange(c: ChangeRow)

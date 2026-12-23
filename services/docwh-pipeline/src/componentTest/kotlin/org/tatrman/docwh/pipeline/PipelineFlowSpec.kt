@@ -637,6 +637,68 @@ class PipelineFlowSpec :
                 "JOB_PROMOTED"
         }
 
+        "(i2) an abort removes the messages nobody reads, leaves a read one, and does not deadlock with a completion" {
+            val loop = Loop(TestPack.pack)
+            loop.registration.register(Registrations.of("sheet-001.en"))
+            loop.settle()
+            val v2 =
+                PackLoader.load(
+                    TestPack.with("processors/chunk-recursive.yaml") { it.replace("version: 1", "version: 2") },
+                )
+            val planner = Planner(v2, loop.client)
+            val dispatcher = WorkItemDispatcher(v2, planner, WarehouseReadiness.READY)
+            val lifecycle = RunLifecycle(v2, planner, dispatcher, loop.state, loop.client)
+            val job = lifecycle.approve(lifecycle.detectChanges().single().jobId)
+            val g1 = Planner.documentPlanId("sheet:HL-1001:en", "1", job.generation)
+            val queue = Queues.work("chunk-recursive")
+            loop.count("SELECT count(*) FROM pgmq.q_work_chunk_recursive") shouldBe 8
+            loop.pgmq.read(queue, 60, 1) shouldHaveSize 1 // a worker holds one
+            loop.pgmq.read(queue, 0, 2) shouldHaveSize 2 // two were read before, and are visible again
+
+            // a completion's order: the plan's lock, then a read of the job — while the abort waits for that plan
+            val locked = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val completion =
+                Executors.newSingleThreadExecutor().submit<String> {
+                    loop.state.tx {
+                        lockPlan(g1)
+                        locked.countDown()
+                        release.await(20, TimeUnit.SECONDS)
+                        jobOfGeneration(job.generation)!!.status.name
+                    }
+                }
+            locked.await(20, TimeUnit.SECONDS) shouldBe true
+            val abort = Executors.newSingleThreadExecutor().submit<JobRow> { lifecycle.abort(job.jobId) }
+            while (loop.state.tx { job(job.jobId)!!.status } != JobStatus.JOB_ABORTED) Thread.sleep(20)
+            Thread.sleep(300)
+            abort.isDone shouldBe false // it waits for the plan
+            loop.count("SELECT count(*) FROM pgmq.q_work_chunk_recursive") shouldBe 8
+            release.countDown()
+            completion.get(20, TimeUnit.SECONDS) shouldBe "JOB_ABORTED"
+            abort.get(20, TimeUnit.SECONDS).detail shouldContain
+                "15 steps cancelled (2 read before, whose runs may still go on), 1 held by a worker"
+            loop.count("SELECT count(*) FROM pgmq.q_work_chunk_recursive") shouldBe 1
+            loop.count("SELECT count(*) FROM steps WHERE plan_id = '$g1' AND state = 'STEP_QUEUED'") shouldBe 1
+            loop.count("SELECT count(*) FROM runs WHERE plan_id = '$g1' AND status = ''") shouldBe 1
+
+            // a read in progress wins over the delete: the row it locked, its vt moved on, stays
+            loop.sql("SELECT pgmq.set_vt('work_chunk_recursive', msg_id, 0) FROM pgmq.q_work_chunk_recursive") { }
+            val runId = loop.sql("SELECT message->>'runId' FROM pgmq.q_work_chunk_recursive") { it.getString(1) }
+            loop.pipelineDs.connection.use { c ->
+                c.autoCommit = false
+                loop.pgmq.read(queue, 60, 1, c) shouldHaveSize 1
+                val delete =
+                    Executors.newSingleThreadExecutor().submit<Map<String, Int>> {
+                        loop.state.tx { deleteUnheld(queue, listOf(runId)) }
+                    }
+                Thread.sleep(300)
+                delete.isDone shouldBe false
+                c.commit()
+                delete.get(20, TimeUnit.SECONDS) shouldBe emptyMap()
+            }
+            loop.count("SELECT count(*) FROM pgmq.q_work_chunk_recursive") shouldBe 1
+        }
+
         "(j) the pipeline schema dropped mid-flow — recovery replays the warehouse's runs, the plan ends" {
             val loop = Loop(TestPack.pack)
             val asset = loop.registration.register(Registrations.of("sheet-001.en"))

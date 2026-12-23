@@ -16,6 +16,8 @@ data class CompileResult(
     val pages: List<PageDraft>,
     val degraded: Boolean,
     val llmCalled: Boolean,
+    /** Degraded because the answer was cut at the cap on its tokens. */
+    val cutAtCap: Boolean = false,
 )
 
 /**
@@ -47,7 +49,11 @@ class WikiCompiler(
         val entityLabel: String = "",
     )
 
-    suspend fun compile(parts: List<PartInput>): CompileResult {
+    /** [meter] counts the call and keeps the run's cost limit: its [CostLimitException] fails the run, it never degrades. */
+    suspend fun compile(
+        parts: List<PartInput>,
+        meter: CallMeter? = null,
+    ): CompileResult {
         if (parts.isEmpty()) return CompileResult(emptyList(), degraded = false, llmCalled = false)
         val userPrompt = parts.joinToString("\n\n") { "## part ${it.id}\n${it.text}" }
 
@@ -57,18 +63,25 @@ class WikiCompiler(
             return CompileResult(listOf(mechanicalSummary(parts)), degraded = true, llmCalled = false)
         }
 
-        val raw =
+        val answer =
             try {
-                llmGateway.complete(systemPrompt, userPrompt)
+                meter?.call(llmGateway, systemPrompt, userPrompt) ?: llmGateway.chat(systemPrompt, userPrompt)
+            } catch (e: CostLimitException) {
+                throw e
             } catch (e: Exception) {
                 log.warn("compile LLM call failed, degrading to mechanical summary: {}", e.message)
                 return CompileResult(listOf(mechanicalSummary(parts)), degraded = true, llmCalled = true)
             }
-        val parsed = parse(raw, parts)
+        val parsed = parse(answer.content, parts)
         return if (parsed != null) {
             CompileResult(parsed, degraded = false, llmCalled = true)
         } else {
-            CompileResult(listOf(mechanicalSummary(parts)), degraded = true, llmCalled = true)
+            CompileResult(
+                listOf(mechanicalSummary(parts)),
+                degraded = true,
+                llmCalled = true,
+                cutAtCap = answer.cutAtCap,
+            )
         }
     }
 

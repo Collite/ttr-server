@@ -38,7 +38,11 @@ class ContradictionDetector(
         val to: Int,
     )
 
-    suspend fun detect(resolved: List<ResolvedPage>): Detection {
+    /** [meter] as in [WikiCompiler.compile]. */
+    suspend fun detect(
+        resolved: List<ResolvedPage>,
+        meter: CallMeter? = null,
+    ): Detection {
         if (resolved.size < 2) return Detection(emptyList(), called = false, failed = false)
         val pages = resolved.map { it.draft }
         val validLocalIds = pages.map { it.localId }.toSet()
@@ -46,7 +50,9 @@ class ContradictionDetector(
             pages.joinToString("\n\n") { "page ${it.localId} (${it.kind}): ${it.title}\n${it.contentMd.take(500)}" }
         val raw =
             try {
-                llmGateway.complete(systemPrompt, userPrompt)
+                (meter?.call(llmGateway, systemPrompt, userPrompt) ?: llmGateway.chat(systemPrompt, userPrompt)).content
+            } catch (e: CostLimitException) {
+                throw e
             } catch (e: Exception) {
                 log.warn("contradiction detection failed (no edges): {}", e.message)
                 return Detection(emptyList(), called = true, failed = true)

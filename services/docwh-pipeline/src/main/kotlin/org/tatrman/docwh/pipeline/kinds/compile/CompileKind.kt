@@ -15,11 +15,14 @@ import org.tatrman.docwh.pipeline.catalog.AssetCatalog
 import org.tatrman.docwh.pipeline.clients.CorpusPageWriter
 import org.tatrman.docwh.pipeline.clients.StoreAnnotation
 import org.tatrman.docwh.pipeline.clients.StoreClient
+import org.tatrman.docwh.pipeline.compile.CallMeter
+import org.tatrman.docwh.pipeline.compile.CompileCost
 import org.tatrman.docwh.pipeline.compile.ContradictionDetector
 import org.tatrman.docwh.pipeline.compile.EdgeDraft
 import org.tatrman.docwh.pipeline.compile.Linker
 import org.tatrman.docwh.pipeline.compile.PageDraft
 import org.tatrman.docwh.pipeline.compile.PartInput
+import org.tatrman.docwh.pipeline.compile.SpendBook
 import org.tatrman.docwh.pipeline.compile.WikiCompiler
 import org.tatrman.docwh.pipeline.kinds.HostedKind
 import org.tatrman.docwh.pipeline.kinds.HostedResult
@@ -49,12 +52,18 @@ class CompileCall(
     val purpose: String,
     val status: String,
     val made: Boolean = true,
+    val servedModel: String = "",
+    val tokensPrompt: Long = 0,
+    val durationMs: Long = 0,
 ) {
     companion object {
         const val COMPILE = "compile"
         const val CONTRADICTION = "contradiction"
         const val OK = "ok"
         const val DEGRADED = "degraded"
+
+        /** [DEGRADED], the answer cut at the deployment's cap on output tokens. */
+        const val DEGRADED_AT_CAP = "degraded (output cap)"
         const val FAILED = "failed"
     }
 }
@@ -108,6 +117,10 @@ class CompileOutcome(
  * reading those (a 15 s client timeout degraded every live compile of a generation, and every run was
  * SUCCEEDED). A compile answered from an earlier attempt's pages (a redelivery, or the step's retry at ACTIVE) records
  * no `llm-calls` entry: it compiled nothing, and its pages are that attempt's, degraded or not.
+ *
+ * **The cost limit.** With `budget.max_cost_per_run_usd` in its manifest, a run makes no call that could pass it
+ * ([CallMeter], with the deployment's [CompileCost]): the step fails at once, permanent, `compile/cost-limit`, and writes
+ * neither pages nor a mechanical summary. What a run spent is in its completion's `Usage`, a failed run's too ([spent]).
  */
 class CompileKind(
     private val store: StoreClient,
@@ -116,8 +129,12 @@ class CompileKind(
     private val compiler: WikiCompiler,
     private val contradictions: ContradictionDetector?,
     private val linker: Linker = Linker(),
+    private val cost: CompileCost = CompileCost(),
 ) : HostedKind {
     private val log = LoggerFactory.getLogger(CompileKind::class.java)
+    private val book = SpendBook()
+
+    override fun spent(item: WorkItem): Usage? = book.find(item.runId)?.usage
 
     override fun run(
         item: WorkItem,
@@ -138,7 +155,8 @@ class CompileKind(
                 runId = item.runId,
                 stepId = item.stepId,
                 status = CompletionStatus.SUCCEEDED,
-                usage = Usage(latencyMs = (System.nanoTime() - started) / 1_000_000, llmCalls = out.llmCalls),
+                usage =
+                    (spent(item) ?: Usage()).copy(latencyMs = (System.nanoTime() - started) / 1_000_000),
             ),
             artefact =
                 ArtefactParts(
@@ -150,7 +168,16 @@ class CompileKind(
                             concepts = concepts,
                             pagesMerged = out.drafts.count { it.outcome == ResolveOutcome.MERGED },
                         ),
-                    llmCalls = out.calls.map { ArtefactCall(purpose = it.purpose, status = it.status) },
+                    llmCalls =
+                        out.calls.map {
+                            ArtefactCall(
+                                purpose = it.purpose,
+                                servedModel = it.servedModel,
+                                tokensPrompt = it.tokensPrompt.toInt(),
+                                durationMs = it.durationMs,
+                                status = it.status,
+                            )
+                        },
                 ),
         )
     }
@@ -224,6 +251,7 @@ class CompileKind(
                     generationProducers = if (generation == null) emptyList() else item.consume.generationProducers,
                 ).filter { mentionKinds(def).let { kinds -> kinds == null || kindOf(it) in kinds } }
         val calls = mutableListOf<CompileCall>()
+        val meter = CallMeter(item.runId, def.manifest.budget?.maxCostPerRunUsd, cost, book.of(item.runId))
 
         // 1. compile
         val byUnit = mentions.groupBy { it.unitId }
@@ -235,12 +263,17 @@ class CompileKind(
                     ) { m -> "- ${surfaceOf(m)}${conceptOf(m)?.let { " → $it" } ?: ""}" }
                 PartInput(s.id, if (hints.isEmpty()) s.contentText else "${s.contentText}\n\nmentions:\n$hints")
             }
-        val result = runBlocking { compiler.compile(parts) }
+        val result = runBlocking { compiler.compile(parts, meter) }
         if (result.llmCalled || result.degraded) {
             calls +=
-                CompileCall(
+                callOf(
+                    meter,
                     CompileCall.COMPILE,
-                    if (result.degraded) CompileCall.DEGRADED else CompileCall.OK,
+                    when {
+                        result.cutAtCap -> CompileCall.DEGRADED_AT_CAP
+                        result.degraded -> CompileCall.DEGRADED
+                        else -> CompileCall.OK
+                    },
                     made = result.llmCalled,
                 )
         }
@@ -322,10 +355,11 @@ class CompileKind(
                         it.draft.localId to
                             (if (it.outcome == ResolveOutcome.NEW) it.draft.localId else summary)
                     }
-                val detection = runBlocking { contradictions.detect(mine + asDrafts) }
+                val detection = runBlocking { contradictions.detect(mine + asDrafts, meter) }
                 if (detection.called) {
                     calls +=
-                        CompileCall(
+                        callOf(
+                            meter,
                             CompileCall.CONTRADICTION,
                             if (detection.failed) CompileCall.FAILED else CompileCall.OK,
                         )
@@ -384,6 +418,21 @@ class CompileKind(
             mentions.map { it.id },
         )
     }
+
+    /** The call [meter] counted last, as the artefact records it. */
+    private fun callOf(
+        meter: CallMeter,
+        purpose: String,
+        status: String,
+        made: Boolean = true,
+    ) = CompileCall(
+        purpose,
+        status,
+        made,
+        servedModel = meter.last?.model.orEmpty(),
+        tokensPrompt = meter.last?.tokensIn ?: 0,
+        durationMs = meter.lastMs,
+    )
 
     private fun notWritten(
         resolved: List<ResolvedPage>,

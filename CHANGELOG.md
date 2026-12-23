@@ -29,6 +29,25 @@ outside this repo could notice is in.
   - A sheet that names two items gives both to every section.
   - The golden files of the two sheets have `sectionKind`, `mentions` and a new key, `sheetItems`.
 
+- **`docwh-pipeline`: an abort stops a job's queued steps.** Before, `AbortJob` only marked the job, and what was queued
+  still ran and cost. Now every step no worker holds is cancelled (`STEP_FAILED`, `job/aborted`) and its message
+  removed. A step a worker holds runs to its end; nothing starts after it. The job's `detail` gives both counts. An
+  approval or a promotion still going on stops at the next document. Documents the job had promoted keep their steps.
+  `RetryStep` and `RetryPlan` on an aborted job's plan answer 409 `job/aborted`. The first start of this release also
+  cancels what jobs aborted earlier have left open. No migration.
+
+- **`docwh-pipeline`: a cost limit for each run of `compile`.** `budget.max_cost_per_run_usd` in the manifest of a
+  `compile` family is now enforced: a call that could pass it is not made, and the step fails with
+  `compile/cost-limit`. It needs `DOCWH_PIPELINE_LLM_GATEWAY_PRICE_IN_PER_M`, `DOCWH_PIPELINE_LLM_GATEWAY_PRICE_OUT_PER_M`
+  and `DOCWH_PIPELINE_COMPILE_MAX_OUTPUT_TOKENS`; a pack that states the limit without them fails every `compile`
+  with `compile/limit-not-configured`. A pack without the limit behaves as before. With or without it, `compile` now
+  reports its tokens, model and cost, so `pipeline_run_cost_usd{family="compile"}` is no longer empty. An
+  answer cut at the cap has the new status `degraded (output cap)` in the run's artefact, beside `degraded`.
+
+- **`docwh-pipeline`: a job's estimate says what it leaves out.** `cost_estimate_usd` counts a step that the promotion
+  runs again twice. The job's `detail` names the families without a limit and gives the sum with every retry used. The
+  `estimate` in the answer of a withdrawal has the same text as `detail`.
+
 - **`docwh-pipeline`: a withdrawn document is no longer counted in a reprocessing job.** Its steps stay at the versions
   they ran with, so after a pack change every start found it out of date again and opened another estimated job, which
   also took in the live documents of its subject. Now a detected change, a reprocess and the rebuild a withdrawal

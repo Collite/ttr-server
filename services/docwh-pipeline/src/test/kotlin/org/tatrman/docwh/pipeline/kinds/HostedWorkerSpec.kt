@@ -14,9 +14,12 @@ import org.tatrman.docwh.pipeline.Registrations
 import org.tatrman.docwh.pipeline.clients.StoreException
 import org.tatrman.docwh.pipeline.dispatch.DEFAULT_MAX_DELIVERIES
 import org.tatrman.docwh.pipeline.plan.Planner
+import org.tatrman.docwh.pipeline.runs.Reprocessing
+import org.tatrman.docwh.pipeline.state.RunQuery
 import org.tatrman.docwh.pipeline.state.StepRow
 import org.tatrman.docwh.pipeline.v1.StepState
 import org.tatrman.dx.protocol.Completion
+import org.tatrman.dx.protocol.CompletionStatus
 import org.tatrman.dx.protocol.DxReadJson
 import org.tatrman.pgmq.Queues
 
@@ -76,6 +79,47 @@ class HostedWorkerSpec :
             split.state shouldBe StepState.STEP_FAILED
             split.attempt shouldBe 1 // split's budget.retries is 2: none spent
             h.queued("split") shouldHaveSize 0
+        }
+
+        "of four messages read together, the ones not started when the job is aborted are never run" {
+            val h1 = Harness()
+            Reprocessing.sheets(h1)
+            var job = ""
+            val ran = mutableListOf<String>()
+            lateinit var h: Harness
+            h =
+                Harness(
+                    Reprocessing.chunkV2,
+                    shared = h1,
+                    extraKinds =
+                        mapOf(
+                            "embed" to
+                                HostedKind { item, _ ->
+                                    ran += item.runId
+                                    h.lifecycle.abort(job)
+                                    HostedResult(Harness.succeeded(item))
+                                },
+                        ),
+                )
+            job = h.lifecycle.approve(h.lifecycle.reprocess("chunk-recursive", "2", null, "").jobId).jobId
+            h.work("chunk-recursive")
+            h.drain()
+            val waiting = h.queued("embed-chunks").size
+            (waiting > 4) shouldBe true
+            h.hosted.pollOnce() shouldBe 4
+            ran shouldHaveSize 1
+            h.queued("embed-chunks") shouldHaveSize 0 // the abort removed the ones not read
+            h.drain()
+            h.state.tx { runs(RunQuery(family = "embed-chunks", visibility = "CANDIDATE", limit = 100)) }.let { runs ->
+                runs shouldHaveSize waiting
+                runs.count { it.status == CompletionStatus.SUCCEEDED } shouldBe 1
+                runs.filter { it.status == CompletionStatus.FAILED }.all {
+                    it.error!!.startsWith(
+                        "job/aborted",
+                    )
+                } shouldBe
+                    true
+            }
         }
 
         "a kind this release does not host answers FAILED kind/not-in-this-release" {
