@@ -342,7 +342,7 @@ class ManifestLoaderSpec :
         "manifest/unknown-type — a consumes/produces key the registry lacks; a producer selector in produces" {
             TestPack.refused(
                 TestPack.with("processors/classify-sections.yaml") {
-                    it.replace("consumes: [Section]", "consumes: [Sectoin]")
+                    it.replace("consumes: [Section, \"Import.review\"]", "consumes: [Sectoin]")
                 },
                 "manifest/unknown-type",
                 "processors/classify-sections.yaml",

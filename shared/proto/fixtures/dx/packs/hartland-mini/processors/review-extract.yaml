@@ -17,7 +17,7 @@ engine:
   schema: types/generated/Statement.review.schema.json
   provider_tier: cloud-ok
   model: { route: extract-strong, pin: "" }
-  decoding: { temperature: 0, seed: 7, max_output_tokens: 2000 }
+  decoding: { profile: reasoning-low }
 post_conditions: [span_within_unit, schema_valid, date_parses]
 measurement: { golden_set: mini-gold-v1, gates: { min_f1_span: 0.8, max_regression_f1: 0.02 } }
 budget: { max_cost_per_run_usd: 0.02, timeout_s: 60, retries: 2, daily_cap_usd: 5 }

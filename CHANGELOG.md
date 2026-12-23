@@ -95,6 +95,15 @@ outside this repo could notice is in.
   the structural type registry and schemas and the `hartland-mini` pack now have one source,
   `shared/proto/fixtures/dx`; `worker-docproc`'s tests read it in place instead of their own copy. A repository that
   tests against these fixtures depends on this artefact instead of keeping a copy.
+- **The `hartland-mini` fixture pack labels review sections by the connector's fact.** `classify-sections` reads
+  `Import.review` and calls the section that carries one `review_body`. It asked for a metadata key that the split does
+  not write, so every review section was labelled `claim_body`, and `normalize-review` and `review-extract` found
+  nothing to do. A classification now waits for `import`. A review registered without facts is still `claim_body`.
+- **In the same pack, `review-extract` names the decoding profile `reasoning-low`** instead of its own numbers.
+  Both families get a new version hash, so a `docwh-pipeline` that starts with this pack estimates a reprocessing job
+  for the documents it already holds. The service that runs `review-extract` must know the profile.
+- **New in `dx-fixtures`: `split-units.json`**, the metadata and the anchored facts that the split writes for each
+  document of the pack.
 - **The `hartland-mini` fixture pack: `llm-mentions` names the decoding profile `reasoning-low`** instead of its own
   numbers, and its prompt says what counts as a product mention and which fields stay null. Only `llm-mentions` gets a new
   version hash. A `docwh-pipeline` before 0.13.0 refuses this pack; the service that runs the family must know the profile.

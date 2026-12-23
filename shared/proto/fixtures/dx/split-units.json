@@ -1,0 +1,285 @@
+{
+  "claim-001.cs.txt": {
+    "anchors": [],
+    "document": {
+      "lang": "cs",
+      "title": "claim-001.cs.txt"
+    },
+    "sections": [
+      {
+        "lang": "cs"
+      }
+    ]
+  },
+  "claim-002.en.md": {
+    "anchors": [],
+    "document": {
+      "lang": "en",
+      "title": "claim-002.en"
+    },
+    "sections": [
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Warranty claim: Pulse Wireless Headphones"
+        ],
+        "title": "Warranty claim: Pulse Wireless Headphones"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Warranty claim: Pulse Wireless Headphones",
+          "The defect"
+        ],
+        "title": "The defect"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Warranty claim: Pulse Wireless Headphones",
+          "What I am asking for"
+        ],
+        "title": "What I am asking for"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Warranty claim: Pulse Wireless Headphones",
+          "Earlier correspondence"
+        ],
+        "title": "Earlier correspondence"
+      }
+    ]
+  },
+  "review-001.en.json": {
+    "anchors": [
+      {
+        "section": 0,
+        "spans": [
+          {
+            "end": 301,
+            "section": 0,
+            "start": 32
+          }
+        ],
+        "type": "Import.review"
+      },
+      {
+        "section": 1,
+        "spans": [
+          {
+            "end": 274,
+            "section": 1,
+            "start": 27
+          }
+        ],
+        "type": "Import.review"
+      }
+    ],
+    "document": {
+      "lang": "en",
+      "title": "review-001.en.json"
+    },
+    "sections": [
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Flickers at the lowest setting"
+        ],
+        "title": "Flickers at the lowest setting"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Great light for late work"
+        ],
+        "title": "Great light for late work"
+      }
+    ]
+  },
+  "review-002.cs.json": {
+    "anchors": [
+      {
+        "section": 0,
+        "spans": [
+          {
+            "end": 220,
+            "section": 0,
+            "start": 16
+          }
+        ],
+        "type": "Import.review"
+      },
+      {
+        "section": 1,
+        "spans": [
+          {
+            "end": 242,
+            "section": 1,
+            "start": 29
+          }
+        ],
+        "type": "Import.review"
+      }
+    ],
+    "document": {
+      "lang": "cs",
+      "title": "review-002.cs.json"
+    },
+    "sections": [
+      {
+        "lang": "cs",
+        "sectionPath": [
+          "Hrozně hlučnej"
+        ],
+        "title": "Hrozně hlučnej"
+      },
+      {
+        "lang": "cs",
+        "sectionPath": [
+          "Po dvou týdnech spokojenost"
+        ],
+        "title": "Po dvou týdnech spokojenost"
+      }
+    ]
+  },
+  "sheet-001.en.html": {
+    "anchors": [],
+    "document": {
+      "lang": "en",
+      "title": "Aurora Desk Lamp — product sheet"
+    },
+    "sections": [
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Aurora Desk Lamp"
+        ],
+        "title": "Aurora Desk Lamp"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Aurora Desk Lamp",
+          "Overview"
+        ],
+        "title": "Overview"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Aurora Desk Lamp",
+          "Specifications"
+        ],
+        "tables": [
+          "0-309|0,16,45,67,110,130,160,193,210,231,246,286"
+        ],
+        "title": "Specifications"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Aurora Desk Lamp",
+          "In the box"
+        ],
+        "title": "In the box"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Aurora Desk Lamp",
+          "Using the lamp"
+        ],
+        "title": "Using the lamp"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Aurora Desk Lamp",
+          "Questions and answers"
+        ],
+        "title": "Questions and answers"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Aurora Desk Lamp",
+          "Care and safety"
+        ],
+        "title": "Care and safety"
+      },
+      {
+        "lang": "en",
+        "sectionPath": [
+          "Aurora Desk Lamp",
+          "Warranty"
+        ],
+        "title": "Warranty"
+      }
+    ]
+  },
+  "sheet-002.cs.html": {
+    "anchors": [],
+    "document": {
+      "lang": "cs",
+      "title": "Sloupový ventilátor Breeze — produktový list"
+    },
+    "sections": [
+      {
+        "lang": "cs",
+        "sectionPath": [
+          "Sloupový ventilátor Breeze"
+        ],
+        "title": "Sloupový ventilátor Breeze"
+      },
+      {
+        "lang": "cs",
+        "sectionPath": [
+          "Sloupový ventilátor Breeze",
+          "Přehled"
+        ],
+        "title": "Přehled"
+      },
+      {
+        "lang": "cs",
+        "sectionPath": [
+          "Sloupový ventilátor Breeze",
+          "Technické parametry",
+          "Elektrické parametry"
+        ],
+        "tables": [
+          "0-121|0,18,31,54,86"
+        ],
+        "title": "Elektrické parametry"
+      },
+      {
+        "lang": "cs",
+        "sectionPath": [
+          "Sloupový ventilátor Breeze",
+          "Technické parametry",
+          "Rozměry a hmotnost"
+        ],
+        "tables": [
+          "0-71|0,18,32,56"
+        ],
+        "title": "Rozměry a hmotnost"
+      },
+      {
+        "lang": "cs",
+        "sectionPath": [
+          "Sloupový ventilátor Breeze",
+          "Údržba"
+        ],
+        "title": "Údržba"
+      },
+      {
+        "lang": "cs",
+        "sectionPath": [
+          "Sloupový ventilátor Breeze",
+          "Záruka"
+        ],
+        "title": "Záruka"
+      }
+    ]
+  }
+}
