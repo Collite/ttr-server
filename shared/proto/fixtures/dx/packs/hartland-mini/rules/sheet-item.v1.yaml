@@ -13,7 +13,7 @@ rules:
     with:
       - { name: item, type: "Mention[item]", rel: same_document, where: 'Mention[item].linkMethod = "gazetteer"' }
     emit:
-      type: "Mention[sheet_item]"
+      type: Mention  # the stored type; the payload's kind makes it a Mention[sheet_item]
       spans: none
       payload:
         kind: sheet_item

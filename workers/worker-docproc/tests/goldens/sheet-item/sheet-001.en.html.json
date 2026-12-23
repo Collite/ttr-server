@@ -8,7 +8,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s0"
   },
   {
@@ -20,7 +20,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s0"
   },
   {
@@ -32,7 +32,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s0"
   },
   {
@@ -44,7 +44,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s1"
   },
   {
@@ -56,7 +56,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s1"
   },
   {
@@ -68,7 +68,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s1"
   },
   {
@@ -80,7 +80,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s2"
   },
   {
@@ -92,7 +92,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s2"
   },
   {
@@ -104,7 +104,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s2"
   },
   {
@@ -116,7 +116,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s3"
   },
   {
@@ -128,7 +128,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s3"
   },
   {
@@ -140,7 +140,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s3"
   },
   {
@@ -152,7 +152,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s4"
   },
   {
@@ -164,7 +164,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s4"
   },
   {
@@ -176,7 +176,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s4"
   },
   {
@@ -188,7 +188,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s5"
   },
   {
@@ -200,7 +200,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s5"
   },
   {
@@ -212,7 +212,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s5"
   },
   {
@@ -224,7 +224,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s6"
   },
   {
@@ -236,7 +236,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s6"
   },
   {
@@ -248,7 +248,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s6"
   },
   {
@@ -260,7 +260,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s7"
   },
   {
@@ -272,7 +272,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s7"
   },
   {
@@ -284,7 +284,7 @@
       "surface": "Aurora Desk Lamp"
     },
     "spans": [],
-    "type": "Mention[sheet_item]",
+    "type": "Mention",
     "unit": "g:sheet-001.en:s7"
   }
 ]

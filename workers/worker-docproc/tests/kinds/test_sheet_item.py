@@ -91,11 +91,19 @@ def test_every_section_gets_the_sheets_item(doc: str) -> None:
     assert len({m["section"] for m in expected(doc)["mentions"]}) < len(ids)
     assert len(items) == len(ids) * len(named)
     for a in items:
-        assert a.type == "Mention[sheet_item]" and a.spans == []
+        assert a.type == "Mention" and a.payload()["kind"] == "sheet_item" and a.spans == []
         assert a.payload()["linkMethod"] == "inherited"
         assert "member" not in a.payload()
         assert len(a.derived_from) == 2
     assert_golden("sheet-item", doc, items, ctx.units)
+
+
+@pytest.mark.parametrize("doc", SHEETS)
+def test_the_store_knows_the_type_of_every_answer(doc: str) -> None:
+    """The store takes a type only by its registry key. A selector such as Mention[sheet_item] is not one."""
+    named = mentions(doc)
+    answers = kinds(doc) + named + sheet_items(doc, kinds(doc) + named)[1]
+    assert {a.type for a in answers} <= set(registry().entries)
 
 
 @pytest.mark.parametrize("doc", SHEETS)
