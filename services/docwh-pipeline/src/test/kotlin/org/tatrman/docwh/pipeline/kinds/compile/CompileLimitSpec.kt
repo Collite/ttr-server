@@ -244,6 +244,15 @@ class CompileLimitSpec :
             m.spend.counted shouldBe ((100 * 1.0 + 20 * 10.0) / 1e6 plusOrMinus 1e-12)
         }
 
+        "an answer without usage counts its worst case, unless it came from the cache" {
+            val m = meter(1.0)
+            m.call(gateway { ChatAnswer(page, cached = true) }, "s", "u")
+            m.spend.counted shouldBe 0.0
+            m.call(gateway { ChatAnswer(page) }, "s", "u")
+            m.spend.counted shouldBe (cost.worstCase("s", "u")!! plusOrMinus 1e-12)
+            m.spend.usage.costUsd shouldBe 0.0
+        }
+
         "the first contradiction call that could pass the limit fails the run, and the calls before it are counted" {
             val m = meter(0.015)
             m.call(gateway { paid(0.008) }, "s", "u")

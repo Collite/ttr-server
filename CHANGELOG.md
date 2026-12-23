@@ -28,7 +28,8 @@ outside this repo could notice is in.
   `compile/cost-limit`. It needs `DOCWH_PIPELINE_LLM_GATEWAY_PRICE_IN_PER_M`, `DOCWH_PIPELINE_LLM_GATEWAY_PRICE_OUT_PER_M`
   and `DOCWH_PIPELINE_COMPILE_MAX_OUTPUT_TOKENS`; a pack that states the limit without them fails every `compile`
   with `compile/limit-not-configured`. A pack without the limit behaves as before. With or without it, `compile` now
-  reports its tokens, model and cost, so `pipeline_run_cost_usd{family="compile"}` is no longer empty.
+  reports its tokens, model and cost, so `pipeline_run_cost_usd{family="compile"}` is no longer empty. An
+  answer cut at the cap has the new status `degraded (output cap)` in the run's artefact, beside `degraded`.
 
 - **`docwh-pipeline`: a job's estimate says what it leaves out.** `cost_estimate_usd` counts a step that the promotion
   runs again twice. The job's `detail` names the families without a limit and gives the sum with every retry used. The

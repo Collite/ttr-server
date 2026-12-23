@@ -62,9 +62,13 @@ State `budget.max_cost_per_run_usd` in the manifest. It is not part of the versi
 | Setting | Meaning |
 |---|---|
 | `DOCWH_PIPELINE_LLM_GATEWAY_PRICE_IN_PER_M`, `DOCWH_PIPELINE_LLM_GATEWAY_PRICE_OUT_PER_M` | USD per million tokens of the dearest model that `DOCWH_PIPELINE_LLM_GATEWAY_MODEL` can reach, the gateway's fallbacks included |
-| `DOCWH_PIPELINE_COMPILE_MAX_OUTPUT_TOKENS` | the cap on one answer, sent as `max_tokens`. For a reasoning model it covers the reasoning too. An answer cut at it becomes a mechanical summary, so leave room for the longest real one |
+| `DOCWH_PIPELINE_COMPILE_MAX_OUTPUT_TOKENS` | the cap on one answer, sent as `max_tokens`. For a reasoning model it covers the reasoning too. An answer cut at it becomes a mechanical summary, and the call's status in the run's artefact is `degraded (output cap)`; leave room for the longest real one |
 
 Set the prices and the cap first, then the limit. Before each call the worst case is added to what the run has spent: the prompt's bytes as tokens, plus the cap. If that could pass the limit, the call is not made: the step fails at once with `compile/cost-limit`, is not tried again and writes no pages.
+
+A call that broke off, or an answer without any usage, counts its worst case against the limit, because the provider may have charged for it. The reported cost leaves it out, so `pipeline_run_cost_usd` can be too low.
+
+The cap acts on every `compile`, also without a limit. If the model refuses `max_tokens`, the gateway answers 400 and every `compile` becomes a mechanical summary with `SUCCEEDED`. Make one real call with the cap on the real route before you set it.
 
 What it does not cover:
 - The limit holds for one run. A step tried again starts from zero.

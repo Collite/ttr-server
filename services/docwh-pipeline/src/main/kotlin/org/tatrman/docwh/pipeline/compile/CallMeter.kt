@@ -80,7 +80,7 @@ class RunSpend {
  * `budget.max_cost_per_run_usd`) a call whose worst case would pass it is not made ([CostLimitException]).
  *
  * A call counts what the gateway billed for it; nothing when its cache answered; its tokens at the deployment's prices
- * when the gateway names no cost; its worst case when it broke off, since the provider may have charged for it. A call
+ * when the gateway names no cost; its worst case when it broke off or came without any usage, since the provider may have charged for it. A call
  * the gateway refused with a 4xx counts nothing.
  */
 class CallMeter(
@@ -124,7 +124,9 @@ class CallMeter(
                 answer.costUsd > 0 -> answer.costUsd
                 else -> cost.prices?.of(answer.tokensIn, answer.tokensOut) ?: 0.0
             }
-        spend.counted += billed
+        // no tokens for a prompt that was sent: the provider reported no usage, so what it charged is unknown
+        val unreported = !answer.cached && answer.costUsd <= 0 && answer.tokensIn == 0L
+        spend.counted += if (unreported) worst ?: 0.0 else billed
         spend.usage =
             spend.usage.let {
                 it.copy(
