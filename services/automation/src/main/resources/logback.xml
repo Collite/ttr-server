@@ -35,6 +35,9 @@
     <logger name="org.eclipse.jgit" level="INFO"/>
     <!-- Apache can log credentials and response text at multiple levels. The token provider logs safe diagnostics. -->
     <logger name="org.apache.http" level="OFF"/>
+    <!-- The workflow engine logs every command, and MyBatis every statement, at DEBUG. -->
+    <logger name="org.cibseven" level="INFO"/>
+    <logger name="org.apache.ibatis" level="INFO"/>
     <!-- The ledger: Exposed logs every statement at DEBUG; Flyway and Hikari chatter at DEBUG too. -->
     <logger name="Exposed" level="INFO"/>
     <logger name="org.flywaydb" level="INFO"/>

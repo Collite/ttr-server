@@ -12,6 +12,9 @@ recipe, query and typed perform runs.
 Native recipe parts and output ports report bounded execution outcomes in logs and, when
 OpenTelemetry is enabled, in `automation.island` spans.
 
+It also holds the engine for [workflow runs](../../docs/reference/units/automation.md#workflow-runs), asked for through
+`POST /automation/requests`. No workflow is served yet.
+
 Documentation: [automation](../../docs/reference/units/automation.md) ·
 [overview](../../docs/overview/automation.md) ·
 [debug an automation run](../../docs/how-to/debug-an-automation-run.md)

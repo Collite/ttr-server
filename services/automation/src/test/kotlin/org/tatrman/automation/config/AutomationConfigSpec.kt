@@ -54,6 +54,21 @@ class AutomationConfigSpec :
             c.connections shouldBe emptyMap()
         }
 
+        "the workflow engine: the packaged values are the class's defaults, and unsafe ones are refused" {
+            val replica = "\nautomation.engine.replica = pod-1"
+            load(required + replica).workflow shouldBe WorkflowConfig("pod-1")
+            load(required + "\nautomation.engine.replica = \"\"").workflow.replica.isNotBlank() shouldBe true
+            for ((bad, message) in listOf(
+                "engine.threads = 0" to "automation.engine.threads must be in 1..256",
+                "engine.lockRenewSeconds = 30" to "automation.engine.lockRenewSeconds must be positive and below",
+                "engine.acquireWaitMs = 5001" to "automation.engine.acquireWaitMs must be positive and at most",
+                "requests.defaultDeadline = 0s" to "automation.requests.defaultDeadline must be positive",
+            )) {
+                shouldThrow<IllegalArgumentException> { load(required + "\nautomation.$bad") }.message shouldContain
+                    message
+            }
+        }
+
         "preview capacity defaults to 16 and requires a positive limit" {
             load(required).previews.max shouldBe 16
             load(required + "\nautomation.bundle.previews.max = 1").previews.max shouldBe 1

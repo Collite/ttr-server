@@ -41,6 +41,11 @@ import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.api.opsRoutes
 import org.tatrman.automation.api.runImportRoutes
+import org.tatrman.automation.api.installRequestErrors
+import org.tatrman.automation.api.requestRoutes
+import org.tatrman.automation.workflow.NoWorkflows
+import org.tatrman.automation.workflow.WorkflowEngine
+import org.tatrman.automation.workflow.WorkflowRuns
 import org.tatrman.automation.runner.GrpcQueryRun
 import org.tatrman.automation.runner.RunRuntime
 import org.tatrman.automation.staging.StagingStores
@@ -183,6 +188,8 @@ fun Application.module(config: Config) {
     val metadataStatus = GrpcMetadataStatus(automation.door.metadataUrl)
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
     val query = GrpcQueryRun(automation.door.queryUrl)
+    // No workflow is served yet; the engine runs, and stops the start when the database does not suit it.
+    val workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), NoWorkflows, automation.workflow)
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
         runBlocking(Dispatchers.Default) { execution?.shutdown() }
@@ -192,10 +199,17 @@ fun Application.module(config: Config) {
             try {
                 metadataStatus.close()
             } finally {
-                db.close()
+                try {
+                    workflowEngine.close()
+                } finally {
+                    db.close()
+                }
             }
         }
     }
+    workflowEngine.start()
+    val workflowRuns =
+        WorkflowRuns(NoWorkflows, workflowEngine, db.getDataSource(), automation.workflow.defaultDeadline)
     val runtime =
         RunRuntime(
             automation,
@@ -229,11 +243,15 @@ fun Application.module(config: Config) {
     // Use a worker dispatcher: shutdown must not depend on a blocked engine/event-loop thread.
     monitor.subscribe(ApplicationStopping) { runBlocking(Dispatchers.Default) { runtime.shutdown() } }
 
-    install(StatusPages) { installAutomationErrors() }
+    install(StatusPages) {
+        installAutomationErrors()
+        installRequestErrors()
+    }
     routing {
         healthRoutes(sources)
         authenticate(AUTOMATION_AUTH) {
             runRoutes(runtime)
+            requestRoutes(workflowRuns)
             opsRoutes(automation.ops)
             runImportRoutes(automation.ops, bundles, ledger)
             descriptorRoutes(

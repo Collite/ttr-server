@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.delivery
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.tatrman.automation.journal.Journal
+import org.tatrman.automation.journal.OUTCOME_OK
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.lockRun
+import org.tatrman.automation.journal.protocol
+import org.tatrman.automation.journal.query
+import org.tatrman.automation.journal.readCommitted
+import java.sql.Connection
+import java.time.OffsetDateTime
+import java.util.UUID
+import javax.sql.DataSource
+
+/** Why a run failed: `failure` of `result/v1`. */
+data class Failure(
+    val step: String?,
+    val kind: String,
+    val message: String,
+)
+
+/**
+ * Writes a run's one result. Both ends of a workflow call it; the first call wins, a later one changes nothing. It is a
+ * transaction of its own on the service's pool, so an end that the engine rolls back and enters again finds the run
+ * sealed.
+ */
+class Sealing(
+    private val db: DataSource,
+) {
+    /** [kind] and [step] are what the workflow's failed end names; a null [kind] is the normal end. */
+    fun seal(
+        run: UUID,
+        kind: String?,
+        step: String?,
+    ) {
+        db.readCommitted { c ->
+            val state = lockRun(c, run)
+            if (state.sealed) return@readCommitted
+            val failure = failure(steps(c, run), kind, step, state.late)
+            // A write still in flight: its answer comes too late for this result.
+            c.exec(
+                "UPDATE automation.effects SET state = 'not_confirmed', effect = '${Journal.NOT_CONFIRMED}', " +
+                    "effect_detail = ?::jsonb, finished_at = clock_timestamp() " +
+                    "WHERE run_id = ? AND write AND state IN ('started', 'accepted')",
+                Journal.why(if (failure?.kind == DEADLINE) DEADLINE else "no_answer").toString(),
+                run,
+            )
+            val result = result(c, run, failure)
+            c.exec(
+                "UPDATE automation.runs SET status = ?, partial = false, result = r.body, " +
+                    "sealed_at = (r.body ->> 'sealedAt')::timestamptz, " +
+                    "ended_at = (r.body ->> 'sealedAt')::timestamptz " +
+                    "FROM (SELECT ?::jsonb AS body) r WHERE id = ?",
+                if (failure == null) "closed" else "failed",
+                result.toString(),
+                run,
+            )
+            protocol(c, run, "result", result)
+        }
+    }
+
+    private data class StepRow(
+        val path: String,
+        val outcome: String?,
+        val heldBy: String?,
+        val error: String?,
+    )
+
+    /**
+     * The reason the workflow names is refined from the journal: a step that was not performed because the deadline had
+     * passed ends the run by its deadline, and a run past its deadline is never done.
+     */
+    private fun failure(
+        steps: List<StepRow>,
+        kind: String?,
+        step: String?,
+        late: Boolean,
+    ): Failure? {
+        val row = steps.firstOrNull { it.path == step }
+        val byDeadline =
+            when (kind) {
+                null -> late
+                STEP -> row == null || row.heldBy == DEADLINE
+                else -> kind == DEADLINE
+            }
+        if (byDeadline) {
+            val broken = steps.lastOrNull { it.error != null && it.outcome != OUTCOME_OK }
+            val held = steps.firstOrNull { it.heldBy == DEADLINE }
+            return Failure(
+                (broken ?: held)?.path,
+                DEADLINE,
+                "the run's deadline passed" + broken?.let { "; step ${it.path} kept failing: ${it.error}" }.orEmpty(),
+            )
+        }
+        return kind?.let { Failure(step, it, row?.error ?: "step $step failed") }
+    }
+
+    private fun steps(
+        c: Connection,
+        run: UUID,
+    ): List<StepRow> =
+        c.query(
+            "SELECT step_path, outcome, held_by, error FROM automation.effects WHERE run_id = ? " +
+                "ORDER BY started_at, step_path",
+            run,
+        ) { StepRow(it.getString(1), it.getString(2), it.getString(3), it.getString(4)) }
+
+    /** `result/v1`. What no step can fill yet (decisions, refused candidates, rounds) is there and empty. */
+    private fun result(
+        c: Connection,
+        run: UUID,
+        failure: Failure?,
+    ): JsonObject {
+        val effects =
+            c.query(
+                "SELECT step_path, operation, effect, effect_detail::text FROM automation.effects " +
+                    "WHERE run_id = ? AND write AND effect IS NOT NULL ORDER BY started_at, step_path",
+                run,
+            ) { row ->
+                buildJsonObject {
+                    put("step", row.getString(1))
+                    row.getString(2)?.let { put("operation", it) }
+                    put("effect", row.getString(3))
+                    row.getString(4)?.let { detail ->
+                        Json.parseToJsonElement(detail).jsonObject.forEach { (name, value) -> put(name, value) }
+                    }
+                }
+            }
+        return c
+            .query(
+                "SELECT request_id, workflow, key::text, dry_run, started_at, clock_timestamp() " +
+                    "FROM automation.runs WHERE id = ?",
+                run,
+            ) { row ->
+                buildJsonObject {
+                    put("schema", "result/v1")
+                    put("runId", run.toString())
+                    put("requestId", row.getString(1))
+                    put("workflow", row.getString(2))
+                    put("key", Json.parseToJsonElement(row.getString(3)))
+                    put("status", if (failure == null) "done" else "failed")
+                    put("dryRun", row.getBoolean(4))
+                    put("startedAt", instant(row.getObject(5, OffsetDateTime::class.java)))
+                    put("sealedAt", instant(row.getObject(6, OffsetDateTime::class.java)))
+                    if (failure == null) put("returned", JsonObject(emptyMap()))
+                    put("decisions", JsonArray(emptyList()))
+                    put("refused", JsonArray(emptyList()))
+                    put("effects", JsonArray(effects))
+                    put("rounds", JsonArray(emptyList()))
+                    put("failure", failure?.let(::json) ?: JsonNull)
+                    put("protocol", "/automation/runs/$run/protocol")
+                }
+            }.single()
+    }
+
+    private fun json(failure: Failure): JsonObject =
+        buildJsonObject {
+            put("step", failure.step)
+            put("kind", failure.kind)
+            put("message", failure.message)
+        }
+
+    private fun instant(at: OffsetDateTime): String = at.toInstant().toString()
+
+    private companion object {
+        const val STEP = "step"
+        const val DEADLINE = "deadline"
+    }
+}
