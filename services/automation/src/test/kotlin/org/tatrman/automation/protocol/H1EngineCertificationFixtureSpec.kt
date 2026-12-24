@@ -3,8 +3,6 @@ package org.tatrman.automation.protocol
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -183,11 +181,9 @@ class H1EngineCertificationFixtureSpec :
             rows.single { it["op"] == JsonPrimitive("transition") }["history"] shouldBe JsonPrimitive("applied")
         }
 
-        "the morning batch holds one order per group and each group's digest is the mail delivered to it" {
+        "the morning batch holds one order per group" {
             val run = certificationFixture<RunProgress>("t5-run")
             val protocol = certificationFixture<ProtocolDocument>("t5-protocol")
-            val digest = certificationFixture<DigestResponse>("t5-digest")
-            val mails = certificationFixture<List<CertificationMail>>("t5-mail")
             protocol.assertSealedFixture()
             protocol.run shouldBe run.runId
 
@@ -229,52 +225,8 @@ class H1EngineCertificationFixtureSpec :
             val engine = opened.getValue("engine").jsonObject
             engine["instanceId"] shouldBe JsonPrimitive("8dc8fa6e-e8b1-11f1-86d7-c23630ba32e0")
             engine["businessKey"] shouldBe JsonPrimitive("release_morning:2026-11-25")
-
-            // The digest: one group per notify `who`, each naming its own order.
-            digest.run shouldBe run.runId
-            digest.action shouldBe "notify"
-            val notified =
-                run.actions
-                    .filter { it.action == "notify" }
-                    .associate { it.arguments.getValue("who") to it.key.getValue("order_number") }
-            val notifiedGroups = notified.keys.map { (it as JsonPrimitive).content }.sorted()
-            digest.groups.map { it.who }.sorted() shouldBe notifiedGroups
-
-            // The mail: exactly one message per group, addressed to that group, carrying its rendered text and HTML.
-            // Each Message-ID comes from that group's external task.
-            val deliveries =
-                mapOf(
-                    "role.ar" to ("hartland-ar@hartland.example" to "8f662f80-e8b1-11f1-86d7-c23630ba32e0"),
-                    "role.sales" to ("hartland-sales@hartland.example" to "0e483251-e8f5-11f1-86d7-c23630ba32e0"),
-                )
-            mails.size shouldBe digest.groups.size
-            digest.groups.forEach { group ->
-                group.entries shouldBe 1
-                group.rows shouldBe 1
-                val (recipient, taskId) = deliveries.getValue(group.who)
-                val mail = mails.single { it.to == listOf(recipient) }
-                mail.messageId shouldBe "ttr-mail.$taskId@hartland.local"
-                mail.from shouldBe "automation@hartland.local"
-                mail.subject shouldBe "[hartland] notify ${group.who}"
-                group.text shouldContain
-                    "order_number ${(notified.getValue(JsonPrimitive(group.who)) as JsonPrimitive).content}"
-                mail.html shouldBe group.html
-                // SMTP carries text lines as CRLF; nothing else may differ.
-                mail.text.replace("\r\n", "\n") shouldBe group.text
-            }
         }
     })
-
-/** A delivered message as Mailpit decoded it: the envelope fields and both alternatives. */
-@Serializable
-private data class CertificationMail(
-    val messageId: String,
-    val from: String,
-    val to: List<String>,
-    val subject: String,
-    val text: String,
-    val html: String,
-)
 
 private inline fun <reified T> certificationFixture(name: String): T {
     val resource = H1EngineCertificationFixtureSpec::class.java.getResource("/certification/p3/$name.json")

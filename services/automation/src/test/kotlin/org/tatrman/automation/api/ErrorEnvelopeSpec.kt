@@ -60,7 +60,7 @@ class ErrorEnvelopeSpec :
             val wrong =
                 ErrorCode.entries.mapNotNull { code ->
                     val sites = raised[code.name].orEmpty()
-                    val expected = if (code.stage in DELIVERED || code in LANDED_CODES) 1 else 0
+                    val expected = if (code !in RETIRED && (code.stage in DELIVERED || code in LANDED_CODES)) 1 else 0
                     if (if (expected == 1) sites.isNotEmpty() else sites.isEmpty()) {
                         null
                     } else {
@@ -233,6 +233,20 @@ class ErrorEnvelopeSpec :
                 ErrorCode.WINDOW_OPEN,
                 ErrorCode.ENGINE,
                 ErrorCode.ENGINE_UNREACHABLE,
+            )
+
+        /** Codes that only stored runs still name; the calls that raised them are gone. */
+        val RETIRED =
+            setOf(
+                ErrorCode.SUPERSEDED,
+                ErrorCode.IDENTITY_NOT_RESUMABLE,
+                ErrorCode.CONNECTOR_UNAVAILABLE,
+                ErrorCode.ENGINE,
+                ErrorCode.ENGINE_UNREACHABLE,
+                ErrorCode.ANSWER_UNMATCHED,
+                ErrorCode.ACTION,
+                ErrorCode.APPROVAL_REQUIRED,
+                ErrorCode.EXPIRY_HOLD_PENDING,
             )
         val DELIVERED = setOf("S0.1", "S0.2", "S0.3", "S2.3", "S3.4", "S3.5", "S3.6")
         private val RAISE = Regex("""AutomationException\(\s*ErrorCode\.([A-Z_]+)""")
