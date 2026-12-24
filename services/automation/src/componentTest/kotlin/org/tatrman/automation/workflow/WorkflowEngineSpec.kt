@@ -121,6 +121,8 @@ class WorkflowEngineSpec :
             val pool = Executors.newFixedThreadPool(2)
             replicas(workflows, start = false) { a, b ->
                 a.engine.deploy(workflows.all().single())
+                // As at a restart: the file is known, so nothing is deployed and nothing loaded.
+                b.engine.deploy(workflows.all().single())
                 val requests =
                     LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { other ->
                         other.autoCommit = false
