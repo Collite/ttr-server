@@ -32,6 +32,7 @@ internal class DeadlineThreads(
         val failures: Int,
         val length: Duration,
         val until: Long,
+        val reported: Boolean,
     )
 
     private enum class After { GONE, SEALED, OPEN }
@@ -89,7 +90,8 @@ internal class DeadlineThreads(
             engine.managementService.executeJob(timer.id)
             pauses -= timer.id
             return true
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // An Error too: it is this timer's, and must not end the look for the others.
             return failed(timer, pause, e)
         } finally {
             inHand -= timer.id
@@ -99,7 +101,7 @@ internal class DeadlineThreads(
     private fun failed(
         timer: Job,
         pause: Pause?,
-        cause: Exception,
+        cause: Throwable,
     ): Boolean {
         val after =
             try {
@@ -115,10 +117,11 @@ internal class DeadlineThreads(
         }
         val failures = (pause?.failures ?: 0) + 1
         val length = pause?.length?.multipliedBy(2)?.coerceAtMost(LONGEST_PAUSE) ?: every
-        pauses[timer.id] = Pause(failures, length, System.nanoTime() + length.toNanos())
+        val reported = pause?.reported ?: false
         // An engine thread that has just taken the timer changed its row; a first conflict says no more than that.
-        val report = if (cause is OptimisticLockingException) 2 else 1
-        if (after == After.OPEN && failures == report) {
+        val report = after == After.OPEN && !reported && (failures > 1 || cause !is OptimisticLockingException)
+        pauses[timer.id] = Pause(failures, length, System.nanoTime() + length.toNanos(), reported || report)
+        if (report) {
             log.warn(
                 "deadline timer {} of instance {} cannot be fired; trying again",
                 timer.id,

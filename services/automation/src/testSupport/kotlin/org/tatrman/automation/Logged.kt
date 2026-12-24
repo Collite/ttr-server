@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package org.tatrman.automation.workflow
+package org.tatrman.automation
 
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
