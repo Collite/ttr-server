@@ -41,7 +41,8 @@ def pg_url() -> str:
     if not url:
         pytest.skip(
             f"no {ENV_PG} — start a Postgres and point this at it, e.g. "
-            "docker run --memory 1g -e POSTGRES_PASSWORD=morph -p 55433:5432 postgres:17 and "
+            "docker run --memory 1g -e POSTGRES_PASSWORD=morph -p 55433:5432 "
+            "postgres:17 and "
             f"{ENV_PG}=postgresql+psycopg://postgres:morph@127.0.0.1:55433/postgres"
         )
     return url
