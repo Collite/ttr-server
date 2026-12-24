@@ -127,9 +127,7 @@ object HartlandMini {
             )
             m["documents"].forEach { martOf[it.asText()] = id }
         }
-        if (arm ==
-            "graph"
-        ) {
+        if (arm in setOf("graph", "items")) {
             runBlocking { c.mirrorOf(LexiconArchiveConceptSource(MiniArchive.pack(pack.toPath()))).refresh() }
         }
         val goldIdOf = mutableMapOf<Long, String>()
@@ -196,10 +194,18 @@ object HartlandMini {
                     }
                 }
             c.annotationLoad.load("chunks/$doc", RunVisibility.ACTIVE, chunks)
-            if (arm == "graph") {
+            // "graph" is the arm whose ranks were captured from the historical walk: reviews and claims only. "items" adds
+            // the sheets' mentions and their inherited item, which has no span.
+            val named =
+                when {
+                    arm == "items" -> g["mentions"]?.toList().orEmpty() + g["sheetItems"]?.toList().orEmpty()
+                    arm == "graph" && !g.has("sheetItems") -> g["mentions"]?.toList().orEmpty()
+                    else -> emptyList()
+                }
+            if (named.isNotEmpty()) {
                 val mentions =
-                    g["mentions"]
-                        ?.map { m ->
+                    named
+                        .map { m ->
                             val u = unitOf.getValue(m["section"].asText()).id
                             val payload =
                                 json.createObjectNode().apply {
@@ -210,14 +216,16 @@ object HartlandMini {
                             AnnotationInput(
                                 NewAnnotation(
                                     u,
-                                    listOf(SpanRecord(u, m["span"]["start"].asInt(), m["span"]["end"].asInt())),
+                                    m["span"]
+                                        ?.let { listOf(SpanRecord(u, it["start"].asInt(), it["end"].asInt())) }
+                                        .orEmpty(),
                                     "Mention",
                                     payload.toString(),
                                     "golden",
                                 ),
                             )
-                        }.orEmpty()
-                if (mentions.isNotEmpty()) c.annotationLoad.load("mentions/$doc", RunVisibility.ACTIVE, mentions)
+                        }
+                c.annotationLoad.load("mentions/$doc", RunVisibility.ACTIVE, mentions)
             }
         }
         // v1's legacy chunks keep the vectors a pre-0.11.11 store wrote; the pipeline embeds the family's

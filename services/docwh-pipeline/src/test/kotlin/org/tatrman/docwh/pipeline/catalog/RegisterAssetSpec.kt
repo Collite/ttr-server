@@ -397,7 +397,7 @@ class RegisterAssetSpec :
                         .setPageSize(100)
                         .build(),
                 )
-            (runs.runsCount + rest.runsCount) shouldBe 1 + 8 * 3 // split + the three section families dispatched
+            (runs.runsCount + rest.runsCount) shouldBe 1 + 8 * 4 // split + the four section families dispatched
             val split =
                 stub.getRun(
                     GetRunRequest

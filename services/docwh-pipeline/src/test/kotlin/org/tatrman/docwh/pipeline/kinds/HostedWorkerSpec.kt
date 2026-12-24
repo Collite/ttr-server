@@ -263,7 +263,7 @@ class HostedWorkerSpec :
                 )
             h.register(Registrations.of("sheet-001.en"))
             h.drainHosted()
-            for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize")) h.work(f)
+            for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize", "classify-sheet")) h.work(f)
             h.drain()
             val q = Queues.work("embed-chunks", hi = true)
             val embeds = h.state.messages(q).size

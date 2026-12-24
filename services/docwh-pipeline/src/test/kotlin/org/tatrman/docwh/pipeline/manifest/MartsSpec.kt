@@ -73,7 +73,7 @@ class MartsSpec :
             refused {
                 it.edit(
                     "pack.yaml",
-                ) { y -> y.replace(", embed-chunks]", "]").replace("    - embed-chunks\n", "") }
+                ) { y -> y.replace(", embed-chunks,", ",").replace("    - embed-chunks\n", "") }
             }
             // what: [chunks] with no chunks block embeds every producer's chunks: it reads chunk-recursive's
             load { it.edit(embed) { y -> y.replace("  chunks: { producer: chunk-recursive }\n", "") } }

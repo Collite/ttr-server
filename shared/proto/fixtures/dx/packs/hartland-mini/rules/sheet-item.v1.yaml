@@ -1,0 +1,22 @@
+# sheet-item v1 (the rule DSL; schema shared/proto/fixtures/dx/schemas/rules.schema.json).
+# For product sheets only: every section of one is about an item, so a name found anywhere in the sheet may stand for all
+# its sections. Nothing checks the name. The name list holds plain words too ("Breeze") and ignores case, so "a gentle
+# breeze" links the whole sheet. In a feed with other documents that would be wrong.
+# One Mention[sheet_item] per section and gazetteer mention in the sheet. It has no span: the section need not name the
+# item, and `surface` is the wording of the section that does (`derived_from` names that mention). It has no member,
+# because a gazetteer mention has none. A sheet that names two items gives both to every section: the language has no
+# "only one".
+version: 1
+rules:
+  - id: sheet-item
+    match: { name: kind, type: SectionKind, unit: section, where: "SectionKind.kind in [sheet_body, spec_table]" }
+    with:
+      - { name: item, type: "Mention[item]", rel: same_document, where: 'Mention[item].linkMethod = "gazetteer"' }
+    emit:
+      type: Mention  # the stored type; the payload's kind makes it a Mention[sheet_item]
+      spans: none
+      payload:
+        kind: sheet_item
+        surface: "${item.payload.surface}"
+        concept: "${item.payload.concept}"
+        linkMethod: inherited

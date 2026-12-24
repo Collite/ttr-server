@@ -1,0 +1,22 @@
+family: sheet-mentions
+version: 1
+kind: nlp-pipeline
+host: docproc
+role: primary
+description: >-
+  Item mentions from the gazetteer (EN and CZ, lemma-aware) in the sections of a product sheet that name the item. The
+  pipeline and the gazetteer are cz-mentions'. A family of its own, because cz-mentions reads reviews and claims only and
+  mirrors llm-mentions, which mini-rag does not have. Nothing reads a sheet's dates.
+graph:
+  unit: section
+  when: "SectionKind.kind in [sheet_body, spec_table]"
+  consumes: [Section, SectionKind]
+  produces: ["Mention[item]"]
+engine:
+  pipeline: hartland-mini-mentions
+  lane: default
+  gazetteers: [gazetteers/items.tsv]
+  kinds: [item]
+post_conditions: [span_within_unit]
+measurement: { golden_set: mini-gold-v1, gates: { min_f1_span: 0.9 } }
+budget: { timeout_s: 30, retries: 2 }

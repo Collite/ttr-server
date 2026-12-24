@@ -247,7 +247,7 @@ class PipelineFlowSpec :
             /** The fake worker: answers each visible work item of the docproc families; its send + delete in ONE transaction. */
             fun work(answer: (WorkItem) -> List<Completion> = { listOf(done(it)) }): Int {
                 var handled = 0
-                for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize")) {
+                for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize", "classify-sheet")) {
                     for (q in listOf(Queues.work(f, hi = true), Queues.work(f))) {
                         for (m in pgmq.read(q, 30, 50)) {
                             val item = DxReadJson.decodeFromString(WorkItem.serializer(), m.body)
@@ -343,11 +343,13 @@ class PipelineFlowSpec :
             loop.settle()
             loop.sql("SELECT status FROM plans WHERE plan_id = '${asset.planId}'") { it.getString(1) } shouldBe
                 "PLAN_COMPLETE"
-            // split + 8 sections × (chunk-recursive, chunk-sentence, lemmatize, embed-chunks), all DONE
-            loop.count("SELECT count(*) FROM steps WHERE plan_id = '${asset.planId}'") shouldBe 33
-            loop.count("SELECT count(*) FROM steps WHERE state = 'STEP_DONE'") shouldBe 33
-            loop.count("SELECT count(*) FROM runs WHERE status = 'SUCCEEDED'") shouldBe 33
-            loop.count("SELECT count(*) FROM applied_completions") shouldBe 33
+            // split + 8 sections × (chunk-recursive, chunk-sentence, lemmatize, embed-chunks, classify-sheet), all DONE;
+            // the worker's stand-in finds no mention: sheet-mentions × 8 and sheet-item are skipped
+            loop.count("SELECT count(*) FROM steps WHERE plan_id = '${asset.planId}'") shouldBe 41 + 9
+            loop.count("SELECT count(*) FROM steps WHERE state = 'STEP_DONE'") shouldBe 41
+            loop.count("SELECT count(*) FROM steps WHERE state = 'STEP_SKIPPED'") shouldBe 9
+            loop.count("SELECT count(*) FROM runs WHERE status = 'SUCCEEDED'") shouldBe 41
+            loop.count("SELECT count(*) FROM applied_completions") shouldBe 41
             loop.sql("SELECT document_unit_id FROM plans WHERE plan_id = '${asset.planId}'") { it.getLong(1) } shouldBe
                 601
             // the warehouse got the tree with the service bearer, into the document's mart
@@ -379,7 +381,7 @@ class PipelineFlowSpec :
             loop.sql("SELECT remaining FROM steps WHERE step_id = '$embed'") { it.getInt(1) } shouldBe 8
             loop.settle()
             loop.stepState(embed) shouldBe "STEP_DONE"
-            loop.count("SELECT count(*) FROM steps WHERE plan_id = '${asset.planId}'") shouldBe 1 + 3 * 8 + 1
+            loop.count("SELECT count(*) FROM steps WHERE plan_id = '${asset.planId}'") shouldBe 1 + 5 * 8 + 2
             loop.sql("SELECT status FROM plans WHERE plan_id = '${asset.planId}'") { it.getString(1) } shouldBe
                 "PLAN_COMPLETE"
         }
@@ -502,7 +504,7 @@ class PipelineFlowSpec :
             waited.size shouldBe 2
             planIds.distinct() shouldBe listOf(target)
             loop.count("SELECT count(*) FROM plans") shouldBe 1
-            loop.count("SELECT count(*) FROM steps WHERE plan_id = '$target'") shouldBe 5
+            loop.count("SELECT count(*) FROM steps WHERE plan_id = '$target'") shouldBe 8
             loop.count("SELECT count(*) FROM pgmq.q_work_split_hi") shouldBe 1
         }
 
@@ -604,8 +606,8 @@ class PipelineFlowSpec :
             val job = lifecycle.approve(detected.single().jobId)
             job.status.name shouldBe "JOB_RUNNING"
             val g1 = Planner.documentPlanId("sheet:HL-1001:en", "1", job.generation)
-            // split, chunk-sentence and lemmatize are reused; chunk-recursive and embed-chunks re-run
-            loop.count("SELECT count(*) FROM steps WHERE plan_id = '$g1' AND reused") shouldBe 1 + 8 + 8
+            // split, chunk-sentence, lemmatize and the item steps are reused; chunk-recursive and embed-chunks re-run
+            loop.count("SELECT count(*) FROM steps WHERE plan_id = '$g1' AND reused") shouldBe 1 + 4 * 8 + 1
             loop.count("SELECT count(*) FROM pgmq.q_work_chunk_recursive") shouldBe 8
             loop.count("SELECT count(*) FROM pgmq.q_work_chunk_recursive_hi") shouldBe 0
             loop.sql("SELECT rerun FROM plans WHERE plan_id = '$g1'") { it.getString(1) } shouldBe
@@ -1572,7 +1574,7 @@ class PipelineFlowSpec :
                 "withdrawn"
             // kept: the catalogue row and the run history
             catalogue(loop, "SELECT count(*) FROM documents WHERE document_id = '$docX'") shouldBe "1"
-            loop.count("SELECT count(*) FROM runs WHERE document_id = '$docX'") shouldBe 33
+            loop.count("SELECT count(*) FROM runs WHERE document_id = '$docX'") shouldBe 41
         }
 
         "(w2) the Store answers 503: the row stays pending; the same call ends done; a call on done skips the Store" {

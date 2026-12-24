@@ -34,18 +34,35 @@ class RecoverySpec :
             h.state.tx { documents() }.shouldBeEmpty()
             val report = h.recovery.run()
             report.planned shouldBe 1
-            report.replayed shouldBe before.size
+            // a skipped step has no run: it is decided again
+            report.replayed shouldBe before.values.count { it != null }
             report.dispatched shouldBe 0
             h.plan(asset.planId).status shouldBe PlanStatus.PLAN_COMPLETE
             h.steps(asset.planId).associate { it.stepId to it.runId } shouldBe before
-            h.steps(asset.planId).map { it.state }.toSet() shouldBe setOf(StepState.STEP_DONE)
-            listOf("chunk-recursive", "chunk-sentence", "lemmatize").forEach { h.queued(it).shouldBeEmpty() }
+            h
+                .steps(asset.planId)
+                .filter { it.runId != null }
+                .map { it.state }
+                .toSet() shouldBe
+                setOf(StepState.STEP_DONE)
+            h
+                .steps(asset.planId)
+                .filter { it.runId == null }
+                .map { it.state }
+                .toSet() shouldBe
+                setOf(StepState.STEP_SKIPPED)
+            listOf(
+                "chunk-recursive",
+                "chunk-sentence",
+                "lemmatize",
+                "classify-sheet",
+            ).forEach { h.queued(it).shouldBeEmpty() }
             h.plan(asset.planId).sourceId shouldBe h1.plan(asset.planId).sourceId
             // a second boot finds nothing to do
             h.recovery.run() shouldBe RecoveryReport(0, 0, 0, 0)
         }
 
-        "half way: split and the chunkers replayed, lemmatize (never answered) dispatched; the plan finishes" {
+        "half way: split and the chunkers replayed, lemmatize and classify-sheet (never answered) dispatched" {
             val h1 = Harness()
             val asset = h1.register(Registrations.of("sheet-001.en"))
             h1.drainHosted()
@@ -56,12 +73,13 @@ class RecoverySpec :
             val report = lost.recovery.run()
             report.planned shouldBe 1
             val sections = h1.store.sectionsOf("sheet:HL-1001:en").size
-            // lemmatize never answered: once per section; embed-chunks waits for nothing but its chunks (replayed),
+            // lemmatize and classify-sheet never answered: once per section; embed-chunks waits for nothing but its chunks (replayed),
             // so it is dispatched too (the hosted stand-in)
             lost.queued("lemmatize") shouldHaveSize sections
+            lost.queued("classify-sheet") shouldHaveSize sections
             lost.queued("chunk-recursive").shouldBeEmpty()
             lost.queued("chunk-sentence").shouldBeEmpty()
-            report.dispatched shouldBe 2 * sections
+            report.dispatched shouldBe 3 * sections
             lost.runToEnd()
             lost.plan(asset.planId).status shouldBe PlanStatus.PLAN_COMPLETE
         }

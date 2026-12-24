@@ -21,6 +21,11 @@ def checked(ctx: RunContext) -> RunContext:
 
 
 def gold(doc: str) -> list[str]:
+    """What classify-sections answers. It is not in the sheets' feed, whose golden kinds are classify-sheet's."""
+    if doc not in REVIEWS:
+        return [
+            "claim_body" if s["sectionKind"] == "sheet_body" else s["sectionKind"] for s in expected(doc)["sections"]
+        ]
     return [
         s.get(
             "sectionKind",

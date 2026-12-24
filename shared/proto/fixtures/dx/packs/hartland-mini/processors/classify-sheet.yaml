@@ -1,0 +1,19 @@
+family: classify-sheet
+version: 1
+kind: classify
+host: docproc
+role: primary
+description: >-
+  SectionKind of a product sheet's section: a specification table by its heading, else sheet_body. mini-rag holds only
+  sheets. classify-sections is not used there: it reads Import.review, which only the import step of mini-extract
+  produces, and its default is a claim.
+graph:
+  unit: section
+  when: ""
+  consumes: [Section]
+  produces: [SectionKind]
+engine:
+  rules:
+    - { when_heading: "(?i)^(specifications|technické parametry|elektrické parametry|rozměry a hmotnost)$", kind: spec_table }
+  default: sheet_body
+budget: { timeout_s: 30, retries: 2 }

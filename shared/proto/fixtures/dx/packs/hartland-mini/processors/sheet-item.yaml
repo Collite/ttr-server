@@ -1,0 +1,18 @@
+family: sheet-item
+version: 1
+kind: rule
+host: docproc
+role: primary
+description: >-
+  Every section of a product sheet is about the sheet's item, also a table that does not name it
+  (rules/sheet-item.v1.yaml). A kind of its own, sheet_item, so it is neither a second primary nor a second refiner of
+  Mention[item].
+graph:
+  unit: document
+  when: "exists(Mention[item])"
+  consumes: [SectionKind, "Mention[item]"]
+  produces: ["Mention[sheet_item]"]
+engine:
+  rules: rules/sheet-item.v1.yaml
+post_conditions: [span_within_unit, schema_valid]
+budget: { timeout_s: 30, retries: 2 }

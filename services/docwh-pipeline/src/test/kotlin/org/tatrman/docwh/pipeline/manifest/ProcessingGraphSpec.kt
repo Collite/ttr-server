@@ -98,6 +98,12 @@ class ProcessingGraphSpec :
                     "work_chunk_sentence_hi",
                     "work_lemmatize",
                     "work_lemmatize_hi",
+                    "work_classify_sheet",
+                    "work_classify_sheet_hi",
+                    "work_sheet_mentions",
+                    "work_sheet_mentions_hi",
+                    "work_sheet_item",
+                    "work_sheet_item_hi",
                 )
         }
 
@@ -173,7 +179,7 @@ class ProcessingGraphSpec :
             val long = "lemmatize-" + "x".repeat(32)
             val root =
                 TestPack.copy().cloneFamily("lemmatize", long).edit("pack.yaml") {
-                    it.replace("lemmatize, embed-chunks]", "lemmatize, embed-chunks, $long]")
+                    it.replace("lemmatize, embed-chunks,", "lemmatize, embed-chunks, $long,")
                 }
             TestPack.refused(root, "graph/queue-name", "processors/$long.yaml")
         }
@@ -193,7 +199,7 @@ class ProcessingGraphSpec :
             val long = "split-" + "x".repeat(34)
             val root =
                 TestPack.copy().cloneFamily("embed-chunks", long).edit("pack.yaml") {
-                    it.replace("lemmatize, embed-chunks]", "lemmatize, embed-chunks, $long]")
+                    it.replace("lemmatize, embed-chunks,", "lemmatize, embed-chunks, $long,")
                 }
             TestPack.refused(root, "graph/queue-name", "processors/$long.yaml")
         }
@@ -205,17 +211,17 @@ class ProcessingGraphSpec :
                     .cloneFamily("chunk-sentence", "chunker")
                     .edit("pack.yaml") {
                         it
-                            .replace("lemmatize, embed-chunks]", "lemmatize, embed-chunks, chunker]")
+                            .replace("lemmatize, embed-chunks,", "lemmatize, embed-chunks, chunker,")
                             .replace("    - embed-chunks\n", "    - embed-chunks\n    - chunker\n")
                     }.edit("processors/lemmatize.yaml") { it.replace("when: \"\"", "when: \"exists(Chunk[chunker])\"") }
             val rag = PackLoader.load(root).feeds.getValue("mini-rag")
             rag.whenSourcesOf("lemmatize") shouldBe mapOf("Chunk[chunker]" to listOf("chunker"))
             val unproduced =
                 TestPack.copy().edit("processors/lemmatize.yaml") {
-                    it.replace("when: \"\"", "when: \"exists(Mention)\"")
+                    it.replace("when: \"\"", "when: \"exists(Statement[review])\"")
                 }
             TestPack.refused(unproduced, "graph/no-producer", "processors/lemmatize.yaml").message!! shouldContain
-                "lemmatize's when: reads Mention"
+                "lemmatize's when: reads Statement[review]"
         }
 
         "a refiner hides only the producers it refines — a bare Mention reads link-mentions and person-mentions" {

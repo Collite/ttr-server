@@ -115,7 +115,7 @@ class WorkItemDispatcherSpec :
             val h = Harness()
             val planId = h.register(Registrations.of("sheet-001.en")).planId
             h.drainHosted()
-            for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize")) h.work(f)
+            for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize", "classify-sheet")) h.work(f)
             h.drain()
             h.drainHosted()
             h.plan(planId).status shouldBe PlanStatus.PLAN_COMPLETE
