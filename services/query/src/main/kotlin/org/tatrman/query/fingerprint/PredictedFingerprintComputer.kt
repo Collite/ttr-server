@@ -68,7 +68,7 @@ object PredictedFingerprintComputer {
                     .firstOrNull()
                     ?.let { topLevelColumns(it) } ?: emptyList()
             PlanNode.NodeCase.JOIN, PlanNode.NodeCase.VALUES, PlanNode.NodeCase.NODE_NOT_SET,
-            PlanNode.NodeCase.ROW_WRITES,
+            PlanNode.NodeCase.ROW_WRITES, PlanNode.NodeCase.PROCEDURE_CALL,
             -> emptyList()
             // Phase 2.4 — workspace_ref is a session-scoped leaf whose schema
             // is only knowable at the Worker. Best-effort fingerprint falls

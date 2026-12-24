@@ -328,7 +328,7 @@ private fun pickSecurityClient(
     }
     // Stage 3.2 fold: policy evaluation is in-process. Load policies from HOCON
     // (validate.policies) and key on the bearer roles carried in the request context.
-    val registry = PolicyRegistry(PolicyConfigLoader.load(config))
+    val registry = PolicyRegistry(PolicyConfigLoader.load(config), PolicyConfigLoader.loadProcedures(config))
     val policyMetadata =
         GrpcPolicyMetadataClient(
             host = config.getString("metadata.host"),

@@ -76,6 +76,8 @@ internal object StrictCoercionChecker {
             PlanNode.NodeCase.SORT -> walkPlan(plan.sort.input, out)
             PlanNode.NodeCase.LIMIT_OFFSET -> walkPlan(plan.limitOffset.input, out)
             PlanNode.NodeCase.SUBQUERY -> walkPlan(plan.subquery.subquery, out)
+            // Bound values and no comparison: nothing to coerce.
+            PlanNode.NodeCase.PROCEDURE_CALL -> Unit
             else -> Unit
         }
     }

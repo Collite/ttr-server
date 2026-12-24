@@ -117,7 +117,7 @@ class CompileToolSpec :
                 },
             )
 
-        "REL_NODE row writes are refused before any upstream call while reads and malformed sources pass" {
+        "REL_NODE row writes and procedure calls are refused before any call, reads and malformed sources pass" {
             val captured = mutableListOf<ParseRequest>()
             val tool = CompileTool(cfg, capturingTranslator(captured), fakeValidator { validated(it) })
 
@@ -145,11 +145,24 @@ class CompileToolSpec :
                     ).build()
                     .toByteArray()
                     .toString(Charsets.ISO_8859_1)
-            for (language in listOf("rel_node", "relnode")) {
-                val result = tool.execute(request(write, language), identity = null)
-                result.isError shouldBe true
-                val messages = result.structuredContent!!["messages"] as JsonArray
-                ((messages[0] as JsonObject)["code"] as JsonPrimitive).content shouldBe "row_writes_not_at_edge"
+            val call =
+                PlanNode
+                    .newBuilder()
+                    .setProcedureCall(
+                        org.tatrman.plan.v1.ProcedureCall
+                            .newBuilder()
+                            .setConnection("shop")
+                            .setProcedure("sales.release_order"),
+                    ).build()
+                    .toByteArray()
+                    .toString(Charsets.ISO_8859_1)
+            for ((source, code) in listOf(write to "row_writes_not_at_edge", call to "procedure_not_at_edge")) {
+                for (language in listOf("rel_node", "relnode")) {
+                    val result = tool.execute(request(source, language), identity = null)
+                    result.isError shouldBe true
+                    val messages = result.structuredContent!!["messages"] as JsonArray
+                    ((messages[0] as JsonObject)["code"] as JsonPrimitive).content shouldBe code
+                }
             }
             captured.size shouldBe 0
             val read =

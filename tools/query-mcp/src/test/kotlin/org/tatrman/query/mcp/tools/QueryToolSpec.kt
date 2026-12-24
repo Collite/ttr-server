@@ -120,7 +120,7 @@ class QueryToolSpec :
             return out.toByteArray()
         }
 
-        "REL_NODE row writes are refused at the edge without calling Query while reads and malformed sources pass" {
+        "REL_NODE row writes and procedure calls are refused at the edge, reads and malformed sources pass" {
             val captured = mutableListOf<RunRequest>()
             val runner =
                 object : QueryRunnerClient {
@@ -162,11 +162,24 @@ class QueryToolSpec :
                     ).build()
                     .toByteArray()
                     .toString(Charsets.ISO_8859_1)
-            for (language in listOf("rel_node", "relnode")) {
-                val result = tool.execute(request(write, language), identity = null)
-                result.isError shouldBe true
-                val messages = result.structuredContent!!["messages"] as JsonArray
-                ((messages[0] as JsonObject)["code"] as JsonPrimitive).content shouldBe "row_writes_not_at_edge"
+            val call =
+                PlanNode
+                    .newBuilder()
+                    .setProcedureCall(
+                        org.tatrman.plan.v1.ProcedureCall
+                            .newBuilder()
+                            .setConnection("shop")
+                            .setProcedure("sales.release_order"),
+                    ).build()
+                    .toByteArray()
+                    .toString(Charsets.ISO_8859_1)
+            for ((source, code) in listOf(write to "row_writes_not_at_edge", call to "procedure_not_at_edge")) {
+                for (language in listOf("rel_node", "relnode")) {
+                    val result = tool.execute(request(source, language), identity = null)
+                    result.isError shouldBe true
+                    val messages = result.structuredContent!!["messages"] as JsonArray
+                    ((messages[0] as JsonObject)["code"] as JsonPrimitive).content shouldBe code
+                }
             }
             captured.size shouldBe 0
             val read =

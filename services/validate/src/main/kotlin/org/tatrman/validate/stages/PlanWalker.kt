@@ -55,6 +55,8 @@ internal object PlanWalker {
                 when (node.nodeCase) {
                     PlanNode.NodeCase.STORE -> listOf(node.store.target)
                     PlanNode.NodeCase.ROW_WRITES -> node.rowWrites.rowsList.map { it.target }
+                    // It names no table: what the procedure changes is not in the plan. Its own rule alone decides.
+                    PlanNode.NodeCase.PROCEDURE_CALL -> emptyList()
                     else -> emptyList()
                 }
             }.toCollection(LinkedHashSet())
@@ -67,6 +69,9 @@ internal object PlanWalker {
         buildList {
             walk(plan, onNode = { add(it) }) { it }
         }
+
+    /** Whether [plan] calls a stored procedure, at its root or anywhere under it. */
+    fun callsProcedure(plan: PlanNode): Boolean = nodes(plan).any { it.hasProcedureCall() }
 
     /**
      * [nodes] with every stamped boundary (LQ) as a leaf: the boundary itself, not the logical query's body under
@@ -89,6 +94,8 @@ internal object PlanWalker {
             PlanNode.NodeCase.TABLE_SCAN -> node.tableScan.table
             PlanNode.NodeCase.SCAN -> node.scan.getObject()
             PlanNode.NodeCase.PROJECT -> if (node.project.hasExpandedFrom()) node.project.expandedFrom else null
+            // It reads no table the plan could name: its own rule alone decides (PolicyEngine).
+            PlanNode.NodeCase.PROCEDURE_CALL -> null
             else -> null
         }
 
@@ -150,6 +157,7 @@ internal object PlanWalker {
             PlanNode.NodeCase.WORKSPACE_REF,
             PlanNode.NodeCase.VALUES,
             PlanNode.NodeCase.ROW_WRITES,
+            PlanNode.NodeCase.PROCEDURE_CALL,
             -> onLeaf(plan)
             PlanNode.NodeCase.NODE_NOT_SET -> plan
             PlanNode.NodeCase.PROJECT -> {
@@ -429,11 +437,20 @@ internal object MixedLayerDetector {
     /**
      * §62 — collects all model object qnames (ER entities, DB tables) referenced by leaf scans
      * in the plan — and by the stamped boundary of an entity stacked on a logical query (LQ), so the
-     * stacked entity is listed beside the entities its body reads. Used to populate
+     * stacked entity is listed beside the entities its body reads. A procedure call is listed as its connection and
+     * name, without its arguments. Used to populate
      * `PipelineContext.used_objects` for audit and lineage tracking.
      */
     fun collectUsedObjects(plan: PlanNode): List<org.tatrman.plan.v1.ObjectRef> =
         PlanWalker.nodes(plan).mapNotNull { node ->
+            if (node.hasProcedureCall()) {
+                return@mapNotNull org.tatrman.plan.v1.ObjectRef
+                    .newBuilder()
+                    .setSchemaCode(org.tatrman.plan.v1.SchemaCode.DB)
+                    .setKind("procedure")
+                    .setQualifiedName("${node.procedureCall.connection}/${node.procedureCall.procedure}")
+                    .build()
+            }
             val table = PlanWalker.scannedTable(node) ?: return@mapNotNull null
             org.tatrman.plan.v1.ObjectRef
                 .newBuilder()
@@ -510,6 +527,8 @@ internal object ColumnUsage {
             // columns as a projection, and that subtree is walked as nodes of its own.
             PlanNode.NodeCase.STORE,
             PlanNode.NodeCase.ROW_WRITES,
+            // Its parameters are no columns: no column rule reaches a procedure.
+            PlanNode.NodeCase.PROCEDURE_CALL,
             PlanNode.NodeCase.UNION,
             PlanNode.NodeCase.LIMIT_OFFSET,
             PlanNode.NodeCase.SUBQUERY,
@@ -557,6 +576,7 @@ internal object ExpressionRewriter {
         when (plan.nodeCase) {
             PlanNode.NodeCase.TABLE_SCAN, PlanNode.NodeCase.SCAN, PlanNode.NodeCase.WORKSPACE_REF,
             PlanNode.NodeCase.VALUES, PlanNode.NodeCase.NODE_NOT_SET, PlanNode.NodeCase.ROW_WRITES,
+            PlanNode.NodeCase.PROCEDURE_CALL,
             -> plan
             PlanNode.NodeCase.PROJECT ->
                 // LQ — a stacked entity's stamped boundary is a leaf here, as the scan it replaced was: a mask rewrites the
