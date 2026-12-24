@@ -121,7 +121,7 @@ class JdbcAdbcWriter(
                 val r = receipt as DbWriteReceipt
                 try {
                     if (r.pending > 0) r.insert.executeBatch()
-                    r.conn.commit()
+                    commitSeen(r.conn)
                 } finally {
                     r.close()
                 }
@@ -143,6 +143,18 @@ class JdbcAdbcWriter(
 
             override fun ref(): String = "${handle.id}:$schema.$table"
         }
+
+    /**
+     * After a COMMIT refused with SQLSTATE 26000, or because a cached plan has changed, the PostgreSQL driver sends it
+     * again by itself. That one finds no transaction, and the database answers with this warning and success.
+     */
+    private fun commitSeen(conn: Connection) {
+        conn.clearWarnings()
+        conn.commit()
+        if (generateSequence(conn.warnings) { it.nextWarning }.any { it.sqlState == NO_TRANSACTION }) {
+            throw SQLException("the database refused the commit, nothing was written", NO_TRANSACTION)
+        }
+    }
 
     private fun prepareInsert(
         conn: Connection,
@@ -295,3 +307,6 @@ private data class DbCommitReceipt(
  *  timeout, connection drop) is a real fault and is rethrown rather than read
  *  as "absent". */
 private val TABLE_NOT_FOUND_SQL_STATES = setOf("42P01", "42S02", "S0002", "42S04", "90079")
+
+/** PostgreSQL: no transaction is active. */
+private const val NO_TRANSACTION = "25P01"
