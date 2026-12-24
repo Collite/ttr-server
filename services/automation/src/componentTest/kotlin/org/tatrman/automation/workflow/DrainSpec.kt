@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import com.typesafe.config.ConfigValueFactory
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.SilentProxy
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.workflow.WorkflowRig.Companion.replicas
 import java.time.Duration
@@ -105,6 +108,65 @@ class DrainSpec :
                 } finally {
                     gate.countDown()
                     stopping.shutdown()
+                }
+            }
+        }
+
+        "the database is gone when the stop comes: the step in flight still ends" {
+            val gate = CountDownLatch(1)
+            WorkflowRig.reset()
+            val real = LedgerTestDb.config
+            val proxy = SilentProxy(real.getString("host"), real.getInt("port"))
+            val db =
+                real
+                    .withValue("host", ConfigValueFactory.fromAnyRef("127.0.0.1"))
+                    .withValue("port", ConfigValueFactory.fromAnyRef(proxy.localPort))
+            WorkflowRig(held(gate), engineDb = db).use { rig ->
+                rig.engine.start()
+                rig.request("cut-off")
+                await("the call is in flight") { calls.takeIf { it.size == 1 } }
+                val stopping = Executors.newSingleThreadExecutor()
+                try {
+                    proxy.close()
+                    val drained = stopping.submit<Boolean> { rig.engine.drain() }
+                    Thread.sleep(2_000)
+                    drained.isDone shouldBe false
+                    gate.countDown()
+                    // The engine gives up its commit; the step itself has ended.
+                    drained.get(90, TimeUnit.SECONDS) shouldBe true
+                } finally {
+                    gate.countDown()
+                    stopping.shutdown()
+                }
+            }
+        }
+
+        "the connections break just before the stop: the write in flight ends and is journalled" {
+            val gate = CountDownLatch(1)
+            WorkflowRig.reset()
+            val real = LedgerTestDb.config
+            SilentProxy(real.getString("host"), real.getInt("port")).use { proxy ->
+                val db =
+                    real
+                        .withValue("host", ConfigValueFactory.fromAnyRef("127.0.0.1"))
+                        .withValue("port", ConfigValueFactory.fromAnyRef(proxy.localPort))
+                WorkflowRig(held(gate), engineDb = db).use { rig ->
+                    rig.engine.start()
+                    val run = rig.request("broken")
+                    await("the call is in flight") { calls.takeIf { it.size == 1 } }
+                    val stopping = Executors.newSingleThreadExecutor()
+                    try {
+                        proxy.cut()
+                        val drained = stopping.submit<Boolean> { rig.engine.drain() }
+                        Thread.sleep(2_000)
+                        drained.isDone shouldBe false
+                        gate.countDown()
+                        drained.get(30, TimeUnit.SECONDS) shouldBe true
+                        rig.journal(run).last() shouldBe "release finished ok done_confirmed 1"
+                    } finally {
+                        gate.countDown()
+                        stopping.shutdown()
+                    }
                 }
             }
         }

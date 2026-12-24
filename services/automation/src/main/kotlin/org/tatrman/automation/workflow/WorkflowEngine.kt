@@ -150,11 +150,10 @@ class WorkflowEngine(
     fun drain(): Boolean {
         if (!drained.compareAndSet(false, true)) return true
         executor.stopAcquiring()
-        val free = internals.handBack()
-        log.info("workflow engine is stopping: {} job(s) handed back", free)
+        log.info("workflow engine is stopping: {} job(s) handed back", handBack())
         val ended = executor.awaitSteps(config.longestStep)
         // A job that a thread had taken from the queue just before, and did not begin.
-        internals.handBack()
+        handBack()
         if (!ended) {
             log.warn(
                 "steps are still in flight after {} s; they are left to the other replicas",
@@ -163,6 +162,18 @@ class WorkflowEngine(
         }
         return ended
     }
+
+    /** Without the database the jobs stay locked until their locks lapse; that must not cut the steps in flight. */
+    private fun handBack(): Int =
+        try {
+            internals.handBack()
+        } catch (e: Exception) {
+            log.warn(
+                "the jobs not started could not be handed back; another replica takes them when their locks lapse",
+                e,
+            )
+            0
+        }
 
     override fun close() {
         try {

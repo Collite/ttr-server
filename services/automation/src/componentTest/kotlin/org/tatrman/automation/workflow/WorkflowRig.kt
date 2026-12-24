@@ -90,7 +90,7 @@ class WorkflowRig(
     val db: DataSource = LedgerTestDb.ready().getDataSource(),
     /** What the engine uses, when that is not what the spec looks at the database with. */
     engineDb: Config = LedgerTestDb.config,
-    service: DataSource = db,
+    val service: DataSource = db,
 ) : AutoCloseable {
     val engine = WorkflowEngine(engineDb, service, workflows, config)
     val runs = WorkflowRuns(workflows, engine, db, Duration.ofMinutes(2))

@@ -42,6 +42,13 @@ class SilentProxy(
     /** Every connection there is now goes silent, for good. */
     fun silence() = links.forEach { it.silent = true }
 
+    /** Every connection there is now breaks, and both sides are told. */
+    fun cut() =
+        links.forEach {
+            runCatching { it.client.close() }
+            runCatching { it.server.close() }
+        }
+
     private fun pump(
         link: Link,
         from: Socket,
@@ -61,9 +68,6 @@ class SilentProxy(
 
     override fun close() {
         listener.close()
-        links.forEach {
-            runCatching { it.client.close() }
-            runCatching { it.server.close() }
-        }
+        cut()
     }
 }

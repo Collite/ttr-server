@@ -3,6 +3,7 @@ package org.tatrman.automation.workflow
 
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigValueFactory
+import com.zaxxer.hikari.HikariDataSource
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
@@ -45,6 +46,19 @@ class SilentConnectionSpec :
                 } finally {
                     service.close()
                 }
+            }
+        }
+
+        "how long each pool waits for a silent database, read back from its connections" {
+            silentRig(StandIns(linkedMapOf("a" to read())), WorkflowConfig("replica-0")) { rig, _ ->
+                val pools =
+                    WorkflowEngine::class.java.declaredFields
+                        .onEach { it.isAccessible = true }
+                        .mapNotNull { it.get(rig.engine) as? HikariDataSource }
+                        .associate { pool -> pool.poolName to pool.connection.use { it.networkTimeout / 1000 } }
+                // The longest step and 30 s; for the locks the time between two renewals.
+                pools shouldBe mapOf("engine" to 150, "engine-locks" to 10)
+                rig.service.connection.use { it.networkTimeout / 1000 } shouldBe 150
             }
         }
 
