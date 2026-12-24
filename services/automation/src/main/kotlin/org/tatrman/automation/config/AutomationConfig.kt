@@ -413,8 +413,15 @@ data class AutomationConfig(
     val engine: EngineConfig = EngineConfig(),
     val ops: OpsConfig = OpsConfig(),
     val workflow: WorkflowConfig = WorkflowConfig(replica = "automation"),
+    /** How many processes serve this ledger together. The chart sets it; a process cannot count the others. */
+    val replicas: Int = 1,
 ) {
     init {
+        require(replicas > 0) { "automation.replicas must be positive" }
+        require(replicas == 1 || staging.kind != "local") {
+            "automation.staging.kind = local keeps a run's rows in one replica's own directory; with " +
+                "automation.replicas = $replicas it must be redis or seaweed"
+        }
         require(auth.audience != null || ops == OpsConfig()) { "automation.ops requires automation.auth.audience" }
     }
 
@@ -555,6 +562,7 @@ data class AutomationConfig(
                     },
                 ops = OpsConfig.load(c),
                 workflow = WorkflowConfig.load(c),
+                replicas = if (c.hasPath("replicas")) c.getInt("replicas") else 1,
             )
         }
 

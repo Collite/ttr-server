@@ -57,6 +57,15 @@ class AutomationConfigSpec :
             c.connections shouldBe emptyMap()
         }
 
+        "several replicas need a staging store they share" {
+            load(required).replicas shouldBe 1
+            val refused = shouldThrow<IllegalArgumentException> { load("$required\nautomation.replicas = 2") }
+            refused.message shouldContain "automation.staging.kind = local"
+            val redis = "\nautomation.staging { kind = redis, url = \"redis://redis:6379/0\" }"
+            load("$required\nautomation.replicas = 2$redis").replicas shouldBe 2
+            shouldThrow<IllegalArgumentException> { load("$required\nautomation.replicas = 0$redis") }
+        }
+
         "the workflow engine: the packaged values are the class's defaults, and unsafe ones are refused" {
             val replica = "\nautomation.engine.replica = pod-1"
             load(required + replica).workflow shouldBe WorkflowConfig("pod-1")
