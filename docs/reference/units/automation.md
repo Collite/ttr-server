@@ -146,7 +146,8 @@ Both need a role in `ops.roles`, or a service token whose subject is in `ops.rea
 are the `ErrorCode` enum in
 [`api/Errors.kt`](https://github.com/Collite/ttr-server/blob/master/services/automation/src/main/kotlin/org/tatrman/automation/api/Errors.kt);
 common ones: `401 unauthenticated`, `403 identity`, `404 recipe` / `deployment`, `409 recipe-stale`, `409 superseded`,
-`409 close-not-ready`, `409 run-closed`, `410 staging-released`, `501 preview-unsupported`, `503 run-abandoned`,
+`409 close-not-ready`, `409 run-closed`, `409 one-replica-only`, `410 staging-released`, `501 preview-unsupported`,
+`503 run-abandoned`,
 `503 paused`, `504 budget`. The codes of `/automation/requests` are `RequestErrorCode` in `api/RequestErrors.kt`, written
 with underscores. A refusal with a 5xx status also leaves one WARN line,
 `refused <status> <code> runId=<id or -> method=<method>`, without the message or any authored name.

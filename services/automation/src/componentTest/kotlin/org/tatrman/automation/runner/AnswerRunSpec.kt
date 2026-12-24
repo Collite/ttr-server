@@ -402,6 +402,28 @@ class AnswerRunSpec :
             }
         }
 
+        "with several replicas an answer still decides: it is one call and holds nothing in the process" {
+            val (f, _) = fixture()
+            val before = f.start()
+            try {
+                val original = waiting(f, before)
+                before.shutdown()
+                val scaled = f.start(replicas = 2)
+                try {
+                    val decided = scaled.sessions.open("release_order", answer(k4711, "task-1", "alice"), engine)
+                    decided.httpStatus shouldBe 201
+                    decided.response.answer!!.original shouldBe original.toString()
+                    state("4711") shouldBe "released"
+                } finally {
+                    scaled.shutdown()
+                }
+            } finally {
+                before.shutdown()
+                f.close()
+                dropWetRuntime()
+            }
+        }
+
         "(i)(j) reject is reserved (400 engine), a bare key is 400 port, an unverified answer 403 — none claimed" {
             val (f, fake) = fixture()
             val runtime = f.start()

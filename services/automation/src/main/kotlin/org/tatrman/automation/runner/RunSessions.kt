@@ -42,6 +42,8 @@ class RunSessions(
     private val engineRuns: EngineRuns,
     /** S3.5 (D-230): a verified answer decides at Open — no executor, never under the registry lock. */
     private val answers: AnswerRuns? = null,
+    /** How many replicas serve together. A run opened here lives in this process, so with more than one none is opened. */
+    private val replicas: Int = 1,
 ) {
     private class Session(
         val runner: PartRunner,
@@ -85,6 +87,12 @@ class RunSessions(
             if (stopped) unavailable()
             // S3.5: a decision, not a run of the recipe — it creates no session, so it never takes the registry lock.
             return checkNotNull(answers) { "this registry has no answer path" }.open(recipe, request, caller, verified)
+        }
+        if (replicas > 1) {
+            throw AutomationException(
+                ErrorCode.ONE_REPLICA_ONLY,
+                "a run that its caller drives needs a single replica; $replicas serve here",
+            )
         }
         return lock.withLock {
             parent.ensureActive()

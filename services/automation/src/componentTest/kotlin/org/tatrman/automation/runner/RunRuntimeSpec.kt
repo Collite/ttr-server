@@ -2238,6 +2238,30 @@ class RunRuntimeComponentSpec :
             }
         }
 
+        "with several replicas an open is refused before it claims a run: the next call may reach another process" {
+            val f = DurableRuntimeFixture()
+            val runtime = f.start(replicas = 2)
+            try {
+                for (request in listOf(
+                    f.request,
+                    f.request.copy(dryRun = null),
+                    f.request.copy(idempotencyKey = "k"),
+                )) {
+                    val refused =
+                        shouldThrow<AutomationException> {
+                            runtime.sessions.open("release_order", request, f.caller)
+                        }.code
+                    refused.code shouldBe "one-replica-only"
+                    refused.status.value shouldBe 409
+                }
+                transaction { Runs.selectAll().count() } shouldBe 0L
+                f.reads.get() shouldBe 0
+            } finally {
+                runtime.shutdown()
+                f.close()
+            }
+        }
+
         "startup maintenance abandons and archives a lost owner's trigger without executing its context" {
             val f = DurableRuntimeFixture()
             val lost = UUID.randomUUID()
@@ -2494,8 +2518,13 @@ internal class DurableRuntimeFixture(
         previewBundle: ((String, Caller) -> PreviewAccess)? = null,
         adHocTelemetry: AdHocTelemetry? = null,
         recipeEvaluation: org.tatrman.automation.obs.RecipeEvaluationTelemetry? = null,
+        replicas: Int = 1,
     ) = RunRuntime(
-        config,
+        if (replicas == 1) {
+            config
+        } else {
+            config.copy(replicas = replicas, staging = config.staging.copy(kind = "redis", url = "redis://unused"))
+        },
         { refreshed ?: bundle },
         approvalReader ?: ApprovalReader {
             _,

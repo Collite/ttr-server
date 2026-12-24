@@ -221,6 +221,7 @@ class RunRuntime(
                 closer::authorizeExecution,
                 EngineRuns(engineHistory, config.engine.clientId),
                 AnswerRuns(policy, ledger, held),
+                config.replicas,
             )
         workers =
             RunWorkers(
