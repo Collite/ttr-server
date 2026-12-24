@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import com.typesafe.config.Config
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import org.tatrman.automation.LedgerTestDb
@@ -87,8 +88,11 @@ class WorkflowRig(
     val workflows: Workflows,
     config: WorkflowConfig = WorkflowConfig("replica-0"),
     val db: DataSource = LedgerTestDb.ready().getDataSource(),
+    /** What the engine uses, when that is not what the spec looks at the database with. */
+    engineDb: Config = LedgerTestDb.config,
+    service: DataSource = db,
 ) : AutoCloseable {
-    val engine = WorkflowEngine(LedgerTestDb.config, db, workflows, config)
+    val engine = WorkflowEngine(engineDb, service, workflows, config)
     val runs = WorkflowRuns(workflows, engine, db, Duration.ofMinutes(2))
 
     fun request(

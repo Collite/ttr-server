@@ -42,6 +42,9 @@ class AutomationConfigSpec :
             c.auth.audience shouldBe null
             c.auth.authorMap shouldBe emptyMap()
             c.db.getString("database") shouldBe "automation"
+            // The longest step and 30 s more, on both sides of a connection that died without a word.
+            c.db.getLong("socketTimeoutSeconds") shouldBe 150
+            c.db.getLong("idleInTransactionSeconds") shouldBe 150
             c.budgets shouldBe BudgetsConfig(Duration.ofSeconds(60), Duration.ofMinutes(30), 200, 200)
             c.retention shouldBe RetentionConfig(stagingHours = 24, graceHours = 1, protocolDays = 400)
             c.engine shouldBe EngineConfig(url = null, ca = null, clientId = "process-engine", Duration.ofSeconds(5))
@@ -64,6 +67,7 @@ class AutomationConfigSpec :
                 "engine.deadlineEveryMs = 0" to "automation.engine.deadlineEveryMs must be positive",
                 "engine.lockRenewSeconds = 30" to "automation.engine.lockRenewSeconds must be positive and below",
                 "engine.acquireWaitMs = 5001" to "automation.engine.acquireWaitMs must be positive and at most",
+                "engine.longestStepSeconds = 0" to "automation.engine.longestStepSeconds must be positive",
                 "requests.defaultDeadline = 0s" to "automation.requests.defaultDeadline must be positive",
             )) {
                 shouldThrow<IllegalArgumentException> { load(required + "\nautomation.$bad") }.message shouldContain

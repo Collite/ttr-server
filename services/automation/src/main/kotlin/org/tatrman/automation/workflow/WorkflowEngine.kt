@@ -33,8 +33,11 @@ class WorkflowEngine(
     private val log = LoggerFactory.getLogger(WorkflowEngine::class.java)
 
     // A step in flight holds one connection and one open transaction for as long as it runs.
-    private val pool = pool(db, "engine", config.threads + config.deadlineThreads + 5, sessionSql)
-    private val locks = pool(db, "engine-locks", 2, sessionSql)
+    private val pool =
+        pool(db, "engine", config.threads + config.deadlineThreads + 5, sessionSql, config.databaseSilence)
+
+    // One thread renews every lock; it must be free again before they lapse.
+    private val locks = pool(db, "engine-locks", 2, sessionSql, config.lockRenew)
     private val internals = EngineInternals(locks, config.replica, config.lockTime, config.lockRenew)
     private val sealing = Sealing(service)
 
@@ -179,6 +182,7 @@ class WorkflowEngine(
             name: String,
             size: Int,
             sessionSql: String,
+            silence: Duration,
         ): HikariDataSource {
             val config =
                 HikariConfig().apply {
@@ -191,6 +195,10 @@ class WorkflowEngine(
                     maximumPoolSize = size
                     transactionIsolation = "TRANSACTION_READ_COMMITTED"
                     connectionInitSql = sessionSql
+                    // It runs while a statement waits for its answer, not while a step's transaction is idle.
+                    // Text, because the driver ignores a value of any other type.
+                    addDataSourceProperty("socketTimeout", "${silence.toSeconds().coerceAtLeast(1)}")
+                    addDataSourceProperty("tcpKeepAlive", "true")
                 }
             return try {
                 HikariDataSource(config)

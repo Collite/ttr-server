@@ -195,6 +195,10 @@ of its own, up to `engine.threads` + `engine.deadlineThreads` + 7 connections, a
 `idle_in_transaction_session_timeout` and `transaction_timeout` off for them. A database that refuses this stops the start
 with a message. Behind a connection pooler, use one that keeps a session per client.
 
+A connection that dies without a word, as after a network cut, ends by itself: a statement that waits longer than
+`engine.longestStepSeconds` and 30 seconds fails, the renewal of locks after `engine.lockRenewSeconds`, and the database
+ends a transaction of the service's own pool that is idle as long. A step's call is not affected, however long it takes.
+
 ## Configuration
 
 `automation.*` in
@@ -242,6 +246,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_ENGINE_THREADS` (`engine.threads`) | `10` | Workflow steps in flight at most (1 to 256). |
 | `engine.deadlineThreads` / `deadlineEveryMs` | `2` / `500` | Threads beside the step threads that seal a run at its deadline (0 to 16), and how often each looks. With `0` a run whose deadline passes while every step thread is in a call is sealed late. |
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
+| `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end. |
 | `AUTOMATION_RUNNER_WORKERS` (`runner.workers`) | `4` | Evaluation consumers (1 to 256). |

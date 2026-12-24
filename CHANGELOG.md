@@ -35,7 +35,9 @@ outside this repo could notice is in.
   `automation.effects` and the schema `engine`; the database user must be able to create a schema, as before. The
   service opens up to 19 more database connections at the default `automation.engine.threads` = 10 and does not start on
   a database that refuses `idle_in_transaction_session_timeout` = 0. Two threads of the service's own seal a run at its
-  deadline (`automation.engine.deadlineThreads`, `deadlineEveryMs`). Recipe runs behave as before.
+  deadline (`automation.engine.deadlineThreads`, `deadlineEveryMs`). A database statement that gets no answer for
+  `automation.engine.longestStepSeconds` (120) and 30 seconds more now fails instead of waiting for good. Recipe runs
+  behave as before.
 
 - **`docwh-pipeline`: an abort stops a job's queued steps.** Before, `AbortJob` only marked the job, and what was queued
   still ran and cost. Now every step no worker holds is cancelled (`STEP_FAILED`, `job/aborted`) and its message
