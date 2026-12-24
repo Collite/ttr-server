@@ -6,9 +6,7 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import org.cibseven.bpm.engine.ProcessEngine
 import org.cibseven.bpm.engine.ProcessEngineConfiguration
-import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl
 import org.cibseven.bpm.engine.impl.interceptor.Command
-import org.cibseven.bpm.engine.impl.jobexecutor.DefaultJobExecutor
 import org.cibseven.bpm.engine.impl.persistence.StrongUuidGenerator
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.config.WorkflowConfig
@@ -17,6 +15,7 @@ import org.tatrman.automation.journal.Journal
 import java.sql.Connection
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
 
 /**
@@ -27,22 +26,34 @@ class WorkflowEngine(
     db: Config,
     service: DataSource,
     private val workflows: Workflows,
-    config: WorkflowConfig,
+    private val config: WorkflowConfig,
     sessionSql: String = NO_TIMEOUTS,
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(WorkflowEngine::class.java)
 
     // A step in flight holds one connection and one open transaction for as long as it runs.
-    private val pool = pool(db, "engine", config.threads + config.deadlineThreads + 5, sessionSql)
-    private val locks = pool(db, "engine-locks", 2, sessionSql)
+    private val pool =
+        pool(db, "engine", config.threads + config.deadlineThreads + 5, sessionSql, config.databaseSilence)
+
+    // One thread renews every lock; it must be free again before they lapse.
+    private val locks = pool(db, "engine-locks", 2, sessionSql, config.lockRenew)
     private val internals = EngineInternals(locks, config.replica, config.lockTime, config.lockRenew)
     private val sealing = Sealing(service)
+    private val drained = AtomicBoolean()
+
+    private val executor =
+        DrainingJobExecutor().apply {
+            corePoolSize = config.threads
+            maxPoolSize = config.threads
+            queueSize = 3
+            lockOwner = config.replica
+            lockTimeInMillis = config.lockTime.toMillis().toInt()
+            waitTimeInMillis = config.acquireWait.toMillis().toInt()
+            maxWait = config.acquireMaxWait.toMillis()
+        }
 
     private val configuration =
-        (
-            ProcessEngineConfiguration.createStandaloneProcessEngineConfiguration()
-                as ProcessEngineConfigurationImpl
-        ).apply {
+        AutomationEngineConfiguration().apply {
             processEngineName = "automation"
             dataSource = pool
             // The tables are the migration's; the engine only checks that they are there.
@@ -64,16 +75,7 @@ class WorkflowEngine(
             isDmnFeelEnableLegacyBehavior = true
             isDbMetricsReporterActivate = false
             isTaskMetricsEnabled = false
-            jobExecutor =
-                DefaultJobExecutor().apply {
-                    corePoolSize = config.threads
-                    maxPoolSize = config.threads
-                    queueSize = 3
-                    lockOwner = config.replica
-                    lockTimeInMillis = config.lockTime.toMillis().toInt()
-                    waitTimeInMillis = config.acquireWait.toMillis().toInt()
-                    maxWait = config.acquireMaxWait.toMillis()
-                }
+            jobExecutor = executor
             isJobExecutorActivate = false
             beans =
                 mapOf<Any, Any>(
@@ -98,7 +100,7 @@ class WorkflowEngine(
         workflows.all().forEach(::deploy)
         val released = internals.releaseOwnLocks()
         internals.start()
-        configuration.jobExecutor.start()
+        executor.start()
         deadlines.start()
         log.info("workflow engine started: {} workflow(s), {} lock(s) taken over", workflows.all().size, released)
     }
@@ -140,9 +142,42 @@ class WorkflowEngine(
             },
         )
 
-    /** Steps in flight may end; the engine waits for them up to a minute. */
+    /**
+     * Ends this replica's part in the runs: it takes no job any more and gives back at once those it has not started; the
+     * steps in flight end, and whatever comes after them is another replica's. Until [close] the deadlines are kept, as
+     * a step in flight may outlast its run. False when a step takes longer than the longest one may.
+     */
+    fun drain(): Boolean {
+        if (!drained.compareAndSet(false, true)) return true
+        executor.stopAcquiring()
+        log.info("workflow engine is stopping: {} job(s) handed back", handBack())
+        val ended = executor.awaitSteps(config.longestStep)
+        // A job that a thread had taken from the queue just before, and did not begin.
+        handBack()
+        if (!ended) {
+            log.warn(
+                "steps are still in flight after {} s; they are left to the other replicas",
+                config.longestStep.seconds,
+            )
+        }
+        return ended
+    }
+
+    /** Without the database the jobs stay locked until their locks lapse; that must not cut the steps in flight. */
+    private fun handBack(): Int =
+        try {
+            internals.handBack()
+        } catch (e: Exception) {
+            log.warn(
+                "the jobs not started could not be handed back; another replica takes them when their locks lapse",
+                e,
+            )
+            0
+        }
+
     override fun close() {
         try {
+            drain()
             deadlines.close()
             engine.close()
         } finally {
@@ -179,6 +214,7 @@ class WorkflowEngine(
             name: String,
             size: Int,
             sessionSql: String,
+            silence: Duration,
         ): HikariDataSource {
             val config =
                 HikariConfig().apply {
@@ -191,6 +227,10 @@ class WorkflowEngine(
                     maximumPoolSize = size
                     transactionIsolation = "TRANSACTION_READ_COMMITTED"
                     connectionInitSql = sessionSql
+                    // It runs while a statement waits for its answer, not while a step's transaction is idle.
+                    // Text, because the driver ignores a value of any other type.
+                    addDataSourceProperty("socketTimeout", "${silence.toSeconds().coerceAtLeast(1)}")
+                    addDataSourceProperty("tcpKeepAlive", "true")
                 }
             return try {
                 HikariDataSource(config)

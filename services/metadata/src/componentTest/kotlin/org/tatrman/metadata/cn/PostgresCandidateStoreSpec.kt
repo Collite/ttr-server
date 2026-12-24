@@ -15,6 +15,7 @@ import org.tatrman.ttr.metadata.model.VocabularyVersion
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
 import java.time.Instant
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * CN-P5 S5.3 T2 (A-CN-90) — the candidate store on a real Postgres (`postgres:18` = the clusters' CNPG major): the
@@ -27,6 +28,7 @@ class PostgresCandidateStoreSpec :
     FunSpec({
         val pg =
             PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine"))
+                .withMemoryLimit()
                 .withDatabaseName("metadata")
                 .withUsername("metadata")
                 .withPassword("metadata")

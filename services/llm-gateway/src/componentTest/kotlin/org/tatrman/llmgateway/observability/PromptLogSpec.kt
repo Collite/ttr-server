@@ -18,6 +18,7 @@ import org.tatrman.llmgateway.governance.Usage
 import org.tatrman.llmgateway.store.Pg
 import org.testcontainers.containers.PostgreSQLContainer
 import java.sql.Connection
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P5·S2·T1/T2/T3 — the prompt-log sink over real Postgres (Testcontainers). A settled request writes ONE
@@ -30,6 +31,7 @@ class PromptLogSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")

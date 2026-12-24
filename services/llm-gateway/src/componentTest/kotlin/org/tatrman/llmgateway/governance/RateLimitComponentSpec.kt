@@ -14,6 +14,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.slf4j.LoggerFactory
 import org.tatrman.llmgateway.store.RedisConn
 import org.testcontainers.containers.GenericContainer
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P4·S2·T1 — per-key rate limiting over a real Redis (Testcontainers). Proves the sliding 60 s window
@@ -26,7 +27,7 @@ import org.testcontainers.containers.GenericContainer
 class RateLimitComponentSpec :
     StringSpec({
 
-        val redisC = GenericContainer("redis:7-alpine").apply { withExposedPorts(6379) }
+        val redisC = GenericContainer("redis:7-alpine").withMemoryLimit().apply { withExposedPorts(6379) }
         lateinit var redis: RedisConn
 
         beforeSpec {

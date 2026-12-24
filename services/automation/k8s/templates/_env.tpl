@@ -77,6 +77,32 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
 - name: AUTOMATION_ENGINE_CLIENT_ID
   value: {{ .clientId | default "process-engine" | quote }}
 {{- end }}
+- name: AUTOMATION_REPLICAS
+  value: {{ .Values.replicaCount | quote }}
+{{- /* The pod's name owns the locks of the workflow jobs it runs. */}}
+- name: HOSTNAME
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.name
+- name: AUTOMATION_ENGINE_LONGEST_STEP_SECONDS
+  value: {{ .Values.engine.longestStepSeconds | quote }}
+{{- if ne .Values.staging.kind "local" }}
+- name: AUTOMATION_STAGING_KIND
+  value: {{ .Values.staging.kind | quote }}
+- name: AUTOMATION_STAGING_URL
+{{- if .Values.staging.urlSecret.name }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.staging.urlSecret.name }}
+      key: {{ .Values.staging.urlSecret.key }}
+{{- else }}
+  value: {{ required "automation: staging.url or staging.urlSecret.name is required for a shared staging store" .Values.staging.url | quote }}
+{{- end }}
+{{- if eq .Values.staging.kind "seaweed" }}
+- name: AUTOMATION_STAGING_BUCKET
+  value: {{ required "automation: staging.bucket is required for seaweed" .Values.staging.bucket | quote }}
+{{- end }}
+{{- end }}
 - name: AUTOMATION_PAUSED
   value: {{ .Values.paused | quote }}
 {{- $ca := .Values.previewAuthorityCa | default dict }}

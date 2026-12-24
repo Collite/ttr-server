@@ -14,14 +14,14 @@ import org.tatrman.automation.migrateLedger
  */
 class OwnerMigrationSpec :
     StringSpec({
-        "the ledger migrates V1–V19 as a plain database owner, and V12 leaves no queue schema behind" {
+        "the ledger migrates V1–V20 as a plain database owner, and V12 leaves no queue schema behind" {
             LedgerTestDb.asSuperuser {
                 it.execute("CREATE ROLE ledger_owner LOGIN PASSWORD 'owner' NOSUPERUSER NOCREATEDB NOCREATEROLE")
                 it.execute("CREATE DATABASE ledger_owned OWNER ledger_owner")
             }
             val owned = LedgerTestDb.dataSource("ledger_owned", "ledger_owner", "owner")
 
-            migrateLedger(owned) shouldBe 19
+            migrateLedger(owned) shouldBe 20
 
             owned.connection.use { c ->
                 c.createStatement().use { s ->

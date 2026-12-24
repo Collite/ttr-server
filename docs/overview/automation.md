@@ -42,8 +42,8 @@ flowchart LR
 ```
 
 - **Bundles.** The service serves one bundle: the compiled automation objects (recipes, programs, deployments,
-  grants, identities) of a model repository's branch, read from git at start, on a poll or on
-  `POST /automation/refresh`. Preview branches can be loaded beside it for testing.
+  grants, identities) of a model repository's branch, read from git by a refresh
+  (`POST /automation/refresh` or a poll) and kept in the ledger, from which every replica and every start loads it. Preview branches can be loaded beside it for testing.
 - **Deployments** bind a program (a recipe with its parameters and budgets) to a world and say who it runs as: the
   caller, the deployment's author, or a named service identity. Anything other than "as caller" needs a grant in the
   model.
@@ -140,7 +140,8 @@ with the same key; a new key is never used to bypass a slow evaluation.
 - **The door is the only data path.** The service holds no warehouse credentials; every read and write is a governed
   `query` call as the run's identity, scoped to the recipe's declared objects.
 - **One process owns a run.** Execution contexts (pinned bundle, credentials, executor) are never reconstructed from
-  today's bundle. The deployment is one replica with `Recreate` updates.
+  today's bundle. While several replicas serve, a run that its caller drives is refused, and so is a decision on
+  a waiting one; workflow runs go on in any replica.
 - **Durable before visible.** Decisions, outputs and protocol entries are committed under a per-run lock before a
   response reports them; identical retries are harmless, changed ones refuse.
 - **Evidence, not side effects, in previews.** A preview proposes inserts, updates and transitions with their

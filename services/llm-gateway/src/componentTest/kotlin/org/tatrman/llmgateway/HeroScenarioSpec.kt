@@ -39,6 +39,7 @@ import org.testcontainers.containers.PostgreSQLContainer
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.net.URI
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P5·S2·T6 — THE HERO (design §7), the phase-exit gate. One streaming run exercises the whole stack:
@@ -55,10 +56,11 @@ class HeroScenarioSpec :
         val key = "ttrk-hero-conf-key-000000000000000000000"
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")
-        val redisC = GenericContainer("redis:7-alpine").apply { withExposedPorts(6379) }
+        val redisC = GenericContainer("redis:7-alpine").withMemoryLimit().apply { withExposedPorts(6379) }
         val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
         val exporter = InMemorySpanExporter.create()
         val sdk =

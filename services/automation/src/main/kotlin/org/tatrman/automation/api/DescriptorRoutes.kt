@@ -4,6 +4,10 @@ package org.tatrman.automation.api
 import io.ktor.http.HttpHeaders
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.application.createRouteScopedPlugin
+import io.ktor.server.application.install
+import io.ktor.server.auth.AuthenticationChecked
+import io.ktor.server.auth.principal
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -28,6 +32,7 @@ import org.tatrman.automation.bundle.RegistryCell
 import org.tatrman.automation.bundle.Staleness
 import org.tatrman.automation.bundle.MetadataHandshake
 import org.tatrman.automation.engine.DeploymentDefinitions
+import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.DeploymentIdentity
 import org.tatrman.automation.identity.GrantMap
@@ -168,6 +173,16 @@ class DescriptorSources(
     val refreshRoles: Set<String>,
     val deploymentDefinitions: DeploymentDefinitions? = null,
 )
+
+/** Brings this replica to the bundle all replicas serve, before any route of this one runs; for a verified caller only. */
+fun Route.followingBundle(bundles: Bundles) =
+    install(
+        createRouteScopedPlugin("FollowingBundle") {
+            on(AuthenticationChecked) { call ->
+                if (call.principal<Caller>(AUTOMATION_AUTH) != null) withContext(Dispatchers.IO) { bundles.follow() }
+            }
+        },
+    )
 
 /** Authenticated: mounted under the bearer check — the caller is known to every route here. */
 fun Route.descriptorRoutes(sources: DescriptorSources) {

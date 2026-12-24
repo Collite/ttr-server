@@ -12,6 +12,7 @@ import org.testcontainers.containers.PostgreSQLContainer
 import java.io.File
 import java.security.KeyPairGenerator
 import java.util.Base64
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * The other half of OpenApiDriftSpec: with Postgres and the admin block, the gateway mounts the inspect and admin
@@ -21,6 +22,7 @@ class OpenApiDriftComponentSpec :
     StringSpec({
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")

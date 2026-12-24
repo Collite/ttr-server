@@ -190,6 +190,7 @@ class ErrorEnvelopeSpec :
         val LANDED_CODES =
             setOf(
                 ErrorCode.CLOSE_DEADLINE_EXCEEDED,
+                ErrorCode.ONE_REPLICA_ONLY,
                 ErrorCode.DOOR_REFUSED,
                 ErrorCode.PORT,
                 ErrorCode.AS_OF,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.testkit.containers
 
+import com.github.dockerjava.api.model.HostConfig
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.mssqlserver.MSSQLServerContainer
@@ -33,7 +34,13 @@ object Containers {
     /** The port WireMock serves both its stubs and its `/__admin` API on. */
     const val WIREMOCK_PORT: Int = 8080
 
-    fun postgres(): PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse(POSTGRES_IMAGE))
+    /** What a test container may use unless its factory names more; measured peaks are below 300 MiB. */
+    const val MEMORY_MIB: Long = 1024
+
+    /** SQL Server refuses to start with less than 2 GB. */
+    const val MSSQL_MEMORY_MIB: Long = 3072
+
+    fun postgres(): PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse(POSTGRES_IMAGE)).withMemoryLimit()
 
     /**
      * MSSQL container with the EULA accepted and the image platform pinned to
@@ -45,6 +52,7 @@ object Containers {
         MSSQLServerContainer(DockerImageName.parse(MSSQL_IMAGE))
             .acceptLicense()
             .withCreateContainerCmdModifier { it.withPlatform("linux/amd64") }
+            .withMemoryLimit(MSSQL_MEMORY_MIB)
             // Native amd64 boots in ~30s; this is headroom for a cold/slow CI
             // node (and for the rare `-DmssqlLocal` run under arm64 emulation,
             // where SQL Server takes minutes to accept connections).
@@ -55,4 +63,19 @@ object Containers {
         GenericContainer(DockerImageName.parse(WIREMOCK_IMAGE))
             .withExposedPorts(WIREMOCK_PORT)
             .waitingFor(Wait.forHttp("/__admin/mappings").forPort(WIREMOCK_PORT).forStatusCode(200))
+            .withMemoryLimit()
 }
+
+/**
+ * A hard memory limit, swap included. Without one a runaway container takes the memory of the whole Docker host,
+ * and the host kills whatever it finds, not the container at fault.
+ */
+fun <C : GenericContainer<*>> C.withMemoryLimit(mib: Long = Containers.MEMORY_MIB): C =
+    apply {
+        withCreateContainerCmdModifier { command ->
+            val host = command.hostConfig ?: HostConfig.newHostConfig()
+            command.withHostConfig(host.withMemory(mib * MIB).withMemorySwap(mib * MIB))
+        }
+    }
+
+private const val MIB = 1024L * 1024L

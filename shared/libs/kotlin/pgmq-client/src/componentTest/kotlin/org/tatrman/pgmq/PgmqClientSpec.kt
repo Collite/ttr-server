@@ -14,9 +14,11 @@ import io.kotest.matchers.shouldBe
 import org.flywaydb.core.Flyway
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /** Stock `postgres:16-alpine` supports the vendored SQL-only pgmq install without an extension. */
-internal fun pgmqPostgres(): PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16-alpine"))
+internal fun pgmqPostgres(): PostgreSQLContainer =
+    PostgreSQLContainer(DockerImageName.parse("postgres:16-alpine")).withMemoryLimit()
 
 internal fun migratedPool(pg: PostgreSQLContainer): HikariDataSource {
     val ds =

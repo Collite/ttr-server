@@ -14,6 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.api.oneReplicaOnly
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.ledger.Claim
@@ -48,6 +49,8 @@ class Held(
     private val contexts: DeferredContexts,
     private val served: () -> Bundle?,
     private val clock: Clock,
+    /** How many replicas serve together; see [refuseOnReplicas]. */
+    private val replicas: Int = 1,
 ) {
     private val lock = Mutex()
 
@@ -55,6 +58,9 @@ class Held(
         /** The role an operator's held decision and revert require (Amendment 2026-11-03: `role.ops`). */
         const val OPS = "ops"
     }
+
+    /** A decision is safe only under [lock], and every replica has a lock of its own: with several, none decides. */
+    fun refuseOnReplicas() = oneReplicaOnly(replicas, "deciding or reverting a run")
 
     suspend fun commitHeld(
         run: UUID,
@@ -168,8 +174,9 @@ class Held(
         hold: RunOpen,
         recipe: String,
         block: suspend (Claim) -> T,
-    ): T =
-        lock.withLock {
+    ): T {
+        refuseOnReplicas()
+        return lock.withLock {
             val run = withContext(Dispatchers.IO) { ledger.findRun(expiry.original) }
             val engine = run?.open?.engine
             if (
@@ -241,6 +248,7 @@ class Held(
                 }
             block(claim)
         }
+    }
 
     /** [raw]: a missing run/group is raised as the ledger's own exception (the answer path maps it, contract 1). */
     private suspend fun decide(
@@ -249,8 +257,9 @@ class Held(
         authorize: (HeldGroup) -> Unit,
         raw: Boolean = false,
         block: suspend (HeldGroup) -> HeldDecision,
-    ): HeldDecision =
-        withContext(NonCancellable) {
+    ): HeldDecision {
+        refuseOnReplicas()
+        return withContext(NonCancellable) {
             lock.withLock {
                 val held =
                     if (raw) {
@@ -274,6 +283,7 @@ class Held(
                 block(held)
             }
         }
+    }
 
     /**
      * `role.ops` (D-138): membership in the run's world's `def role ops` — its Keycloak groups, as a realm role or a

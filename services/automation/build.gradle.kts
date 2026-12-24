@@ -177,6 +177,7 @@ dependencies {
     // Component tier — the ledger over a REAL Postgres (Testcontainers): Flyway migrates clean, pgmq
     // round-trips, the idempotency claim races. `src/componentTest`, so the unit gate stays Docker-free.
     "componentTestImplementation"(libs.testcontainers.postgresql)
+    "componentTestImplementation"(project(":shared:libs:kotlin:component-testkit"))
     // Capture write spans and structured logs in the disposable writer fixtures.
     "componentTestImplementation"(libs.opentelemetry.sdk.testing)
     "componentTestImplementation"(libs.logback.classic)

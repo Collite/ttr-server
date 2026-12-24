@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import com.typesafe.config.ConfigFactory
+import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.config.WorkflowConfig
+import shared.libs.db.common.DatabaseConnection
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.time.Duration
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.createFile
+import kotlin.io.path.exists
+import kotlin.io.path.readLines
+
+/**
+ * A replica in a process of its own that a spec kills. It and the spec's own replica share [dir]: every write is noted
+ * there before it is made, and in this process a write that [hold] names waits until the spec calls [open].
+ */
+class HeldProcess(
+    val dir: Path,
+    hold: String = "",
+) : AutoCloseable {
+    private val log = File.createTempFile("held-process", ".log")
+    private val process: Process
+
+    init {
+        val db = LedgerTestDb.config
+        process =
+            ProcessBuilder(
+                File(System.getProperty("java.home"), "bin/java").path,
+                "-Xmx512m",
+                "-cp",
+                System.getProperty("java.class.path"),
+                Main::class.java.name,
+                db.getString("host"),
+                db.getString("port"),
+                dir.toString(),
+                hold,
+            ).redirectErrorStream(true).redirectOutput(log).start()
+    }
+
+    fun <T : Any> awaiting(
+        what: String,
+        read: () -> T?,
+    ): T =
+        await("$what; its process says: ${log.path}", Duration.ofSeconds(90)) {
+            check(process.isAlive) { "the process ended by itself:\n${log.readText().takeLast(3000)}" }
+            read()
+        }
+
+    fun open() = dir.resolve("open").createFile()
+
+    fun kill() = check(process.destroyForcibly().waitFor(10, TimeUnit.SECONDS)) { "the process does not end" }
+
+    override fun close() = kill()
+
+    object Main {
+        @JvmStatic
+        fun main(args: Array<String>) {
+            val (host, port, dir, hold) = args
+            val db =
+                ConfigFactory.parseString(
+                    """{type = POSTGRES, host = "$host", port = "$port", database = automation, user = automation, password = automation}""",
+                )
+            val service = DatabaseConnection(db).also { it.init() }.getDataSource()
+            WorkflowEngine(db, service, workflows(Path.of(dir), hold), WorkflowConfig("replica-0")).start()
+            Thread.sleep(Long.MAX_VALUE)
+        }
+    }
+
+    companion object {
+        const val CALLED = "wf_demo_orders_fetch_111111111111"
+
+        /** A read, a write in a workflow it calls, a write of its own and a read. */
+        fun workflows(
+            dir: Path,
+            hold: String = "",
+        ): Workflows {
+            val write =
+                write {
+                    Files.writeString(
+                        dir.resolve("writes"),
+                        "${it.run} ${it.path}\n",
+                        StandardOpenOption.CREATE,
+                        StandardOpenOption.APPEND,
+                    )
+                    while (it.path == hold && !dir.resolve("open").exists()) Thread.sleep(20)
+                    StepAnswer.Done()
+                }
+            val time = Duration.ofMinutes(5)
+            return Served(
+                StandIns(
+                    linkedMapOf(
+                        "read_type" to read(),
+                        "fetch" to StandIns.DO,
+                        "release" to write,
+                        "read_tail" to read(),
+                    ),
+                    time,
+                ),
+                StandIns(linkedMapOf("read_a" to read(), "write_y" to write), time, "demo.orders.fetch", CALLED),
+                called = { CALLED },
+            )
+        }
+
+        /** The writes made so far, as `run step`. */
+        fun writes(dir: Path): List<String> =
+            dir.resolve("writes").let { if (it.exists()) it.readLines() else emptyList() }
+    }
+}

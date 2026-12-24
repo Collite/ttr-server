@@ -679,6 +679,7 @@ spec:
         app.kubernetes.io/name: automation
         app.kubernetes.io/instance: tatrman-server
     spec:
+      terminationGracePeriodSeconds: 150
       containers:
         - name: automation
           image: "ghcr.io/collite/automation:0.11.30"
@@ -725,6 +726,14 @@ spec:
                   key: token
             - name: AUTOMATION_ENGINE_CLIENT_ID
               value: "process-engine"
+            - name: AUTOMATION_REPLICAS
+              value: "1"
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: AUTOMATION_ENGINE_LONGEST_STEP_SECONDS
+              value: "120"
             - name: AUTOMATION_PAUSED
               value: "false"
             - name: TTR_CONN_AUTOMATION

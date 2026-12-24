@@ -7,6 +7,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.postgresql.ds.PGSimpleDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
+import org.tatrman.testkit.containers.withMemoryLimit
 import shared.libs.db.common.DatabaseConnection
 import java.time.Clock
 import java.time.Instant
@@ -25,6 +26,7 @@ object LedgerTestDb {
             .withDatabaseName("automation")
             .withUsername("automation")
             .withPassword("automation")
+            .withMemoryLimit()
             .also { pg ->
                 pg.start()
                 Runtime.getRuntime().addShutdownHook(Thread { pg.stop() })

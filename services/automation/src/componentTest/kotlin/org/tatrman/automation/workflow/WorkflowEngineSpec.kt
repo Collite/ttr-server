@@ -15,6 +15,8 @@ import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.workflow.WorkflowRig.Companion.replicas
 import org.tatrman.automation.workflow.WorkflowRig.Companion.rig
 import java.io.File
+import org.tatrman.automation.journal.exec
+import java.util.concurrent.Executors
 import java.nio.file.Files
 import java.time.Duration
 import java.util.UUID
@@ -112,6 +114,39 @@ class WorkflowEngineSpec :
                     r.getInt(1)
                 } shouldBe listOf(1)
             }
+        }
+
+        "a workflow used for the first time on a replica by two requests at once: the second waits until it is loaded" {
+            val workflows = StandIns(linkedMapOf("a" to read()))
+            val pool = Executors.newFixedThreadPool(2)
+            replicas(workflows, start = false) { a, b ->
+                a.engine.deploy(workflows.all().single())
+                // As at a restart: the file is known, so nothing is deployed and nothing loaded.
+                b.engine.deploy(workflows.all().single())
+                val requests =
+                    LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { other ->
+                        other.autoCommit = false
+                        // The engine reads this table last when it loads a definition.
+                        other.exec("LOCK TABLE engine.act_ru_jobdef IN ACCESS EXCLUSIVE MODE")
+                        val first = pool.submit<UUID> { b.request("first") }
+                        await("the definition is being loaded") {
+                            a
+                                .rows("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") {
+                                    it.getInt(1)
+                                }.single()
+                                .takeIf { it > 0 }
+                        }
+                        val second = pool.submit<UUID> { b.request("second") }
+                        Thread.sleep(1000)
+                        second.isDone shouldBe false
+                        other.commit()
+                        listOf(first, second)
+                    }
+                val runs = requests.map { it.get(20, TimeUnit.SECONDS) }
+                b.engine.start()
+                runs.forEach { b.sealed(it).text("status") shouldBe "done" }
+            }
+            pool.shutdown()
         }
 
         "the lock of a step in flight is renewed" {

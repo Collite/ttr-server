@@ -95,6 +95,7 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * The processing loop on real Postgres: `postgres:18-alpine` holds a fresh `pipeline` DB (Flyway
@@ -108,7 +109,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @Tags("component")
 class PipelineFlowSpec :
     StringSpec({
-        val pg = PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine"))
+        val pg = PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine")).withMemoryLimit()
         val store = WireMockServer(options().dynamicPort())
         val http = pipelineHttpClient() // main's client: compile's gateway client refuses one without HttpTimeout
         val n = AtomicInteger()

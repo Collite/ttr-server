@@ -41,9 +41,12 @@ import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.api.opsRoutes
 import org.tatrman.automation.api.runImportRoutes
+import org.tatrman.automation.api.followingBundle
 import org.tatrman.automation.api.installRequestErrors
+import org.tatrman.automation.api.refusingWhile
 import org.tatrman.automation.api.requestRoutes
 import org.tatrman.automation.workflow.NoWorkflows
+import org.tatrman.automation.workflow.Workflows
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.WorkflowRuns
 import org.tatrman.automation.runner.GrpcQueryRun
@@ -71,6 +74,8 @@ import kotlinx.coroutines.launch
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
+import io.ktor.events.EventDefinition
 import javax.sql.DataSource
 
 private val log = LoggerFactory.getLogger("org.tatrman.automation.Application")
@@ -78,11 +83,43 @@ private val log = LoggerFactory.getLogger("org.tatrman.automation.Application")
 private const val SERVICE = "automation"
 private const val DEFAULT_PORT = 7131
 
-fun main() {
-    val config = ConfigFactory.load()
+/** For the answers being written when the port closes; the runs have ended by then. */
+private const val STOP_GRACE_MILLIS = 1_000L
+private const val STOP_TIMEOUT_MILLIS = 5_000L
+
+fun main() = serve(ConfigFactory.load())
+
+fun serve(
+    config: Config,
+    workflows: Workflows = NoWorkflows,
+) {
+    // Ktor's own hook closes the port first. Here it stays open until the steps in flight have ended: a client that still
+    // comes is told to go to another replica, and one that waits can read its run.
+    System.setProperty("io.ktor.server.engine.ShutdownHook", "false")
     val serverConfig = KtorConfigFactory.fromConfig(config, SERVICE, DEFAULT_PORT)
-    KtorServerBootstrap.createServer(serverConfig) { module(config) }.start(wait = true)
+    var running: Application? = null
+    val server =
+        KtorServerBootstrap.createServer(serverConfig) {
+            module(config, workflows)
+            running = this
+        }
+    Runtime.getRuntime().addShutdownHook(
+        Thread({
+            running?.let { app ->
+                try {
+                    app.monitor.raise(Draining, app)
+                } catch (e: Exception) {
+                    log.error("automation: the drain failed; stopping without it", e)
+                }
+            }
+            server.stop(STOP_GRACE_MILLIS, STOP_TIMEOUT_MILLIS)
+        }, "stop"),
+    )
+    server.start(wait = true)
 }
+
+/** The process was told to stop and HTTP still answers; whoever subscribes returns when its work has ended. */
+val Draining = EventDefinition<Application>()
 
 /**
  * The bootstrap (AU-server S0.1): config (fails at load on a missing required key) → OTel → the ledger's
@@ -90,10 +127,13 @@ fun main() {
  * queues, tasks and windows) → bearer
  * check (S0.3: every route under `/automation` but `/automation/health` answers 401 without a verified token) →
  * Ktor with the preview runtime and durable readers → the served bundle loaded in the background (S0.2), then
- * polled. One process owns execution contexts; the deployment uses one replica and Recreate updates.
+ * polled. One process owns a caller-driven run, so none is opened while several replicas serve.
  * There is no scheduler (D-142): the process engine's timers open runs.
  */
-fun Application.module(config: Config) {
+fun Application.module(
+    config: Config,
+    workflows: Workflows = NoWorkflows,
+) {
     val automation = AutomationConfig.load(config)
     val previewAuthority =
         automation.previews.authority?.let { authority ->
@@ -189,9 +229,12 @@ fun Application.module(config: Config) {
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
     val query = GrpcQueryRun(automation.door.queryUrl)
     // No workflow is served yet; the engine runs, and stops the start when the database does not suit it.
-    val workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), NoWorkflows, automation.workflow)
+    val workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow)
+    val draining = AtomicBoolean()
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
+        // Before the database goes: a request that still comes is refused, not answered with its failure.
+        draining.set(true)
         runBlocking(Dispatchers.Default) { execution?.shutdown() }
         try {
             query.close()
@@ -207,9 +250,15 @@ fun Application.module(config: Config) {
             }
         }
     }
+    refusingWhile(draining::get)
+    monitor.subscribe(ApplicationStopping) { draining.set(true) }
+    monitor.subscribe(Draining) {
+        draining.set(true)
+        workflowEngine.drain()
+    }
     workflowEngine.start()
     val workflowRuns =
-        WorkflowRuns(NoWorkflows, workflowEngine, db.getDataSource(), automation.workflow.defaultDeadline)
+        WorkflowRuns(workflows, workflowEngine, db.getDataSource(), automation.workflow.defaultDeadline)
     val runtime =
         RunRuntime(
             automation,
@@ -250,6 +299,7 @@ fun Application.module(config: Config) {
     routing {
         healthRoutes(sources)
         authenticate(AUTOMATION_AUTH) {
+            followingBundle(bundles)
             runRoutes(runtime)
             requestRoutes(workflowRuns)
             opsRoutes(automation.ops)
@@ -276,16 +326,17 @@ fun Application.module(config: Config) {
         }
     }
 
-    // The served bundle: loaded at start (a failure leaves nothing served, the service up), then by the poll, the
-    // CI call on merge and the manual POST /refresh (D-74). No repo configured = nothing is served.
+    // The served bundle: at start what the other replicas serve, or the repository's latest commit when there is none (a
+    // failure leaves nothing served, the service up); then by the poll, the CI call on merge and the manual POST
+    // /refresh (D-74), here or on another replica. No repo configured = nothing is loaded from git.
     if (automation.bundleGit.url != null) {
         launchPreviewEviction(bundles)
         launch {
-            refreshQuietly(bundles)
+            refreshQuietly { bundles.start() }
             val every = automation.bundleGit.pollSeconds
             while (every > 0) {
                 delay(every * 1000)
-                refreshQuietly(bundles)
+                refreshQuietly { bundles.refresh() }
             }
         }
     }
@@ -307,9 +358,9 @@ fun migrateLedger(dataSource: DataSource): Int =
  * The start load and the poll: a failed refresh is logged, never thrown — an exception escaping here would end the
  * poll loop for the life of the pod. [Bundles] has already marked a served-branch failure for health.
  */
-private suspend fun refreshQuietly(bundles: Bundles) {
+private suspend fun refreshQuietly(refresh: suspend () -> Unit) {
     try {
-        bundles.refresh()
+        refresh()
     } catch (e: AutomationException) {
         log.warn("automation: refresh — {} {}", e.code.code, e.message)
     } catch (e: CancellationException) {
@@ -328,6 +379,8 @@ private class LedgerHealthSources(
     override fun dbReachable(): Boolean = ledger.ping()
 
     override fun abandoned(): Long = ledger.countAbandoned()
+
+    override fun follow() = bundles.follow()
 
     override fun served(): ServedBundle? =
         bundles.served?.let {

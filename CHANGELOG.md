@@ -54,7 +54,30 @@ outside this repo could notice is in.
   `automation.effects` and the schema `engine`; the database user must be able to create a schema, as before. The
   service opens up to 19 more database connections at the default `automation.engine.threads` = 10 and does not start on
   a database that refuses `idle_in_transaction_session_timeout` = 0. Two threads of the service's own seal a run at its
-  deadline (`automation.engine.deadlineThreads`, `deadlineEveryMs`). Recipe runs behave as before.
+  deadline (`automation.engine.deadlineThreads`, `deadlineEveryMs`). A database statement that gets no answer for
+  `automation.engine.longestStepSeconds` (120) and 30 seconds more now fails instead of waiting for good. Recipe runs
+  behave as before.
+
+- **`automation`: a bundle is kept in the ledger and shared.** A refresh stores the files it loaded and serves them on every
+  replica. What an operator can notice:
+  - **A restart no longer picks up a newer commit.** It serves the bundle that was served before. Use
+    `POST /automation/refresh` or the poll. The first start of this release reads git once.
+  - Migration V20 adds the tables `automation.bundle_files` and `automation.served_bundles` and the column
+    `automation.bundles.author`. A bundle's files stay in the database.
+  - On a stop signal the service answers everything but reads with `503 draining` and waits for workflow steps in flight, up
+    to `automation.engine.longestStepSeconds` (120). Give the pod a grace period of 30 seconds more.
+  - `automation.replicas` (`AUTOMATION_REPLICAS`) above 1 needs a shared staging store.
+
+- **`automation`: the chart runs several replicas.** `automation.replicaCount` above 1 and the strategy `RollingUpdate` render
+  when the new `automation.staging.kind` is `redis` or `seaweed`. The defaults stay one replica, `Recreate` and `local`.
+  - While more than one replica serves, `POST /automation/recipes/{name}/runs` answers `501 one-replica-only`: such a run
+    lives in the process that opened it. So do an answer to a waiting run, a held commit or reject, an expired approval and
+    a revert. **A run that waits when you scale up is answered only after you go back to one replica.**
+  - `RollingUpdate` also needs `replicaCount` 2 or more. With one replica the service is away for a short time at every
+    update, as before.
+  - The pod's grace period is now 150 seconds (`automation.terminationGracePeriodSeconds`), so an update can take that long
+    while a workflow step is in flight.
+  - A staging store set through `extraEnv` or `configFragment` keeps working with one replica.
 
 - **`docwh-pipeline`: an abort stops a job's queued steps.** Before, `AbortJob` only marked the job, and what was queued
   still ran and cost. Now every step no worker holds is cancelled (`STEP_FAILED`, `job/aborted`) and its message

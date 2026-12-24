@@ -150,6 +150,7 @@ dependencies {
     // Component tier — bi_receipts over a REAL Postgres (Testcontainers): Flyway migrates clean, every C-6 column
     // round-trips. `src/componentTest`, so the unit gate stays Docker-free.
     "componentTestImplementation"(libs.testcontainers.postgresql)
+    "componentTestImplementation"(project(":shared:libs:kotlin:component-testkit"))
     "componentTestImplementation"(libs.postgresql)
     "componentTestImplementation"(libs.kotlinx.serialization.json)
 }

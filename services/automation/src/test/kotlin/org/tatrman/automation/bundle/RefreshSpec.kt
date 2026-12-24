@@ -53,7 +53,7 @@ class RefreshSpec :
 
         "the first refresh serves the branch's latest commit; a second with the same commit is a no-op" {
             val repo = BundleFixture.gitRepo()
-            val book = BundleFixture.MemoryBook()
+            val book = MemoryBook()
             val bundles = BundleFixture.bundles(source(repo), book = book)
             val first = bundles.refresh()
             first.changed shouldBe true
@@ -175,7 +175,7 @@ class RefreshSpec :
             val proof = ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", "refs/heads/$branch", head, 1)
             val owner =
                 Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = "https://realm.test")
-            val book = BundleFixture.MemoryBook()
+            val book = MemoryBook()
             var open = true
             val bundles =
                 BundleFixture.bundles(
@@ -206,7 +206,7 @@ class RefreshSpec :
 
         "an authorized touch extends idle expiry and an expired head is reloaded from source" {
             val clock = PreviewClock()
-            val book = BundleFixture.MemoryBook()
+            val book = MemoryBook()
             val fixture = PreviewFixture(clock, book)
             val bundles = fixture.bundles
             val served = bundles.refresh().bundle
@@ -240,7 +240,7 @@ class RefreshSpec :
 
         "scheduled preview eviction reclaims entries without a refresh or an authorized read" {
             val clock = PreviewClock()
-            val book = BundleFixture.MemoryBook()
+            val book = MemoryBook()
             val fixture = PreviewFixture(clock, book)
             val bundles = fixture.bundles
             val served = bundles.refresh().bundle
@@ -266,7 +266,7 @@ class RefreshSpec :
 
         "the catalogue returns the current metadata after an overlapping same-head reload without touching it" {
             val clock = PreviewClock()
-            val book = BundleFixture.MemoryBook()
+            val book = MemoryBook()
             val authorizing = CompletableDeferred<Unit>()
             val release = CountDownLatch(1)
             val pauseNextAuthorization = AtomicBoolean(false)
@@ -315,7 +315,7 @@ class RefreshSpec :
 
         "capacity is checked after authority and before checkout or ledger writes" {
             val clock = PreviewClock()
-            val book = BundleFixture.MemoryBook()
+            val book = MemoryBook()
             val fixture = PreviewFixture(clock, book, max = 1)
             val bundles = fixture.bundles
             val served = bundles.refresh().bundle
@@ -348,7 +348,7 @@ class RefreshSpec :
         "competing preview admissions cannot overbook and failed checkout cannot consume capacity" {
             val entered = CompletableDeferred<Unit>()
             val release = CountDownLatch(1)
-            val book = BundleFixture.MemoryBook()
+            val book = MemoryBook()
             val fixture =
                 PreviewFixture(PreviewClock(), book, max = 1) { branch ->
                     if (branch == PreviewFixture.FIRST) {

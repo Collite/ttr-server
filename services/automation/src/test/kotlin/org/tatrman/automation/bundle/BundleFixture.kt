@@ -98,21 +98,6 @@ object BundleFixture {
                 .name
         }
 
-    class MemoryBook : BundleBook {
-        val rows = linkedMapOf<String, Pair<Bundle, Instant>>()
-
-        override fun record(bundle: Bundle) {
-            rows[bundle.id] = bundle to bundle.loadedAt
-        }
-
-        override fun touch(
-            id: String,
-            at: Instant,
-        ) {
-            rows[id]?.let { rows[id] = it.first to at }
-        }
-    }
-
     fun bundles(
         source: BundleSource,
         allowed: List<String> = emptyList(),

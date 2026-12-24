@@ -41,6 +41,17 @@ class DatabaseConnection(
                     }
                     else -> throw IllegalArgumentException("Unknown database type: $dbType")
                 }
+                // Optional; without them a connection that dies silently blocks its thread for good. The driver reads
+                // text only: a number or a boolean would be ignored without a word.
+                if (dbType == "POSTGRES") {
+                    seconds("socketTimeoutSeconds")?.let {
+                        addDataSourceProperty("socketTimeout", "$it")
+                        addDataSourceProperty("tcpKeepAlive", "true")
+                    }
+                    seconds("idleInTransactionSeconds")?.let {
+                        addDataSourceProperty("options", "-c idle_in_transaction_session_timeout=${it}s")
+                    }
+                }
                 username = dbUser
                 password = dbPassword
                 maximumPoolSize = 3
@@ -59,6 +70,8 @@ class DatabaseConnection(
         )
         logger.info("DatabaseConnection initialized: {}", dbType)
     }
+
+    private fun seconds(key: String): Long? = if (dbConfig.hasPath(key)) dbConfig.getLong(key) else null
 
     fun getConnection() =
         dataSource?.connection

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package org.tatrman.automation.workflow
+package org.tatrman.automation
 
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
@@ -30,6 +30,8 @@ class Logged : AutoCloseable {
     /** Of the deadline threads only. */
     fun ofDeadlines(): List<String> =
         events.filter { it.loggerName.endsWith(".DeadlineThreads") }.map { it.formattedMessage }
+
+    fun of(source: Class<*>): List<String> = events.filter { it.loggerName == source.name }.map { it.formattedMessage }
 
     override fun close() {
         root.detachAppender(appender)

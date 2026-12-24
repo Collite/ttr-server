@@ -3,11 +3,32 @@
 # db.passwordSecret.name, auth.jwksUrl, auth.issuer — and the render fails, naming the key, when one
 # is missing (AU contracts §8: a misconfigured pod should not get as far as a crash loop).
 
-# Execution contexts and credentials belong to one process. Recreate avoids old/new pod overlap;
-# a restart never reconstructs an old context. Multi-replica routing/leases are not implemented.
+# More than one replica, and the strategy RollingUpdate, need a staging store the replicas share (`staging.kind` below);
+# the render fails otherwise. ⚠ With more than one, the service refuses with `501 one-replica-only` to open a run that its
+# caller drives (POST /automation/recipes/{name}/runs), to decide a waiting run (an answer, a commit or reject, an expired
+# approval) and to revert one: the run and the locks of its decisions live in one process. So a run that waits when you
+# scale up is answered only after you go back to one replica. Change the count here, never with `kubectl scale` or an
+# autoscaler: the service learns it from this value.
+#
+# RollingUpdate needs two replicas or more: with one, an update would run two processes that each believe they are alone.
+# The price: with one replica the service is away for a short time at every update.
 replicaCount: 1
 strategy:
   type: Recreate
+
+# From the stop signal the service waits for the steps in flight. At least `engine.longestStepSeconds` and 30 more.
+terminationGracePeriodSeconds: 150
+
+# Where run outputs are kept until they are released. `local` is the pod's own disk: one replica only. `redis` needs the
+# address (`redis[s]://…`); `seaweed` (S3) needs the endpoint and the bucket, and takes its credentials from the AWS
+# provider chain (`extraEnv`). An address that holds a password comes from a Secret: `urlSecret`, instead of `url`.
+staging:
+  kind: local
+  url: ""
+  urlSecret:
+    name: ""
+    key: url
+  bucket: ""
 
 image:
   repository: ghcr.io/collite/automation
@@ -103,6 +124,8 @@ engine:
   url: ""
   ca: ""
   clientId: process-engine
+  # The embedded workflow engine: the longest a step's call may take.
+  longestStepSeconds: 120
 
 # `true` answers new runs, queries and performs `503 paused` (D-142: there is no scheduler to hold).
 paused: false

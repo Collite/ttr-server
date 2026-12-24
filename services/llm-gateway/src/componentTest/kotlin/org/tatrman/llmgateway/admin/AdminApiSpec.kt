@@ -32,6 +32,7 @@ import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
 import java.util.Base64
 import java.util.Date
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P4·S3·T2/T6 — the admin key API through the wire (contracts §1.8), Keycloak-JWT gated. No token → 401;
@@ -44,6 +45,7 @@ class AdminApiSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")
