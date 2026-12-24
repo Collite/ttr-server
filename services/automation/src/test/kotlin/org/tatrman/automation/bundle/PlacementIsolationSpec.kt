@@ -9,29 +9,19 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.*
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
-import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.application.install
-import io.ktor.server.auth.Authentication
-import io.ktor.server.auth.authenticate
-import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.server.plugins.statuspages.StatusPages
-import io.ktor.server.routing.routing
-import io.ktor.server.testing.testApplication
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
-import org.tatrman.automation.api.installAutomationErrors
-import org.tatrman.automation.api.openRoutes
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.runner.OpenRequest
 import org.tatrman.automation.apply.PlanPlacement
 import org.tatrman.automation.apply.PreviewObligationStorage
 import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.Claim
 import org.tatrman.automation.runner.Open
-import org.tatrman.mcp.identity.HttpJwksKeySource
-import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
@@ -46,8 +36,6 @@ class PlacementIsolationSpec :
             BundleFixture.load(
                 ApprovalFixture.copyTo(tempdir().toPath().resolve("branch"), fulfilment = true),
             )
-        val realm = TestRealm()
-        afterSpec { realm.close() }
 
         "unexpected warm-up failure is cached and both fulfilment and insert planning refuse before claiming" {
             val attempts = AtomicInteger()
@@ -129,58 +117,22 @@ class PlacementIsolationSpec :
                         BundleFixture.clock,
                         engineClient = "process-engine",
                     )
-                testApplication {
-                    application {
-                        install(ContentNegotiation) { json() }
-                        install(StatusPages) { installAutomationErrors() }
-                        install(Authentication) {
-                            AutomationBearerProvider.register(
-                                this,
-                                CallerVerifier(
-                                    JwksBearerVerifier(
-                                        HttpJwksKeySource(realm.jwksUrl),
-                                        TestRealm.ISSUER,
-                                        TestRealm.AUDIENCE,
-                                    ),
-                                ),
-                            )
-                        }
-                        routing { authenticate(AUTOMATION_AUTH) { openRoutes(open::open) } }
-                    }
+                val caller = Caller("s", "maya", emptySet(), TokenKind.PERSON, "t")
 
-                    suspend fun post(
-                        recipe: String,
-                        deployment: String,
-                    ) = client.post("/automation/recipes/$recipe/runs") {
-                        bearerAuth(realm.person())
-                        contentType(ContentType.Application.Json)
-                        val port =
-                            if (deployment ==
-                                "release_native_morning"
-                            ) {
-                                """{"none":true}"""
-                            } else {
-                                """{"key":"4711"}"""
-                            }
-                        setBody("""{"deployment":"$deployment","port":$port}""")
-                    }
-                    repeat(2) {
-                        val response = post("release_order", "release_native_event")
-                        response.status shouldBe HttpStatusCode.InternalServerError
-                        val body = response.bodyAsText()
-                        Json
-                            .parseToJsonElement(body)
-                            .jsonObject
-                            .getValue("error")
-                            .jsonObject
-                            .getValue("code")
-                            .jsonPrimitive.content shouldBe "internal"
-                        body.contains(failure.message!!) shouldBe false
-                        claims shouldBe 0
-                    }
-                    post("insert_order", "release_native_morning").status shouldBe HttpStatusCode.InternalServerError
-                    claims shouldBe 0
+                fun refused(
+                    recipe: String,
+                    deployment: String,
+                    port: JsonObject,
+                ) = shouldThrow<IllegalStateException> {
+                    open.open(recipe, OpenRequest(deployment = deployment, port = port), caller)
                 }
+                repeat(2) {
+                    val key = buildJsonObject { put("key", "4711") }
+                    (refused("release_order", "release_native_event", key) === failure) shouldBe true
+                }
+                val none = buildJsonObject { put("none", true) }
+                (refused("insert_order", "release_native_morning", none) === failure) shouldBe true
+                claims shouldBe 0
                 attempts.get() shouldBe 1
             } finally {
                 logger.detachAppender(messages)

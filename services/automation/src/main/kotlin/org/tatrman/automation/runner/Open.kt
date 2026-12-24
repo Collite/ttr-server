@@ -31,8 +31,6 @@ data class OpenRequest(
     val recipeValuesFingerprint: String? = null,
     val programFingerprint: String? = null,
     val deploymentFingerprint: String? = null,
-    /** S3.2 (D-150/D-159): the engine run this open belongs to; an answer run is verified before Open. */
-    val engine: EngineRef? = null,
 )
 
 @Serializable
@@ -44,8 +42,6 @@ data class OpenResponse(
     val protocolRef: String? = null,
     /** The dryRun the ledger stored (a deployment can force it true): ⚑AU-EXP-5 on `201`, D-195 (D) on `200`/`202`. */
     val dryRun: Boolean? = null,
-    /** S3.5 (contract 3): an answer run's decision, on its `201` and on every replay. */
-    val answer: AnswerOutcome? = null,
 )
 
 data class OpenResult(
@@ -60,8 +56,7 @@ data class OpenResult(
  * §1.2 `dryRun` is only true-ward: a request or a `dry_run: true` deployment makes the run dry; otherwise it is an
  * `auto` run whose batch applies at close (S2.2). A replay `asOf` needs `debug` or a dry run.
  * A governed run requires approvals. D-299 permits draft parameter values only on a caller-owned debug dry run.
- * S3.2: a windowed program's open resolves its window from [watermark] (D-143); an engine-run open carries the
- * [EngineRun] that [EngineRuns] verified before Open (D-159); the engine client ([engineClient], D-150) cannot run
+ * S3.2: a windowed program's open resolves its window from [watermark] (D-143); the engine client ([engineClient], D-150) cannot run
  * a deployment as its caller (`403 identity · token-exchange`: the instance's initiator is not the engine).
  */
 class Open(
@@ -86,16 +81,12 @@ class Open(
         recipeName: String,
         request: OpenRequest,
         caller: Caller,
-        verified: EngineRun? = null,
     ): OpenResult {
-        val engine = engineRun(request.engine, verified)
-        // S3.5 (D-230): a verified answer decides at Open through [AnswerRuns]; it is never an ordinary run of the recipe.
-        check(engine?.ref?.answeredBy == null) { "an answer run decides at Open (AnswerRuns), never through Open.open" }
         refuseIfPaused()
         val served = served()
         val previewAccess =
             request.bundle?.let { id ->
-                if (request.dryRun != true || request.engine != null) {
+                if (request.dryRun != true) {
                     throw AutomationException(ErrorCode.BUNDLE, "a preview needs an explicit debug dry run")
                 }
                 previewBundle?.invoke(id, caller)
@@ -148,7 +139,6 @@ class Open(
             if (!foreignWorkerAvailable ||
                 preview != null ||
                 request.dryRun != true ||
-                engine != null ||
                 world.name != plan.world.qname.substringAfterLast('.')
             ) {
                 throw AutomationException(ErrorCode.BUNDLE, "v4 execution requires a served dry run and a worker")
@@ -355,18 +345,6 @@ class Open(
                 budgetSync = sync,
                 budgetBatch = batch,
                 mode = program.mode,
-                engine =
-                    engine?.let {
-                        EngineColumns(
-                            it.ref.instanceId,
-                            it.ref.businessKey,
-                            it.ref.deploymentId,
-                            it.ref.taskId,
-                            it.ref.answeredBy,
-                            it.personVerified,
-                        )
-                    },
-                identityProtocol = engine?.identityEntry(),
                 idempotencyKey =
                     idempotency(
                         bundle,
@@ -405,7 +383,6 @@ class Open(
                         put("port", request.port)
                         // review-280 F8: the evidence is the stored port's own window, so the two cannot drift.
                         storedPort?.let { put(Watermark.PORT_KEY, it.getValue(Watermark.PORT_KEY)) }
-                        engine?.let { put("engine", it.protocol()) }
                         put("origin", request.origin)
                         put("bundle", bundle.id)
                         put("modelFp", bundle.modelFp)
@@ -461,70 +438,9 @@ class Open(
         }
     }
 
-    /**
-     * S3.5 (contract 1, 6): what an answer Open checks before it looks for the run it answers — the same served bundle,
-     * recipe and deployment refusals as [open] (no program, grant or fingerprint resolution: the original run passed
-     * them, and D-99 is checked at the decision), `engine.decision` approve-only, and `port.key` the key object.
-     */
-    fun answerTarget(
-        recipeName: String,
-        request: OpenRequest,
-        verified: EngineRun,
-    ): AnswerTarget {
-        val ref = engineRun(request.engine, verified)?.ref
-        checkNotNull(ref?.answeredBy) { "not an answer" }
-        refuseIfPaused()
-        if (request.bundle !=
-            null
-        ) {
-            throw AutomationException(ErrorCode.BUNDLE, "engine runs cannot use preview bundles")
-        }
-        val bundle = served()
-        bundle?.recipes?.get(recipeName)
-            ?: throw AutomationException(ErrorCode.RECIPE, "no recipe $recipeName is served")
-        val d =
-            bundle.deployments[request.deployment]
-                ?: throw AutomationException(ErrorCode.DEPLOYMENT, "no deployment ${request.deployment} is served")
-        if (!d.enabled) throw AutomationException(ErrorCode.DISABLED, "deployment ${request.deployment} is disabled")
-        if (ref.decision != null && ref.decision != AnswerRuns.APPROVE) {
-            throw AutomationException(
-                ErrorCode.ENGINE,
-                "engine.decision ${ref.decision} is not supported: an answer approves (⚑AU-S35-2)",
-                buildJsonObject { put("reason", "decision-unsupported") },
-            )
-        }
-        val key =
-            when (val value = request.port["key"]) {
-                null -> keyRefused("key-missing", "an answer names the key it answers (port.key)")
-                is JsonObject -> value.takeIf { it.isNotEmpty() } ?: keyRefused("key-not-object", "port.key is empty")
-                else -> keyRefused("key-not-object", "port.key is the key object { keyColumn: value, … }, not $value")
-            }
-        if (request.idempotencyKey?.isBlank() == true) portRefused("idempotencyKey cannot be blank")
-        return AnswerTarget(ref, key, recipeName, request.deployment)
-    }
-
-    private fun keyRefused(
-        reason: String,
-        message: String,
-    ): Nothing = throw AutomationException(ErrorCode.PORT, message, buildJsonObject { put("reason", reason) })
-
-    /** `503 paused`; also asked by [RunSessions] before an answer's engine round-trip (review-280 F4). */
+    /** `503 paused`. */
     fun refuseIfPaused() {
         if (paused()) throw AutomationException(ErrorCode.PAUSED, "automation is paused")
-    }
-
-    /** An engine block's record: the verified one, or an unasserted one; an answer is never recorded unverified. */
-    private fun engineRun(
-        ref: EngineRef?,
-        verified: EngineRun?,
-    ): EngineRun? {
-        ref ?: return null
-        if (verified != null) {
-            check(verified.ref == ref) { "the verified engine block is another request's" }
-            return verified
-        }
-        if (ref.answeredBy != null) EngineRuns.unverified("the answer was not verified against the engine", ref)
-        return EngineRun(ref, personVerified = null)
     }
 
     /**

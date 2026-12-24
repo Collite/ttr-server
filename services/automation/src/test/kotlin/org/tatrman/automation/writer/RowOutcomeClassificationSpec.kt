@@ -28,7 +28,7 @@ class RowOutcomeClassificationSpec :
         /** A `failed` row's code as written at its producer; a template keeps its literal head (`rows-affected-`). */
         fun literal(code: String) = code.substringBefore('$')
 
-        // This writer's row refusals, the door's refusals before the worker ran, and the codes written on a failed row.
+        // The door's refusals before the worker ran, and the codes written on a failed row.
         val producers =
             listOf(
                 Regex("""RowRefusal\(\s*"([^"]+)""""),
@@ -87,15 +87,8 @@ class RowOutcomeClassificationSpec :
         "the scan finds this module's producers (a scan that found nothing would pass vacuously)" {
             own().keys shouldContainAll
                 listOf(
-                    "bad-transition",
-                    "bad-value",
-                    "unknown-entity",
                     "storage-unmapped",
                     "identity",
-                    "no-row",
-                    "rows-affected-",
-                    RowOutcome.STALE_STATE,
-                    RowOutcome.RECONCILE_UNREAD,
                 )
         }
 

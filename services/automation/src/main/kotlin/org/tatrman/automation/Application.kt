@@ -18,7 +18,6 @@ import org.tatrman.automation.api.ServedBundle
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.api.descriptorRoutes
-import org.tatrman.automation.api.runRoutes
 import org.tatrman.automation.api.healthRoutes
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.bundle.BundleLoader
@@ -50,14 +49,24 @@ import org.tatrman.automation.workflow.Workflows
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.WorkflowRuns
 import org.tatrman.automation.runner.GrpcQueryRun
-import org.tatrman.automation.runner.RunRuntime
+import org.tatrman.automation.api.devRoutes
+import org.tatrman.automation.api.durableRunRoutes
+import org.tatrman.automation.api.queryRoutes
+import org.tatrman.automation.bundle.Approver
+import org.tatrman.automation.ledger.StagingRetention
+import org.tatrman.automation.protocol.ProtocolRecorder
+import org.tatrman.automation.query.IrisGolem
+import org.tatrman.automation.query.NoGolem
+import org.tatrman.automation.query.QueryLimits
+import org.tatrman.automation.query.QueryStep
+import org.tatrman.automation.runner.QueryDoor
+import org.tatrman.automation.runner.RunStatusReader
+import org.tatrman.automation.runner.Upkeep
+import org.tatrman.automation.staging.StagingSweeper
 import org.tatrman.automation.staging.StagingStores
 import org.tatrman.automation.ledger.LedgerBundles
 import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.obs.AutomationTelemetry
-import org.tatrman.automation.obs.NativeStepTelemetry
-import org.tatrman.automation.obs.WriteTelemetry
-import org.tatrman.automation.obs.RecipeEvaluationTelemetry
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import shared.ktor.KtorConfigFactory
@@ -69,6 +78,7 @@ import shared.otel.createOpenTelemetrySdk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.nio.file.Path
@@ -82,6 +92,9 @@ private val log = LoggerFactory.getLogger("org.tatrman.automation.Application")
 
 private const val SERVICE = "automation"
 private const val DEFAULT_PORT = 7131
+
+/** How often runs left open, staged outputs and old history are looked at. */
+private val UPKEEP_EVERY = Duration.ofSeconds(15)
 
 /** For the answers being written when the port closes; the runs have ended by then. */
 private const val STOP_GRACE_MILLIS = 1_000L
@@ -164,14 +177,8 @@ fun Application.module(
             enabled = config.hasPath("telemetry.enabled") && config.getBoolean("telemetry.enabled"),
         )
 
-    // Application owns staging; runtime shutdown must finish before dependencies close after HTTP drain.
-    var execution: RunRuntime? = null
     val staging = StagingStores.open(automation.staging)
-    monitor.subscribe(ApplicationStopped) {
-        // Also covers failed startup before runtime construction and a missed/retried Stopping cleanup.
-        runBlocking(Dispatchers.Default) { execution?.shutdown() }
-        staging.close()
-    }
+    monitor.subscribe(ApplicationStopped) { staging.close() }
 
     val db = DatabaseConnection(automation.db).also { it.init() }
     val migrated = migrateLedger(db)
@@ -232,7 +239,6 @@ fun Application.module(
     val workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow)
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
-        runBlocking(Dispatchers.Default) { execution?.shutdown() }
         try {
             query.close()
         } finally {
@@ -257,38 +263,39 @@ fun Application.module(
     workflowEngine.start()
     val workflowRuns =
         WorkflowRuns(workflows, workflowEngine, db.getDataSource(), automation.workflow.defaultDeadline)
-    val runtime =
-        RunRuntime(
-            automation,
-            { bundles.served },
-            ledgerBundles,
-            tokens,
+    val served = { bundles.served }
+    val queryStep =
+        QueryStep(
+            served,
+            QueryDoor(query, automation.door.routes.toMap(), tokens, automation.door.writeRoutes),
+            automation.door.irisUrl?.let { IrisGolem(it) } ?: NoGolem,
             ledger,
-            this,
+            tokens,
+            automation.door.routes.keys
+                .toSet(),
+            { automation.paused },
+            QueryLimits(
+                automation.query.defaultLimit,
+                automation.query.maxLimit,
+                automation.query.maxTableRows,
+                automation.budgets.syncDefault,
+            ),
             clock,
-            query,
-            staging,
-            adHocTelemetry = AdHocTelemetry(telemetry.tracer),
-            golem =
-                automation.door.irisUrl?.let {
-                    org.tatrman.automation.query
-                        .IrisGolem(it)
-                }
-                    ?: org.tatrman.automation.query.NoGolem,
-            engineHistory =
-                automation.engine.url?.let {
-                    org.tatrman.automation.engine
-                        .HttpEngineHistory(it, automation.engine.ca, automation.engine.timeout)
-                }
-                    ?: org.tatrman.automation.engine.NoEngine,
-            previewBundle = bundles::previewAccess,
-            nativeTelemetry = NativeStepTelemetry(telemetry.tracer),
-            writeTelemetry = WriteTelemetry(telemetry.tracer),
-            recipeEvaluation = RecipeEvaluationTelemetry(telemetry.tracer),
-        ).also { execution = it }
-    // Fence new execution and join its workers/sessions before HTTP drain and dependency cleanup.
-    // Use a worker dispatcher: shutdown must not depend on a blocked engine/event-loop thread.
-    monitor.subscribe(ApplicationStopping) { runBlocking(Dispatchers.Default) { runtime.shutdown() } }
+            attempts = AdHocTelemetry(telemetry.tracer),
+        )
+    val sweeper = StagingSweeper(StagingRetention(automation.retention, clock), staging)
+    val upkeep =
+        Upkeep(
+            UPKEEP_EVERY,
+            mapOf(
+                "abandoned runs" to { ledger.abandonExpiredRuns() },
+                "staged outputs" to { sweeper.sweep() },
+                "refusal locations" to { ledger.purgeExpiredRefusalLocations() },
+                "route history" to { ledger.purgeExpiredRouteHistory() },
+            ),
+        ).start(this)
+    // Before the database closes; a pass in hand ends first.
+    monitor.subscribe(ApplicationStopping) { runBlocking(Dispatchers.Default) { upkeep.cancelAndJoin() } }
 
     install(StatusPages) {
         installAutomationErrors()
@@ -298,7 +305,9 @@ fun Application.module(
         healthRoutes(sources)
         authenticate(AUTOMATION_AUTH) {
             followingBundle(bundles)
-            runRoutes(runtime)
+            durableRunRoutes(RunStatusReader(ledger), ProtocolRecorder(ledger), automation.budgets.displayRows)
+            devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
+            queryRoutes(queryStep, served, ledger)
             requestRoutes(workflowRuns)
             opsRoutes(automation.ops)
             runImportRoutes(automation.ops, bundles, ledger)

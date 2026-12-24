@@ -4,13 +4,11 @@ package org.tatrman.automation.staging
 import kotlinx.coroutines.*
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.ledger.StagingRetention
-import java.util.UUID
 
-/** RunWorkers invokes this on its maintenance timer; shutdown joins the current pass. */
+/** A task of the upkeep; its shutdown joins the current pass. */
 class StagingSweeper(
     private val retention: StagingRetention,
     private val store: StagingStore,
-    private val release: suspend (UUID) -> Unit,
 ) {
     suspend fun sweep() {
         val candidates = withContext(Dispatchers.IO) { retention.candidates() }
@@ -20,7 +18,6 @@ class StagingSweeper(
             withContext(NonCancellable) {
                 try {
                     if (withContext(Dispatchers.IO) { retention.fence(id) }) {
-                        release(id) // Join local work before deleting its snapshots.
                         withContext(Dispatchers.IO) { retention.sweep(id, store::deleteRun) }
                     }
                 } catch (e: Exception) {
