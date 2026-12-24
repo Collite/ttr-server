@@ -67,6 +67,15 @@ metadata: { enabled: true, image: { tag: "0.11.30" } }
 query: { enabled: true, image: { tag: "0.11.30" } }
 translate: { enabled: true, image: { tag: "0.11.30" } }
 validate: { enabled: true, image: { tag: "0.11.30" } }
+# Who may execute a stored procedure: without a rule nobody may. Such a list replaces the built-in policies whole, so
+# it repeats those the install keeps. Validate reads it at the start: a new rule is a roll of validate.
+# validate:
+#   configFragment:
+#     content: |
+#       validate.policies = [
+#         { id = "may_release", roles = ["order-releaser"]
+#           match { type = "procedure", connection = "shop", name = "sales.release_order" } }
+#       ]
 dispatch: { enabled: true }
 charon: { enabled: true, image: { tag: "0.11.30" } }
 llm-gateway: { enabled: true }

@@ -16,6 +16,8 @@ batch.
   `DISPATCH_STICKY_ALLOW_FAILOVER=true`, moves to another worker with a `sticky_failover` warning.
 - **Fail closed.** A plan across two databases (`cross_database_not_supported`) or one no worker serves
   (`no_worker_for_connection`, `no_stateful_worker_available`) ends the stream with a typed error.
+- **Procedure calls.** No worker reports yet that it can execute a stored procedure, so a plan that calls one ends with
+  `no_procedure_worker` and reaches no worker.
 
 ## Interfaces
 

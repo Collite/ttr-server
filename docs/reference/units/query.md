@@ -61,6 +61,25 @@ Flight SQL edge), and go to validate unchanged. Query does not parse tokens on i
 **Row writes.** A row-write plan is accepted only from the technical principals listed in
 `QUERY_ROW_WRITES_PRINCIPALS` (by `user_id`); the empty default refuses every write (`row_writes_principal`).
 
+**Procedure calls.** A plan that is one stored procedure call (`ProcedureCall`) is accepted as `REL_NODE`, passed on
+unchanged and dispatched once; `Compile` validates it and executes nothing. Who may call it is validate's decision
+([procedures](validate.md#procedures)): without a rule it is denied. The denial is gRPC `PERMISSION_DENIED` with the reason,
+the same on `Run` and on `Compile`. The principals of row writes are not asked for.
+
+A message in the answer means that nothing of the call stayed. Any other gRPC status means that the outcome is not
+known, on `Run`. Query's own refusals are therefore messages, always before the dispatch:
+
+| Code | Meaning |
+|---|---|
+| `procedure_plan_changed` | translate or validate gave back another plan than the call |
+| `procedure_request_invalid` | the request also has a row window, a read scope or query parameters; a call carries its own arguments |
+| `identity` | no `user_id` |
+| `access_denied` | the connection is reserved for a protected read |
+| `unknown_world`, `world_unspecified`, `translator_unavailable`, `validator_unavailable` | as for any request |
+
+No worker executes procedures yet, so an allowed call ends with dispatch's `no_procedure_worker`. Query's gRPC port does not
+verify who the caller is: the user and the roles are what the calling service states, as for reads and row writes.
+
 **Receipts.** The first batch carries the plan half of the execution receipt (dispatched plan, security rules applied,
 dispatch target, cache hit, compile time); the last batch carries the full receipt, the worker's statement half
 included.
