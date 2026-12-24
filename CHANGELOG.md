@@ -21,7 +21,19 @@ outside this repo could notice is in.
   names it: `match { type = "procedure", connection, name = "schema.name" }` with `roles`. Without a rule the call is denied
   with gRPC `PERMISSION_DENIED`, also for the administrator's role. New message codes: `procedure_plan_changed`,
   `procedure_not_decided` and `procedure_request_invalid` from `query`, `no_procedure_worker` from `dispatch`,
-  `procedure_not_at_edge` from `query-mcp`. No worker executes a procedure yet. Existing policies and requests behave as before.
+  `procedure_not_at_edge` from `query-mcp`. Existing policies and requests behave as before.
+
+- **`dispatch`, `worker-postgres`: a stored procedure call is executed.** The worker runs it as one `CALL` in a transaction
+  of its own and answers one row: the code, then the declared outputs. An error message in the answer says that nothing
+  of the call stayed; a gRPC status says that nobody knows. What a consumer can notice:
+  - `worker.v1.GetCapabilitiesResponse` has `procedure_connections` (12): the connections a worker executes procedures on.
+    Every connection of `worker-postgres` that may write and has no tenant is listed, so **roll `validate` and `query`
+    before the worker**.
+  - `common.v1.ResponseMessage` has `target_code` (7): the target system's own error code, here the SQLSTATE.
+  - New message codes: `procedure_failed`, `procedure_shape` and `procedure_not_started` from `worker-postgres`;
+    `procedure_connection_missing` and `procedure_connection_mismatch` from `dispatch`, which also gives
+    `procedure_shape` for a call under another plan node.
+  - The charts of both units have `networkPolicy`, off by default, which closes the gRPC port to all but its one caller.
 
 - **`dx-fixtures`: in the `hartland-mini` pack, every section of a product sheet is linked to the sheet's item.** The feed
   `mini-rag` has three more steps: `classify-sheet`, `sheet-mentions` and `sheet-item`. A section that does

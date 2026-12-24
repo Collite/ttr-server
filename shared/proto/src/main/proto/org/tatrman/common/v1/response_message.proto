@@ -32,6 +32,9 @@ message ResponseMessage {
   // human_message need not carry it.
   int32 line            = 5;
   int32 column          = 6;
+  // The code the target system itself gave for the failure, when it gave one: the SQLSTATE on PostgreSQL, the
+  // error number on SQL Server. Empty otherwise. First consumer: worker-postgres, `procedure_failed`.
+  string target_code    = 7;
 }
 
 enum Severity {

@@ -31,6 +31,37 @@ UUID. A missing or invalid tenant fails closed (`tenant_id_required`, nothing ru
 does not own the tables, so the database enforces its policies. Reads on write-capable connections run in explicit
 read-only transactions.
 
+**Stored procedures.** A plan that is a `ProcedureCall` is executed as one prepared `CALL "schema"."name"("p" => ?, …)`:
+names quoted, parameters by name, every value bound. It needs PostgreSQL 14 or later. The answer is one batch with one
+row: the column `code` (int32), read from the output parameter that `code_out` names, then one column per declared
+output.
+
+| Declared type | Read from | Arrow type |
+|---|---|---|
+| `int` | integers; a `numeric` without a fraction | Int64 |
+| `float` | any number | Float64 |
+| `bool` | `boolean` | Bool |
+| `datetime` | `timestamptz`; `timestamp`, taken as UTC | Timestamp, nanoseconds, UTC |
+| `text` | anything; use it for an exact decimal or a `date` | Utf8 |
+
+- **Where.** On connections that are not `read-only`, have no `requires-tenant-id` and whose JDBC URL sets `autosave` to
+  nothing but `never`. `GetCapabilities` lists them in `procedure_connections`. The procedure runs with the
+  connection's database login, and row rules do not reach what it reads or changes.
+- **Once, in a transaction of its own,** committed after the row is read. The transaction also keeps the driver from
+  running a statement again by itself, which it does outside a transaction after SQLSTATE `26000`. So a procedure that
+  commits or rolls back inside is not supported: the database answers `2D000` and nothing stays.
+- **A message says that nothing of the call stayed.** `procedure_failed` is the database's own error, with the SQLSTATE in
+  the message's `target_code`; the worker's statement timeout arrives as `57014`. `procedure_shape`: the call cannot be
+  bound, or its row cannot be read as declared. `procedure_not_started`: the call could not begin.
+- **A gRPC status says nothing about what stayed.** The worker gives one (`UNAVAILABLE`) when the session was lost or the
+  fate of the commit is unknown. A caller must not take it for "not executed".
+- **A caller that has gone,** or whose deadline has passed, has its statement cancelled and rolled back. A worker that is
+  killed cancels nothing: the statement runs to its end in the database and is then undone, unless its commit was
+  already sent.
+- **Rollout.** `validate` and `query` before any worker that reports procedures, see
+  [dispatch](dispatch.md#stored-procedures). Whoever reaches the gRPC port directly passes no policy: close it to all but
+  `dispatch` with `networkPolicy.enabled` in a cluster that enforces network policies.
+
 ## HTTP routes
 
 | Method | Path | Purpose |
@@ -81,7 +112,7 @@ Each prefix takes `_HOST`, `_USER` and `_PASSWORD`. Other connections are added 
 ```bash
 just build worker-postgres
 just test-kt worker-postgres                          # includes RlsEnvelopeSpec (SET LOCAL order, fail-closed, rollback)
-./gradlew :workers:worker-postgres:componentTest      # real Postgres via Testcontainers: round trip and tenant leakage
+./gradlew :workers:worker-postgres:componentTest      # real Postgres via Testcontainers: round trip, tenant leakage, procedures
 just lint worker-postgres
 ```
 

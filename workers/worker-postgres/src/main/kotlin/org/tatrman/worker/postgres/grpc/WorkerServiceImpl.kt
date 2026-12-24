@@ -58,6 +58,7 @@ class WorkerServiceImpl(
             .addAllSupportedDialects(listOf("POSTGRESQL"))
             .addAllSupportedConnections(pool.supportedConnections)
             .addAllConnections(connectionInfos)
+            .addAllProcedureConnections(pool.procedureConnections)
             .setLimits(
                 ExecutionLimits
                     .newBuilder()

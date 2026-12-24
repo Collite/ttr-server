@@ -16,8 +16,9 @@ batch.
   `DISPATCH_STICKY_ALLOW_FAILOVER=true`, moves to another worker with a `sticky_failover` warning.
 - **Fail closed.** A plan across two databases (`cross_database_not_supported`) or one no worker serves
   (`no_worker_for_connection`, `no_stateful_worker_available`) ends the stream with a typed error.
-- **Procedure calls.** No worker reports yet that it can execute a stored procedure, so a plan that calls one ends with
-  `no_procedure_worker` and reaches no worker.
+- **Procedure calls.** A plan that calls a stored procedure goes to one healthy worker that reports the call's
+  connection in `procedure_connections`. No session steers it, and no second worker is tried. See
+  [stored procedures](#stored-procedures).
 
 ## Interfaces
 
@@ -28,6 +29,28 @@ batch.
 
 `DispatchService` RPCs: `Dispatch` (streams `worker.v1.ResultBatch`), `ListWorkers`, `GetStatus`. It calls each
 worker's `org.tatrman.worker.v1.WorkerService`. Image `ghcr.io/collite/dispatch`; Helm value key `dispatch`.
+
+## Stored procedures
+
+A message in the answer says that nothing of the call stayed. These are refused with a message, before any worker takes
+the call:
+
+| Code | When |
+|---|---|
+| `procedure_connection_missing` | the call names no connection |
+| `procedure_connection_mismatch` | it names another connection than the request; a request that names none means `world.default-connection` |
+| `no_procedure_worker` | no healthy worker reports the connection for procedures |
+| `procedure_shape` | the call is under another plan node |
+
+When the worker's stream breaks, nobody knows what stayed. The call then ends with the gRPC status `UNAVAILABLE` instead
+of the message `worker_stream_failed` that every other plan gets.
+
+- **A connection is callable up to a minute after its worker started**, because capabilities are polled every
+  `DISPATCH_CAP_REFRESH_INTERVAL` seconds.
+- **Order of a rollout:** `validate` and `query` first, then `dispatch`, and last any worker that reports procedures. The
+  policy that decides who may execute a procedure is in `validate`, and `query` insists on its decision.
+- **Direct callers pass no policy.** Whoever reaches the gRPC port can have rows written and procedures executed. Close it
+  to all but `query` with `networkPolicy.enabled` in a cluster that enforces network policies.
 
 ## HTTP routes
 
