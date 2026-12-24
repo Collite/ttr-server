@@ -92,6 +92,7 @@ class RunRuntime(
             deferred,
             served,
             clock,
+            config.replicas,
         )
 
     /** S2.3: `perform`/`outcome` (under the close's per-run gate) and `-rev`. */

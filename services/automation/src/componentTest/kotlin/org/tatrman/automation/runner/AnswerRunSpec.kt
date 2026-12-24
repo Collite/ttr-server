@@ -2,13 +2,17 @@
 package org.tatrman.automation.runner
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.spyk
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
+import org.eclipse.jgit.api.Git
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -19,12 +23,23 @@ import org.tatrman.automation.engine.EngineHistory
 import org.tatrman.automation.engine.HistoricTask
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.ServiceTokens
+import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.*
 import org.tatrman.automation.obs.WriteObservations
+import org.tatrman.automation.replicas.Replica
+import org.tatrman.automation.workflow.await
+import org.tatrman.testkit.containers.withMemoryLimit
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.utility.DockerImageName
+import java.io.File
+import java.net.URLEncoder
+import java.net.http.HttpResponse
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * S3.5 (D-230, ⚑AU-S35-1, D-233): an answer Open — a verified `engine.answeredBy` — decides the answered key's held rows
@@ -402,23 +417,128 @@ class AnswerRunSpec :
             }
         }
 
-        "with several replicas an answer still decides: it is one call and holds nothing in the process" {
-            val (f, _) = fixture()
+        "with several replicas an answer is refused before it claims a run; back on one replica it decides" {
+            val (f, fake) = fixture()
             val before = f.start()
             try {
-                val original = waiting(f, before)
+                waiting(f, before)
                 before.shutdown()
+                val claimed = runs()
+                val sent = fake.writes.size
                 val scaled = f.start(replicas = 2)
                 try {
-                    val decided = scaled.sessions.open("release_order", answer(k4711, "task-1", "alice"), engine)
-                    decided.httpStatus shouldBe 201
-                    decided.response.answer!!.original shouldBe original.toString()
-                    state("4711") shouldBe "released"
+                    refusal { scaled.sessions.open("release_order", answer(k4711, "task-1", "alice"), engine) }
+                        .code shouldBe ErrorCode.ONE_REPLICA_ONLY
                 } finally {
                     scaled.shutdown()
                 }
+                runs() shouldBe claimed
+                fake.writes.size shouldBe sent
+                state("4711") shouldBe "placed"
+                val back = f.start()
+                try {
+                    back.sessions
+                        .open("release_order", answer(k4711, "task-1", "alice"), engine)
+                        .httpStatus shouldBe 201
+                    state("4711") shouldBe "released"
+                } finally {
+                    back.shutdown()
+                }
             } finally {
                 before.shutdown()
+                f.close()
+                dropWetRuntime()
+            }
+        }
+
+        "two processes serve the ledger of a waiting run: neither decides it, and one process alone does" {
+            val (f, _) = fixture()
+            val opener = f.start()
+            val realm = TestRealm()
+            val dir = tempdir().toPath()
+            val redis =
+                GenericContainer(DockerImageName.parse("mirror.gcr.io/library/redis:8.2.2-alpine"))
+                    .withExposedPorts(6379)
+                    .withMemoryLimit()
+            try {
+                redis.start()
+                val original = waiting(f, opener)
+                opener.shutdown()
+                val claimed = runs()
+                val source = dir.resolve("source").toFile()
+                File("src/test/resources/bundles/hartland").copyRecursively(source)
+                Git.init().setDirectory(source).setInitialBranch("master").call().use { git ->
+                    git.add().addFilepattern(".").call()
+                    git
+                        .commit()
+                        .setMessage("the bundle")
+                        .setAuthor("Fixture Owner", "owner@example.org")
+                        .call()
+                }
+                val settings =
+                    """
+                    automation.bundle.git.url = "${source.toURI()}"
+                    automation.devRoutes = true
+                    """.trimIndent()
+                val shared =
+                    settings +
+                        "\nautomation.replicas = 2" +
+                        "\nautomation.staging { kind = redis, url = \"redis://${redis.host}:${redis.getMappedPort(
+                            6379,
+                        )}/0\" }"
+                val ops = realm.person(roles = listOf("hartland-ops"))
+                val group = URLEncoder.encode(k4711.toString(), Charsets.UTF_8)
+                val held = "/automation/dev/runs/$original/held/$group"
+                val answer = Json.encodeToString(answer(k4711, "task-1", "alice"))
+
+                fun Replica.serves() {
+                    ready()
+                    await("$name serves the bundle") { get("/automation/health").body().takeIf { "\"commit\"" in it } }
+                }
+
+                fun undecided() {
+                    f.ledger
+                        .heldGroup(original, k4711)
+                        .statuses
+                        .map { it.status to it.decided } shouldBe
+                        listOf("staged" to null)
+                    f.ledger.findRun(original)!!.status shouldBe RunStatus.WAITING
+                    runs() shouldBe claimed
+                    state("4711") shouldBe "placed"
+                }
+                Replica("r0", dir, realm, shared).use { a ->
+                    Replica("r1", dir, realm, shared).use { b ->
+                        listOf(a, b).forEach { it.serves() }
+                        for ((first, second) in listOf(a to b, b to a)) {
+                            val answers =
+                                listOf<() -> HttpResponse<String>>(
+                                    { first.post("/automation/recipes/release_order/runs", answer, ops) },
+                                    { first.post("$held/commit", token = ops) },
+                                    { second.post("$held/reject", token = ops) },
+                                    { second.post("/automation/runs/$original/revert", token = ops) },
+                                ).map { CompletableFuture.supplyAsync(it) }.map { it.get(60, TimeUnit.SECONDS) }
+                            withClue(answers.map { it.body() }) {
+                                answers.map { it.statusCode() }.toSet() shouldBe setOf(501)
+                                answers.forEach { it.body() shouldContain "\"one-replica-only\"" }
+                            }
+                            undecided()
+                        }
+                    }
+                }
+                Replica("r2", dir, realm, settings).use { alone ->
+                    alone.serves()
+                    val rejected = alone.post("$held/reject", token = ops)
+                    withClue(rejected.body()) { rejected.statusCode() shouldBe 200 }
+                    f.ledger
+                        .heldGroup(original, k4711)
+                        .statuses
+                        .single()
+                        .decided!!["decision"] shouldBe JsonPrimitive("reject")
+                }
+            } finally {
+                redis.stop()
+                opener.shutdown()
+                realm.close()
                 f.close()
                 dropWetRuntime()
             }

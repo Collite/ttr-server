@@ -55,7 +55,7 @@ enum class ErrorCode(
     PAUSED("paused", HttpStatusCode.ServiceUnavailable, "S3.3"),
     RUN_ABANDONED("run-abandoned", HttpStatusCode.ServiceUnavailable, "S1.3"),
 
-    // An open while several replicas serve: its run would live in one process, and the next call may reach another.
+    // Several replicas serve, and the request relies on what lives in one process: a caller's run, or a decision's lock.
     ONE_REPLICA_ONLY("one-replica-only", HttpStatusCode.NotImplemented, "S1.3"),
     PROTOCOL_RENDERER_UNAVAILABLE("protocol-renderer-unavailable", HttpStatusCode.NotImplemented, "S1.3"),
     PROTOCOL_EXPIRED("protocol-expired", HttpStatusCode.Gone, "S4.3"),
@@ -147,6 +147,16 @@ open class AutomationException(
     val detail: JsonElement? = null,
 ) : RuntimeException(message) {
     fun envelope(): ErrorEnvelope = ErrorEnvelope(ErrorBody(code.code, message ?: code.code, detail))
+}
+
+/** Refuses [what] while several replicas serve: it relies on a lock or a run that lives in one process. */
+fun oneReplicaOnly(
+    replicas: Int,
+    what: String,
+) {
+    if (replicas > 1) {
+        throw AutomationException(ErrorCode.ONE_REPLICA_ONLY, "$what needs a single replica; $replicas serve here")
+    }
 }
 
 private val log = LoggerFactory.getLogger("org.tatrman.automation.api.Errors")

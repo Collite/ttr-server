@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.api.oneReplicaOnly
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.ledger.RunStatus
 import java.util.UUID
@@ -42,7 +43,7 @@ class RunSessions(
     private val engineRuns: EngineRuns,
     /** S3.5 (D-230): a verified answer decides at Open — no executor, never under the registry lock. */
     private val answers: AnswerRuns? = null,
-    /** How many replicas serve together. A run opened here lives in this process, so with more than one none is opened. */
+    /** How many replicas serve together; with more than one nothing is opened here. */
     private val replicas: Int = 1,
 ) {
     private class Session(
@@ -78,6 +79,8 @@ class RunSessions(
         // review-280 F4: the cheap refusals first — a paused or stopping service never pays an engine round-trip.
         policy.refuseIfPaused()
         if (stopped) unavailable()
+        // A run opened here lives in this process, and an answer is decided under this process's lock.
+        oneReplicaOnly(replicas, "a run that its caller drives")
         if (request.bundle != null && request.engine != null) {
             throw AutomationException(ErrorCode.BUNDLE, "engine runs cannot use preview bundles")
         }
@@ -87,12 +90,6 @@ class RunSessions(
             if (stopped) unavailable()
             // S3.5: a decision, not a run of the recipe — it creates no session, so it never takes the registry lock.
             return checkNotNull(answers) { "this registry has no answer path" }.open(recipe, request, caller, verified)
-        }
-        if (replicas > 1) {
-            throw AutomationException(
-                ErrorCode.ONE_REPLICA_ONLY,
-                "a run that its caller drives needs a single replica; $replicas serve here",
-            )
         }
         return lock.withLock {
             parent.ensureActive()
