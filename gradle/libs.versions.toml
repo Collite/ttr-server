@@ -159,6 +159,10 @@ spring-grpc               = "1.0.1"
 springdoc                 = "3.0.1"
 kaml                      = "0.61.0"
 flyway                    = "11.20.3"
+# The embedded workflow engine of `automation`. Its tables are a migration there: a new version needs its scripts.
+cibseven                  = "3.0.0"
+# For the engine's UUID ids; its POM leaves this one to the application.
+java-uuid-generator       = "4.3.0"
 nats                      = "0.6.2+3.5"
 h2                        = "2.5.252"
 otel-instrumentation-bom  = "2.25.0"
@@ -438,6 +442,8 @@ boot-starter-grpc                   = { module = "org.springframework.grpc:sprin
 spring-grpc-server-web-spring-boot-starter = { module = "org.springframework.grpc:spring-grpc-server-web-spring-boot-starter", version.ref = "spring-grpc" }
 springdoc-openapi-api               = { module = "org.springdoc:springdoc-openapi-starter-webmvc-api",                     version.ref = "springdoc" }
 kaml                                = { module = "com.charleskorn.kaml:kaml",                                              version.ref = "kaml" }
+cibseven-engine                         = { module = "org.cibseven.bpm:cibseven-engine",                                       version.ref = "cibseven" }
+java-uuid-generator                     = { module = "com.fasterxml.uuid:java-uuid-generator",                                 version.ref = "java-uuid-generator" }
 flyway-core                         = { module = "org.flywaydb:flyway-core",                                               version.ref = "flyway" }
 flyway-pgsql                        = { module = "org.flywaydb:flyway-database-postgresql",                                version.ref = "flyway" }
 h2                                  = { module = "com.h2database:h2",                                                      version.ref = "h2" }

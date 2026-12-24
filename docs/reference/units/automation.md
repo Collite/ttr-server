@@ -12,7 +12,7 @@ with a sealed protocol. What it is and how a run flows: [automation overview](..
 | HTTP | port `7131` (`AUTOMATION_SERVER_PORT`): the run API under `/automation/...`, probes `/health`, `/ready` |
 | gRPC (consumed) | `query` (door: compile and run governed reads, row writes) and `metadata` (model status). See [gRPC services](../apis.md#grpc-services). |
 | HTTP (consumed) | the IdP's JWKS and token endpoint; optionally a process engine's REST API (answer runs, approval expiry), an agent front for the `golem` lane of `POST /automation/query`, and a change-preview authority for preview branches |
-| Storage | its own PostgreSQL database (schema `automation`, pgmq queues); a staging store for run outputs (`local`, `redis` or `seaweed`) |
+| Storage | its own PostgreSQL database (schemas `automation` and, for the workflow engine, `engine`; pgmq queues); a staging store for run outputs (`local`, `redis` or `seaweed`) |
 | Image | `ghcr.io/collite/automation` |
 | Helm value key | `automation` (opt-in: off by default in the umbrella chart) |
 
@@ -70,6 +70,15 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/runs/{id}/actions/{a}/outcome` | Record per-key delivery outcomes (`key`, `status`, `at`, `detail?`) in the protocol. |
 | POST | `/automation/runs/{id}/revert` | Apply the inverse of a committed batch as a new batch. Needs the world's ops role. |
 | GET | `/automation/runs/{id}/digest` | The run's `notify` entries grouped by `who`, rendered as text and HTML. `?group=`, `?action=` (default `notify`), `?lang=` (default `en`). |
+
+**Workflow runs**
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. |
+| GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
+
+The service serves no workflow yet, so `POST` answers `404 workflow_unknown`. See [Workflow runs](#workflow-runs).
 
 ### Recipe evaluation tracing
 
@@ -138,8 +147,46 @@ are the `ErrorCode` enum in
 [`api/Errors.kt`](https://github.com/Collite/ttr-server/blob/master/services/automation/src/main/kotlin/org/tatrman/automation/api/Errors.kt);
 common ones: `401 unauthenticated`, `403 identity`, `404 recipe` / `deployment`, `409 recipe-stale`, `409 superseded`,
 `409 close-not-ready`, `409 run-closed`, `410 staging-released`, `501 preview-unsupported`, `503 run-abandoned`,
-`503 paused`, `504 budget`. A refusal with a 5xx status also leaves one WARN line,
+`503 paused`, `504 budget`. The codes of `/automation/requests` are `RequestErrorCode` in `api/RequestErrors.kt`, written
+with underscores. A refusal with a 5xx status also leaves one WARN line,
 `refused <status> <code> runId=<id or -> method=<method>`, without the message or any authored name.
+
+## Workflow runs
+
+A workflow is a process the service takes through its steps by itself, with the CIB seven engine as a library in the
+same process. A caller asks for a run and reads one result. The caller's own `requestId` makes a repeated request
+harmless:
+
+- An id belongs to the client the token was issued to (`azp`, else `client_id`). A token that names no client is
+  refused with `403 client_unknown`. Another client's run is `404 request_unknown`.
+- The same id with the same content is the same run. The content is the workflow, the key and the deployment; the order
+  of names and the spelling of a number (`1`, `1.0`) do not matter. The callback and the origin are not part of it.
+- The same id with another content is `409 request_id_conflict`. An id is never freed, also not by a failed run: another
+  try is a new request with a new id.
+
+`callback` is recorded and not called yet.
+
+The run's row and the engine's instance are written in one transaction, so a run that was acknowledged will be worked on,
+also after a restart. What a step did is kept in the ledger's journal (`automation.effects`), and the journal decides
+whether a step may run when the engine enters it, for the first time or again:
+
+| The step's row | What happens |
+|---|---|
+| none | The row is written as started, then the step runs. |
+| finished | The step keeps its answer and does not run. |
+| started, and a repeat does no harm (every read; a write that says so of itself) | The step runs again. |
+| started, any other write | Nothing is sent. The effect is `done_not_confirmed` and the run goes on. |
+
+A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
+deadline, and the first end wins. The result says `done` or `failed`; a failed run names the `step`, the `kind` (`step` or
+`deadline`) and a `message`. `effects` lists every write that may have happened: `done_confirmed`, or `done_not_confirmed`
+with `why` (`restart`, `no_answer`, `target_error` or `deadline`).
+
+The engine's tables hold the run's id, its deadline and each step's outcome (`ok` or `failed`), and no business data.
+Each step in flight holds one database connection with an open transaction for as long as it runs. The engine has pools
+of its own, up to `engine.threads` + 7 connections, and turns the session limits
+`idle_in_transaction_session_timeout` and `transaction_timeout` off for them. A database that refuses this stops the start
+with a message. Behind a connection pooler, use one that keeps a session per client.
 
 ## Configuration
 
@@ -152,7 +199,7 @@ Five keys have no default and the service stops at start naming every missing on
 |---|---|---|
 | `AUTOMATION_SERVER_PORT` | `7131` | HTTP port. |
 | `AUTOMATION_DB_HOST` (`db.host`) | required | Ledger PostgreSQL host. |
-| `AUTOMATION_DB_PORT` / `_NAME` / `_USER` / `_PASSWORD` | `5432` / `automation` / `automation` / empty | Ledger database. The user must own the database; Flyway migrates schema `automation` at start, before the HTTP port opens. |
+| `AUTOMATION_DB_PORT` / `_NAME` / `_USER` / `_PASSWORD` | `5432` / `automation` / `automation` / empty | Ledger database. The user must own the database; Flyway migrates schemas `automation` and `engine` at start, before the HTTP port opens. |
 | `AUTOMATION_DOOR_QUERY_URL` (`door.queryUrl`) | required | `query` gRPC address. |
 | `AUTOMATION_DOOR_METADATA_URL` (`door.metadataUrl`) | required | `metadata` gRPC address. |
 | `AUTOMATION_DOOR_ROUTES` (`door.routes`) | empty | `world/storage=alias` pairs, comma-separated: the `query` world each logical storage reads through (each alias must exist in query's `QUERY_WORLDS`). An unmapped storage refuses before any read. |
@@ -183,7 +230,11 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_STAGING_URL` | unset | Redis `redis[s]://…` URL, or the S3 endpoint origin. |
 | `AUTOMATION_STAGING_BUCKET` | unset | Dedicated unversioned bucket; required for `seaweed`. |
 | `AUTOMATION_STAGING_PREFIX` / `_REGION` / `_ANONYMOUS` | `automation/staging` / `us-east-1` / `false` | Namespace in the store, S3 region, anonymous S3. S3 credentials come from the AWS default provider chain. |
-| `AUTOMATION_ENGINE_URL` / `_CA` / `_CLIENT_ID` (`engine.*`) | unset / unset / `process-engine` | The process engine's REST base, its CA (PEM path) and the IdP client it is called as; `engine.timeout` `5s`. Unset disables engine checks. |
+| `AUTOMATION_ENGINE_URL` / `_CA` / `_CLIENT_ID` (`engine.*`) | unset / unset / `process-engine` | The process engine's REST base, its CA (PEM path) and the IdP client it is called as; `engine.timeout` `5s`. Unset disables engine checks. This is the engine outside; the next rows are the one inside the service. |
+| `HOSTNAME` (`engine.replica`) | the host's name | The name that owns the locks of the workflow jobs this process runs. Unique among live processes; a process that starts under the name of a dead one takes over its jobs at once. |
+| `AUTOMATION_ENGINE_THREADS` (`engine.threads`) | `10` | Workflow steps in flight at most (1 to 256). |
+| `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
+| `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end. |
 | `AUTOMATION_RUNNER_WORKERS` (`runner.workers`) | `4` | Evaluation consumers (1 to 256). |
 | `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |

@@ -112,6 +112,18 @@ dependencies {
     implementation(libs.flyway.core)
     implementation(libs.flyway.pgsql)
 
+    // The workflow engine, a library in this process. Left out: Spring (only its XML configuration reader uses it) and
+    // the Scala FEEL engine (DMN is off).
+    implementation(libs.cibseven.engine) {
+        exclude(group = "org.springframework")
+        exclude(group = "org.camunda.feel")
+        exclude(group = "org.cibseven.feel")
+        exclude(group = "org.scala-lang")
+        exclude(group = "com.lihaoyi")
+    }
+    implementation(libs.java.uuid.generator)
+    implementation(libs.hikaricp)
+
     // Identity (S0.3): the shared LR G2b bearer verifier (RS256 over the realm's JWKS) and the Keycloak
     // client-credentials provider for the named identities; java-jwt reads the verified token's claims.
     implementation(project(":shared:libs:kotlin:mcp-identity"))

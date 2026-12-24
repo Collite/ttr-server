@@ -21,6 +21,7 @@ flowchart LR
     subgraph au["automation"]
         api["Run API<br/>/automation/..."]
         runner["Runner<br/>(DuckDB, Arrow)"]
+        engine["Workflow engine<br/>(library)"]
         ledger[("Ledger<br/>PostgreSQL + pgmq")]
         staging[("Staging<br/>local · Redis · S3")]
     end
@@ -35,6 +36,8 @@ flowchart LR
     api -- "model status (gRPC)" --> metadata
     runner --> staging
     api --> ledger
+    api -- "workflow runs" --> engine
+    engine --> ledger
     git -- "refresh" --> api
 ```
 
@@ -103,6 +106,15 @@ written but before its close committed. When such a run is abandoned, its protoc
 `deadline-exceeded` and is sealed. The entry counts the rows by outcome, so the writes stay visible. It is a snapshot at
 that moment: the batch stays a preview and cannot be reverted, and the program's next window reads the same range again.
 Runs abandoned by an earlier version have no such entry; their rows are in the run's batch.
+
+## Workflow runs
+
+Beside recipe runs, which a caller takes through open, evaluate and close, the service can run a **workflow** by itself:
+the caller asks once (`POST /automation/requests`) under an id of its own and reads one result. An engine inside the
+service keeps the order of the steps and the run's deadline; the ledger's journal records each step before it runs and
+decides what may be repeated after a crash. A write whose answer was lost is never sent twice unless the step says that a
+repeat does no harm; the result then says `done_not_confirmed`. No workflow is served yet. Rules and routes:
+[unit page](../reference/units/automation.md#workflow-runs).
 
 ## Working with a process engine
 

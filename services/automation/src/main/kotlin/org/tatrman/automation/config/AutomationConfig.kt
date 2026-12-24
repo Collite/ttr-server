@@ -223,6 +223,65 @@ data class EngineConfig(
     val timeout: Duration = Duration.ofSeconds(5),
 )
 
+/**
+ * The embedded workflow engine (`automation.engine.*`, beside the outside engine's keys) and the request API. [replica]
+ * owns the locks of the jobs this process runs: the pod's name, unique among the live replicas.
+ */
+data class WorkflowConfig(
+    val replica: String,
+    val threads: Int = 10,
+    val lockTime: Duration = Duration.ofSeconds(30),
+    val lockRenew: Duration = Duration.ofSeconds(10),
+    val acquireWait: Duration = Duration.ofSeconds(1),
+    val acquireMaxWait: Duration = Duration.ofSeconds(5),
+    val defaultDeadline: Duration = Duration.ofMinutes(2),
+) {
+    init {
+        require(replica.isNotBlank()) { "automation.engine.replica must not be blank" }
+        require(threads in 1..256) { "automation.engine.threads must be in 1..256" }
+        require(lockRenew > Duration.ZERO && lockRenew < lockTime) {
+            "automation.engine.lockRenewSeconds must be positive and below lockSeconds"
+        }
+        require(acquireWait > Duration.ZERO && acquireWait <= acquireMaxWait) {
+            "automation.engine.acquireWaitMs must be positive and at most acquireMaxWaitMs"
+        }
+        require(defaultDeadline > Duration.ZERO) { "automation.requests.defaultDeadline must be positive" }
+    }
+
+    internal companion object {
+        /** An absent key takes the default above. */
+        fun load(c: Config): WorkflowConfig {
+            val d = WorkflowConfig(replicaName(c))
+
+            fun long(
+                path: String,
+                default: Long,
+            ) = if (c.hasPath(path)) c.getLong(path) else default
+            return WorkflowConfig(
+                replica = d.replica,
+                threads = if (c.hasPath("engine.threads")) c.getInt("engine.threads") else d.threads,
+                lockTime = Duration.ofSeconds(long("engine.lockSeconds", d.lockTime.seconds)),
+                lockRenew = Duration.ofSeconds(long("engine.lockRenewSeconds", d.lockRenew.seconds)),
+                acquireWait = Duration.ofMillis(long("engine.acquireWaitMs", d.acquireWait.toMillis())),
+                acquireMaxWait = Duration.ofMillis(long("engine.acquireMaxWaitMs", d.acquireMaxWait.toMillis())),
+                defaultDeadline =
+                    if (c.hasPath("requests.defaultDeadline")) {
+                        c.getDuration("requests.defaultDeadline")
+                    } else {
+                        d.defaultDeadline
+                    },
+            )
+        }
+
+        private fun replicaName(c: Config): String =
+            (if (c.hasPath("engine.replica")) c.getString("engine.replica") else "").ifBlank {
+                java.net.InetAddress
+                    .getLocalHost()
+                    .hostName
+            }
+    }
+}
+
 data class RetentionConfig(
     val stagingHours: Long,
     val graceHours: Long,
@@ -327,6 +386,7 @@ data class AutomationConfig(
     val query: QueryConfig = QueryConfig(),
     val engine: EngineConfig = EngineConfig(),
     val ops: OpsConfig = OpsConfig(),
+    val workflow: WorkflowConfig = WorkflowConfig(replica = "automation"),
 ) {
     init {
         require(auth.audience != null || ops == OpsConfig()) { "automation.ops requires automation.auth.audience" }
@@ -468,6 +528,7 @@ data class AutomationConfig(
                         ) { "automation config: invalid engine.timeout" }
                     },
                 ops = OpsConfig.load(c),
+                workflow = WorkflowConfig.load(c),
             )
         }
 
@@ -505,7 +566,9 @@ data class AutomationConfig(
                 val (world, schema) = parts
                 require(world !in result) { "automation.pgSchemas repeats world $world" }
                 require(schema !in result.values) { "automation.pgSchemas shares schema $schema across worlds" }
-                require(schema !in setOf("automation", "pgmq", "information_schema") && !schema.startsWith("pg_")) {
+                require(
+                    schema !in setOf("automation", "engine", "pgmq", "information_schema") && !schema.startsWith("pg_"),
+                ) {
                     "automation.pgSchemas names a reserved schema"
                 }
                 result[world] = schema

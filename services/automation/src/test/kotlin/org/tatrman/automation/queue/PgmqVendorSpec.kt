@@ -48,7 +48,7 @@ class PgmqVendorSpec :
             File("src/main/resources/db/LICENSE-pgmq").readText() shouldContain "The PostgreSQL License"
         }
 
-        "the migrations are ordered through V17, the offline import replay ledger" {
+        "the migrations are ordered through V19, the workflow engine's tables" {
             migrations.list()!!.sortedBy { it.substringAfter("V").substringBefore("__").toInt() } shouldContainExactly
                 listOf(
                     "V1__ledger.sql",
@@ -68,6 +68,8 @@ class PgmqVendorSpec :
                     "V15__run_refusal_island.sql",
                     "V16__run_route_history.sql",
                     "V17__offline_run_imports.sql",
+                    "V18__workflow_runs.sql",
+                    "V19__workflow_engine.sql",
                 )
         }
     })
