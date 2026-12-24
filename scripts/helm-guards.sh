@@ -83,6 +83,30 @@ else
   rc=1
 fi
 
+# The gRPC ports of dispatch and the PostgreSQL worker can be closed to all but their one caller; off by default.
+policies_off=$(helm template tatrman-server "$CHART" --namespace ttr-server -f "$CHART/fixtures/values-minimal.yaml")
+policies_on=$(helm template tatrman-server "$CHART" --namespace ttr-server -f "$CHART/fixtures/values-minimal.yaml" \
+  --set dispatch.networkPolicy.enabled=true --set postgres.networkPolicy.enabled=true)
+# <subchart> <caller> <gRPC port>: the pods the policy selects, the one caller, and the port it may reach
+admits_only() {
+  local policy
+  policy=$(awk -v src="# Source: tatrman-server/charts/$1/templates/networkpolicy.yaml" \
+    '$0 == src { on = 1; next } /^---$/ { on = 0 } on' <<<"$policies_on")
+  [ "$(grep -c 'app.kubernetes.io/name: ' <<<"$policy")" = 3 ] &&
+    grep -A2 'matchLabels:$' <<<"$policy" | grep -q "^      app.kubernetes.io/name: $1$" &&
+    grep -A8 '    - from:$' <<<"$policy" | grep -q "app.kubernetes.io/name: $2$" &&
+    grep -A8 '    - from:$' <<<"$policy" | grep -q "port: $3 }"
+}
+if ! grep -q 'kind: NetworkPolicy' <<<"$policies_off" && [ "$(grep -c '^kind: NetworkPolicy$' <<<"$policies_on")" = 2 ] &&
+  admits_only dispatch query 7291 && admits_only postgres dispatch 7303; then
+  echo "✓ dispatch and postgres: network policies are off by default and admit one caller each when on"
+else
+  echo "✗ dispatch and postgres: network policies do not match their setting" >&2
+  rc=1
+fi
+expect_refusal "dispatch: a network policy that admits everybody" "networkPolicy.grpcFrom is empty" \
+  --set dispatch.networkPolicy.enabled=true --set-json 'dispatch.networkPolicy.grpcFrom=[]'
+
 # MW-P1 S1.5: optional CN configuration must remain compatible with legacy env values/Secret refs.
 scripts/helm-metadata-cn.sh || rc=1
 expect_refusal "metadata: CN DB Secret without a key" "CN Secret key is required for METADATA_CN_DB_PASSWORD" \

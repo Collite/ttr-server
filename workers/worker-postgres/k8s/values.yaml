@@ -67,3 +67,13 @@ podAnnotations: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# Who may call the gRPC port: dispatch only. The worker asks no policy: whoever reaches it executes with its database
+# logins. OFF by default; turn it on in a cluster that enforces network policies. A caller in another namespace needs
+# its own entry with a namespaceSelector.
+networkPolicy:
+  enabled: false
+  grpcFrom:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: dispatch

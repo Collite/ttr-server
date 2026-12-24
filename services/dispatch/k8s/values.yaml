@@ -84,3 +84,13 @@ configFragment:
   content: ""
   mountPath: /etc/tatrman/conf.d
   key: overlay.conf
+
+# Who may call the gRPC port: query only. dispatch asks no policy, so whoever reaches it can have rows written and, on a
+# connection a worker reports for them, stored procedures executed. OFF by default; turn it on in a cluster that
+# enforces network policies. A caller in another namespace needs its own entry with a namespaceSelector.
+networkPolicy:
+  enabled: false
+  grpcFrom:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: query
