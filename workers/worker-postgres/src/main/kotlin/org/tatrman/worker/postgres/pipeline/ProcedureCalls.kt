@@ -34,6 +34,7 @@ import org.tatrman.plan.v1.ParameterBinding
 import org.tatrman.plan.v1.ProcedureCall
 import org.tatrman.worker.postgres.arrow.ArrowIpcSerializer
 import org.tatrman.worker.postgres.connection.ConnectionPoolManager
+import org.tatrman.worker.postgres.connection.commitSeen
 import org.tatrman.worker.v1.ExecuteRequest
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -129,13 +130,7 @@ internal class ProcedureCalls(
             currentCoroutineContext().ensureActive()
 
             phase = Phase.COMMITTING
-            connection.clearWarnings()
-            connection.commit()
-            // After a COMMIT refused with 26000 the driver sends it again by itself. That one finds no transaction, and
-            // the database answers with a warning and success.
-            if (generateSequence(connection.warnings) { it.nextWarning }.any { it.sqlState == NO_TRANSACTION }) {
-                error("the commit found no transaction")
-            }
+            connection.commitSeen()
             phase = Phase.COMMITTED
             return Outcome.Row(sql, schema, bytes)
         } catch (t: Throwable) {
@@ -381,7 +376,6 @@ internal class ProcedureCalls(
         /** SQLSTATE class 08, and of class 57 the codes of a session that the database ended. */
         private const val CONNECTION_EXCEPTION = "08"
         private const val OPERATOR_INTERVENTION_SHUTDOWN = "57P"
-        private const val NO_TRANSACTION = "25P01"
 
         private val INTEGERS = setOf("int2", "int4", "int8", "numeric")
         private val OUTPUTS =

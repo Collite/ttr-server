@@ -31,6 +31,14 @@ UUID. A missing or invalid tenant fails closed (`tenant_id_required`, nothing ru
 does not own the tables, so the database enforces its policies. Reads on write-capable connections run in explicit
 read-only transactions.
 
+**Row writes.** One request is one transaction, on a connection that is not `read-only`. It answers one batch with one row
+per write: `seq`, `rows_affected` and `prior`. That batch comes only after a commit that the worker has seen succeed. A
+write that fails is the message `worker_execution_failed` or the translator's own code, and its text says where:
+
+- `row_writes seq N: …`: the write at position N failed and the whole request was rolled back.
+- `row_writes commit: …`: the commit failed. Nothing may be stored, but a session lost at the commit can have written
+  everything. Read the rows back before you send them again.
+
 **Stored procedures.** A plan that is a `ProcedureCall` is executed as one prepared `CALL "schema"."name"("p" => ?, …)`:
 names quoted, parameters by name, every value bound. It needs PostgreSQL 14 or later. The answer is one batch with one
 row: the column `code` (int32), read from the output parameter that `code_out` names, then one column per declared
