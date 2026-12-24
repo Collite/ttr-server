@@ -456,6 +456,8 @@ class AnswerRunSpec :
             val opener = f.start()
             val realm = TestRealm()
             val dir = tempdir().toPath()
+            // Not the schema of the other specs: they load another bundle, and its tables have other columns.
+            val tables = "two_processes"
             val redis =
                 GenericContainer(DockerImageName.parse("mirror.gcr.io/library/redis:8.2.2-alpine"))
                     .withExposedPorts(6379)
@@ -479,6 +481,7 @@ class AnswerRunSpec :
                     """
                     automation.bundle.git.url = "${source.toURI()}"
                     automation.devRoutes = true
+                    automation.pgSchemas = "demo=$tables"
                     """.trimIndent()
                 val shared =
                     settings +
@@ -493,7 +496,13 @@ class AnswerRunSpec :
 
                 fun Replica.serves() {
                     ready()
-                    await("$name serves the bundle") { get("/automation/health").body().takeIf { "\"commit\"" in it } }
+                    val serving =
+                        runCatching {
+                            await("$name serves the bundle") {
+                                get("/automation/health").body().takeIf { "\"commit\"" in it }
+                            }
+                        }
+                    withClue(log().takeLast(3000)) { serving.isSuccess shouldBe true }
                 }
 
                 fun undecided() {
@@ -536,6 +545,7 @@ class AnswerRunSpec :
                         .decided!!["decision"] shouldBe JsonPrimitive("reject")
                 }
             } finally {
+                transaction { exec("DROP SCHEMA IF EXISTS $tables CASCADE") }
                 redis.stop()
                 opener.shutdown()
                 realm.close()
