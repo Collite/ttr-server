@@ -248,6 +248,13 @@ class ProcedureFixture : AutoCloseable {
                 result_code := 0;
             END $D;
 
+            CREATE PROCEDURE sales.no_outputs(p_code int)
+            $HEAD
+            BEGIN
+                PERFORM nextval('sales.runs');
+                INSERT INTO sales.calls VALUES ('no-outputs', 0, NULL);
+            END $D;
+
             CREATE PROCEDURE sales.no_code(OUT result_code int)
             $HEAD
             BEGIN
@@ -259,7 +266,9 @@ class ProcedureFixture : AutoCloseable {
             CREATE TABLE sales.late (seconds int NOT NULL);
             CREATE FUNCTION sales.at_commit() RETURNS trigger LANGUAGE plpgsql AS $D
             BEGIN
-                IF NEW.seconds < 0 THEN
+                IF NEW.seconds = -2 THEN
+                    RAISE EXCEPTION 'refused at commit' USING ERRCODE = '26000';
+                ELSIF NEW.seconds < 0 THEN
                     RAISE EXCEPTION 'refused at commit' USING ERRCODE = '23503';
                 END IF;
                 PERFORM pg_sleep(NEW.seconds);

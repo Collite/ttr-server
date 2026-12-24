@@ -54,7 +54,8 @@ output.
   the message's `target_code`; the worker's statement timeout arrives as `57014`. `procedure_shape`: the call cannot be
   bound, or its row cannot be read as declared. `procedure_not_started`: the call could not begin.
 - **A gRPC status says nothing about what stayed.** The worker gives one (`UNAVAILABLE`) when the session was lost or the
-  fate of the commit is unknown. A caller must not take it for "not executed".
+  fate of the commit is unknown. A caller must not take it for "not executed". A commit that the database refuses with
+  `26000` ends so too: the driver sends that commit again, and the second one hides the refusal.
 - **A caller that has gone,** or whose deadline has passed, has its statement cancelled and rolled back. A worker that is
   killed cancels nothing: the statement runs to its end in the database and is then undone, unless its commit was
   already sent.

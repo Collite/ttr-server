@@ -129,7 +129,13 @@ internal class ProcedureCalls(
             currentCoroutineContext().ensureActive()
 
             phase = Phase.COMMITTING
+            connection.clearWarnings()
             connection.commit()
+            // After a COMMIT refused with 26000 the driver sends it again by itself. That one finds no transaction, and
+            // the database answers with a warning and success.
+            if (generateSequence(connection.warnings) { it.nextWarning }.any { it.sqlState == NO_TRANSACTION }) {
+                error("the commit found no transaction")
+            }
             phase = Phase.COMMITTED
             return Outcome.Row(sql, schema, bytes)
         } catch (t: Throwable) {
@@ -173,11 +179,15 @@ internal class ProcedureCalls(
         }
         val state = (t as? SQLException)?.sqlState.orEmpty()
         val sessionLost = state.startsWith(CONNECTION_EXCEPTION) || state.startsWith(OPERATOR_INTERVENTION_SHUTDOWN)
-        if (sessionLost || !undone) return null
+        if (sessionLost) return null
         val raised = (t as? PSQLException)?.serverErrorMessage
+        // An ERROR has undone the transaction by itself, also when the pool has dropped the connection since.
+        if (!undone && raised?.severity != "ERROR") return null
         return when (phase) {
             Phase.CALLING ->
                 raised?.let { Outcome.Refused(PROCEDURE_FAILED, it.message ?: message, state, sql) }
+                    // The driver's own word, such as an answer without any row, and the call is rolled back.
+                    ?: Outcome.Refused(PROCEDURE_SHAPE, message, sql = sql)
             // Only a plain ERROR refuses a commit. After anything graver the session is gone, and the commit unknown.
             Phase.COMMITTING ->
                 raised
@@ -371,6 +381,7 @@ internal class ProcedureCalls(
         /** SQLSTATE class 08, and of class 57 the codes of a session that the database ended. */
         private const val CONNECTION_EXCEPTION = "08"
         private const val OPERATOR_INTERVENTION_SHUTDOWN = "57P"
+        private const val NO_TRANSACTION = "25P01"
 
         private val INTEGERS = setOf("int2", "int4", "int8", "numeric")
         private val OUTPUTS =

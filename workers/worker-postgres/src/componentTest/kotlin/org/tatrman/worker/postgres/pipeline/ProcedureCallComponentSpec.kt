@@ -177,6 +177,33 @@ class ProcedureCallComponentSpec :
             db.calls() shouldBe 0L
         }
 
+        // The driver sends such a COMMIT a second time; it finds no transaction, and the database calls that a success.
+        "a commit refused with 26000 is a status, never the row" {
+            val failed = shouldThrow<StatusException> { execute(call("sales.late_commit", keyed(-2))) }
+            failed.status.code shouldBe Status.Code.UNAVAILABLE
+            db.runs() shouldBe 1L
+            db.calls() shouldBe 0L
+        }
+
+        "an error after which the pool drops the connection is procedure_failed too" {
+            val message = execute(call("sales.raises", listOf("p_state" to "0A000"), emptyList())).refusal()
+            message.code shouldBe "procedure_failed"
+            message.targetCode shouldBe "0A000"
+            db.runs() shouldBe 1L
+            db.calls() shouldBe 0L
+        }
+
+        // The driver tells a lost session by these classes, and so does the worker: nobody knows, although it is alive.
+        "a procedure that raises the code of a lost session itself is a status" {
+            for (state in listOf("57P01", "08006")) {
+                val request = call("sales.raises", listOf("p_state" to state), emptyList())
+                val failed = shouldThrow<StatusException> { execute(request) }
+                (state to failed.status.code) shouldBe (state to Status.Code.UNAVAILABLE)
+            }
+            db.runs() shouldBe 2L
+            db.calls() shouldBe 0L
+        }
+
         "a parameter left out is the database's error, and nothing runs" {
             val message = execute(call("sales.release_order", listOf("p_order" to 1L))).refusal()
             message.code shouldBe "procedure_failed"
@@ -255,6 +282,13 @@ class ProcedureCallComponentSpec :
                 }
             }
             db.runs() shouldBe 5L
+            db.calls() shouldBe 0L
+        }
+
+        "a procedure without any output is procedure_shape, and the call is undone" {
+            val request = call("sales.no_outputs", listOf("p_code" to 1L), emptyList(), codeOut = "p_code")
+            execute(request).refusal().code shouldBe "procedure_shape"
+            db.runs() shouldBe 1L
             db.calls() shouldBe 0L
         }
 
