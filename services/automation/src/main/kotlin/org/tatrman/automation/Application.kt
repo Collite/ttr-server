@@ -230,8 +230,11 @@ fun Application.module(
     val query = GrpcQueryRun(automation.door.queryUrl)
     // No workflow is served yet; the engine runs, and stops the start when the database does not suit it.
     val workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow)
+    val draining = AtomicBoolean()
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
+        // Before the database goes: a request that still comes is refused, not answered with its failure.
+        draining.set(true)
         runBlocking(Dispatchers.Default) { execution?.shutdown() }
         try {
             query.close()
@@ -247,7 +250,6 @@ fun Application.module(
             }
         }
     }
-    val draining = AtomicBoolean()
     refusingWhile(draining::get)
     monitor.subscribe(ApplicationStopping) { draining.set(true) }
     monitor.subscribe(Draining) {
