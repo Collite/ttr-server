@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 
 /** Which requests are the same request. */
 class RunRequestSpec :
@@ -48,6 +52,49 @@ class RunRequestSpec :
                 ).map { it.contentHash() } + request(key).contentHash(user = "maya")
             others.forEach { it shouldNotBe base }
             others.toSet().size shouldBe others.size
+        }
+
+        "a word or a number that JSON does not have is refused, also deep inside" {
+            for (bad in listOf(
+                "TRUE",
+                "True",
+                "NULL",
+                "yes",
+                "NaN",
+                "Infinity",
+                "01",
+                "-01",
+                "+1",
+                ".5",
+                "1.",
+                "1.e5",
+                "0x1",
+                "-",
+            )) {
+                for (key in listOf("""{"n": $bad}""", """{"a": [{"n": [$bad]}]}""")) {
+                    withClue(key) {
+                        shouldThrow<AutomationException> { request(key).check() }.code shouldBe ErrorCode.BAD_REQUEST
+                    }
+                }
+            }
+        }
+
+        "every number and word of JSON passes" {
+            for (good in listOf(
+                "true",
+                "false",
+                "null",
+                "0",
+                "-0",
+                "1.0",
+                "1e0",
+                "1E+2",
+                "-12.50e-3",
+                "\"TRUE\"",
+                "\"01\"",
+            )) {
+                withClue(good) { request("""{"n": $good}""").check() }
+            }
         }
 
         "numbers keep every digit" {

@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.AppenderBase
+import org.slf4j.LoggerFactory
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** What the service and its libraries log at WARN and above while a spec runs. */
+class Logged : AutoCloseable {
+    private val events = CopyOnWriteArrayList<ILoggingEvent>()
+    private val root = LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger
+    private val appender =
+        object : AppenderBase<ILoggingEvent>() {
+            override fun append(event: ILoggingEvent) {
+                if (event.level.isGreaterOrEqual(Level.WARN)) events += event
+            }
+        }
+
+    init {
+        appender.context = root.loggerContext
+        appender.start()
+        root.addAppender(appender)
+    }
+
+    fun errors(): List<String> = events.filter { it.level == Level.ERROR }.map { it.formattedMessage }
+
+    /** Of the deadline threads only. */
+    fun ofDeadlines(): List<String> =
+        events.filter { it.loggerName.endsWith(".DeadlineThreads") }.map { it.formattedMessage }
+
+    override fun close() {
+        root.detachAppender(appender)
+        appender.stop()
+    }
+}

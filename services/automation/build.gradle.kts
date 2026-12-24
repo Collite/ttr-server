@@ -199,6 +199,7 @@ dependencies {
     "componentTestImplementation"(libs.exposed.json)
     "componentTestImplementation"(libs.exposed.java.time)
     "componentTestImplementation"(libs.postgresql)
+    "componentTestImplementation"(libs.hikaricp)
     "componentTestImplementation"(libs.flyway.core)
     "componentTestImplementation"(libs.flyway.pgsql)
     "componentTestImplementation"(libs.typesafe.config)

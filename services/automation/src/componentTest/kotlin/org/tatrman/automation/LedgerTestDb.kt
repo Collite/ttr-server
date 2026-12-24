@@ -70,6 +70,26 @@ object LedgerTestDb {
             c.createStatement().use(block)
         }
 
+    /** Ends every session of the ledger's database but the one with the process id [except]. */
+    fun cutConnections(except: Int = 0) =
+        asSuperuser {
+            it.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity " +
+                    "WHERE datname = 'automation' AND pid <> $except",
+            )
+        }
+
+    /** The database refuses every session while [block] runs, and ends those it has. */
+    fun outage(block: () -> Unit) {
+        asSuperuser { it.execute("ALTER DATABASE automation ALLOW_CONNECTIONS false") }
+        try {
+            cutConnections()
+            block()
+        } finally {
+            asSuperuser { it.execute("ALTER DATABASE automation ALLOW_CONNECTIONS true") }
+        }
+    }
+
     /** How many migrations the first migrate applied — the schema spec's "clean database" evidence. */
     val firstMigration: Int by lazy { migrateLedger(db) }
 

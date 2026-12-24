@@ -230,6 +230,9 @@ data class EngineConfig(
 data class WorkflowConfig(
     val replica: String,
     val threads: Int = 10,
+    /** Threads beside [threads] that keep the runs' deadlines; 0 turns them off, for specs only. */
+    val deadlineThreads: Int = 2,
+    val deadlineEvery: Duration = Duration.ofMillis(500),
     val lockTime: Duration = Duration.ofSeconds(30),
     val lockRenew: Duration = Duration.ofSeconds(10),
     val acquireWait: Duration = Duration.ofSeconds(1),
@@ -239,6 +242,8 @@ data class WorkflowConfig(
     init {
         require(replica.isNotBlank()) { "automation.engine.replica must not be blank" }
         require(threads in 1..256) { "automation.engine.threads must be in 1..256" }
+        require(deadlineThreads in 0..16) { "automation.engine.deadlineThreads must be in 0..16" }
+        require(deadlineEvery > Duration.ZERO) { "automation.engine.deadlineEveryMs must be positive" }
         require(lockRenew > Duration.ZERO && lockRenew < lockTime) {
             "automation.engine.lockRenewSeconds must be positive and below lockSeconds"
         }
@@ -260,6 +265,9 @@ data class WorkflowConfig(
             return WorkflowConfig(
                 replica = d.replica,
                 threads = if (c.hasPath("engine.threads")) c.getInt("engine.threads") else d.threads,
+                deadlineThreads =
+                    if (c.hasPath("engine.deadlineThreads")) c.getInt("engine.deadlineThreads") else d.deadlineThreads,
+                deadlineEvery = Duration.ofMillis(long("engine.deadlineEveryMs", d.deadlineEvery.toMillis())),
                 lockTime = Duration.ofSeconds(long("engine.lockSeconds", d.lockTime.seconds)),
                 lockRenew = Duration.ofSeconds(long("engine.lockRenewSeconds", d.lockRenew.seconds)),
                 acquireWait = Duration.ofMillis(long("engine.acquireWaitMs", d.acquireWait.toMillis())),

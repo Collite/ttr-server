@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.workflow.WorkflowRig.Companion.replicas
 import org.tatrman.automation.workflow.WorkflowRig.Companion.rig
 import java.io.File
 import java.nio.file.Files
@@ -143,6 +144,56 @@ class WorkflowEngineSpec :
                     first
                 go.countDown()
                 it.sealed(run).text("status") shouldBe "done"
+            }
+        }
+
+        "a step whose lock was lost before it began is left to its new owner; the first replica has one job thread" {
+            val calls = CopyOnWriteArrayList<UUID>()
+            val gates = List(2) { CountDownLatch(1) }
+            val steps =
+                StandIns(
+                    mapOf(
+                        "a" to
+                            write {
+                                calls += it.run
+                                gates[calls.size - 1].await()
+                                StepAnswer.Done()
+                            },
+                    ),
+                )
+            replicas(steps, first = WorkflowConfig("replica-0", threads = 1), start = false) { a, b ->
+                try {
+                    a.engine.start()
+                    val first = a.request("first")
+                    await("the only job thread is in a call") { calls.firstOrNull() }
+                    val second = a.request("second")
+
+                    // Waiting in the first replica's queue its lock is not renewed; here it lapses at once.
+                    fun lapse() =
+                        a.execute(
+                            "UPDATE engine.act_ru_job j SET lock_exp_time_ = now() - interval '1 minute' " +
+                                "FROM engine.act_ru_execution e WHERE e.id_ = j.process_instance_id_ " +
+                                "AND e.business_key_ = ? AND j.lock_owner_ = 'replica-0'",
+                            second.toString(),
+                        )
+                    await("the first replica has queued the second run's step") { lapse().takeIf { it > 0 } }
+                    b.engine.start()
+                    await("the other replica performs it") {
+                        lapse()
+                        calls.getOrNull(1)
+                    } shouldBe second
+                    gates[0].countDown()
+                    a.sealed(first).text("status") shouldBe "done"
+                    // The first replica's thread is free and has taken the second run's step from its queue.
+                    Thread.sleep(3000)
+                    a.journal(second) shouldContainExactly listOf("a started - 1")
+                    gates[1].countDown()
+                    a.sealed(second).text("status") shouldBe "done"
+                    a.journal(second) shouldContainExactly listOf("a finished ok done_confirmed 1")
+                    calls shouldContainExactly listOf(first, second)
+                } finally {
+                    gates.forEach { it.countDown() }
+                }
             }
         }
 

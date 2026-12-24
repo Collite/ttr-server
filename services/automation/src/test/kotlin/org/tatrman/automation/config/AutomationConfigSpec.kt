@@ -60,6 +60,8 @@ class AutomationConfigSpec :
             load(required + "\nautomation.engine.replica = \"\"").workflow.replica.isNotBlank() shouldBe true
             for ((bad, message) in listOf(
                 "engine.threads = 0" to "automation.engine.threads must be in 1..256",
+                "engine.deadlineThreads = 17" to "automation.engine.deadlineThreads must be in 0..16",
+                "engine.deadlineEveryMs = 0" to "automation.engine.deadlineEveryMs must be positive",
                 "engine.lockRenewSeconds = 30" to "automation.engine.lockRenewSeconds must be positive and below",
                 "engine.acquireWaitMs = 5001" to "automation.engine.acquireWaitMs must be positive and at most",
                 "requests.defaultDeadline = 0s" to "automation.requests.defaultDeadline must be positive",

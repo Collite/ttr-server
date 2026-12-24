@@ -13,6 +13,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.delivery.Sealing
+import org.tatrman.automation.journal.Entry
+import org.tatrman.automation.journal.Journal
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.workflow.WorkflowRig.Companion.rig
 import java.time.Duration
@@ -46,6 +48,9 @@ class WorkflowJournalSpec :
             state,
             outcome,
         )
+
+        fun WorkflowRig.sections(run: UUID) =
+            rows("SELECT section FROM automation.run_protocol WHERE run = ? ORDER BY at, seq", run) { it.getString(1) }
 
         fun failure(result: JsonObject) = result.getValue("failure").jsonObject
 
@@ -328,6 +333,64 @@ class WorkflowJournalSpec :
                 it.journal(run) shouldContainExactly listOf("a not_confirmed done_not_confirmed 1")
                 // An end the engine enters again, or the other end of the same run.
                 Sealing(it.db).seal(run, null, null)
+                it.result(run) shouldBe result
+            }
+        }
+
+        "an answer that comes after the run was sealed leaves no trace: a read in flight stays as it was" {
+            val go = CountDownLatch(1)
+            val steps =
+                StandIns(
+                    mapOf(
+                        "a" to
+                            read {
+                                go.await()
+                                StepAnswer.Done(JsonObject(mapOf("rows" to JsonPrimitive(3))))
+                            },
+                    ),
+                    Duration.ofSeconds(2),
+                )
+            rig(steps) {
+                try {
+                    val run = it.request("r")
+                    val result = it.sealed(run)
+                    go.countDown()
+                    it.engineIsEmpty()
+                    it.result(run) shouldBe result
+                    it.journal(run) shouldContainExactly listOf("a started - 1")
+                    it.sections(run) shouldContainExactly listOf("request", "result")
+                } finally {
+                    go.countDown()
+                }
+            }
+        }
+
+        "a second answer for a finished step changes nothing" {
+            rig(StandIns(mapOf("a" to read())), start = false) {
+                it.engine.deploy(it.workflows.all().single())
+                val run = it.request("r")
+                val step = read()
+                val journal = Journal(it.db, "replica-0")
+                journal.enter(run, "a", step, "instance") shouldBe Entry.Perform(1)
+                journal.enter(run, "a", step, "instance") shouldBe Entry.Perform(2)
+                journal.finish(run, "a", step, 2, StepAnswer.Done(JsonObject(mapOf("rows" to JsonPrimitive(3)))))
+                journal.finish(run, "a", step, 1, StepAnswer.Failed("no such order"))
+                it.journal(run) shouldContainExactly listOf("a finished ok - 2")
+                it.rows("SELECT output ->> 'rows' FROM automation.effects") { r -> r.getString(1) } shouldBe listOf("3")
+                it.sections(run) shouldContainExactly listOf("request", "step")
+            }
+        }
+
+        "a step entered after the run was sealed is not performed" {
+            rig(StandIns(mapOf("a" to counted(write()))), start = false) {
+                it.engine.deploy(it.workflows.all().single())
+                val run = it.request("r")
+                Sealing(it.db).seal(run, "deadline", null)
+                val result = it.result(run)
+                it.engine.start()
+                it.engineIsEmpty()
+                calls.shouldBeEmpty()
+                it.journal(run).shouldBeEmpty()
                 it.result(run) shouldBe result
             }
         }

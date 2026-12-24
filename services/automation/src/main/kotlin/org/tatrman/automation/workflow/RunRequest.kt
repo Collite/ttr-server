@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.journal.NUL
@@ -88,16 +87,24 @@ data class RunRequest(
                         .joinToString(",", "{", "}") { (name, item) -> "${JsonPrimitive(name)}:${canonical(item)}" }
                 is JsonArray -> value.joinToString(",", "[", "]") { canonical(it) }
                 is JsonPrimitive ->
-                    if (value == JsonNull || value.isString || value.booleanOrNull != null) {
+                    if (value == JsonNull || value.isString || value.content in BOOLEANS) {
                         value.toString()
                     } else {
                         number(value.content)
                     }
             }
 
+        /**
+         * The parser hands on every word without quotes, and takes `TRUE` for a truth value and `01` for a number. JSON has
+         * neither, and the ledger's jsonb refuses them.
+         */
+        private val BOOLEANS = setOf("true", "false")
+        private val NUMBER = Regex("-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][-+]?[0-9]+)?")
+
         private fun number(text: String): String =
             text
                 .takeIf { it.length <= MAX_DIGITS }
+                ?.also { if (!NUMBER.matches(it)) refuse("key holds a word or a number that JSON does not have") }
                 ?.toBigDecimalOrNull()
                 ?.takeIf { it.scale() in -MAX_DIGITS..MAX_DIGITS }
                 ?.stripTrailingZeros()

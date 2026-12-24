@@ -222,6 +222,14 @@ class RequestRoutesSpec :
             }
         }
 
+        "every spelling of a number that JSON has is accepted" {
+            api(steps(CountDownLatch(0))) {
+                listOf("1e0", "-0", "1.0", "true", "null").forEachIndexed { i, value ->
+                    request(body("r$i", """{"order": $value}""")).status shouldBe HttpStatusCode.Accepted
+                }
+            }
+        }
+
         "a body no workflow could take, or the ledger could not store, is refused with 400" {
             api(steps(CountDownLatch(0))) { rig ->
                 val nul = "\\" + "u0000"
@@ -235,6 +243,12 @@ class RequestRoutesSpec :
                     body("r$nul"),
                     body("r", """{"a": ["$nul"]}"""),
                     body("r", """{"order": 1e150000}"""),
+                    body("r", """{"order": TRUE}"""),
+                    body("r", """{"order": True}"""),
+                    body("r", """{"order": 01}"""),
+                    body("r", """{"order": +1}"""),
+                    body("r", """{"order": .5}"""),
+                    body("r", """{"order": 1.}"""),
                     body("r", "[1]"),
                 )) {
                     val refused = request(bad)

@@ -2,16 +2,35 @@
 package org.tatrman.automation.workflow
 
 import org.cibseven.bpm.engine.delegate.DelegateExecution
+import org.cibseven.bpm.engine.delegate.DelegateVariableMapping
 import org.cibseven.bpm.engine.delegate.JavaDelegate
+import org.cibseven.bpm.engine.delegate.VariableScope
 import org.cibseven.bpm.engine.impl.context.Context
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity
+import org.cibseven.bpm.engine.variable.VariableMap
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.Entry
 import org.tatrman.automation.journal.Journal
+import java.time.Duration
 import java.util.UUID
 
 /** The run an execution belongs to: every process of a run carries the run's id as its business key. */
 private fun runOf(execution: DelegateExecution): UUID = UUID.fromString(execution.processBusinessKey)
+
+/** Not cut out of the definition's id: with a long key that id carries no key. */
+private fun processOf(execution: DelegateExecution): String = (execution as ExecutionEntity).processDefinition.key
+
+/** The activity that called this process; null in the run's own process. */
+private fun callerOf(execution: DelegateExecution): ExecutionEntity? =
+    (execution as ExecutionEntity).processInstance.superExecution
+
+/** Where a step stands in its run: `fetch/write` is the step `write` of the workflow that the step `fetch` runs. */
+private fun pathOf(
+    execution: DelegateExecution,
+    step: String,
+): String =
+    generateSequence(callerOf(execution), ::callerOf)
+        .fold(step) { path, caller -> "${caller.currentActivityId}/$path" }
 
 /** `${ttrStep}` in the BPMN: the one delegate behind every step; the activity's id is the step's name. */
 internal class TtrStep(
@@ -21,12 +40,11 @@ internal class TtrStep(
 ) : JavaDelegate {
     override fun execute(execution: DelegateExecution) {
         val name = execution.currentActivityId
-        // Not cut out of the definition's id: with a long key that id carries no key.
-        val process = (execution as ExecutionEntity).processDefinition.key
+        val process = processOf(execution)
         val step = checkNotNull(workflows.step(process, name)) { "process $process has no step $name" }
         val outcome =
             internals.hold(Context.getCommandContext().currentJob?.id) {
-                perform(runOf(execution), name, step, execution.processInstanceId)
+                perform(runOf(execution), pathOf(execution, name), step, execution.processInstanceId)
             }
         execution.setVariable("ttr_${name}_outcome", outcome)
     }
@@ -50,15 +68,54 @@ internal class TtrStep(
         }
 }
 
-/** `${ttrRuns}` in the BPMN: the ends of a workflow. */
+/**
+ * `${ttrRuns}` in the BPMN: the ends of a workflow, and the process a `do` runs. The normal end of a called process
+ * ends no run; any other end does, because nothing in the caller can take a failure up yet.
+ */
 class TtrRuns(
+    private val workflows: Workflows,
     private val sealing: Sealing,
 ) {
-    fun done(execution: DelegateExecution) = sealing.seal(runOf(execution), null, null)
+    fun done(execution: DelegateExecution) {
+        if (callerOf(execution) == null) sealing.seal(runOf(execution), null, null)
+    }
 
     fun end(
         execution: DelegateExecution,
         kind: String,
         step: String,
-    ) = sealing.seal(runOf(execution), kind, step.ifEmpty { null })
+    ) = sealing.seal(runOf(execution), kind, step.ifEmpty { null }?.let { pathOf(execution, it) })
+
+    /** Evaluated in the transaction of the step before the `do`; an exception here sends the run back to that step. */
+    fun called(execution: DelegateExecution): String {
+        val process = processOf(execution)
+        val activity = execution.currentActivityId
+        return checkNotNull(workflows.called(runOf(execution), process, activity)) {
+            "process $process has no workflow to run at $activity"
+        }
+    }
+}
+
+/**
+ * `${ttrRound}` in the BPMN: what a called process is given. Its file has a deadline timer of its own, which must not
+ * fire together with the run's: which of the two sealed the run would be chance.
+ */
+internal class TtrRound(
+    private val sealing: Sealing,
+) : DelegateVariableMapping {
+    override fun mapInputVariables(
+        execution: DelegateExecution,
+        variables: VariableMap,
+    ) {
+        variables["ttr_deadline"] = (sealing.rest(runOf(execution)) + MARGIN).toString()
+    }
+
+    override fun mapOutputVariables(
+        execution: DelegateExecution,
+        called: VariableScope,
+    ) = Unit
+
+    private companion object {
+        val MARGIN: Duration = Duration.ofSeconds(60)
+    }
 }
