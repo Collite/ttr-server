@@ -52,6 +52,9 @@ spec:
       {{- if and .Values.serviceAccount .Values.serviceAccount.name }}
       serviceAccountName: {{ .Values.serviceAccount.name }}
       {{- end }}
+      {{- with .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ . }}
+      {{- end }}
       {{- include "tatrman-service.initContainers" . }}
       containers:
         - name: {{ .Chart.Name }}

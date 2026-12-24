@@ -1,7 +1,15 @@
-{{- if ne (toString .Values.replicaCount) "1" }}
-{{- fail "automation: execution requires exactly one replica" }}
+{{- $kind := .Values.staging.kind }}
+{{- if not (has $kind (list "local" "redis" "seaweed")) }}
+{{- fail "automation: staging.kind must be local, redis or seaweed" }}
 {{- end }}
-{{- if ne .Values.strategy.type "Recreate" }}
-{{- fail "automation: execution requires Recreate updates" }}
+{{- if lt (int .Values.replicaCount) 1 }}
+{{- fail "automation: replicaCount must be 1 or more" }}
+{{- end }}
+{{- if and (eq $kind "local") (or (gt (int .Values.replicaCount) 1) (ne .Values.strategy.type "Recreate")) }}
+{{- fail "automation: more than one replica, or a RollingUpdate, needs a shared staging store: set staging.kind to redis or seaweed" }}
+{{- end }}
+{{- $grace := add (int .Values.engine.longestStepSeconds) 30 }}
+{{- if lt (int .Values.terminationGracePeriodSeconds) (int $grace) }}
+{{- fail (printf "automation: terminationGracePeriodSeconds must be at least %d: engine.longestStepSeconds and 30 seconds more" $grace) }}
 {{- end }}
 {{ include "tatrman-service.deployment" . }}

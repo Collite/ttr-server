@@ -16,9 +16,19 @@ with a sealed protocol. What it is and how a run flows: [automation overview](..
 | Image | `ghcr.io/collite/automation` |
 | Helm value key | `automation` (opt-in: off by default in the umbrella chart) |
 
-The service is single-replica by design: the chart sets `replicaCount: 1` and the `Recreate` update strategy, because
-a run's execution context (pinned bundle, caller credentials, open executor) lives in one process. A restart never
-rebuilds an old run's context; its durable records stay readable.
+The chart runs one replica with the `Recreate` strategy by default. More replicas, and `RollingUpdate`, need a staging
+store they share (`staging.kind` `redis` or `seaweed`); the chart does not render otherwise.
+
+- **A workflow run** (`/automation/requests`) goes on in any replica.
+- **A run that its caller drives** (`POST /automation/recipes/{name}/runs`) lives in the process that opened it: its pinned
+  bundle, the caller's credentials, the open executor. While more than one replica serves, an open is refused with
+  `409 one-replica-only` and claims nothing. An answer to a waiting run is one call and is still taken.
+- **Such a run does not outlive its process.** After a restart, an update or a scale-up its next call answers
+  `503 run-abandoned`, and the run is marked abandoned at its deadline. A dry run has written nothing: open it again, on one
+  replica. The durable records stay readable.
+
+The service learns the count from the chart's `replicaCount` (`AUTOMATION_REPLICAS`), so a change of it replaces the pods.
+`kubectl scale` and an autoscaler change the count without telling the service; do not use them.
 
 ### Identity
 

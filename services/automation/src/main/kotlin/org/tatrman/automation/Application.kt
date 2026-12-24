@@ -127,7 +127,7 @@ val Draining = EventDefinition<Application>()
  * queues, tasks and windows) → bearer
  * check (S0.3: every route under `/automation` but `/automation/health` answers 401 without a verified token) →
  * Ktor with the preview runtime and durable readers → the served bundle loaded in the background (S0.2), then
- * polled. One process owns execution contexts; the deployment uses one replica and Recreate updates.
+ * polled. One process owns a caller-driven run, so none is opened while several replicas serve.
  * There is no scheduler (D-142): the process engine's timers open runs.
  */
 fun Application.module(

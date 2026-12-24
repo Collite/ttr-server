@@ -65,23 +65,56 @@ else
   rc=1
 fi
 
-# Preview execution keeps pinned credentials and run contexts in one process.
-expect_refusal "automation: two execution replicas" "automation: execution requires exactly one replica" \
-  --set automation.enabled=true --set automation.replicaCount=2 \
-  -f "$CHART/fixtures/values-automation.yaml"
-expect_refusal "automation: overlapping rollout" "automation: execution requires Recreate updates" \
-  --set automation.enabled=true --set automation.strategy.type=RollingUpdate \
-  -f "$CHART/fixtures/values-automation.yaml"
-owner_render=$(helm template tatrman-server "$CHART" --namespace ttr-server \
-  -f "$CHART/fixtures/values-automation.yaml" \
-  --show-only charts/automation/templates/deployment.yaml)
-if grep -q '^  replicas: 1$' <<<"$owner_render" && \
-  grep -A1 '^  strategy:$' <<<"$owner_render" | grep -q '^    type: Recreate$'; then
-  echo "✓ automation: one execution replica with Recreate renders"
-else
-  echo "✗ automation: owner deployment contract drifted" >&2
-  rc=1
-fi
+# More than one process at a time, whether by the count or by a rolling update, needs a staging store they share.
+AUTOMATION=(--set automation.enabled=true -f "$CHART/fixtures/values-automation.yaml")
+SHARED=(--set automation.staging.kind=redis --set automation.staging.url=redis://redis:6379/0)
+SHARING="automation: more than one replica, or a RollingUpdate, needs a shared staging store"
+expect_refusal "automation: two replicas on local staging" "$SHARING" "${AUTOMATION[@]}" --set automation.replicaCount=2
+expect_refusal "automation: a rolling update on local staging" "$SHARING" \
+  "${AUTOMATION[@]}" --set automation.strategy.type=RollingUpdate
+expect_refusal "automation: no replica" "automation: replicaCount must be 1 or more" \
+  "${AUTOMATION[@]}" --set automation.replicaCount=0
+expect_refusal "automation: an unknown staging store" "automation: staging.kind must be local, redis or seaweed" \
+  "${AUTOMATION[@]}" --set automation.staging.kind=s3
+expect_refusal "automation: a shared store without its address" "automation: staging.url or staging.urlSecret.name is required" \
+  "${AUTOMATION[@]}" --set automation.staging.kind=redis
+expect_refusal "automation: seaweed without a bucket" "automation: staging.bucket is required" \
+  "${AUTOMATION[@]}" --set automation.staging.kind=seaweed --set automation.staging.url=http://seaweed:8333
+expect_refusal "automation: a grace period shorter than a step" "automation: terminationGracePeriodSeconds must be at least 330" \
+  "${AUTOMATION[@]}" --set automation.engine.longestStepSeconds=300
+
+automation_deployment() {
+  helm template tatrman-server "$CHART" --namespace ttr-server "${AUTOMATION[@]}" "$@" \
+    --show-only charts/automation/templates/deployment.yaml
+}
+# expect_lines <name> <render> <an extended regular expression per line that must be there>...
+expect_lines() {
+  local name="$1" render line
+  render=$(tr '\n' '~' <<<"$2")
+  shift 2
+  for line in "$@"; do
+    if ! grep -qE -e "$line" <<<"$render"; then
+      echo "✗ $name: not in the render: $line" >&2
+      rc=1
+      return
+    fi
+  done
+  echo "✓ $name"
+}
+owner="- name: HOSTNAME~ +valueFrom:~ +fieldRef:~ +fieldPath: metadata.name~"
+expect_lines "automation: one replica with Recreate" "$(automation_deployment)" \
+  '~  replicas: 1~' '~  strategy:~    type: Recreate~' '~      terminationGracePeriodSeconds: 150~' "$owner" \
+  '- name: AUTOMATION_REPLICAS~ +value: "1"~' '- name: AUTOMATION_ENGINE_LONGEST_STEP_SECONDS~ +value: "120"~'
+expect_lines "automation: two replicas with a rolling update on a shared store" \
+  "$(automation_deployment "${SHARED[@]}" --set automation.replicaCount=2 --set automation.strategy.type=RollingUpdate)" \
+  '~  replicas: 2~' '~  strategy:~    type: RollingUpdate~' '~      terminationGracePeriodSeconds: 150~' "$owner" \
+  '- name: AUTOMATION_REPLICAS~ +value: "2"~' '- name: AUTOMATION_STAGING_KIND~ +value: "redis"~' \
+  '- name: AUTOMATION_STAGING_URL~ +value: "redis://redis:6379/0"~'
+expect_lines "automation: two replicas on seaweed, its address from a Secret" \
+  "$(automation_deployment --set automation.replicaCount=2 --set automation.staging.kind=seaweed \
+    --set automation.staging.bucket=runs --set automation.staging.urlSecret.name=store)" \
+  '- name: AUTOMATION_STAGING_URL~ +valueFrom:~ +secretKeyRef:~ +name: store~ +key: url~' \
+  '- name: AUTOMATION_STAGING_BUCKET~ +value: "runs"~'
 
 # MW-P1 S1.5: optional CN configuration must remain compatible with legacy env values/Secret refs.
 scripts/helm-metadata-cn.sh || rc=1

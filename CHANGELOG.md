@@ -54,7 +54,15 @@ outside this repo could notice is in.
     `automation.bundles.author`. A bundle's files stay in the database.
   - On a stop signal the service answers everything but reads with `503 draining` and waits for workflow steps in flight, up
     to `automation.engine.longestStepSeconds` (120). Give the pod a grace period of 30 seconds more.
-  - `automation.replicas` (`AUTOMATION_REPLICAS`) above 1 needs a shared staging store. The chart still allows one replica.
+  - `automation.replicas` (`AUTOMATION_REPLICAS`) above 1 needs a shared staging store.
+
+- **`automation`: the chart runs several replicas.** `automation.replicaCount` above 1 and the strategy `RollingUpdate` render
+  when the new `automation.staging.kind` is `redis` or `seaweed`. The defaults stay one replica, `Recreate` and `local`.
+  - While more than one replica serves, `POST /automation/recipes/{name}/runs` answers `409 one-replica-only`: such a run
+    lives in the process that opened it.
+  - The pod's grace period is now 150 seconds (`automation.terminationGracePeriodSeconds`), so an update can take that long
+    while a workflow step is in flight.
+  - A staging store set through `extraEnv` or `configFragment` keeps working with one replica.
 
 - **`docwh-pipeline`: an abort stops a job's queued steps.** Before, `AbortJob` only marked the job, and what was queued
   still ran and cost. Now every step no worker holds is cancelled (`STEP_FAILED`, `job/aborted`) and its message

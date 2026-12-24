@@ -34,8 +34,8 @@ import java.util.UUID
  * it must keep them alive until [shutdown] returns. Supply the SAME clock used to construct the ledger
  * (including configured clock.skew). No credentials or executors are recovered after a process restart.
  *
- * Application installs this runtime and its authenticated routes. The deployment must keep exactly one
- * replica and use Recreate updates: pinned credentials and contexts are never routed to another process.
+ * Application installs this runtime and its authenticated routes. Pinned credentials and contexts are never routed to
+ * another process, so with several replicas ([AutomationConfig.replicas]) no run is opened here.
  */
 class RunRuntime(
     config: AutomationConfig,

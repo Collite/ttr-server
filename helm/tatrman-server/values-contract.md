@@ -216,8 +216,12 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
-| `automation.replicaCount` | int | `1` | Exactly one execution owner; other values refuse rendering. |
-| `automation.strategy.type` | string | `Recreate` | Required to avoid overlapping old/new execution owners; rolling updates refuse rendering. |
+| `automation.replicaCount` | int | `1` | Above 1 only with a shared `staging.kind`; the render fails otherwise. The service gets it as `AUTOMATION_REPLICAS`, so change it here, not with `kubectl scale` or an autoscaler. Above 1 a run that its caller drives is refused: `409 one-replica-only`. |
+| `automation.strategy.type` | string | `Recreate` | `RollingUpdate` only with a shared `staging.kind`; the render fails otherwise. |
+| `automation.terminationGracePeriodSeconds` | int | `150` | On a stop the service waits for the steps in flight. Less than `engine.longestStepSeconds` and 30 more fails the render. |
+| `automation.engine.longestStepSeconds` | int | `120` | The longest a workflow step's call may take. |
+| `automation.staging.kind` | string | `local` | `local` (the pod's own disk), `redis` or `seaweed` (S3). A kind set through `extraEnv` or `configFragment` is not seen by the render's checks. |
+| `automation.staging.url` · `.urlSecret.{name,key}` · `.bucket` | string | `""` · `""` / `url` · `""` | The shared store's address, by value or by **Secret ref** (one that holds a password); the bucket is for `seaweed`, whose credentials come from `extraEnv`. |
 | `automation.db.{host,port,name,user}` | | `""` / `5432` / `automation` / `automation` | The ledger's Postgres. The user must own the database (Flyway creates schema `automation` and pgmq's). |
 | `automation.db.passwordSecret.{name,key}` | | `""` / `password` | The password by **Secret ref**. |
 | `automation.auth.{jwksUrl,issuer}` | string | `""` | Every route but `/automation/health` and the probes verifies the bearer: RS256 against the realm's JWKS, `iss` = `issuer`. There is no unverified mode. |
