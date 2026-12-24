@@ -125,6 +125,9 @@ dependencies {
     "componentTestImplementation"(libs.arrow.memory.netty)
     "componentTestImplementation"(libs.postgresql)
     "componentTestImplementation"(libs.tatrman.ttr.translator)
+    // The kill specs talk to a worker in a process of its own.
+    "componentTestImplementation"(libs.grpc.kotlin.stub)
+    "componentTestImplementation"(libs.grpc.netty.shaded)
 }
 
 // Arrow's Netty allocator needs these JDK-module opens on the componentTest JVM, exactly as the

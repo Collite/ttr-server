@@ -4,6 +4,8 @@ package org.tatrman.worker.postgres.connection
 import com.typesafe.config.Config
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
+import org.postgresql.Driver
+import org.postgresql.PGProperty
 import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.time.Instant
@@ -62,6 +64,14 @@ class ConnectionPoolManager(
 
     /** Row DML is opt-in per declared connection; unknown ids fail closed. */
     fun isReadOnly(connectionId: String): Boolean = configs[connectionId]?.readOnly ?: true
+
+    /**
+     * The connections on which a stored procedure may be called: they write, no tenant is bound to them, and their JDBC
+     * URL leaves `autosave` at `never`. With `always` the driver repeats a failed statement even inside a transaction,
+     * and with `conservative` it hides the database's own error.
+     */
+    val procedureConnections: Set<String> =
+        configs.filterValues { !it.readOnly && !it.requiresTenantId && setsNoSavepoints(it.jdbcUrl) }.keys
 
     /** Acquires a connection from the pool for [connectionId], opening the pool on first use. */
     fun acquire(connectionId: String): Connection {
@@ -181,6 +191,12 @@ class ConnectionPoolManager(
 
     companion object {
         private val log = LoggerFactory.getLogger(ConnectionPoolManager::class.java)
+
+        /** Read by the driver's own parser, so that it is the value the driver will use. */
+        private fun setsNoSavepoints(jdbcUrl: String): Boolean =
+            Driver.parseURL(jdbcUrl, null)?.let {
+                PGProperty.AUTOSAVE.getOrDefault(it).equals("never", ignoreCase = true)
+            } ?: false
 
         fun fromConfig(config: Config): ConnectionPoolManager {
             if (!config.hasPath("connections")) return ConnectionPoolManager(emptyMap())

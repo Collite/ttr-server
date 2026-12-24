@@ -51,6 +51,7 @@ items at column 0:
 | `tatrman-service.name`, `.fullname`, `.labels`, `.selectorLabels` | Names and the `app.kubernetes.io/*` and `helm.sh/chart` labels, from the consuming chart's name and versions. |
 | `tatrman-service.image` | `<image.repository>:<tag>`; the tag is `image.tag`, else the umbrella's `global.image.tag`, else the chart's `appVersion`. |
 | `tatrman-service.configFragmentConfigMap` | The ConfigMap of the config fragment (see below); a chart includes it from a one-line template. |
+| `tatrman-service.grpcNetworkPolicy` | The NetworkPolicy of the gRPC port, when `networkPolicy.enabled` is set: the pods of `networkPolicy.grpcFrom` may reach it, everyone the HTTP port. An empty list is refused. A chart includes it from a one-line template. |
 | `tatrman-service.lexiconPath`, `.lexiconPaths`, `.lexiconCount` | For the env hook: the in-container path of the first lexicon archive, all paths comma-separated, and their number. |
 | `tatrman-service.fe-configmap`, `.fe-deployment`, `.fe-service`, `.httproute` | A frontend shape (nginx SPA with a runtime ConfigMap and an optional Gateway API `HTTPRoute`). No chart in this repository uses the first three. |
 

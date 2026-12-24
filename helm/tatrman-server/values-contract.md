@@ -333,6 +333,11 @@ Metadata shows the source and its last error. A source that loads but finds no m
 - **Verify before pipeline entry** (§4.1) is mandatory — the pilot terminates auth at ingress.
   `requireIdentity` defaults on: a call with no resolvable OBO identity fails closed
   (`missing_user_identity`). Trusted-network shortcuts are off (§4.1).
+- **Only `query` asks the policy.** Whoever reaches the gRPC port of `dispatch` or of a worker passes none, and can read,
+  write rows and execute stored procedures with the worker's database logins. `dispatch.networkPolicy.enabled` and
+  `postgres.networkPolicy.enabled` (both `false` by default) admit one caller to each gRPC port: `query` to dispatch,
+  `dispatch` to the worker. `networkPolicy.grpcFrom` replaces that list. They need a cluster that enforces network
+  policies, and they leave the HTTP ports open.
 - **Resolver fail-closed** on an empty resume-key set (§5.3) unless `allowEphemeralKey`.
 - **Geo dark-by-policy** with no Nominatim endpoint (§5.2): honest degrade, never a wrong answer.
 - **No silent model substitution** (§6): a model source that fails to load leaves Metadata not ready
