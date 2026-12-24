@@ -46,7 +46,7 @@ internal object PlanScanCollector {
             }
             PlanNode.NodeCase.WORKSPACE_REF -> Unit
             PlanNode.NodeCase.ROW_WRITES -> plan.rowWrites.rowsList.forEach { acc.add(it.target) }
-            PlanNode.NodeCase.VALUES, PlanNode.NodeCase.NODE_NOT_SET -> Unit
+            PlanNode.NodeCase.VALUES, PlanNode.NodeCase.NODE_NOT_SET, PlanNode.NodeCase.PROCEDURE_CALL -> Unit
         }
     }
 }
@@ -189,6 +189,7 @@ internal object PlanQnameRewriter {
             PlanNode.NodeCase.WORKSPACE_REF,
             PlanNode.NodeCase.VALUES,
             PlanNode.NodeCase.NODE_NOT_SET,
+            PlanNode.NodeCase.PROCEDURE_CALL,
             -> plan
         }
     }
@@ -235,6 +236,8 @@ internal object WorkspaceRefDetector {
             PlanNode.NodeCase.LIMIT_OFFSET -> hasWorkspaceRef(plan.limitOffset.input)
             PlanNode.NodeCase.SUBQUERY -> hasWorkspaceRef(plan.subquery.subquery)
             PlanNode.NodeCase.STORE -> hasWorkspaceRef(plan.store.input)
-            PlanNode.NodeCase.VALUES, PlanNode.NodeCase.NODE_NOT_SET, PlanNode.NodeCase.ROW_WRITES -> false
+            PlanNode.NodeCase.VALUES, PlanNode.NodeCase.NODE_NOT_SET, PlanNode.NodeCase.ROW_WRITES,
+            PlanNode.NodeCase.PROCEDURE_CALL,
+            -> false
         }
 }

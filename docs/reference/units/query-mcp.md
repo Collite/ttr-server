@@ -49,7 +49,7 @@ Runs a query and returns the formatted result plus a structured envelope.
 
 Output: `content[0]` is the formatted result (its media type matches `format`); `structuredContent` is the envelope.
 A row-write plan sent as `rel_node` is refused `row_writes_not_at_edge`: row writes are accepted only from a service
-writer through query directly.
+writer through query directly. A stored procedure call is refused `procedure_not_at_edge` in the same way.
 
 ### `compile`
 

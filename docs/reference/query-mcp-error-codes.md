@@ -26,7 +26,8 @@ Raised by query-mcp before any upstream call.
 | `unknown_source_schema` | compile | `source_schema` is not `er`, `db` or `obj` |
 | `row_limit_out_of_range` | query | `row_limit` is not in `[1, row-limit-max]` |
 | `invalid_regex` | query | a `hide_columns_matching` pattern does not compile |
-| `row_writes_not_at_edge` | query | a row-write plan was sent to the MCP door; row writes come only from a service writer |
+| `row_writes_not_at_edge` | query, compile | a row-write plan was sent to the MCP door; row writes come only from a service writer |
+| `procedure_not_at_edge` | query, compile | a stored procedure call was sent to the MCP door; calls come only from a service, to query directly |
 | `permission_denied` | compile | `apply_security=false` from a caller without the admin role |
 | `format_failed` | query | the formatter failed while encoding the result |
 | `partial_results_truncated` | query | the first result batch was not the last; query-mcp uses the first batch only and sets `truncated: true` |

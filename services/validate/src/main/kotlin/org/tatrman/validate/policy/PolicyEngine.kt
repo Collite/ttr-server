@@ -36,6 +36,7 @@ class PolicyEngine(
 ) {
     suspend fun evaluatePolicies(request: EvaluatePoliciesRequest): EvaluatePoliciesResponse {
         val context = request.context
+        if (PlanWalker.callsProcedure(request.plan)) return procedureDecision(request)
         val tableQnames = PlanWalker.scannedTables(request.plan)
 
         val response = EvaluatePoliciesResponse.newBuilder().setContext(context)
@@ -152,6 +153,39 @@ class PolicyEngine(
     }
 
     /**
+     * A procedure is granted, never narrowed: the caller holds a role of a rule that names this procedure on this
+     * connection, or the call is denied. A grant is said in so many words ([PROCEDURE_GRANTED]), so that an engine
+     * that knows nothing of procedures cannot be read as one that allows them.
+     */
+    private fun procedureDecision(request: EvaluatePoliciesRequest): EvaluatePoliciesResponse {
+        val response = EvaluatePoliciesResponse.newBuilder().setContext(request.context)
+        if (!request.plan.hasProcedureCall()) {
+            return response
+                .addMessages(error(PROCEDURE_DENIED, "A procedure call stands alone; under another node it is denied."))
+                .build()
+        }
+        val call = request.plan.procedureCall
+        val named = "procedure '${call.procedure}' on connection '${call.connection}'"
+        val rules = registry.procedureRulesFor(call.connection, call.procedure)
+        val grant = rules.firstOrNull { rule -> rule.roles.any { it in request.context.authRolesList } }
+        val message =
+            when {
+                grant != null ->
+                    error(PROCEDURE_GRANTED, "Rule '${grant.id}' lets the caller execute $named.")
+                        .toBuilder()
+                        .setSeverity(Severity.INFO)
+                        .build()
+                rules.isEmpty() -> error(PROCEDURE_DENIED, "No rule lets anyone execute $named.")
+                else ->
+                    error(
+                        PROCEDURE_DENIED,
+                        "The caller has no role that may execute $named (${rules.joinToString { "rule '${it.id}'" }}).",
+                    )
+            }
+        return response.addMessages(message).build()
+    }
+
+    /**
      * [evaluate]d for [policy] on [table], or null when it cannot be for this caller — the denial is
      * recorded in [denials] (LR C-5·2). A missing caller attribute is the expected reason; any other
      * failure is a policy this engine cannot apply, and it refuses as well rather than failing the
@@ -255,6 +289,10 @@ class PolicyEngine(
 
     companion object {
         private val log = LoggerFactory.getLogger(PolicyEngine::class.java)
+
+        /** The two answers about a procedure call. Neither leaves validate: a denial is a gRPC status. */
+        const val PROCEDURE_GRANTED = "procedure_granted"
+        const val PROCEDURE_DENIED = "procedure_denied"
 
         /** The rejection code of a fail-closed denial (LR C-5·2). */
         const val ACCESS_DENIED = "access_denied"

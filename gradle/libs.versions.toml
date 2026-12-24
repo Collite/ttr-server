@@ -24,8 +24,10 @@ tatrman-ttr-metadata      = "0.22.22"
 # (MW S4.2b moved both with the grammar, ✅D-MW-99; 0.22.3 still named 0.14.1).
 # SB P2 S2.0: 0.14.5 adds `ModelTable.physicalSchema` and breaks `ModelTable`'s binary signature, so the grammar
 # modules that build one work with it only from grammar 0.22.19. Never 0.14.5 with a grammar below that (SB-C9).
-tatrman-ttr-translator    = "0.14.6"
-tatrman-ttr-plan-proto    = "0.14.6"
+# 0.15.0 adds the plan's `ProcedureCall` node and nothing else that is used here. The pair is ahead of the
+# grammar's line until the grammar's own next move, which brings the two together again.
+tatrman-ttr-translator    = "0.15.0"
+tatrman-ttr-plan-proto    = "0.15.0"
 # SV-P1 S4 — Maven Central publishing via the Central Portal.
 vanniktech-publish        = "0.37.0"
 

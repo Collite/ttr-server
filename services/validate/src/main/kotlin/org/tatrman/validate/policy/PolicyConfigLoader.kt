@@ -36,6 +36,14 @@ import org.tatrman.plan.v1.parseSchemaCode
  * ]
  * ```
  *
+ * A rule on a stored procedure stands in the same list and grants instead of narrowing ([ProcedureRule]). It has
+ * `roles` and nothing else beside its `match`; without a rule the procedure is denied to everyone:
+ *
+ * ```hocon
+ * { id = "may_release", roles = ["order-releaser"]
+ *   match { type = "procedure", connection = "shop", name = "sales.release_order" } }
+ * ```
+ *
  * `match.type` ∈ { `all`, `exact` (+ `qname = "schema.namespace.name"`), `namespace` (+ `schema`, `namespace`) }.
  * `predicate.type` ∈ { `eq` (+ `column`, `value`), `in` (+ `column`, `values = [...]`), `and`/`or` (+ `left`, `right`), `not` (+ `child`) }.
  * `value.kind` ∈ { `literal` (+ `value`, `literal-type`), `user-attr` (+ `attribute`) }.
@@ -54,22 +62,72 @@ import org.tatrman.plan.v1.parseSchemaCode
 object PolicyConfigLoader {
     private val logger = LoggerFactory.getLogger(PolicyConfigLoader::class.java)
 
+    /** The row and column policies. A rule on a procedure is not one of them: [loadProcedures] reads it. */
     fun load(config: Config): List<Policy> {
         if (!config.hasPath(POLICIES_PATH)) {
             logger.warn("No '{}' configured — Validate will apply no row-level policies", POLICIES_PATH)
             return emptyList()
         }
-        val entries = config.getConfigList(POLICIES_PATH)
-        return entries.mapIndexed { index, entry ->
-            val id = entry.optString("id") ?: "policy[$index]"
+        return entries(config, ofProcedures = false, ::parsePolicy)
+    }
+
+    /** The rules that say who may execute a procedure (`match.type = "procedure"`). None = every procedure is denied. */
+    fun loadProcedures(config: Config): List<ProcedureRule> =
+        if (config.hasPath(POLICIES_PATH)) entries(config, ofProcedures = true, ::parseProcedureRule) else emptyList()
+
+    private fun <T> entries(
+        config: Config,
+        ofProcedures: Boolean,
+        parse: (String, Config) -> T,
+    ): List<T> =
+        config.getConfigList(POLICIES_PATH).withIndex().filter { isProcedureRule(it.value) == ofProcedures }.map {
+            val id = it.value.optString("id") ?: "policy[${it.index}]"
             try {
-                parsePolicy(id, entry)
+                parse(id, it.value)
             } catch (e: PolicyConfigException) {
                 throw e
             } catch (e: Exception) {
                 throw PolicyConfigException("policy '$id': ${e.message}", e)
             }
         }
+
+    private fun isProcedureRule(c: Config): Boolean =
+        runCatching { c.getString("match.type") }.getOrNull().equals("procedure", ignoreCase = true)
+
+    /** Any other key is refused, also one with a null value: a rule that seems to narrow a procedure would not. */
+    private fun parseProcedureRule(
+        id: String,
+        c: Config,
+    ): ProcedureRule {
+        require(c.hasPath("id")) { "policy at index has no 'id'" }
+        val match = c.getConfig("match")
+        val unknown =
+            (c.root().keys - setOf("id", "description", "roles", "match")) +
+                (match.root().keys - setOf("type", "connection", "name")).map { "match.$it" }
+        if (unknown.isNotEmpty()) {
+            throw PolicyConfigException(
+                "policy '$id': a rule on a procedure takes no ${unknown.sorted().joinToString {
+                    "'$it'"
+                }} — it says who " +
+                    "may execute the procedure and cannot narrow what the procedure does",
+            )
+        }
+        val roles = roleList(id, c, "roles")
+        if (roles.isEmpty()) {
+            throw PolicyConfigException(
+                "policy '$id': a rule on a procedure needs 'roles', the roles that may execute it",
+            )
+        }
+        val connection = match.getString("connection")
+        if (connection.isBlank() || connection != connection.trim()) {
+            throw PolicyConfigException("policy '$id': match.connection '$connection' must be a connection id")
+        }
+        val name = match.getString("name")
+        val parts = name.split(".")
+        if (parts.size != 2 || parts.any { it.isBlank() || it != it.trim() }) {
+            throw PolicyConfigException("policy '$id': match.name '$name' must be 'schema.name', two parts")
+        }
+        return ProcedureRule(id, connection, name, roles, c.optString("description") ?: "")
     }
 
     private fun parsePolicy(
@@ -183,7 +241,7 @@ object PolicyConfigLoader {
                 )
             }
             else -> throw PolicyConfigException(
-                "policy '$id': unknown match type '$type' (expected all|exact|namespace)",
+                "policy '$id': unknown match type '$type' (expected all|exact|namespace|procedure)",
             )
         }
 

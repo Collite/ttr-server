@@ -28,6 +28,8 @@ fun withPlanNamespaces(
             PlanNode.NodeCase.SCAN -> collect(node.scan.`object`)
             PlanNode.NodeCase.STORE -> collect(node.store.target)
             PlanNode.NodeCase.ROW_WRITES -> node.rowWrites.rowsList.forEach { collect(it.target) }
+            // A procedure's schema is the database's, not a namespace of the model.
+            PlanNode.NodeCase.PROCEDURE_CALL -> Unit
             else -> Unit
         }
     }

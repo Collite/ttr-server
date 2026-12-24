@@ -88,6 +88,8 @@ class RuleEnforcer(
             }
         }
         if (plan.nodeCase == PlanNode.NodeCase.ROW_WRITES) return Result(plan, messages, false)
+        // No column rule and no row cap reaches a procedure: a limit over the call would make it another plan.
+        if (plan.nodeCase == PlanNode.NodeCase.PROCEDURE_CALL) return Result(plan, messages, false)
 
         // 1. Column rule enforcement.
         val (rewritten, rejected) = applyColumnRules(plan, columnRules, messages)
@@ -245,6 +247,7 @@ class RuleEnforcer(
             // mask resolution; no bare column ref to resolve here.
             PlanNode.NodeCase.STORE,
             PlanNode.NodeCase.ROW_WRITES,
+            PlanNode.NodeCase.PROCEDURE_CALL,
             -> false
         }
 
