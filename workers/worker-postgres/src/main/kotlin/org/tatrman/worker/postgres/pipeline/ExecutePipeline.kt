@@ -41,6 +41,7 @@ import org.tatrman.worker.postgres.arrow.PostgresArrowTypeMapper
 import org.tatrman.worker.postgres.arrow.ResultSetToArrow
 import org.tatrman.worker.postgres.client.TranslatorClient
 import org.tatrman.worker.postgres.connection.ConnectionPoolManager
+import org.tatrman.worker.postgres.connection.commitSeen
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -392,7 +393,8 @@ class ExecutePipeline(
                         .build(),
                 )
 
-                // End the explicit read-only transaction so the next pooled borrow starts fresh.
+                // End the explicit read-only transaction so the next pooled borrow starts fresh. Nothing was written, so it
+                // does not matter whether this commit is seen to succeed.
                 if (readTransaction) connection.commit()
             } catch (t: Throwable) {
                 if (readTransaction) runCatching { connection?.rollback() }
@@ -597,7 +599,7 @@ class ExecutePipeline(
                         }
                     currentCoroutineContext().ensureActive()
                     committing = true
-                    connection.commit()
+                    connection.commitSeen()
                     ResultBatch
                         .newBuilder()
                         .setIsFirst(true)

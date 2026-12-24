@@ -35,6 +35,12 @@ outside this repo could notice is in.
     `procedure_shape` for a call under another plan node.
   - The charts of both units have `networkPolicy`, off by default, which closes the gRPC port to all but its one caller.
 
+- **`worker-postgres`, `charon`: a refused commit is no longer answered as written.** When a deferred trigger fails at the
+  commit with SQLSTATE `26000`, or because a cached plan has changed, the PostgreSQL driver sends the commit again and reports
+  success. A row write was then answered with its row counts, and an append by charon with a `MoveResult`, although
+  nothing was stored. The row write now answers `row_writes commit: …`, as for every other failed commit, and charon answers
+  `endpoint_unavailable`.
+
 - **`dx-fixtures`: in the `hartland-mini` pack, every section of a product sheet is linked to the sheet's item.** The feed
   `mini-rag` has three more steps: `classify-sheet`, `sheet-mentions` and `sheet-item`. A section that does
   not name the item, such as a table of dimensions, now carries it as a `Mention` with `kind: sheet_item`,
