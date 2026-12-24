@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,org/tatrman/common/v1/response_message.proto\x12\x15org.tatrman.common.v1\"\x9c\x01\n\x0fResponseMessage\x12\x31\n\x08severity\x18\x01 \x01(\x0e\x32\x1f.org.tatrman.common.v1.Severity\x12\x0c\n\x04\x63ode\x18\x02 \x01(\t\x12\x15\n\rhuman_message\x18\x03 \x01(\t\x12\x13\n\x0bsource_file\x18\x04 \x01(\t\x12\x0c\n\x04line\x18\x05 \x01(\x05\x12\x0e\n\x06\x63olumn\x18\x06 \x01(\x05*F\n\x08Severity\x12\x18\n\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x08\n\x04INFO\x10\x01\x12\x0b\n\x07WARNING\x10\x02\x12\t\n\x05\x45RROR\x10\x03\x42\x19\n\x15org.tatrman.common.v1P\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,org/tatrman/common/v1/response_message.proto\x12\x15org.tatrman.common.v1\"\xb1\x01\n\x0fResponseMessage\x12\x31\n\x08severity\x18\x01 \x01(\x0e\x32\x1f.org.tatrman.common.v1.Severity\x12\x0c\n\x04\x63ode\x18\x02 \x01(\t\x12\x15\n\rhuman_message\x18\x03 \x01(\t\x12\x13\n\x0bsource_file\x18\x04 \x01(\t\x12\x0c\n\x04line\x18\x05 \x01(\x05\x12\x0e\n\x06\x63olumn\x18\x06 \x01(\x05\x12\x13\n\x0btarget_code\x18\x07 \x01(\t*F\n\x08Severity\x12\x18\n\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x08\n\x04INFO\x10\x01\x12\x0b\n\x07WARNING\x10\x02\x12\t\n\x05\x45RROR\x10\x03\x42\x19\n\x15org.tatrman.common.v1P\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,8 +32,8 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'org.tatrman.common.v1.respo
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'\n\025org.tatrman.common.v1P\001'
-  _globals['_SEVERITY']._serialized_start=230
-  _globals['_SEVERITY']._serialized_end=300
+  _globals['_SEVERITY']._serialized_start=251
+  _globals['_SEVERITY']._serialized_end=321
   _globals['_RESPONSEMESSAGE']._serialized_start=72
-  _globals['_RESPONSEMESSAGE']._serialized_end=228
+  _globals['_RESPONSEMESSAGE']._serialized_end=249
 # @@protoc_insertion_point(module_scope)

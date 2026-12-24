@@ -45,10 +45,12 @@ the call:
 When the worker's stream breaks, nobody knows what stayed. The call then ends with the gRPC status `UNAVAILABLE` instead
 of the message `worker_stream_failed` that every other plan gets.
 
-- **A connection is callable up to a minute after its worker started**, because capabilities are polled every
-  `DISPATCH_CAP_REFRESH_INTERVAL` seconds.
+- **A connection is usually callable within a minute of its worker's start**, because capabilities are polled every
+  `DISPATCH_CAP_REFRESH_INTERVAL` seconds. After the worker was away it can take some minutes, because the channel waits
+  longer and longer between its attempts to connect. Until then the answer is `no_procedure_worker`, and nothing ran.
 - **Order of a rollout:** `validate` and `query` first, then `dispatch`, and last any worker that reports procedures. The
-  policy that decides who may execute a procedure is in `validate`, and `query` insists on its decision.
+  policy that decides who may execute a procedure is in `validate`, and `query` insists on its decision. A rollback goes
+  the other way round, the worker first.
 - **Direct callers pass no policy.** Whoever reaches the gRPC port can have rows written and procedures executed. Close it
   to all but `query` with `networkPolicy.enabled` in a cluster that enforces network policies.
 

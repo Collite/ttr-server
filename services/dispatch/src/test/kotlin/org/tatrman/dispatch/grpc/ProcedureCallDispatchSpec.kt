@@ -42,6 +42,7 @@ import org.tatrman.plan.v1.ProcedureCall
 import org.tatrman.plan.v1.QualifiedName
 import org.tatrman.plan.v1.SubqueryExpression
 import org.tatrman.plan.v1.TableScanNode
+import org.tatrman.plan.v1.UnionNode
 import org.tatrman.worker.v1.ExecuteRequest
 import org.tatrman.worker.v1.GetCapabilitiesResponse
 import org.tatrman.worker.v1.ResultBatch
@@ -138,6 +139,10 @@ class ProcedureCallDispatchSpec :
                     PlanNode
                         .newBuilder()
                         .setFilter(FilterNode.newBuilder().setInput(scan).setCondition(subquery))
+                        .build(),
+                    PlanNode
+                        .newBuilder()
+                        .setUnion(UnionNode.newBuilder().addInputs(scan).addInputs(procedure()))
                         .build(),
                 )
             for (plan in nested) {

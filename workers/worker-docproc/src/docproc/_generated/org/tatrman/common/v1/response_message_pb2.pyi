@@ -17,17 +17,19 @@ WARNING: Severity
 ERROR: Severity
 
 class ResponseMessage(_message.Message):
-    __slots__ = ("severity", "code", "human_message", "source_file", "line", "column")
+    __slots__ = ("severity", "code", "human_message", "source_file", "line", "column", "target_code")
     SEVERITY_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
     HUMAN_MESSAGE_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FILE_FIELD_NUMBER: _ClassVar[int]
     LINE_FIELD_NUMBER: _ClassVar[int]
     COLUMN_FIELD_NUMBER: _ClassVar[int]
+    TARGET_CODE_FIELD_NUMBER: _ClassVar[int]
     severity: Severity
     code: str
     human_message: str
     source_file: str
     line: int
     column: int
-    def __init__(self, severity: _Optional[_Union[Severity, str]] = ..., code: _Optional[str] = ..., human_message: _Optional[str] = ..., source_file: _Optional[str] = ..., line: _Optional[int] = ..., column: _Optional[int] = ...) -> None: ...
+    target_code: str
+    def __init__(self, severity: _Optional[_Union[Severity, str]] = ..., code: _Optional[str] = ..., human_message: _Optional[str] = ..., source_file: _Optional[str] = ..., line: _Optional[int] = ..., column: _Optional[int] = ..., target_code: _Optional[str] = ...) -> None: ...
