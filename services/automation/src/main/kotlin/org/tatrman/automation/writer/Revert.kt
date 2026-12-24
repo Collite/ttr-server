@@ -68,8 +68,9 @@ class Revert(
     suspend fun revert(
         run: UUID,
         by: Caller,
-    ): RevertResult =
-        withContext(NonCancellable) {
+    ): RevertResult {
+        held.refuseOnReplicas()
+        return withContext(NonCancellable) {
             lock.withLock {
                 var state = io { ledger.revertState(run) }
                 held.requireOps(by, state.names.deployment)
@@ -143,6 +144,7 @@ class Revert(
                 )
             }
         }
+    }
 
     private fun journal(batch: UUID) =
         object : ApplyJournal {

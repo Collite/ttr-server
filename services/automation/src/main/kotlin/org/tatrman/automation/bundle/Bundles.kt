@@ -9,6 +9,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -23,14 +24,55 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.minutes
 
-/** The `bundles` rows of the ledger (contracts §2): one per loaded bundle; a preview's `last_used_at` moves on use. */
+/** What a slot points to: the served branch's bundle, or a [preview]'s. */
+data class BundleSlot(
+    val branch: String,
+    val bundleId: String,
+    val lastUsedAt: Instant,
+    val preview: SharedPreview? = null,
+)
+
+/** Whose preview it is, and what allowed it. */
+@Serializable
+data class SharedPreview(
+    val owner: PreviewPerson,
+    val proof: ChangePreviewProof,
+)
+
+/**
+ * The part of the registry all replicas share, in the ledger: one row per loaded bundle, the files it was loaded from,
+ * and the slots that say which bundle is served; a preview's `last_used_at` moves on use.
+ */
 interface BundleBook {
-    fun record(bundle: Bundle)
+    /** What the replicas serve; null when no refresh has ended yet. */
+    fun served(): BundleSlot?
+
+    fun previews(): List<BundleSlot>
+
+    /** Stores the bundle and serves it, unless another replica has moved the slot on from [expected]. */
+    fun publish(
+        bundle: Bundle,
+        files: List<BundleFile>,
+        expected: String?,
+    ): Boolean
+
+    fun publishPreview(
+        bundle: Bundle,
+        files: List<BundleFile>,
+        preview: SharedPreview,
+        at: Instant,
+    )
+
+    /** Null for a bundle without files. */
+    fun stored(id: String): StoredBundle?
 
     fun touch(
         id: String,
         at: Instant,
     )
+
+    /** Frees the slots of the previews last used at [until] or before. */
+    fun evictPreviews(until: Instant)
 }
 
 /** A preview bundle (D-111) and when it was last used. */
@@ -63,6 +105,9 @@ data class RefreshOutcome(
  * loaded is a no-op. A preview branch must match `previews.allowedBranches` (an exact name, or a prefix ending in
  * `*`) — else `403 branch-not-allowed`. Any other failure (the ledger's `bundles` write, say) fails the refresh as
  * well: the served bundle stays, health's `refreshFailed` turns true, and the exception goes on to the caller.
+ *
+ * Several replicas serve one bundle: a refresh stores the files it loaded and moves the shared slot in [book], and every
+ * replica calls [follow] before it admits a request. Only the replica a refresh reaches reads git.
  * [refreshed] counts every outcome (`automation_refresh_total`, §10): `loaded`, `unchanged`, or the error code.
  */
 class Bundles(
@@ -96,11 +141,112 @@ class Bundles(
     private val previews = ConcurrentHashMap<String, Preview>()
     private val lock = Mutex()
 
+    /** Held while a shared slot and what this replica holds for it are brought together. */
+    private val following = Any()
+
+    /** The bundle this replica could not load from its stored files, and when it tries again. */
+    private var refused: Pair<String, Instant>? = null
+
+    /** Bundles that are no longer served and that steps still ask for; the one not asked for longest goes first. */
+    private val earlier =
+        object : LinkedHashMap<String, Bundle>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: Map.Entry<String, Bundle>) = size > EARLIER_BUNDLES
+        }
+
+    /** At start: what the other replicas serve, and the branch's latest commit from git only when there is nothing. */
+    suspend fun start() {
+        withContext(Dispatchers.IO) { follow() }
+        if (served == null) refresh()
+    }
+
+    /**
+     * Serves what the shared slot points to, loaded from the stored files. A bundle that does not load leaves what is
+     * served as it is, as a failed refresh does.
+     */
+    fun follow() {
+        if (servedSlot() == null) return
+        synchronized(following) {
+            val slot = servedSlot() ?: return
+            if (refused?.let { (id, again) -> id == slot.bundleId && clock.instant() < again } == true) return
+            try {
+                val bundle = checkNotNull(fromFiles(slot.bundleId)) { "it has no stored files" }
+                // The replica that refreshed has prepared the tables; after a start, this version of the service must.
+                if (served == null) prepare(bundle)
+                served = bundle
+                latestCommit = bundle.commit
+                refreshFailed = false
+                refused = null
+                log.info("automation: served now follows {}", bundle.id)
+            } catch (e: Exception) {
+                refreshFailed = true
+                refused = slot.bundleId to clock.instant().plus(TRY_AGAIN)
+                log.error("automation: {} is served by the other replicas and does not load here", slot.bundleId, e)
+            }
+        }
+    }
+
+    /** The shared slot when it is ahead of this replica. The slot of another branch is not this configuration's. */
+    private fun servedSlot(): BundleSlot? =
+        book.served()?.takeIf { it.branch == servedBranch && it.bundleId != served?.id }
+
+    /** The bundle a run was started with, served or not. It never comes from git. */
+    fun bundle(id: String): Bundle? {
+        served?.takeIf { it.id == id }?.let { return it }
+        return synchronized(earlier) { earlier[id] ?: fromFiles(id)?.also { earlier[id] = it } }
+    }
+
+    private fun fromFiles(id: String): Bundle? {
+        val stored = book.stored(id) ?: return null
+        val bundle =
+            BundleFiles.unpacked(stored.files) { root ->
+                loader.load(Checkout(root, stored.branch, stored.commit, null, null, stored.author), stored.kind)
+            }
+        check(bundle.id == id) { "the stored files of $id load as ${bundle.id}" }
+        return bundle
+    }
+
+    /** Brings this replica's previews to the shared ones, and loads those of [person]. */
+    private fun followPreviews(person: PreviewPerson) {
+        val before = book.previews()
+        if (before.isEmpty() && previews.isEmpty()) return
+        synchronized(following) {
+            val slots = book.previews().associateBy { it.branch }
+            previews.keys.retainAll(slots.keys)
+            for ((branch, slot) in slots) {
+                val shared = checkNotNull(slot.preview)
+                val held = previews[branch]
+                if (held?.bundle?.id == slot.bundleId && held.owner == shared.owner && held.proof == shared.proof) {
+                    previews.computeIfPresent(branch) { _, current ->
+                        if (current.lastUsedAt <
+                            slot.lastUsedAt
+                        ) {
+                            current.copy(lastUsedAt = slot.lastUsedAt)
+                        } else {
+                            current
+                        }
+                    }
+                    continue
+                }
+                previews.remove(branch)
+                if (shared.owner != person) continue
+                val bundle =
+                    try {
+                        held?.bundle?.takeIf { it.id == slot.bundleId } ?: fromFiles(slot.bundleId)
+                    } catch (e: BundleInvalidException) {
+                        log.warn("automation: the preview {} does not load here: {}", slot.bundleId, e.diagnostics)
+                        null
+                    }
+                bundle?.let { previews[branch] = Preview(it, slot.lastUsedAt, shared.owner, shared.proof) }
+            }
+        }
+    }
+
     fun previews(): List<Preview> = previews.values.sortedBy { it.bundle.branch }
 
     fun visiblePreviews(caller: Caller): List<Preview> {
         val person = caller.previewPerson() ?: return emptyList()
         if (caller.roles.none { it in refreshRoles }) return emptyList()
+        followPreviews(person)
         val now = clock.instant()
         return previews().mapNotNull { entry ->
             val branch = entry.bundle.branch
@@ -141,6 +287,7 @@ class Bundles(
     ): Preview {
         val person = caller.previewPerson() ?: unknown(id)
         val branch = id.substringBeforeLast('@', "").removePrefix("preview:")
+        if (caller.roles.any { it in refreshRoles }) followPreviews(person)
         return previews[branch]
             ?.takeIf {
                 it.bundle.id == id &&
@@ -203,6 +350,7 @@ class Bundles(
         for (branch in previews.keys) {
             previews.computeIfPresent(branch) { _, current -> current.takeUnless { expired(it, now) } }
         }
+        book.evictPreviews(now.minus(Duration.ofHours(previewsConfig.idleEvictHours)))
     }
 
     suspend fun refresh(
@@ -242,7 +390,9 @@ class Bundles(
     }
 
     private fun swapServed(branch: String): RefreshOutcome {
+        follow()
         val current = served
+        val expected = book.served()?.bundleId
         val checkout =
             try {
                 source.checkout(branch)
@@ -252,7 +402,7 @@ class Bundles(
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, e.message ?: "checkout failed")
             }
         latestCommit = checkout.commit
-        if (current != null && current.commit == checkout.commit) {
+        if (current != null && current.commit == checkout.commit && current.id == expected) {
             refreshFailed = false
             return RefreshOutcome(current, changed = false)
         }
@@ -263,9 +413,16 @@ class Bundles(
             refreshFailed = true
             throw e
         }
-        book.record(bundle)
-        served = bundle
-        refreshFailed = false
+        synchronized(following) {
+            if (!book.publish(bundle, BundleFiles.read(checkout.root), expected)) {
+                throw AutomationException(
+                    ErrorCode.REFRESH_IN_PROGRESS,
+                    "another replica has refreshed in the meantime; retry",
+                )
+            }
+            served = bundle
+            refreshFailed = false
+        }
         log.info("automation: served now serves {}", bundle.id)
         return RefreshOutcome(bundle, changed = true)
     }
@@ -284,6 +441,7 @@ class Bundles(
         val ref = "refs/heads/$branch"
         val proof = verify.authorize(person, ref, null)
         if (proof.fullRef != ref || !fullCommit.matches(proof.head)) previewUnavailable()
+        followPreviews(person)
         val prior =
             previews[branch]?.takeIf { it.proof == proof && it.owner == person && !expired(it, clock.instant()) }
         if (prior != null) {
@@ -291,14 +449,16 @@ class Bundles(
             if (touch(prior)) return RefreshOutcome(prior.bundle, changed = false)
         }
         evictIdlePreviews()
-        if (branch !in previews.keys && previews.size >= previewsConfig.max) {
+        val taken = book.previews().map { it.branch }
+        if (branch !in taken && taken.size >= previewsConfig.max) {
             throw AutomationException(ErrorCode.PREVIEWS_FULL, "preview capacity reached")
         }
+        var files = emptyList<BundleFile>()
         val bundle =
             try {
                 source.load(branch, proof.head) { checkout ->
                     if (checkout.branch != branch || checkout.commit != proof.head) previewChanged()
-                    load(checkout, BundleKind.PREVIEW)
+                    load(checkout, BundleKind.PREVIEW).also { files = BundleFiles.read(checkout.root) }
                 }
             } catch (_: CheckoutFailedException) {
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, "could not check out the authorized Change")
@@ -306,8 +466,10 @@ class Bundles(
         if (bundle.branch != branch || bundle.commit != proof.head) previewChanged()
         revalidate(person, proof)
         val now = clock.instant()
-        book.record(bundle)
-        previews[branch] = Preview(bundle, now, person, proof)
+        synchronized(following) {
+            book.publishPreview(bundle, files, SharedPreview(person, proof), now)
+            previews[branch] = Preview(bundle, now, person, proof)
+        }
         return RefreshOutcome(bundle, changed = true)
     }
 
@@ -344,6 +506,12 @@ class Bundles(
         /** The `outcome` of `automation_refresh_total` besides an error code. */
         const val LOADED = "loaded"
         const val UNCHANGED = "unchanged"
+
+        /** A loaded bundle holds a whole model, so only a few are kept. */
+        private const val EARLIER_BUNDLES = 4
+
+        /** So that a bundle this replica cannot load does not slow every request down. */
+        private val TRY_AGAIN = Duration.ofSeconds(10)
 
         private val log = LoggerFactory.getLogger(Bundles::class.java)
     }

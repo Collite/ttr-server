@@ -150,4 +150,5 @@ dependencies {
     // the platform services' image).
     testImplementation(libs.testcontainers)
     testImplementation(libs.testcontainers.postgresql)
+    testImplementation(project(":shared:libs:kotlin:component-testkit"))
 }

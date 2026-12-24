@@ -28,6 +28,7 @@ import org.tatrman.llmgateway.governance.KeyMint
 import org.tatrman.llmgateway.module
 import org.testcontainers.containers.PostgreSQLContainer
 import java.net.URI
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P4·S3·T3/T5 — attribution headers (D-2, contracts §1.2) + the Hebe-shape regression (G-3, GI-1).
@@ -40,6 +41,7 @@ class AttributionSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")

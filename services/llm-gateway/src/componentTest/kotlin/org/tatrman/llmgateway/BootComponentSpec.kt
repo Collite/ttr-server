@@ -19,6 +19,7 @@ import org.tatrman.llmgateway.governance.VirtualKeyRepo
 import org.tatrman.llmgateway.store.Pg
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.PostgreSQLContainer
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P1·S1·T6 — the phase-closing runtime proof (P-1): the module boots from config against a REAL
@@ -32,10 +33,11 @@ class BootComponentSpec :
         // username = tatrman so V1's `GRANT ... TO tatrman` resolves (the 1.x migration grants to that role).
         val pg =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")
-        val redis = GenericContainer("redis:7-alpine").apply { withExposedPorts(6379) }
+        val redis = GenericContainer("redis:7-alpine").withMemoryLimit().apply { withExposedPorts(6379) }
 
         beforeSpec {
             pg.start()

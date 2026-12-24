@@ -2,6 +2,7 @@
 package org.tatrman.automation.config
 
 import com.typesafe.config.Config
+import com.typesafe.config.ConfigValueFactory
 import org.tatrman.automation.identity.ClientCredential
 import java.net.URI
 import java.time.Duration
@@ -238,8 +239,14 @@ data class WorkflowConfig(
     val acquireWait: Duration = Duration.ofSeconds(1),
     val acquireMaxWait: Duration = Duration.ofSeconds(5),
     val defaultDeadline: Duration = Duration.ofMinutes(2),
+    /** The longest a step's call may take. What waits for steps, or must outlast one, is reckoned from it. */
+    val longestStep: Duration = Duration.ofSeconds(120),
+    /** How long the database may leave a statement without an answer before its connection is given up as dead. */
+    val databaseSilence: Duration = longestStep.plusSeconds(30),
 ) {
     init {
+        require(longestStep > Duration.ZERO) { "automation.engine.longestStepSeconds must be positive" }
+        require(databaseSilence >= Duration.ofSeconds(1)) { "a database may be silent for a second at least" }
         require(replica.isNotBlank()) { "automation.engine.replica must not be blank" }
         require(threads in 1..256) { "automation.engine.threads must be in 1..256" }
         require(deadlineThreads in 0..16) { "automation.engine.deadlineThreads must be in 0..16" }
@@ -278,6 +285,7 @@ data class WorkflowConfig(
                     } else {
                         d.defaultDeadline
                     },
+                longestStep = Duration.ofSeconds(long("engine.longestStepSeconds", d.longestStep.seconds)),
             )
         }
 
@@ -288,6 +296,16 @@ data class WorkflowConfig(
                     .hostName
             }
     }
+}
+
+/**
+ * The keys of the service's own pool with what ends a connection that died without a word: on this side a statement that
+ * waits longer than [WorkflowConfig.databaseSilence], on the database's side a transaction as long idle, whose locks
+ * would otherwise stand for hours. The ledger's transactions wait for nothing but the database.
+ */
+fun Config.boundedBy(workflow: WorkflowConfig): Config {
+    val seconds = ConfigValueFactory.fromAnyRef(workflow.databaseSilence.seconds)
+    return withValue("socketTimeoutSeconds", seconds).withValue("idleInTransactionSeconds", seconds)
 }
 
 data class RetentionConfig(
@@ -395,8 +413,15 @@ data class AutomationConfig(
     val engine: EngineConfig = EngineConfig(),
     val ops: OpsConfig = OpsConfig(),
     val workflow: WorkflowConfig = WorkflowConfig(replica = "automation"),
+    /** How many processes serve this ledger together. The chart sets it; a process cannot count the others. */
+    val replicas: Int = 1,
 ) {
     init {
+        require(replicas > 0) { "automation.replicas must be positive" }
+        require(replicas == 1 || staging.kind != "local") {
+            "automation.staging.kind = local keeps a run's rows in one replica's own directory; with " +
+                "automation.replicas = $replicas it must be redis or seaweed"
+        }
         require(auth.audience != null || ops == OpsConfig()) { "automation.ops requires automation.auth.audience" }
     }
 
@@ -415,7 +440,7 @@ data class AutomationConfig(
                 "automation config: missing required keys ${missing.joinToString { "$ROOT.$it" }}"
             }
             return AutomationConfig(
-                db = c.getConfig("db"),
+                db = c.getConfig("db").boundedBy(WorkflowConfig.load(c)),
                 door =
                     DoorConfig(
                         queryUrl = c.getString("door.queryUrl"),
@@ -537,6 +562,7 @@ data class AutomationConfig(
                     },
                 ops = OpsConfig.load(c),
                 workflow = WorkflowConfig.load(c),
+                replicas = if (c.hasPath("replicas")) c.getInt("replicas") else 1,
             )
         }
 

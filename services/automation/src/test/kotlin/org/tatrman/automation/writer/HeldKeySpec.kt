@@ -201,6 +201,23 @@ class HeldKeySpec :
             coVerify(exactly = 0) { apply.apply(any(), any()) }
         }
 
+        "with several replicas nothing is decided or reverted: each has a lock of its own, and the ledger is not read" {
+            val ledger = mockk<Ledger>()
+            val apply = mockk<Apply>()
+            val held =
+                Held(ledger, apply, { _, _, _ -> context }, { bundle }, BundleFixture.clock, replicas = 2)
+            val revert = Revert(ledger, apply, { _, _, _ -> context }, held, BundleFixture.clock)
+            for (attempt in listOf<suspend () -> Unit>(
+                { held.commitKey(run, k4711, engine, "alice", answer) },
+                { held.commitHeld(run, k4711, engine) },
+                { held.rejectHeld(run, k4711, engine) },
+                { held.performExpiry(mockk(), mockk(), "release_order") { } },
+                { revert.revert(run, engine) },
+            )) {
+                shouldThrow<AutomationException> { attempt() }.code shouldBe ErrorCode.ONE_REPLICA_ONLY
+            }
+        }
+
         "D-99 first: a moved fingerprint refuses the answer before any apply (409 superseded)" {
             val ledger = mockk<Ledger>()
             every { ledger.heldGroup(run, k4711) } returns group(k4711)

@@ -11,6 +11,7 @@ import org.postgresql.ds.PGSimpleDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
 import java.time.Instant
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * BI (contracts C-6) — `bi_receipts` on a real Postgres (`postgres:18` = the major the clusters' CNPG images run):
@@ -21,6 +22,7 @@ class PostgresReceiptStoreSpec :
     StringSpec({
         val pg =
             PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine"))
+                .withMemoryLimit()
                 .withDatabaseName("query")
                 .withUsername("query")
                 .withPassword("query")

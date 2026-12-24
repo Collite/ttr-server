@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.api.oneReplicaOnly
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.ledger.RunStatus
 import java.util.UUID
@@ -42,6 +43,8 @@ class RunSessions(
     private val engineRuns: EngineRuns,
     /** S3.5 (D-230): a verified answer decides at Open — no executor, never under the registry lock. */
     private val answers: AnswerRuns? = null,
+    /** How many replicas serve together; with more than one nothing is opened here. */
+    private val replicas: Int = 1,
 ) {
     private class Session(
         val runner: PartRunner,
@@ -76,6 +79,8 @@ class RunSessions(
         // review-280 F4: the cheap refusals first — a paused or stopping service never pays an engine round-trip.
         policy.refuseIfPaused()
         if (stopped) unavailable()
+        // A run opened here lives in this process, and an answer is decided under this process's lock.
+        oneReplicaOnly(replicas, "a run that its caller drives")
         if (request.bundle != null && request.engine != null) {
             throw AutomationException(ErrorCode.BUNDLE, "engine runs cannot use preview bundles")
         }

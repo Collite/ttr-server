@@ -18,6 +18,7 @@ import org.tatrman.geo.resolve.ResolvedPlace
 import shared.libs.db.common.DatabaseConnection
 import java.time.Duration
 import java.time.Instant
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * A9.4 persistence — the durable Postgres boundary cache over a real Postgres (Testcontainers).
@@ -28,6 +29,7 @@ class PostgresBoundaryStoreSpec :
     StringSpec({
         val pg =
             PostgreSQLContainer(DockerImageName.parse("postgres:16-alpine"))
+                .withMemoryLimit()
                 .withDatabaseName("geo")
                 .withUsername("geo")
                 .withPassword("geo")

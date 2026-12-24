@@ -53,6 +53,9 @@ class WireMockContainerHelperSpec :
             Containers.postgres().use { pg ->
                 pg.start()
                 pg.isRunning shouldBe true
+                val host = pg.currentContainerInfo.hostConfig
+                host.memory shouldBe Containers.MEMORY_MIB * 1024 * 1024
+                host.memorySwap shouldBe host.memory
                 pg.jdbcUrl shouldContain "jdbc:postgresql://"
             }
         }

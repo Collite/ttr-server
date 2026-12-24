@@ -35,6 +35,9 @@ interface HealthSources {
 
     fun abandoned(): Long
 
+    /** Brings this replica to what the others serve; asked only when the ledger answers. */
+    fun follow() = Unit
+
     fun served(): ServedBundle?
 
     fun refreshFailed(): Boolean
@@ -59,6 +62,7 @@ fun healthReport(sources: HealthSources): HealthReport {
             paused = sources.paused(),
         )
     }
+    sources.follow()
     val refreshFailed = sources.refreshFailed()
     return HealthReport(
         status = if (refreshFailed) "DEGRADED" else "UP",

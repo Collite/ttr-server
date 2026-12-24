@@ -16,9 +16,26 @@ with a sealed protocol. What it is and how a run flows: [automation overview](..
 | Image | `ghcr.io/collite/automation` |
 | Helm value key | `automation` (opt-in: off by default in the umbrella chart) |
 
-The service is single-replica by design: the chart sets `replicaCount: 1` and the `Recreate` update strategy, because
-a run's execution context (pinned bundle, caller credentials, open executor) lives in one process. A restart never
-rebuilds an old run's context; its durable records stay readable.
+The chart runs one replica with the `Recreate` strategy by default. More replicas, and `RollingUpdate`, need a staging
+store they share (`staging.kind` `redis` or `seaweed`); the chart does not render otherwise. `RollingUpdate` also needs two
+replicas or more: with one, an update would run two processes that each believe they are alone. So an install with one
+replica is away for a short time at every update.
+
+- **A workflow run** (`/automation/requests`) goes on in any replica.
+- **A run that its caller drives** (`POST /automation/recipes/{name}/runs`) lives in the process that opened it: its pinned
+  bundle, the caller's credentials, the open executor. While more than one replica serves, an open is refused with
+  `501 one-replica-only` and claims nothing.
+- **A decision on a waiting run** (an answer, a held commit or reject, an expired approval) and a **revert** are safe only
+  under a lock inside one process, so they are refused in the same way. **A run that waits when you scale up is answered only
+  after you go back to one replica**; until then it keeps waiting and nothing of it is lost.
+- **Such a run does not outlive its process.** After a restart, an update or a scale-up its next call answers
+  `503 run-abandoned`, and the run is marked abandoned at its deadline. A dry run has written nothing: open it again, on one
+  replica. The durable records stay readable.
+
+The service learns the count from the chart's `replicaCount` (`AUTOMATION_REPLICAS`), so a change of it replaces the pods.
+`kubectl scale` and an autoscaler change the count without telling the service; do not use them. The clocks of the machines
+must agree: a replica whose clock is about 20 seconds ahead can take over steps that are still running, and their writes
+are then reported as not confirmed.
 
 ### Identity
 
@@ -49,7 +66,7 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
 | GET | `/automation/programs/{p}/manifest` | The program's recipe `manifest.json`, byte for byte, with an ETag. `?bundle=<id>` reads a preview bundle. |
-| POST | `/automation/refresh` | Reload the served bundle from git. `?branch=<name>` loads an authorized preview. Needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, else `403 refresh-forbidden`. An authorized new preview at capacity receives `429 previews-full`. |
+| POST | `/automation/refresh` | Reload the served bundle from git, for every replica. `409 refresh-in-progress` while another refresh runs, or when one on another replica was quicker. `?branch=<name>` loads an authorized preview. Needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, else `403 refresh-forbidden`. An authorized new preview at capacity receives `429 previews-full`. |
 
 **Recipe runs**
 
@@ -146,7 +163,8 @@ Both need a role in `ops.roles`, or a service token whose subject is in `ops.rea
 are the `ErrorCode` enum in
 [`api/Errors.kt`](https://github.com/Collite/ttr-server/blob/master/services/automation/src/main/kotlin/org/tatrman/automation/api/Errors.kt);
 common ones: `401 unauthenticated`, `403 identity`, `404 recipe` / `deployment`, `409 recipe-stale`, `409 superseded`,
-`409 close-not-ready`, `409 run-closed`, `410 staging-released`, `501 preview-unsupported`, `503 run-abandoned`,
+`409 close-not-ready`, `409 run-closed`, `410 staging-released`, `501 preview-unsupported`, `501 one-replica-only`,
+`503 run-abandoned`,
 `503 paused`, `504 budget`. The codes of `/automation/requests` are `RequestErrorCode` in `api/RequestErrors.kt`, written
 with underscores. A refusal with a 5xx status also leaves one WARN line,
 `refused <status> <code> runId=<id or -> method=<method>`, without the message or any authored name.
@@ -166,6 +184,11 @@ harmless:
   try is a new request with a new id.
 
 `callback` is recorded and not called yet.
+
+**A replica that stops.** From the stop signal on, every call that is not a read is answered `503 draining` with
+`Retry-After`, before its token is looked at; send it again and another replica takes it. The steps in flight end, for up to
+`engine.longestStepSeconds`. The replica begins no other: the jobs it holds are free for the other replicas at once, and
+they go on with its runs. A replica that is killed instead leaves its steps locked for `engine.lockSeconds`.
 
 The run's row and the engine's instance are written in one transaction, so a run that was acknowledged will be worked on,
 also after a restart. What a step did is kept in the ledger's journal (`automation.effects`), and the journal decides
@@ -194,6 +217,21 @@ Each step in flight holds one database connection with an open transaction for a
 of its own, up to `engine.threads` + `engine.deadlineThreads` + 7 connections, and turns the session limits
 `idle_in_transaction_session_timeout` and `transaction_timeout` off for them. A database that refuses this stops the start
 with a message. Behind a connection pooler, use one that keeps a session per client.
+
+A connection that dies without a word, as after a network cut, ends by itself: a statement that waits longer than
+`engine.longestStepSeconds` and 30 seconds fails, the renewal of locks after `engine.lockRenewSeconds`, and the database
+ends a transaction of the service's own pool that is idle as long. A step's call is not affected, however long it takes.
+
+## The served bundle
+
+A refresh reads git in the one replica it reaches. That replica stores the files the bundle is loaded from
+(`automation.bundle_files`, with their sha256) and moves a shared slot (`automation.served_bundles`). Every replica reads the
+slot before it admits a request and loads a new bundle from the stored files. If a bundle does not load on a replica, it
+goes on with the one it has, reports `refreshFailed` and tries again.
+
+A start takes the bundle the slot names, and git is read only when there is none for the configured branch. **A restart does
+not pick up a newer commit**; that takes a refresh or the poll. A preview has a slot of its own, and its owner can use it on
+every replica.
 
 ## Configuration
 
@@ -230,8 +268,9 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_BUNDLE_CHECKOUT_DIR` (`bundle.git.checkoutDir`) | `/tmp/automation-bundles` | Local checkout directory. |
 | `AUTOMATION_BUNDLE_METADATA_SOURCE` (`bundle.metadataSource`) | unset | The `metadata` source that must serve this repository's model; unset accepts any. |
 | `bundle.previews.allowedBranches` / `idleEvictHours` | `[]` / `24` | Preview branches that may be loaded (exact names or prefixes). The service sweeps idle entries every minute even when served-bundle polling is off. |
-| `bundle.previews.max` | `16` | Positive per-instance limit on loaded preview branches. Expiry frees a slot, and refreshing an active branch does not consume another slot. |
+| `bundle.previews.max` | `16` | Positive limit on loaded preview branches, for all replicas together. Expiry frees a slot, and refreshing an active branch does not consume another slot. |
 | `AUTOMATION_CHANGE_PREVIEW_AUTHORITY_URL`, `_REPOSITORY_ID`, `_CREDENTIAL`, `_AUTHORITY_CA_FILE`, `_TOKEN_URL`, `_TOKEN_CA_FILE` (`bundle.previews.authority.*`) | unset | The external service that authorizes preview branches for a verified person. All unset disables it; when set, the origin, a numeric repository id, a client credential and an HTTPS token URL are required. |
+| `AUTOMATION_REPLICAS` (`replicas`) | `1` | How many processes serve this ledger together. Above 1 the service starts only with `redis` or `seaweed` as its staging store. |
 | `AUTOMATION_STAGING_KIND` (`staging.kind`) | `local` | `local`, `redis` or `seaweed` (S3). |
 | `AUTOMATION_STAGING_PATH` | `/tmp/automation-staging` | Local staging root. |
 | `AUTOMATION_STAGING_URL` | unset | Redis `redis[s]://…` URL, or the S3 endpoint origin. |
@@ -242,6 +281,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_ENGINE_THREADS` (`engine.threads`) | `10` | Workflow steps in flight at most (1 to 256). |
 | `engine.deadlineThreads` / `deadlineEveryMs` | `2` / `500` | Threads beside the step threads that seal a run at its deadline (0 to 16), and how often each looks. With `0` a run whose deadline passes while every step thread is in a call is sealed late. |
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
+| `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end. |
 | `AUTOMATION_RUNNER_WORKERS` (`runner.workers`) | `4` | Evaluation consumers (1 to 256). |

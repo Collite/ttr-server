@@ -48,8 +48,29 @@ object Bundles : Table("automation.bundles") {
     val modelFp = text("model_fp").nullable()
     val loadedAt = timestampWithTimeZone("loaded_at")
     val lastUsedAt = timestampWithTimeZone("last_used_at").nullable()
+    val author = text("author").nullable()
 
     override val primaryKey = PrimaryKey(id)
+}
+
+/** The files a bundle was loaded from (V20); they never change. */
+object BundleFiles : Table("automation.bundle_files") {
+    val bundleId = text("bundle_id")
+    val path = text("path")
+    val sha256 = text("sha256")
+    val content = binary("content")
+
+    override val primaryKey = PrimaryKey(bundleId, path)
+}
+
+/** What all replicas serve (V20): the slot `main`, and one per preview's branch. */
+object ServedBundles : Table("automation.served_bundles") {
+    val slot = text("slot")
+    val bundleId = text("bundle_id")
+    val since = timestampWithTimeZone("since")
+    val preview = json("preview").nullable()
+
+    override val primaryKey = PrimaryKey(slot)
 }
 
 object Runs : Table("automation.runs") {
@@ -224,6 +245,8 @@ object RunRouteRows : Table("automation.run_route_rows") {
 val LEDGER_TABLES: List<Table> =
     listOf(
         Bundles,
+        BundleFiles,
+        ServedBundles,
         Runs,
         RunOutputs,
         RunEvaluations,

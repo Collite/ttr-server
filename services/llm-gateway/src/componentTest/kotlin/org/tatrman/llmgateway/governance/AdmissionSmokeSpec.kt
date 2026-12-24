@@ -32,6 +32,7 @@ import org.tatrman.llmgateway.store.RedisConn
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.PostgreSQLContainer
 import java.net.URI
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P4·S2·T7 — the two-team admission smoke through the wire (P-1). Team A (rpm=2, soft budget) makes two
@@ -46,10 +47,11 @@ class AdmissionSmokeSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")
-        val redisC = GenericContainer("redis:7-alpine").apply { withExposedPorts(6379) }
+        val redisC = GenericContainer("redis:7-alpine").withMemoryLimit().apply { withExposedPorts(6379) }
         val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
 
         val keyA = KeyMint.generate()

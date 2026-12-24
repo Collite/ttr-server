@@ -12,6 +12,7 @@ dependencies {
 
     "componentTestImplementation"(project(":shared:libs:kotlin:dx-protocol"))
     "componentTestImplementation"(libs.testcontainers.postgresql)
+    "componentTestImplementation"(project(":shared:libs:kotlin:component-testkit"))
     "componentTestImplementation"(libs.postgresql)
     "componentTestImplementation"(libs.hikaricp)
     "componentTestImplementation"(libs.flyway.core)

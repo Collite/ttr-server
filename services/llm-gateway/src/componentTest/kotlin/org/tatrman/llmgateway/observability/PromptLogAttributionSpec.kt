@@ -44,6 +44,7 @@ import java.security.interfaces.RSAPublicKey
 import java.sql.DriverManager
 import java.util.Base64
 import java.util.Date
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LC-P0·S0.2 — the write half of the three threads, through the real completion routes against real
@@ -56,6 +57,7 @@ class PromptLogAttributionSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")

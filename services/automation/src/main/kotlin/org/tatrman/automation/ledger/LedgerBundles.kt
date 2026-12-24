@@ -20,28 +20,146 @@ import java.sql.Connection
 import java.util.UUID
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleBook
+import org.tatrman.automation.bundle.BundleFile
+import org.tatrman.automation.bundle.BundleKind
+import org.tatrman.automation.bundle.BundleSlot
+import org.tatrman.automation.bundle.SharedPreview
+import org.tatrman.automation.bundle.StoredBundle
+import org.jetbrains.exposed.v1.core.JoinType
+import org.jetbrains.exposed.v1.core.Op
+import org.jetbrains.exposed.v1.core.inSubQuery
+import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.jdbc.batchInsert
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import kotlinx.serialization.json.Json
+import org.tatrman.automation.ledger.BundleFiles as LedgerBundleFiles
 import java.time.Instant
 import java.time.ZoneOffset
 
 /**
  * The ledger's side of the bundle registry: the `bundles` rows (one per loaded bundle — a reload of one commit
- * updates its row) and the `approvals` reads that make a deployment stale (D-60).
+ * updates its row), the files and the slots all replicas share, and the `approvals` reads that make a deployment stale (D-60).
  */
 class LedgerBundles :
     BundleBook,
     ApprovalReader,
     ApprovalBook {
-    override fun record(bundle: Bundle) {
+    override fun served(): BundleSlot? = slots { ServedBundles.slot eq MAIN }.singleOrNull()
+
+    override fun previews(): List<BundleSlot> = slots { ServedBundles.slot neq MAIN }
+
+    private fun slots(which: () -> Op<Boolean>): List<BundleSlot> =
         transaction {
-            Bundles.upsert {
-                it[id] = bundle.id
-                it[kind] = bundle.kind.wire
-                it[branch] = bundle.branch
-                it[commit] = bundle.commit
-                it[modelFp] = bundle.modelFp
-                it[loadedAt] = bundle.loadedAt.atOffset(ZoneOffset.UTC)
-                it[lastUsedAt] = bundle.loadedAt.atOffset(ZoneOffset.UTC)
-            }
+            ServedBundles
+                .join(Bundles, JoinType.INNER, ServedBundles.bundleId, Bundles.id)
+                .select(Bundles.id, Bundles.branch, Bundles.lastUsedAt, Bundles.loadedAt, ServedBundles.preview)
+                .where(which())
+                .map { row ->
+                    BundleSlot(
+                        branch = row[Bundles.branch].orEmpty(),
+                        bundleId = row[Bundles.id],
+                        lastUsedAt = (row[Bundles.lastUsedAt] ?: row[Bundles.loadedAt]).toInstant(),
+                        preview =
+                            row[ServedBundles.preview]?.let {
+                                Json.decodeFromJsonElement(SharedPreview.serializer(), it)
+                            },
+                    )
+                }
+        }
+
+    override fun publish(
+        bundle: Bundle,
+        files: List<BundleFile>,
+        expected: String?,
+    ): Boolean =
+        transaction {
+            val current =
+                ServedBundles
+                    .select(ServedBundles.bundleId)
+                    .where { ServedBundles.slot eq MAIN }
+                    .forUpdate()
+                    .singleOrNull()
+                    ?.get(ServedBundles.bundleId)
+            // Two replicas that refresh to the same commit agree.
+            if (current != expected && current != bundle.id) return@transaction false
+            store(bundle, files)
+            point(MAIN, bundle, null)
+            true
+        }
+
+    override fun publishPreview(
+        bundle: Bundle,
+        files: List<BundleFile>,
+        preview: SharedPreview,
+        at: Instant,
+    ) = transaction {
+        store(bundle, files, at)
+        point(bundle.branch, bundle, preview)
+    }
+
+    private fun store(
+        bundle: Bundle,
+        files: List<BundleFile>,
+        usedAt: Instant = bundle.loadedAt,
+    ) {
+        Bundles.upsert {
+            it[id] = bundle.id
+            it[kind] = bundle.kind.wire
+            it[branch] = bundle.branch
+            it[commit] = bundle.commit
+            it[modelFp] = bundle.modelFp
+            it[loadedAt] = bundle.loadedAt.atOffset(ZoneOffset.UTC)
+            it[lastUsedAt] = usedAt.atOffset(ZoneOffset.UTC)
+            it[author] = bundle.author
+        }
+        LedgerBundleFiles.batchInsert(files, ignore = true, shouldReturnGeneratedValues = false) {
+            this[LedgerBundleFiles.bundleId] = bundle.id
+            this[LedgerBundleFiles.path] = it.path
+            this[LedgerBundleFiles.sha256] = it.sha256
+            this[LedgerBundleFiles.content] = it.content
+        }
+    }
+
+    private fun point(
+        name: String,
+        bundle: Bundle,
+        shared: SharedPreview?,
+    ) {
+        ServedBundles.upsert {
+            it[slot] = name
+            it[bundleId] = bundle.id
+            it[since] = bundle.loadedAt.atOffset(ZoneOffset.UTC)
+            it[preview] = shared?.let { p -> Json.encodeToJsonElement(SharedPreview.serializer(), p) }
+        }
+    }
+
+    override fun stored(id: String): StoredBundle? =
+        transaction {
+            val files =
+                LedgerBundleFiles.selectAll().where { LedgerBundleFiles.bundleId eq id }.map {
+                    BundleFile(
+                        it[LedgerBundleFiles.path],
+                        it[LedgerBundleFiles.sha256],
+                        it[LedgerBundleFiles.content],
+                    )
+                }
+            if (files.isEmpty()) return@transaction null
+            val row = Bundles.selectAll().where { Bundles.id eq id }.single()
+            StoredBundle(
+                id,
+                BundleKind.entries.single { it.wire == row[Bundles.kind] },
+                row[Bundles.branch].orEmpty(),
+                row[Bundles.commit],
+                row[Bundles.author],
+                files,
+            )
+        }
+
+    override fun evictPreviews(until: Instant) {
+        transaction {
+            val idle =
+                Bundles.select(Bundles.id).where { Bundles.lastUsedAt lessEq until.atOffset(ZoneOffset.UTC) }
+            ServedBundles.deleteWhere { (slot neq MAIN) and (bundleId inSubQuery idle) }
         }
     }
 
@@ -201,6 +319,10 @@ class LedgerBundles :
             }
             record
         }
+
+    private companion object {
+        const val MAIN = "main"
+    }
 
     private fun fpColumn(kind: String) =
         when (kind) {

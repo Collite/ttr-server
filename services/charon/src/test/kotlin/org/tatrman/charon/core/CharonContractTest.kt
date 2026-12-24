@@ -47,6 +47,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * PL-P3.S1.T3 — the FROZEN contract tests. These pin the transplanted Charon API's behaviour as the
@@ -64,7 +65,7 @@ import java.util.concurrent.ConcurrentHashMap
 class CharonContractTest :
     StringSpec({
 
-        val pg = PostgreSQLContainer(DockerImageName.parse("postgres:16-alpine"))
+        val pg = PostgreSQLContainer(DockerImageName.parse("postgres:16-alpine")).withMemoryLimit()
         val provider = HikariConnectionProvider()
         lateinit var warehouse: ConnectionHandle
 

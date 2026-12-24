@@ -28,6 +28,8 @@ data class Checkout(
     val commit: String,
     val authorName: String?,
     val authorEmail: String?,
+    /** The deployer's principal, when another replica has already derived it. */
+    val author: String? = null,
 )
 
 /**

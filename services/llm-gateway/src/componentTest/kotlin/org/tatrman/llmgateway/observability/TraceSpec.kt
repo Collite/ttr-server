@@ -34,6 +34,7 @@ import org.tatrman.llmgateway.module
 import org.tatrman.llmgateway.store.Pg
 import org.testcontainers.containers.PostgreSQLContainer
 import java.net.URI
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P5·S2·T1/T4 — the trace-continuation fix (F-1, §6). An inbound `traceparent` is CONTINUED (the 1.x
@@ -46,6 +47,7 @@ class TraceSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")

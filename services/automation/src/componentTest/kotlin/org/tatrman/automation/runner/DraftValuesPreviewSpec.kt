@@ -170,9 +170,23 @@ class DraftValuesPreviewSpec :
                     },
                     BundleLoader(AuthorMap(mapOf("maya@example.org" to "maya"))),
                     object : BundleBook by book {
-                        override fun record(bundle: Bundle) {
+                        override fun publish(
+                            bundle: Bundle,
+                            files: List<BundleFile>,
+                            expected: String?,
+                        ): Boolean {
                             bookWrites++
-                            book.record(bundle)
+                            return book.publish(bundle, files, expected)
+                        }
+
+                        override fun publishPreview(
+                            bundle: Bundle,
+                            files: List<BundleFile>,
+                            preview: SharedPreview,
+                            at: Instant,
+                        ) {
+                            bookWrites++
+                            book.publishPreview(bundle, files, preview, at)
                         }
 
                         override fun touch(

@@ -126,7 +126,7 @@ class BundleLoader(
 
         val author =
             try {
-                authorMap.principalOf(checkout.authorEmail, checkout.authorName)
+                checkout.author ?: authorMap.principalOf(checkout.authorEmail, checkout.authorName)
             } catch (e: IllegalArgumentException) {
                 findings += "commit ${checkout.commit.take(12)} has no author (name or e-mail): no deployer (D-90)"
                 null
