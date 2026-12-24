@@ -65,7 +65,6 @@ class StagingRetentionSpec :
             retention.fence(id) shouldBe false
             clock.now = t0.plusSeconds(3600)
             retention.candidates() shouldBe listOf(id)
-            val cleanups = mutableListOf<UUID>()
             StagingSweeper(retention, store).sweep()
             Files.exists(root.resolve("runs/$id")) shouldBe false
             released(id)!!.toInstant() shouldBe clock.now
