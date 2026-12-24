@@ -75,7 +75,8 @@ outside this repo could notice is in.
   - **Before this version is rolled, every caller of the removed routes is switched.** No workflow is served yet, so no
     recipe runs on this version.
   - Past runs stay readable: status, protocol, batch, stored route rows and the list. `POST /automation/query` and
-    `POST /automation/dev/approvals` stay too.
+    `POST /automation/dev/approvals` stay too. A route without stored rows now always answers `409 run-closed`, also for a run
+    that is still open; before, it could be `503 run-abandoned`, `410 staging-released` or `409 close-not-ready`.
   - A run that an older version left open is marked abandoned at its deadline.
   - Update from an older version with the strategy `Recreate`, the default. A rolling update runs both versions side by side
     for a short time.
