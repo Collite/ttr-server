@@ -14,7 +14,7 @@ function pollFixture(respond: Parameters<typeof harness>[1], configuredSince = s
   const context = Object.assign(h.context, {
     getNodeParameter: (key: string, fallback?: unknown) => parameters[key] ?? fallback,
   }) as unknown as IPollFunctions;
-  return { ...h, context };
+  return { ...h, parameters, context };
 }
 
 function closedRun(runId: string, startedAt: string) {
@@ -101,5 +101,66 @@ describe('Tatrman Trigger polling', () => {
     expect(trigger.description.polling).toBe(true);
     expect(trigger.description.webhooks).toBeUndefined();
     expect(trigger.description.properties.map(property => property.name)).toEqual(['deployment', 'since']);
+  });
+});
+
+describe('Tatrman Trigger poll state', () => {
+  const start = '2026-10-25T00:00:00Z';
+  const listed = (runId: string, startedAt: string) => ({ runId, status: 'closed', protocolRef: 'protocol', startedAt });
+
+  it('processes 12000 runs without retaining their entire history', async () => {
+    let tick = 0;
+    const h = pollFixture(() => ({ runs: [listed(`r${++tick}`, new Date(Date.parse(start) + tick * 60_000).toISOString())] }), start);
+    for (let i = 0; i < 12000; i++) await trigger.poll.call(h.context);
+    expect(Object.keys(h.state.pollSeen as object).length).toBeLessThanOrEqual(6);
+  });
+
+  it('does not commit partially processed state when a later page fails', async () => {
+    const h = pollFixture(options => options.qs?.cursor
+      ? { statusCode: 503, body: { error: { code: 'unavailable' } } }
+      : { runs: [listed('r1', '2026-10-25T00:01:00Z')], next: 'page-2' }, start);
+    await expect(trigger.poll.call(h.context)).rejects.toThrow();
+    expect(h.state).toEqual({});
+    expect(h.request.mock.calls[1][1].qs?.cursor).toBe('page-2');
+  });
+
+  it('retains state across ticks and resets on deployment change', async () => {
+    const h = pollFixture(() => ({ runs: [listed('r', '2026-10-25T00:01:00Z')] }), start);
+    expect((await trigger.poll.call(h.context))?.[0]).toHaveLength(1);
+    expect(await trigger.poll.call(h.context)).toBeNull();
+    h.parameters.deployment = 'other';
+    expect((await trigger.poll.call(h.context))?.[0]).toHaveLength(1);
+  });
+
+  it('orders timestamps numerically and emits a late listed run exactly once', async () => {
+    let tick = 0;
+    const late = listed('r1', '2026-10-25T02:00:00+01:00');
+    const seen = listed('r2', '2026-10-25T01:00:00.500Z');
+    const h = pollFixture(() => ({ runs: ++tick === 1 ? [seen] : [late, seen] }), start);
+    await trigger.poll.call(h.context);
+    expect((await trigger.poll.call(h.context))?.[0].map(item => item.json.runId)).toEqual(['r1']);
+    expect(h.state.pollSince).toBe('2026-10-25T01:00:00.500Z');
+    expect(await trigger.poll.call(h.context)).toBeNull();
+    expect(h.request.mock.calls[1][1].qs?.since).toBe('2026-10-25T00:55:00.500Z');
+  });
+
+  it('reads a Since without an offset in the workflow timezone', async () => {
+    const h = pollFixture(() => ({ runs: [] }), '2026-10-23T00:00:00');
+    h.context.getTimezone = () => 'Europe/Prague';
+    await trigger.poll.call(h.context);
+    expect(h.request.mock.calls[0][1].qs?.since).toBe('2026-10-22T22:00:00.000Z');
+  });
+
+  it('skips the second read of overlapping ticks and emits once', async () => {
+    const h = pollFixture(() => ({ runs: [] }), start);
+    let release!: (value: Awaited<ReturnType<typeof h.request>>) => void;
+    h.request.mockImplementation(() => new Promise(resolve => { release = resolve; }));
+    const first = trigger.poll.call(h.context);
+    await vi.waitFor(() => expect(h.request).toHaveBeenCalledTimes(1));
+    const second = await trigger.poll.call(h.context);
+    release({ statusCode: 200, headers: {}, body: { runs: [listed('r', '2026-10-25T01:00:00Z')] } });
+    expect((await first)?.[0]).toHaveLength(1);
+    expect(second).toBeNull();
+    expect(h.request).toHaveBeenCalledTimes(1);
   });
 });

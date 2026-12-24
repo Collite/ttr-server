@@ -5,7 +5,7 @@ metadata:
   annotations:
     backstage.io/source-location: url:https://github.com/Collite/ttr-server/tree/master/connectors/n8n-nodes-tatrman/
     github.com/project-slug: Collite/ttr-server
-  description: "n8n nodes that run governed automation recipes using the identity stored in the Tatrman Automation credential."
+  description: "n8n nodes that start a workflow when an automation run closes, using the identity stored in the Tatrman Automation credential."
   name: n8n-nodes-tatrman
   namespace: ttr-server
 spec:

@@ -2,7 +2,7 @@
 import { vi } from 'vitest';
 import type { IExecuteFunctions, IDataObject, IHttpRequestOptions, INode } from 'n8n-workflow';
 
-export const node = { id: 'test', name: 'Tatrman', type: 'tatrmanRun', typeVersion: 1, position: [0, 0], parameters: {} } as INode;
+export const node = { id: 'test', name: 'Tatrman', type: 'tatrmanTrigger', typeVersion: 1, position: [0, 0], parameters: {} } as INode;
 export function harness(parameters: IDataObject, respond: (options: IHttpRequestOptions) => unknown = () => ({}), count = 1) {
   const state: IDataObject = {};
   const request = vi.fn(async (_credential: string, options: IHttpRequestOptions) => {
