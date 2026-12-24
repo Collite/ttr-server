@@ -32,6 +32,9 @@ or describe result) with the schema fingerprint it computed. Locations (`transfe
 - `Describe` is read-only and works on every kind.
 - An illegal pair is refused with `INVALID_ARGUMENT` naming the pair. A move to a `db_table` needs a write mode.
 
+A move into a `db_table` is one transaction, and a `MoveResult` comes only after a commit that charon has seen succeed. A
+commit that the database refuses is an error, and none of the move's rows stay.
+
 When the request carries an expected schema fingerprint it is verified end to end; the fingerprint is the same
 cross-engine algorithm the workers stamp on their first batch. Charon consumes `transfer-core` (shared move types,
 see [libraries](../libraries.md#transfer-core)). Image `ghcr.io/collite/charon`; Helm value key `charon`.
