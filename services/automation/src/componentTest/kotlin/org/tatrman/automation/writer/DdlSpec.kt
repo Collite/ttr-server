@@ -84,15 +84,6 @@ class DdlSpec :
             unmapped.code shouldBe ErrorCode.BUNDLE_INVALID
             unmapped.message!! shouldContain "demo"
             val ddl = Ddl(ds, { listOf("us", "cz") })
-            val book =
-                object : BundleBook {
-                    override fun record(bundle: Bundle) = Unit
-
-                    override fun touch(
-                        id: String,
-                        at: java.time.Instant,
-                    ) = Unit
-                }
             val registry =
                 Bundles(
                     "master",
@@ -103,7 +94,7 @@ class DdlSpec :
                         org.tatrman.automation.identity
                             .AuthorMap(emptyMap()),
                     ),
-                    book,
+                    MemoryBook(),
                     prepare = ddl::refresh,
                 )
             registry.refresh().changed shouldBe true

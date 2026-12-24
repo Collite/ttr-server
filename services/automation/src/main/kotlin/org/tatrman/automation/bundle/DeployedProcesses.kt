@@ -31,6 +31,7 @@ data class DeployedProcess(
  * definition in this set, and the separate exports/ tree contains the underlying skeletons.
  */
 internal object DeployedProcesses {
+    const val DIR = "processes"
     private const val BPMN = "http://www.omg.org/spec/BPMN/20100524/MODEL"
     private const val TTR = "https://tatrman.org/schema/automation-export/1"
     private val setName = Regex("[a-zA-Z0-9_-]+")
@@ -39,7 +40,7 @@ internal object DeployedProcesses {
         root: Path,
         worlds: Collection<World>,
     ): Map<String, DeployedProcess> {
-        val processes = root.resolve("processes")
+        val processes = root.resolve(DIR)
         val setsFile = processes.resolve("sets.json")
         if (!Files.isDirectory(processes, NOFOLLOW_LINKS) ||
             !Files.isRegularFile(setsFile, NOFOLLOW_LINKS)

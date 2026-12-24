@@ -33,13 +33,13 @@ class LedgerSchemaSpec :
                 exec(sql) { rs -> buildList { while (rs.next()) add(read(rs)) } } ?: emptyList()
             }
 
-        "Flyway applies V1–V19 on a clean database; a second migrate applies nothing" {
-            LedgerTestDb.firstMigration shouldBe 19
+        "Flyway applies V1–V20 on a clean database; a second migrate applies nothing" {
+            LedgerTestDb.firstMigration shouldBe 20
             rows(
                 "SELECT version, success FROM automation.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank",
             ) {
                 it.getString(1) to it.getBoolean(2)
-            } shouldContainExactly (1..19).map { it.toString() to true }
+            } shouldContainExactly (1..20).map { it.toString() to true }
             migrateLedger(db) shouldBe 0
         }
 
@@ -183,7 +183,19 @@ class LedgerSchemaSpec :
                 "run_protocol" to listOf("run", "section", "seq", "payload", "at"),
                 "batches" to listOf("id", "run", "state", "rows", "committed_by", "committed_at", "rev_of"),
                 "batch_rows" to listOf("batch", "seq", "entity", "op", "key", "row", "group_key", "status", "error"),
-                "bundles" to listOf("id", "kind", "branch", "commit", "model_fp", "loaded_at", "last_used_at"),
+                "bundles" to
+                    listOf(
+                        "id",
+                        "kind",
+                        "branch",
+                        "commit",
+                        "model_fp",
+                        "loaded_at",
+                        "last_used_at",
+                        "author",
+                    ),
+                "bundle_files" to listOf("bundle_id", "path", "sha256", "content"),
+                "served_bundles" to listOf("slot", "bundle_id", "since", "preview"),
             )
     }
 }
