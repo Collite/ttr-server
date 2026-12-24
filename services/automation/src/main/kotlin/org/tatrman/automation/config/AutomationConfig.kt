@@ -318,14 +318,6 @@ data class RetentionConfig(
     }
 }
 
-data class RunnerConfig(
-    val workers: Int = 4,
-) {
-    init {
-        require(workers in 1..256) { "automation.runner.workers must be in 1..256" }
-    }
-}
-
 data class BudgetsConfig(
     val syncDefault: Duration,
     val batchDefault: Duration,
@@ -395,7 +387,6 @@ data class AutomationConfig(
     val policiesFragment: String?,
     val clockSkew: Duration,
     val connections: Map<String, String>,
-    val runner: RunnerConfig = RunnerConfig(),
     val pgDoorRole: String? = null,
     /** Explicit logical world → physical schema on the service-owned automation database. */
     val pgSchemas: Map<String, String> = emptyMap(),
@@ -405,8 +396,7 @@ data class AutomationConfig(
      */
     val worldZones: Map<String, java.time.ZoneId> = emptyMap(),
     /**
-     * `AUTOMATION_DEV_ROUTES` (Amendment 2026-11-03, §8): mounts `/automation/dev/…` (P2's held commit/reject),
-     * default off. The routes still require `role.ops`.
+     * `AUTOMATION_DEV_ROUTES`: mounts `POST /automation/dev/approvals`, default off. It still requires `role.ops`.
      */
     val devRoutes: Boolean = false,
     val query: QueryConfig = QueryConfig(),
@@ -524,7 +514,6 @@ data class AutomationConfig(
                 policiesFragment = c.optString("policies.fragment"),
                 clockSkew = if (c.hasPath("clock.skew")) c.getDuration("clock.skew") else Duration.ZERO,
                 connections = connections(c, env),
-                runner = RunnerConfig(if (c.hasPath("runner.workers")) c.getInt("runner.workers") else 4),
                 pgDoorRole = env["AUTOMATION_PG_DOOR_ROLE"]?.ifBlank { null } ?: c.optString("pgDoorRole"),
                 pgSchemas = pgSchemas(env["AUTOMATION_PG_SCHEMAS"] ?: c.optString("pgSchemas")),
                 worldZones = worldZones(env["AUTOMATION_WORLD_ZONES"] ?: c.optString("worldZones")),
@@ -705,5 +694,5 @@ data class AutomationConfig(
             token = bundleGit.token?.let { "***" },
         )}, " +
             "previews=$previews, staging=$staging, engine=$engine, retention=$retention, budgets=$budgets, " +
-            "paused=$paused, runner=$runner, policiesFragment=$policiesFragment, clockSkew=$clockSkew, devRoutes=$devRoutes, connections=${connections.keys})"
+            "paused=$paused, policiesFragment=$policiesFragment, clockSkew=$clockSkew, devRoutes=$devRoutes, connections=${connections.keys})"
 }

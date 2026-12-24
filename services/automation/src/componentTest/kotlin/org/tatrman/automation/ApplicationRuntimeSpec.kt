@@ -10,6 +10,7 @@ import com.typesafe.config.ConfigFactory
 import io.grpc.ServerBuilder
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.throwables.shouldThrowAny
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
@@ -18,8 +19,6 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
 import io.ktor.server.application.Application
-import io.ktor.server.application.ApplicationStopped
-import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.*
@@ -27,10 +26,13 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.*
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.PersonIdent
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.tatrman.automation.apply.ApplyRow
+import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.bundle.*
 import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.automation.identity.ServiceTokens
@@ -40,7 +42,6 @@ import org.tatrman.automation.protocol.ProtocolDocument
 import org.tatrman.automation.runner.*
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.ValuesNode
-import org.tatrman.plan.v1.Warning
 import org.tatrman.query.v1.*
 import org.tatrman.worker.v1.ResultBatch
 import java.net.URI
@@ -48,6 +49,7 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyStore
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
@@ -73,13 +75,11 @@ class ApplicationRuntimeSpec :
         fun fixture(
             namedIdentity: Boolean = false,
             offlineDeployment: Boolean = false,
-            beforeRead: suspend () -> Unit = {},
         ) = ApplicationRuntimeFixture(
             tempdir(prefix = "application-runtime-").toPath(),
             realm,
             namedIdentity,
             offlineDeployment,
-            beforeRead,
         )
 
         "ops artefacts require entitlement even for conditional reads" {
@@ -218,8 +218,6 @@ class ApplicationRuntimeSpec :
                     for ((name, value) in originalEvidence) {
                         retained[name] shouldBe value
                     }
-                    client.post("/automation/runs/$runId/evaluate") { bearerAuth(uploader) }.status shouldBe
-                        HttpStatusCode.Conflict
                     transaction {
                         Runs.selectAll().single()[Runs.governance] shouldBe "ungoverned"
                         Batches.selectAll().count() shouldBe 0
@@ -530,14 +528,6 @@ class ApplicationRuntimeSpec :
                             )
                     }
                     namedRequests.size shouldBe 0
-                    f.evaluate(this, f.open(this, bearer = operator), bearer = operator)
-                    namedRequests.single().split("&").toSet() shouldBe
-                        setOf(
-                            "client_id=svc-hartland-automation",
-                            "client_secret=named-fixture",
-                            "grant_type=client_credentials",
-                        )
-                    verifierRequests.size shouldBe 2
                     columns() shouldBe before
                     // Force a new served commit, so the check exercises DDL rather than the same-commit shortcut.
                     f.changeVerdictCatalog { it + "\n// served refresh after preview\n" }
@@ -558,371 +548,148 @@ class ApplicationRuntimeSpec :
             }
         }
 
-        "ambiguous writer placement refuses HTTP Open before a ledger claim or Query read" {
+        "no route of a run its caller drives answers any more" {
             val f = fixture()
-            val operator = realm.person(roles = listOf("ops"))
+            val operator = realm.person(roles = listOf("ops", "hartland-ops"))
+            val run = "/automation/runs/${UUID.randomUUID()}"
             try {
-                f.api { _ ->
-                    f.duplicateErpHost()
-                    client.post("/automation/refresh") { bearerAuth(operator) }.status shouldBe HttpStatusCode.OK
-                    val before = transaction { Runs.selectAll().count() }
-                    val reads = f.requests.size
-                    repeat(2) {
+                f.api(extraConfig = "automation.devRoutes = true") { _ ->
+                    for (path in listOf(
+                        "/automation/recipes/release_order/runs",
+                        "$run/parts/candidates",
+                        "$run/islands/verdict",
+                        "$run/evaluate",
+                        "$run/actions/release/perform",
+                        "$run/actions/release/outcome",
+                        "$run/revert",
+                        "$run/close",
+                        "/automation/deployments/release_native_event/actions/release/perform",
+                        run.replace("/automation/", "/automation/dev/") + "/held/4711/commit",
+                        run.replace("/automation/", "/automation/dev/") + "/held/4711/reject",
+                    )) {
                         val response =
-                            client.post("/automation/recipes/release_order/runs") {
-                                bearerAuth(f.token)
+                            client.post(path) {
+                                bearerAuth(operator)
                                 contentType(ContentType.Application.Json)
-                                setBody(f.request("ambiguous"))
+                                setBody("{}")
                             }
-                        response.status shouldBe HttpStatusCode.NotImplemented
-                        errorCode(response.bodyAsText()) shouldBe "preview-unsupported"
+                        withClue(path) { response.status shouldBe HttpStatusCode.NotFound }
+                        withClue(path) { response.bodyAsText() shouldBe "" }
                     }
-                    transaction { Runs.selectAll().count() } shouldBe before
-                    f.requests.size shouldBe reads
+                    for (path in listOf("$run/digest", "$run/outputs/verdict", "$run/routes/release/details/order")) {
+                        val response = client.get(path) { bearerAuth(operator) }
+                        withClue(path) { response.status shouldBe HttpStatusCode.NotFound }
+                        withClue(path) { response.bodyAsText() shouldBe "" }
+                    }
                 }
             } finally {
                 f.close()
             }
         }
 
-        "production runtime preserves a governed preview through close and restart" {
+        "a past run's status, batch, protocol and route rows still read, also after a restart" {
             val f = fixture()
             try {
-                lateinit var closed: String
-                lateinit var lost: String
-                f.api { _ ->
-                    client.post("/automation/recipes/release_order/runs").status shouldBe HttpStatusCode.Unauthorized
-                    val before = Instant.now().minus(Duration.ofDays(30)).minusSeconds(10)
-                    closed = f.open(this)
-                    val row = Ledger(Duration.ofMinutes(30)).findRun(UUID.fromString(closed))!!
-                    val started = transaction { Runs.selectAll().single()[Runs.startedAt].toInstant() }
-                    (started >= before && started <= before.plusSeconds(20)) shouldBe true
-                    // A queue using wall time would refuse this -30d configured-clock run as expired.
-                    row.open.bundle shouldBe f.bundle.id
-                    row.open.callerSubject shouldBe "sub-maya"
-                    row.open.dryRun shouldBe true
-                    val base = "/automation/runs/$closed"
-                    client.post("$base/parts/candidates") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    withTimeout(15_000) {
-                        while (true) {
-                            val evaluated = client.post("$base/evaluate") { bearerAuth(f.token) }
-                            if (evaluated.status == HttpStatusCode.OK) break
-                            evaluated.status shouldBe HttpStatusCode.Accepted
-                            delay(20)
-                        }
-                    }
-                    client.get("$base/routes/release") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    client.get("$base/outputs/verdict.release") { bearerAuth(f.token) }.status shouldBe
-                        HttpStatusCode.OK
-                    val batch = client.get("$base/batch") { bearerAuth(f.token) }
-                    batch.status shouldBe HttpStatusCode.OK
-                    batch.bodyAsText().contains("released") shouldBe true
-                    client.post("$base/close") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    client.post("$base/close") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    client.get("$base/protocol") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    f.requests.size shouldBe 2
-                    f.requests.forEach {
-                        it.world shouldBe "fixture-erp"
-                        it.context.modelVersion shouldBe f.bundle.modelFp
-                        it.context.userId shouldBe "maya"
-                        it.context.authRolesList shouldBe listOf("hartland-sales-managers")
-                        it.allowedErReads.objectsList shouldBe listOf("er.entity.order")
-                    }
-                    transaction {
-                        RunEvaluations.selectAll().count() shouldBe 1L
-                        RunOutputs.selectAll().count() shouldBe 2L
-                    }
-                    // A second original context is intentionally lost at shutdown, never reconstructed on restart.
-                    lost = f.open(this, "lost-context")
-                    client.get(base) { bearerAuth(realm.person(subject = "another-subject")) }.status shouldBe
-                        HttpStatusCode.Forbidden
+                val id = pastRun()
+                val reads = listOf("", "/batch", "/protocol", "/routes/release")
+
+                suspend fun ApplicationTestBuilder.read(path: String): JsonObject {
+                    val response = client.get("/automation/runs/$id$path") { bearerAuth(f.token) }
+                    withClue(path) { response.status shouldBe HttpStatusCode.OK }
+                    client
+                        .get("/automation/runs/$id$path") { bearerAuth(realm.person(subject = "another-subject")) }
+                        .status shouldBe HttpStatusCode.Forbidden
+                    return Json.parseToJsonElement(response.bodyAsText()).jsonObject
                 }
+                lateinit var first: List<JsonObject>
                 f.api { _ ->
-                    val reads = f.requests.size
-                    for (suffix in listOf("", "/protocol", "/batch")) {
-                        client.get("/automation/runs/$closed$suffix") { bearerAuth(f.token) }.status shouldBe
-                            HttpStatusCode.OK
-                    }
-                    client.post("/automation/runs/$lost/evaluate") { bearerAuth(f.token) }.status shouldBe
-                        HttpStatusCode.ServiceUnavailable
-                    f.requests.size shouldBe reads
-                    transaction { Runs.selectAll().count() shouldBe 2L }
+                    first = reads.map { read(it) }
+                    val (status, batch, protocol, route) = first
+                    status["status"] shouldBe JsonPrimitive("closed")
+                    status["routeHistory"] shouldBe JsonPrimitive("available")
+                    batch["mode"] shouldBe JsonPrimitive("preview")
+                    batch.getValue("rows").jsonArray.size shouldBe 1
+                    protocol
+                        .getValue("sections")
+                        .jsonObject
+                        .getValue("automation")
+                        .jsonArray
+                        .isEmpty() shouldBe false
+                    route["rowCount"] shouldBe JsonPrimitive(1)
+                    route
+                        .getValue("rows")
+                        .jsonArray
+                        .single()
+                        .jsonObject["order_number"] shouldBe JsonPrimitive("4711")
                 }
+                f.api { _ -> reads.map { read(it) } shouldBe first }
             } finally {
                 f.close()
             }
         }
 
-        "a failed evaluation retains its refusing manifest island after server restart" {
+        "the upkeep abandons a run an older version left open, sweeps staging and purges old route rows" {
             val f = fixture()
             try {
-                f.restrictReads = true
-                lateinit var id: String
-                f.api { _ ->
-                    id = f.open(this)
-                    withTimeout(10_000) {
-                        while (true) {
-                            val evaluated = client.post("/automation/runs/$id/evaluate") { bearerAuth(f.token) }
-                            if (evaluated.status == HttpStatusCode.Conflict) {
-                                errorCode(evaluated.bodyAsText()) shouldBe "restricted-view"
-                                break
-                            }
-                            evaluated.status shouldBe HttpStatusCode.Accepted
-                            delay(20)
-                        }
-                    }
+                val old = Ledger(Duration.ofMinutes(30), Clock.offset(appClock, Duration.ofHours(-2)))
+                val open = old.claimRun(RunOpen("release_order", callerSubject = "sub-maya")).runId
+                val history = pastRun(Clock.offset(appClock, Duration.ofDays(-401)))
+                val closed = pastRun(Clock.offset(appClock, Duration.ofDays(-2)))
+                val staged = f.stagedRun(closed.toString()).resolve("rows.arrow")
+                val sibling = f.stagedRun(UUID.randomUUID().toString()).resolve("keep.arrow")
+                for (path in listOf(staged, sibling)) {
+                    Files.createDirectories(path.parent)
+                    Files.writeString(path, "rows")
                 }
                 f.api { _ ->
-                    val base = "/automation/runs/$id"
-                    val reads = f.requests.size
-                    val response = client.get(base) { bearerAuth(f.token) }
-                    response.status shouldBe HttpStatusCode.OK
-                    val run = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-                    run["status"] shouldBe JsonPrimitive("failed")
-                    run["bundle"] shouldBe JsonPrimitive(f.bundle.id)
-                    run["error"] shouldBe buildJsonObject { put("code", "restricted-view") }
-                    val recipe =
-                        f.bundle.recipes
-                            .getValue("release_order")
-                            .recipe
-                    val island = requireNotNull(recipe.roles?.candidates)
-                    run["guards"] shouldBe
-                        JsonArray(listOf(Json.encodeToJsonElement(GuardResult("restricted-view", island, "refused"))))
-                    val denied = client.get(base) { bearerAuth(realm.person(subject = "another-subject")) }
-                    denied.status shouldBe HttpStatusCode.Forbidden
-                    errorCode(denied.bodyAsText()) shouldBe "identity"
-                    denied.bodyAsText().contains(island) shouldBe false
-                    f.requests.size shouldBe reads
-                }
-            } finally {
-                f.close()
-            }
-        }
-
-        "mounted idle deadline fails durably without an execution request" {
-            val f = fixture()
-            try {
-                f.api(batchBudget = "1s") { _ ->
-                    val id = f.open(this)
-                    val base = "/automation/runs/$id"
-                    // Only observation requests: these must not cause the timeout or start Query work.
-                    withTimeout(10_000) {
-                        while (true) {
-                            val status = client.get(base) { bearerAuth(f.token) }
-                            status.status shouldBe HttpStatusCode.OK
-                            if (Json.parseToJsonElement(status.bodyAsText()).jsonObject["status"] ==
-                                JsonPrimitive("failed")
-                            ) {
-                                break
-                            }
-                            delay(25)
-                        }
-                    }
-                    val refused = client.post("$base/evaluate") { bearerAuth(f.token) }
-                    refused.status shouldBe HttpStatusCode.GatewayTimeout
-                    errorCode(refused.bodyAsText()) shouldBe "budget"
-                    f.requests.size shouldBe 0
-                    transaction {
-                        Runs.selectAll().single()[Runs.error]!!.jsonObject["code"] shouldBe JsonPrimitive("budget")
-                        RunEvaluations.selectAll().count() shouldBe 0L
-                        RunOutputs.selectAll().count() shouldBe 0L
-                        Batches.selectAll().count() shouldBe 0L
-                    }
-                    client.get("$base/protocol") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                }
-            } finally {
-                f.close()
-            }
-        }
-
-        "mounted deadline cancels an active Query and replays the budget refusal without redispatch" {
-            val entered = CompletableDeferred<Unit>()
-            val cancelled = CompletableDeferred<Unit>()
-            val f =
-                fixture {
-                    entered.complete(Unit)
-                    try {
-                        awaitCancellation()
-                    } finally {
-                        cancelled.complete(Unit)
-                    }
-                }
-            try {
-                f.api(batchBudget = "8s") { _ ->
-                    val id = f.open(this)
-                    val base = "/automation/runs/$id"
-                    // Separate the absolute run deadline from the door's per-read timeout by two seconds.
-                    delay(2_000)
-                    client.post("$base/evaluate") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.Accepted
-                    withTimeout(10_000) { entered.await() }
-                    // No further execution request drives cancellation; the installed deadline watcher does.
-                    withTimeout(10_000) { cancelled.await() }
-                    repeat(2) {
-                        val refused = client.post("$base/evaluate") { bearerAuth(f.token) }
-                        refused.status shouldBe HttpStatusCode.GatewayTimeout
-                        errorCode(refused.bodyAsText()) shouldBe "budget"
-                    }
-                    val reads = f.requests.size
-                    reads shouldBe 1
-                    transaction {
-                        Runs.selectAll().single()[Runs.status] shouldBe "failed"
-                        RunEvaluations.selectAll().count() shouldBe 1L
-                        RunOutputs.selectAll().count() shouldBe 0L
-                        Batches.selectAll().count() shouldBe 0L
-                    }
-                    client.get(base) { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    client.get("$base/protocol") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    f.requests.size shouldBe reads
-                }
-            } finally {
-                f.close()
-            }
-        }
-
-        "mounted close after the original budget refuses without sealing or changing the preview" {
-            val f = fixture()
-            try {
-                f.api(batchBudget = "15s") { _ ->
-                    val id = f.open(this)
-                    val base = "/automation/runs/$id"
-                    f.evaluate(this, id)
-                    val preview = client.get("$base/batch") { bearerAuth(f.token) }.bodyAsText()
-                    val protocol = client.get("$base/protocol") { bearerAuth(f.token) }.bodyAsText()
-                    f.afterBudget(id)
-                    repeat(2) {
-                        val refused = client.post("$base/close") { bearerAuth(f.token) }
-                        refused.status shouldBe HttpStatusCode.GatewayTimeout
-                        errorCode(refused.bodyAsText()) shouldBe "budget"
-                    }
-                    client.get("$base/batch") { bearerAuth(f.token) }.bodyAsText() shouldBe preview
-                    client.get("$base/protocol") { bearerAuth(f.token) }.bodyAsText() shouldBe protocol
-                    transaction {
-                        val run = Runs.selectAll().single()
-                        run[Runs.status] shouldBe "evaluated"
-                        run[Runs.endedAt] shouldBe null
-                        run[Runs.stagingReleasedAt] shouldBe null
-                    }
-                    f.requests.size shouldBe 2
-                }
-            } finally {
-                f.close()
-            }
-        }
-
-        "mounted maintenance releases a closed run after configured grace and preserves another prefix" {
-            val f = fixture()
-            try {
-                f.api(graceHours = 0) { _ ->
-                    val id = f.open(this)
-                    val base = "/automation/runs/$id"
-                    f.evaluate(this, id)
-                    transaction { RunOutputs.selectAll().count() shouldBe 2L }
-                    Files.isDirectory(f.stagedRun(id)) shouldBe true
-                    val sibling = f.stagedRun(UUID.randomUUID().toString()).resolve("keep.arrow")
-                    Files.createDirectories(sibling.parent)
-                    Files.writeString(sibling, "unrelated prefix")
-                    client.post("$base/close") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    val protocol = client.get("$base/protocol") { bearerAuth(f.token) }.bodyAsText()
-                    // Observe the actual default 15-second maintenance loop; no direct sweeper call.
                     withTimeout(25_000) {
-                        while (!transaction { RunOutputs.selectAll().all { it[RunOutputs.releasedAt] != null } }) {
-                            delay(
-                                25,
-                            )
-                        }
+                        while (Files.exists(staged) || routeRows(history) > 0) delay(25)
                     }
-                    transaction { (Runs.selectAll().single()[Runs.stagingReleasedAt] != null) shouldBe true }
-                    Files.exists(f.stagedRun(id)) shouldBe false
-                    Files.readString(sibling) shouldBe "unrelated prefix"
-                    client.get(base) { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    client.get("$base/batch") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    client.get("$base/protocol") { bearerAuth(f.token) }.bodyAsText() shouldBe protocol
-                    // Durable close retries survive released staging; sealed execution still refuses first.
-                    client.post("$base/close") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    val sealed = client.get("$base/outputs/verdict.release") { bearerAuth(f.token) }
-                    sealed.status shouldBe HttpStatusCode.Conflict
-                    errorCode(sealed.bodyAsText()) shouldBe "run-closed"
-                    f.requests.size shouldBe 2
-                }
-            } finally {
-                f.close()
-            }
-        }
-
-        "production shutdown joins an active gRPC read while durable readers survive HTTP drain" {
-            val entered = CompletableDeferred<Unit>()
-            val cancelled = CompletableDeferred<Unit>()
-            val f =
-                fixture {
-                    entered.complete(Unit)
-                    try {
-                        awaitCancellation()
-                    } finally {
-                        cancelled.complete(Unit)
-                    }
-                }
-            try {
-                f.api { installed ->
-                    val id = f.open(this)
-                    val base = "/automation/runs/$id"
-                    client.post("$base/evaluate") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.Accepted
-                    withTimeout(10_000) { entered.await() }
-                    withContext(Dispatchers.IO) { installed.monitor.raise(ApplicationStopping, installed) }
-                    withTimeout(10_000) { cancelled.await() }
-                    client.get("/ready").status shouldBe HttpStatusCode.OK
-                    client.get(base) { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    client.get("$base/protocol") { bearerAuth(f.token) }.status shouldBe HttpStatusCode.OK
-                    val rejected =
-                        client.post("/automation/recipes/release_order/runs") {
-                            bearerAuth(f.token)
-                            contentType(ContentType.Application.Json)
-                            setBody(f.request("after-stop"))
-                        }
-                    rejected.status shouldBe HttpStatusCode.ServiceUnavailable
-                    transaction {
-                        Runs.selectAll().count() shouldBe 1L
-                        Batches.selectAll().count() shouldBe 0L
-                    }
-                }
-            } finally {
-                f.close()
-            }
-        }
-
-        "Stopped cleanup fences execution even when the earlier Stopping notification was missed" {
-            val entered = CompletableDeferred<Unit>()
-            val cancelled = CompletableDeferred<Unit>()
-            val f =
-                fixture {
-                    entered.complete(Unit)
-                    try {
-                        awaitCancellation()
-                    } finally {
-                        cancelled.complete(Unit)
-                    }
-                }
-            try {
-                f.api { installed ->
-                    val id = f.open(this)
-                    client.post("/automation/runs/$id/evaluate") { bearerAuth(f.token) }.status shouldBe
-                        HttpStatusCode.Accepted
-                    withTimeout(10_000) { entered.await() }
-                    withContext(Dispatchers.IO) { installed.monitor.raise(ApplicationStopped, installed) }
-                    withTimeout(10_000) { cancelled.await() }
-                    val refused =
-                        client.post("/automation/recipes/release_order/runs") {
-                            bearerAuth(f.token)
-                            contentType(ContentType.Application.Json)
-                            setBody(f.request("after-stopped"))
-                        }
-                    refused.status shouldBe HttpStatusCode.ServiceUnavailable
-                    client.get("/ready").status shouldBe HttpStatusCode.ServiceUnavailable
+                    old.findRun(open)!!.status shouldBe RunStatus.ABANDONED
+                    Files.readString(sibling) shouldBe "rows"
+                    routeRows(closed) shouldBe 1L
                 }
             } finally {
                 f.close()
             }
         }
     })
+
+/** The clock of the service under test: [ApplicationRuntimeFixture] sets it 30 days back. */
+private val appClock = Clock.offset(Clock.systemUTC(), Duration.ofHours(-720))
+
+/** A closed dry run of `sub-maya` with one proposed row and one row of route `release`, as the ledger kept it. */
+private fun pastRun(clock: Clock = appClock): UUID {
+    val ledger = Ledger(Duration.ofMinutes(30), clock)
+    val id =
+        ledger
+            .claimRun(
+                RunOpen(
+                    "release_order",
+                    callerSubject = "sub-maya",
+                    dryRun = true,
+                    openingProtocol = buildJsonObject { put("event", "opened") },
+                ),
+            ).runId
+    ledger.startEvaluation(id)
+    val key = buildJsonObject { put("order_number", "4711") }
+    ledger.completeEvaluation(
+        id,
+        EvaluationResult(VerdictSummary(mapOf("release" to RouteSummary(1, "saved")), 0), emptyList()),
+        PreviewPlan(
+            UUID.randomUUID().toString(),
+            id.toString(),
+            listOf(ApplyRow(1, "er.entity.release_order_verdict", "insert", key, row = key)),
+            emptyList(),
+        ),
+        mapOf("release" to listOf(key)),
+    )
+    ledger.closePreview(id, "sub-maya")
+    return id
+}
+
+private fun routeRows(run: UUID): Long =
+    transaction { RunRouteRows.selectAll().where { RunRouteRows.run eq run }.count() }
 
 private fun HttpExchange.json(
     status: Int,
@@ -1039,11 +806,9 @@ private class ApplicationRuntimeFixture(
     private val realm: TestRealm,
     private val namedIdentity: Boolean,
     offlineDeployment: Boolean,
-    private val beforeRead: suspend () -> Unit,
 ) : AutoCloseable {
     val token = realm.person()
 
-    @Volatile var restrictReads = false
     val requests = CopyOnWriteArrayList<RunRequest>()
     private val source = ApprovalFixture.copyTo(root.resolve("source")).also(::completeWriterCatalogs)
     private val author = PersonIdent("Fixture Owner", "owner@example.org")
@@ -1064,7 +829,6 @@ private class ApplicationRuntimeFixture(
                     override fun run(request: RunRequest) =
                         flow {
                             requests += request
-                            beforeRead()
                             val table =
                                 if ("verdict_reason" in request.source) {
                                     Table(
@@ -1082,11 +846,7 @@ private class ApplicationRuntimeFixture(
                                 ResultBatch
                                     .newBuilder()
                                     .setContext(
-                                        request.context.toBuilder().apply {
-                                            if (restrictReads) {
-                                                addWarnings(Warning.newBuilder().setCode("security_predicate_applied"))
-                                            }
-                                        },
+                                        request.context,
                                     ).setBatchRowCount(table.rows.size.toLong())
                                     .setArrowIpc(ByteString.copyFrom(ArrowTables.encode(table)))
                                     .build(),
@@ -1198,77 +958,9 @@ private class ApplicationRuntimeFixture(
         return head
     }
 
-    fun duplicateErpHost() {
-        val file = source.resolve("model/worlds/demo.ttrm")
-        file.writeText(
-            file.readText().replace(
-                "def storage stage",
-                "def storage erp_other { type: postgres, via: erp, hosts: [hartland] }\n    def storage stage",
-            ),
-        )
-        Git.open(source.toFile()).use { git ->
-            git.add().addFilepattern(".").call()
-            git
-                .commit()
-                .setMessage("ambiguous ERP placement")
-                .setAuthor(author)
-                .setCommitter(author)
-                .call()
-        }
-    }
-
-    fun request(key: String) =
-        """{"deployment":"release_native_event","port":{"key":"4711"},"dryRun":true,"idempotencyKey":"$key"}"""
-
-    suspend fun open(
-        api: ApplicationTestBuilder,
-        key: String = "preview",
-        bearer: String = token,
-    ): String {
-        val response =
-            api.client.post("/automation/recipes/release_order/runs") {
-                bearerAuth(bearer)
-                contentType(ContentType.Application.Json)
-                setBody(request(key))
-            }
-        response.status shouldBe HttpStatusCode.Created
-        return Json
-            .parseToJsonElement(response.bodyAsText())
-            .jsonObject
-            .getValue("runId")
-            .jsonPrimitive.content
-    }
-
     fun stagedRun(id: String): Path = root.resolve("staging/runs/$id")
 
-    suspend fun evaluate(
-        api: ApplicationTestBuilder,
-        id: String,
-        bearer: String = token,
-    ) {
-        withTimeout(10_000) {
-            while (true) {
-                val response = api.client.post("/automation/runs/$id/evaluate") { bearerAuth(bearer) }
-                if (response.status == HttpStatusCode.OK) return@withTimeout
-                response.status shouldBe HttpStatusCode.Accepted
-                delay(20)
-            }
-        }
-    }
-
-    suspend fun afterBudget(id: String) {
-        val deadline =
-            transaction {
-                val row = Runs.selectAll().single { it[Runs.id] == UUID.fromString(id) }
-                row[Runs.startedAt].toInstant().plusMillis(row[Runs.budgetBatch]!!)
-            }
-        // The configured production clock is system UTC minus 30 days. Do not rewrite ledger timestamps.
-        val remaining = Duration.between(Instant.now().minus(Duration.ofDays(30)), deadline).toMillis()
-        if (remaining > 0) delay(remaining + 10)
-    }
-
     suspend fun api(
-        batchBudget: String = "30m",
         graceHours: Long = 1,
         previewAuthorityOrigin: String? = null,
         previewTokenUrl: String? = null,
@@ -1295,10 +987,8 @@ private class ApplicationRuntimeFixture(
             automation.bundle.git.url = "${source.toUri()}"
             automation.bundle.git.checkoutDir = "${root.resolve("checkout")}"
             automation.staging.path = "${root.resolve("staging")}"
-            automation.runner.workers = 1
             automation.clock.skew = -720h
             automation.budgets.syncDefault = 50ms
-            automation.budgets.batchDefault = $batchBudget
             automation.retention.graceHours = $graceHours
             """,
                 ).let { base ->

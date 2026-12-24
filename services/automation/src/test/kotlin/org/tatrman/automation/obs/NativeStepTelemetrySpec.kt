@@ -131,7 +131,7 @@ class NativeStepTelemetrySpec :
         }
 
         "a step entered by an already cancelled caller is observed once with its own result" {
-            RecipeObservationFixture().use { f ->
+            StepObservationFixture().use { f ->
                 val telemetry = NativeStepTelemetry(f.tracer, f.logger)
                 val parent = f.tracer.spanBuilder("parent").startSpan()
                 val reply = Any()
@@ -184,15 +184,15 @@ class NativeStepTelemetrySpec :
             }
         }
 
-        "a step of a traced recipe evaluation is one island span under the evaluation span" {
-            RecipeObservationFixture().use { f ->
+        "a step started through the parent context is one island span under its caller's span" {
+            StepObservationFixture().use { f ->
                 val native = NativeStepTelemetry(f.tracer, f.logger)
                 val runScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                val caller = f.tracer.spanBuilder("caller").startSpan()
                 try {
-                    // The runner's shape: the evaluation hops to IO, starts the step's promise with the native parent
+                    // The runner's shape: the caller hops to IO, starts the step's promise with the native parent
                     // context, and the step hops to IO again inside its observation.
-                    f.telemetry.observe(runId) {
-                        withContext(Dispatchers.IO) { Span.current().spanContext.isValid shouldBe true }
+                    withContext(Dispatchers.IO + Context.root().with(caller).asContextElement()) {
                         runScope
                             .async(native.parentContext()) {
                                 native.observe(runId, NativeStepKind.PART, NativeStepEngine.QUERY) {
@@ -201,15 +201,39 @@ class NativeStepTelemetrySpec :
                             }.await()
                     } shouldBe 42
                 } finally {
+                    caller.end()
                     runScope.cancel()
                 }
-                val spans = f.spans
-                spans.map { it.name }.sorted() shouldBe listOf("automation.island", "automation.run")
-                val run = spans.single { it.name == "automation.run" }
-                val island = spans.single { it.name == "automation.island" }
-                island.parentSpanId shouldBe run.spanId
-                island.traceId shouldBe run.traceId
+                val island = f.spans.single { it.name == "automation.island" }
+                island.parentSpanId shouldBe caller.spanContext.spanId
+                island.traceId shouldBe caller.spanContext.traceId
                 island.attributes.get(AttributeKey.stringKey("step.outcome")) shouldBe "succeeded"
             }
         }
     })
+
+private class StepObservationFixture : AutoCloseable {
+    private val exporter = InMemorySpanExporter.create()
+    private val provider = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build()
+    private val logging = LoggerContext().apply { mdcAdapter = MDC.getMDCAdapter() }
+    private val appender =
+        object : ListAppender<ILoggingEvent>() {
+            @Synchronized
+            override fun append(event: ILoggingEvent) {
+                event.prepareForDeferredProcessing()
+                super.append(event)
+            }
+        }.apply {
+            list = java.util.concurrent.CopyOnWriteArrayList()
+            start()
+        }
+    val logger = logging.getLogger("test-native-steps").apply { addAppender(appender) }
+    val tracer: Tracer = provider.get("test")
+    val spans get() = exporter.finishedSpanItems
+    val logs: List<ILoggingEvent> get() = appender.list.toList()
+
+    override fun close() {
+        logging.stop()
+        provider.close()
+    }
+}

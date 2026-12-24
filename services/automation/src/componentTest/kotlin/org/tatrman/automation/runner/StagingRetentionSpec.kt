@@ -66,8 +66,7 @@ class StagingRetentionSpec :
             clock.now = t0.plusSeconds(3600)
             retention.candidates() shouldBe listOf(id)
             val cleanups = mutableListOf<UUID>()
-            StagingSweeper(retention, store) { cleanups.add(it) }.sweep()
-            cleanups shouldBe listOf(id)
+            StagingSweeper(retention, store).sweep()
             Files.exists(root.resolve("runs/$id")) shouldBe false
             released(id)!!.toInstant() shouldBe clock.now
             clock.now = t0.plusSeconds(90000)
@@ -76,7 +75,7 @@ class StagingRetentionSpec :
             restarted.readProtocol(id, "owner") shouldBe protocol
             restarted.readRunBatch(id, "owner") shouldBe batch
             restarted.readRunProgress(id, "owner") shouldBe progress
-            StagingSweeper(StagingRetention(config, clock), store) {}.sweep()
+            StagingSweeper(StagingRetention(config, clock), store).sweep()
             released(id)!!.toInstant() shouldBe t0.plusSeconds(3600)
         }
 
@@ -159,7 +158,7 @@ class StagingRetentionSpec :
             Files.exists(root.resolve("runs/$id")) shouldBe false
             released(id)!!.toInstant() shouldBe t0
             store.putIfAbsent("runs/$id/even-later.arrow", byteArrayOf(3))
-            StagingSweeper(restarted, store) {}.sweep()
+            StagingSweeper(restarted, store).sweep()
             Files.exists(root.resolve("runs/$id")) shouldBe false
         }
 
@@ -172,7 +171,7 @@ class StagingRetentionSpec :
             store.putIfAbsent("runs/$other/keep.arrow", byteArrayOf(4))
             store.putIfAbsent("runs/$id/unindexed.arrow", byteArrayOf(5))
             ledger.markStatus(id, RunStatus.ABANDONED)
-            StagingSweeper(retention, store) {}.sweep()
+            StagingSweeper(retention, store).sweep()
             Files.exists(root.resolve("runs/$id")) shouldBe false
             store.get("runs/$other/keep.arrow").toList() shouldBe listOf<Byte>(4)
             released(id)!!.toInstant() shouldBe t0

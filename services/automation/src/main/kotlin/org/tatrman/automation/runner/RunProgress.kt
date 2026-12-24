@@ -59,13 +59,6 @@ data class RunBatch(
     val held: Int? = null,
 )
 
-@Serializable
-data class EvaluationPending(
-    val runId: String,
-    val status: String = "running",
-    val location: String,
-)
-
 /** Availability of successful historical route evidence for an authorized recipe run after close. */
 @Serializable
 enum class RouteHistoryAvailability(

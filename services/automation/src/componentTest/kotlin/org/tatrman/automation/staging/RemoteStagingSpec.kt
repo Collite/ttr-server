@@ -179,7 +179,7 @@ class RemoteStagingSpec :
                     // Lifecycle primitive suffices here; the complete preview/close path is covered separately.
                     ledger.markStatus(id, RunStatus.CLOSED)
                     store.putIfAbsent("runs/$sibling/keep.arrow", byteArrayOf(4))
-                    val sweeper = StagingSweeper(retention, store) {}
+                    val sweeper = StagingSweeper(retention, store)
                     clock.now = clock.now.plusSeconds(3599)
                     sweeper.sweep()
                     store.get(path).toList() shouldBe listOf<Byte>(1)

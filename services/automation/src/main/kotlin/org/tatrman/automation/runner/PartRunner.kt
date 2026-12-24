@@ -236,12 +236,6 @@ class PartRunner(
         }
     }
 
-    /** Observes completed work only: a status poll cannot execute or journal a decision. */
-    internal suspend fun completedEvaluation(): EvaluationResult? {
-        val work = lock.withLock { evaluation?.takeIf { it.isCompleted } } ?: return null
-        return work.await().also { checks.ensureAllowed() }
-    }
-
     internal suspend fun readStaged(output: StagedOutput): Table = stagedData(output).table
 
     /** Preview observes already published promises only; it cannot start a missing island or Query read. */

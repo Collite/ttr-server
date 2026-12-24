@@ -3,11 +3,9 @@ package org.tatrman.automation.runner
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
-import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
-import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
@@ -33,18 +31,19 @@ import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.installAutomationErrors
-import org.tatrman.automation.api.runRoutes
+import org.tatrman.automation.api.durableRunRoutes
 import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.ManifestRoute
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
-import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
-import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.RunOpen
 import org.tatrman.automation.ledger.RunRouteRows
+import org.tatrman.automation.ledger.StagingRetention
+import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.automation.staging.StagingSweeper
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Files
@@ -78,29 +77,28 @@ class RouteHistorySpec :
                 val id = openRun(runtime, f)
                 val base = "/automation/runs/$id"
                 routeApi(runtime, realm) {
+                    runtime.closer.close(id, f.caller)
                     for ((route, row) in mapOf(
                         "hold_sales" to ("219990304" to sales),
                         "hold_ar" to ("219990305" to ar),
                     )) {
                         val path = "$base/routes/$route"
-                        val live = page(path, token)
-                        live["rowCount"] shouldBe JsonPrimitive(1)
-                        live.getValue("rows").jsonArray.single() shouldBe
+                        val stored = page(path, token)
+                        stored["rowCount"] shouldBe JsonPrimitive(1)
+                        stored.getValue("rows").jsonArray.single() shouldBe
                             buildJsonObject {
                                 put("order_number", row.first)
                                 put("verdict_reason", row.second)
                                 putJsonObject("detail") {}
                             }
-                        expected[path] = live
+                        expected[path] = stored
                     }
-                    runtime.closer.close(id, f.caller)
                     page(base, token)["routeHistory"] shouldBe JsonPrimitive("available")
-                    for ((path, live) in expected) page(path, token) shouldBe live
                 }
                 val staged = f.stagingRoot.resolve("runs/$id")
                 Files.isDirectory(staged) shouldBe true
                 f.base.now = f.base.now.plus(Duration.ofHours(2))
-                runtime.sweeper.sweep()
+                StagingSweeper(StagingRetention(f.config.retention, f.clock), LocalStagingStore(f.stagingRoot)).sweep()
                 Files.exists(staged) shouldBe false
                 runtime.shutdown()
                 f.refreshed = f.served.copy(recipes = emptyMap())
@@ -108,7 +106,7 @@ class RouteHistorySpec :
                 try {
                     routeApi(restarted, realm) {
                         val reads = f.reads.get()
-                        for ((path, live) in expected) page(path, token) shouldBe live
+                        for ((path, stored) in expected) page(path, token) shouldBe stored
                         page(base, token)["routeHistory"] shouldBe JsonPrimitive("available")
                         checkDenied(base, realm, "hold_sales")
                         f.reads.get() shouldBe reads
@@ -142,8 +140,9 @@ class RouteHistorySpec :
                 val id = openRun(runtime, f)
                 val path = "/automation/runs/$id/routes/hold_sales"
                 routeApi(runtime, realm) {
-                    val live = page(path, token)
-                    live.getValue("rows").jsonArray.map { it.jsonObject } shouldBe
+                    runtime.closer.close(id, f.caller)
+                    val stored = page(path, token)
+                    stored.getValue("rows").jsonArray.map { it.jsonObject } shouldBe
                         listOf(
                             buildJsonObject {
                                 put("order_number", "219990304")
@@ -160,11 +159,13 @@ class RouteHistorySpec :
                                 putJsonObject("detail") {}
                             },
                         )
-                    runtime.closer.close(id, f.caller)
                     f.base.now = f.base.now.plus(Duration.ofHours(2))
-                    runtime.sweeper.sweep()
+                    StagingSweeper(
+                        StagingRetention(f.config.retention, f.clock),
+                        LocalStagingStore(f.stagingRoot),
+                    ).sweep()
                     Files.exists(f.stagingRoot.resolve("runs/$id")) shouldBe false
-                    page(path, token) shouldBe live
+                    page(path, token) shouldBe stored
                     transaction {
                         RunRouteRows
                             .selectAll()
@@ -197,97 +198,6 @@ class RouteHistorySpec :
             }
         }
 
-        "route history survives a waiting close and expires only after the last approval settles" {
-            val (f, _, _) =
-                wetRuntimeFixture(
-                    tempdir().toPath(),
-                    protocol = "on_route",
-                    wire = "release_confirmed",
-                    initial = "placed",
-                )
-            val runtime = f.start()
-            try {
-                val id =
-                    UUID.fromString(
-                        runtime.sessions
-                            .open("release_order", f.request.copy(dryRun = null), f.caller)
-                            .response.runId,
-                    )
-                requireNotNull(runtime.sessions.evaluate(id, f.caller))
-                val base = "/automation/runs/$id"
-                val path = "$base/routes/release?limit=1"
-                val token = realm.person()
-                lateinit var evaluated: JsonObject
-                routeApi(runtime, realm) {
-                    evaluated = page(path, token)
-                    evaluated["rowCount"] shouldBe JsonPrimitive(1)
-                    val row =
-                        evaluated
-                            .getValue("rows")
-                            .jsonArray
-                            .single()
-                            .jsonObject
-                    row["order_number"] shouldBe JsonPrimitive("4711")
-                    row["verdict_reason"] shouldBe JsonPrimitive("SQL reason")
-                    val close = client.post("$base/close") { bearerAuth(token) }
-                    close.status shouldBe HttpStatusCode.OK
-                    Json.parseToJsonElement(close.bodyAsText()).jsonObject["status"] shouldBe JsonPrimitive("waiting")
-                }
-                runtime.sessions.pinned(id) shouldBe null
-                runtime.shutdown()
-
-                val horizon = Duration.ofDays(f.config.retention.protocolDays)
-                f.base.now =
-                    f.base.now
-                        .plus(horizon)
-                        .plusSeconds(1)
-                val restarted = f.start()
-                try {
-                    f.ledger.purgeExpiredRouteHistory()
-                    routeApi(restarted, realm) {
-                        val reads = f.reads.get()
-                        val status = page(base, token)
-                        status["status"] shouldBe JsonPrimitive("waiting")
-                        status["endedAt"] shouldBe JsonNull
-                        status["routeHistory"] shouldBe JsonPrimitive("available")
-                        page(path, token) shouldBe evaluated
-                        checkDenied(base, realm, "release")
-                        client.get("$base/routes/missing") { bearerAuth(token) }.status shouldBe
-                            HttpStatusCode.BadRequest
-                        f.reads.get() shouldBe reads
-
-                        val key = buildJsonObject { put("order_number", "4711") }
-                        val ops =
-                            Caller(
-                                "sub-olga",
-                                "olga",
-                                emptySet(),
-                                TokenKind.PERSON,
-                                "fixture",
-                                groups = setOf("hartland-ops"),
-                            )
-                        restarted.held.rejectHeld(id, key, ops).runStatus shouldBe "closed"
-                        f.base.now =
-                            f.base.now
-                                .plus(horizon)
-                                .minusSeconds(1)
-                        page(path, token) shouldBe evaluated
-                        f.base.now = f.base.now.plusSeconds(1)
-                        page(base, token)["routeHistory"] shouldBe JsonPrimitive("expired")
-                        unavailablePage(path, token)
-                        f.ledger.purgeExpiredRouteHistory()
-                        transaction { RunRouteRows.selectAll().where { RunRouteRows.run eq id }.count() } shouldBe 0L
-                    }
-                } finally {
-                    restarted.shutdown()
-                }
-            } finally {
-                runtime.shutdown()
-                f.close()
-                dropWetRuntime()
-            }
-        }
-
         "a tiny evaluated page distinguishes an unwired composite key route from an empty route" {
             val f =
                 routeFixture(
@@ -304,9 +214,10 @@ class RouteHistorySpec :
                     val base = "/automation/runs/$id/routes"
                     val token = realm.person()
                     val paths = listOf("$base/hold_sales?offset=0&limit=1", "$base/hold_sales?offset=1&limit=1")
-                    val evaluated = paths.map { page(it, token) }
+                    runtime.closer.close(id, f.caller)
+                    val stored = paths.map { page(it, token) }
                     for ((offset, key) in listOf(2L, 1L).withIndex()) {
-                        val page = evaluated[offset]
+                        val page = stored[offset]
                         page["rowCount"] shouldBe JsonPrimitive(2)
                         page["truncated"] shouldBe JsonPrimitive(true)
                         val row =
@@ -322,15 +233,12 @@ class RouteHistorySpec :
                     val empty = page("$base/release?limit=1", token)
                     empty["rowCount"] shouldBe JsonPrimitive(0)
                     empty["rows"] shouldBe JsonArray(emptyList())
-                    runtime.closer.close(id, f.caller)
                     runtime.status
                         .read(id, f.caller)
                         .verdict!!
                         .routes
                         .getValue("hold_sales")
                         .rowCount shouldBe 2L
-                    paths.map { page(it, token) } shouldBe evaluated
-                    page("$base/release?limit=1", token) shouldBe empty
                     val pastEnd = page("$base/hold_sales?offset=2147483647&limit=1", token)
                     pastEnd["rows"] shouldBe JsonArray(emptyList())
                     pastEnd["rowCount"] shouldBe JsonPrimitive(2)
@@ -342,8 +250,6 @@ class RouteHistorySpec :
                     )) {
                         client.get("$base/$suffix") { bearerAuth(token) }.status shouldBe HttpStatusCode.BadRequest
                     }
-                    client.get("$base/hold_sales/details/shortfall") { bearerAuth(token) }.status shouldBe
-                        HttpStatusCode.Conflict
                 }
             } finally {
                 runtime.shutdown()
@@ -449,13 +355,11 @@ class RouteHistorySpec :
                     val base = "/automation/runs/$id"
                     val token = realm.person()
                     routeApi(runtime, realm) {
-                        val none = page("$base/routes/none", token)
-                        val sales = page("$base/routes/hold_sales", token)
                         runtime.closer.close(id, f.caller)
                         if (fired) {
                             page(base, token)["routeHistory"] shouldBe JsonPrimitive("available")
-                            page("$base/routes/none", token) shouldBe none
-                            page("$base/routes/hold_sales", token) shouldBe sales
+                            page("$base/routes/none", token)["rowCount"] shouldBe JsonPrimitive(1)
+                            page("$base/routes/hold_sales", token)["rowCount"] shouldBe JsonPrimitive(1)
                         } else {
                             page(base, token)["routeHistory"] shouldBe JsonPrimitive("suppressed")
                             unavailablePage("$base/routes/none", token)
@@ -617,7 +521,7 @@ private fun routeFixture(
 }
 
 private suspend fun openRun(
-    runtime: RunRuntime,
+    runtime: RecipeRuns,
     f: DurableRuntimeFixture,
     key: String? = null,
 ): UUID {
@@ -634,7 +538,7 @@ private suspend fun openRun(
 private fun allOrders(f: DurableRuntimeFixture) = f.request.copy(port = buildJsonObject { put("none", true) })
 
 internal fun routeApi(
-    runtime: RunRuntime,
+    runtime: RecipeRuns,
     realm: TestRealm,
     block: suspend ApplicationTestBuilder.() -> Unit,
 ) = testApplication {
@@ -646,7 +550,12 @@ internal fun routeApi(
                 JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), TestRealm.ISSUER, TestRealm.AUDIENCE),
             )
         install(Authentication) { AutomationBearerProvider.register(this, verifier) }
-        routing { authenticate(AUTOMATION_AUTH) { runRoutes(runtime) } }
+        routing {
+            authenticate(AUTOMATION_AUTH) {
+                durableRunRoutes(runtime.status, runtime.protocol, displayRows = 200)
+                drivenRuns(runtime)
+            }
+        }
     }
     block()
 }

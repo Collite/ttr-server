@@ -190,7 +190,6 @@ class ErrorEnvelopeSpec :
         val LANDED_CODES =
             setOf(
                 ErrorCode.CLOSE_DEADLINE_EXCEEDED,
-                ErrorCode.ONE_REPLICA_ONLY,
                 ErrorCode.DOOR_REFUSED,
                 ErrorCode.PORT,
                 ErrorCode.AS_OF,
@@ -247,6 +246,8 @@ class ErrorEnvelopeSpec :
                 ErrorCode.ACTION,
                 ErrorCode.APPROVAL_REQUIRED,
                 ErrorCode.EXPIRY_HOLD_PENDING,
+                ErrorCode.BATCH_NOT_COMMITTED,
+                ErrorCode.BATCH_REVERTED,
             )
         val DELIVERED = setOf("S0.1", "S0.2", "S0.3", "S2.3", "S3.4", "S3.5", "S3.6")
         private val RAISE = Regex("""AutomationException\(\s*ErrorCode\.([A-Z_]+)""")
