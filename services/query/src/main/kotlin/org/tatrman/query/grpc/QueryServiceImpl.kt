@@ -1540,6 +1540,10 @@ class QueryServiceImpl(
         if (parsed.messagesList.any { it.severity == Severity.ERROR }) return response.build()
         if (parsed.plan != call) return changedBy("translate")
 
+        // The grant is read from what validate records, so the caller's own record must not reach it: a validate that
+        // does not know the node gives the plan and the context back as they came.
+        val asked = context.toBuilder().clearUsedObjects().build()
+
         val validated =
             when (
                 val result =
@@ -1548,7 +1552,7 @@ class QueryServiceImpl(
                             ValidateRequest
                                 .newBuilder()
                                 .setPlan(call)
-                                .setContext(context)
+                                .setContext(asked)
                                 .setOptions(ValidationOptions.newBuilder().setApplySecurity(true).setEnforceTopN(false))
                                 .build(),
                         )
@@ -1564,6 +1568,13 @@ class QueryServiceImpl(
         response.addAllMessages(validated.messagesList)
         if (validated.messagesList.any { it.severity == Severity.ERROR }) return response.build()
         if (validated.plan != call) return changedBy("validate")
+        val granted = "${call.procedureCall.connection}/${call.procedureCall.procedure}"
+        if (validated.context.usedObjectsList.none { it.kind == "procedure" && it.qualifiedName == granted }) {
+            return refuse(
+                PROCEDURE_NOT_DECIDED,
+                "validate gave no decision on the procedure call; it may be too old for it",
+            )
+        }
         return response.setPlan(call).setContext(validated.context).build()
     }
 
@@ -1712,6 +1723,9 @@ class QueryServiceImpl(
 
         /** Translate or validate gave back another plan than the procedure call query sent. */
         private const val PROCEDURE_PLAN_CHANGED = "procedure_plan_changed"
+
+        /** Validate answered without a word that it granted the call, as one does that does not know the node. */
+        private const val PROCEDURE_NOT_DECIDED = "procedure_not_decided"
 
         /** The request carries what a procedure call cannot go with. */
         private const val PROCEDURE_REQUEST_INVALID = "procedure_request_invalid"

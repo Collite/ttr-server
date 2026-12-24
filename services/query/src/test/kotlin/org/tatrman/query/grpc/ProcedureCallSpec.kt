@@ -19,6 +19,7 @@ import org.tatrman.common.v1.ResponseMessage
 import org.tatrman.common.v1.Severity
 import org.tatrman.dispatch.v1.DispatchRequest
 import org.tatrman.plan.v1.Literal
+import org.tatrman.plan.v1.ObjectRef
 import org.tatrman.plan.v1.ParameterBinding
 import org.tatrman.plan.v1.PipelineContext
 import org.tatrman.plan.v1.PlanNode
@@ -59,6 +60,9 @@ class ProcedureCallSpec :
             val parse = door.parsed.single()
             parse.source shouldBe request().source
             parse.targetSchema shouldBe SchemaCode.DB
+            // What validate decided on goes on: its roles and the objects it recorded, not what the caller sent.
+            sent.context.authRolesList shouldBe listOf("releaser", "enriched")
+            sent.context.usedObjectsList shouldBe listOf(granted())
             val validate = door.validated.single()
             validate.options.applySecurity shouldBe true
             validate.options.enforceTopN shouldBe false
@@ -174,6 +178,35 @@ class ProcedureCallSpec :
             text shouldNotContain SECRET
         }
 
+        "without validate's grant for this very call nothing is dispatched, and it is a message" {
+            // What a validate that does not know the node answers: the plan and the context as they came.
+            val echo = Door(validate = { answer(it.plan, it.context) })
+            val another = Door(validate = { answer(it.plan, it.context, granted("shop/sales.other")) })
+            val elsewhere = Door(validate = { answer(it.plan, it.context, granted("shop2/sales.release_order")) })
+            val table = Door(validate = { answer(it.plan, it.context, granted().toBuilder().setKind("table").build()) })
+            val brought = request { contextBuilder.addUsedObjects(granted()) }
+            for ((door, request) in listOf(
+                echo to request(),
+                echo to brought,
+                another to request(),
+                elsewhere to request(),
+                table to request(),
+            )) {
+                val batch =
+                    door.service
+                        .run(request)
+                        .toList()
+                        .single()
+                batch.messagesList.single().code shouldBe "procedure_not_decided"
+                batch.toString() shouldNotContain SECRET
+                val compiled = door.service.compile(request)
+                compiled.hasPlan() shouldBe false
+                compiled.messagesList.single().code shouldBe "procedure_not_decided"
+                door.dispatched.shouldBeEmpty()
+            }
+            echo.validated.forEach { it.context.usedObjectsList.shouldBeEmpty() }
+        }
+
         "a dispatch that ends in a status stays a status and is not tried again" {
             for (code in listOf(Status.Code.UNAVAILABLE, Status.Code.DEADLINE_EXCEEDED, Status.Code.INTERNAL)) {
                 val door = Door(dispatch = { flow { throw code.toStatus().asException() } })
@@ -235,17 +268,40 @@ private fun refusal(code: String): ResponseMessage.Builder =
 
 private fun parsed(plan: PlanNode): ParseResponse = ParseResponse.newBuilder().setPlan(plan).build()
 
+/** The record of a grant, as validate leaves it in the context. */
+private fun granted(name: String = "shop/sales.release_order"): ObjectRef =
+    ObjectRef
+        .newBuilder()
+        .setSchemaCode(SchemaCode.DB)
+        .setKind("procedure")
+        .setQualifiedName(name)
+        .build()
+
+private fun answer(
+    plan: PlanNode,
+    context: PipelineContext,
+    vararg used: ObjectRef,
+): ValidateResponse =
+    ValidateResponse
+        .newBuilder()
+        .setPlan(plan)
+        .setContext(context.toBuilder().addAllUsedObjects(used.asList()))
+        .build()
+
 /** The service over fakes that keep what they were asked. */
 private class Door(
     parse: (ParseRequest) -> ParseResponse = {
         parsed(PlanNode.parseFrom(it.source.toByteArray(Charsets.ISO_8859_1)))
     },
     validate: (ValidateRequest) -> ValidateResponse = {
-        ValidateResponse
-            .newBuilder()
-            .setPlan(it.plan)
-            .setContext(it.context)
-            .build()
+        answer(
+            it.plan,
+            it.context
+                .toBuilder()
+                .addAuthRoles("enriched")
+                .build(),
+            granted(),
+        )
     },
     dispatch: (DispatchRequest) -> Flow<ResultBatch> = { flowOf(ANSWER) },
     protectedIngress: Boolean = false,

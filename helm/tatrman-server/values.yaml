@@ -69,6 +69,8 @@ translate: { enabled: true, image: { tag: "0.11.30" } }
 validate: { enabled: true, image: { tag: "0.11.30" } }
 # Who may execute a stored procedure: without a rule nobody may. Such a list replaces the built-in policies whole, so
 # it repeats those the install keeps. Validate reads it at the start: a new rule is a roll of validate.
+# The block goes into the install's own values file. Never uncomment it here: a second `validate:` key would replace the
+# one above, with its `enabled` and its image tag.
 # validate:
 #   configFragment:
 #     content: |

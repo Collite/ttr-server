@@ -19,9 +19,9 @@ outside this repo could notice is in.
 - **`query`, `validate`: a stored procedure call has a policy.** Both now know the plan's `ProcedureCall` node
   (`ttr-plan-proto` and `ttr-translator` 0.15.0). A caller may execute a procedure only when a rule in `validate.policies`
   names it: `match { type = "procedure", connection, name = "schema.name" }` with `roles`. Without a rule the call is denied
-  with gRPC `PERMISSION_DENIED`, also for the administrator's role. New message codes: `procedure_plan_changed` and
-  `procedure_request_invalid` from `query`, `no_procedure_worker` from `dispatch`, `procedure_not_at_edge` from `query-mcp`.
-  No worker executes a procedure yet. Existing policies and requests behave as before.
+  with gRPC `PERMISSION_DENIED`, also for the administrator's role. New message codes: `procedure_plan_changed`,
+  `procedure_not_decided` and `procedure_request_invalid` from `query`, `no_procedure_worker` from `dispatch`,
+  `procedure_not_at_edge` from `query-mcp`. No worker executes a procedure yet. Existing policies and requests behave as before.
 
 - **`dx-fixtures`: in the `hartland-mini` pack, every section of a product sheet is linked to the sheet's item.** The feed
   `mini-rag` has three more steps: `classify-sheet`, `sheet-mentions` and `sheet-item`. A section that does

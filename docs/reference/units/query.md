@@ -72,6 +72,7 @@ known, on `Run`. Query's own refusals are therefore messages, always before the 
 | Code | Meaning |
 |---|---|
 | `procedure_plan_changed` | translate or validate gave back another plan than the call |
+| `procedure_not_decided` | validate's answer does not record a grant for this call, as from a validate older than procedure calls |
 | `procedure_request_invalid` | the request also has a row window, a read scope or query parameters; a call carries its own arguments |
 | `identity` | no `user_id` |
 | `access_denied` | the connection is reserved for a protected read |

@@ -56,6 +56,7 @@ and grants, where they narrow:
 - A rule with a `predicate`, `column-rules` or any other key fails the start: it could not narrow the call.
 - A row policy grants no procedure, and a rule on a procedure grants no table.
 - A granted call is listed in `PipelineContext.used_objects` with the kind `procedure` and the name `connection/schema.name`.
+  Query dispatches only when it finds that record.
   Grants and denials are logged with the user and the procedure, without the arguments.
 
 What a rule does not reach:
