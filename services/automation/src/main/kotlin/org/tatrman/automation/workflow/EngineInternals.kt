@@ -4,6 +4,7 @@ package org.tatrman.automation.workflow
 import org.cibseven.bpm.engine.OptimisticLockingException
 import org.cibseven.bpm.engine.impl.cfg.TransactionState
 import org.cibseven.bpm.engine.impl.context.Context
+import org.cibseven.bpm.engine.impl.jobexecutor.DefaultJobExecutor
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.journal.exec
 import java.sql.Connection
@@ -18,7 +19,8 @@ import javax.sql.DataSource
  * Everything that reaches past the engine's public API. Check each place at every engine upgrade:
  * 1. the locks of its jobs, by SQL on `act_ru_job`: renewed while a step runs, released at start;
  * 2. [connection], the connection of its running transaction with a rollback of our own;
- * 3. the unique index on `act_ru_execution` (V19): one instance per run.
+ * 3. the unique index on `act_ru_execution` (V19): one instance per run;
+ * 4. the drain: [DrainingJobExecutor] and [handBack].
  *
  * [locks] is a small pool of its own. A step's thread already holds a connection of the engine's pool; were it to wait
  * there for a second one, enough such threads would stop each other for good.
@@ -31,6 +33,8 @@ internal class EngineInternals(
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(EngineInternals::class.java)
     private val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    @Volatile private var draining = false
     private val timer =
         Executors.newSingleThreadScheduledExecutor { Thread(it, "engine-locks").apply { isDaemon = true } }
 
@@ -47,6 +51,22 @@ internal class EngineInternals(
         }
 
     /**
+     * From now on no step begins here, and the jobs this process holds and has not started are free for the others at
+     * once. The steps in flight keep their locks, which are renewed until they end.
+     */
+    fun handBack(): Int {
+        draining = true
+        return locks.connection.use { c ->
+            c.autoCommit = true
+            c.exec(
+                "UPDATE act_ru_job SET lock_owner_ = NULL, lock_exp_time_ = NULL WHERE lock_owner_ = ? AND id_ <> ALL (?)",
+                replica,
+                c.createArrayOf("text", inFlight.toTypedArray()),
+            )
+        }
+    }
+
+    /**
      * Runs a step under its job's lock and renews the lock until the step ends. Only the jobs of steps in flight are
      * renewed: renewing all of this process's jobs would keep a failed one locked for ever.
      */
@@ -61,6 +81,8 @@ internal class EngineInternals(
         }
         inFlight += job
         try {
+            // Asked after the job is in flight: [handBack] either sees it there, or stops it here.
+            if (draining) throw OptimisticLockingException("job $job is not begun, because this replica is stopping")
             return block()
         } finally {
             inFlight -= job
@@ -109,4 +131,25 @@ internal class EngineInternals(
             return connection
         }
     }
+}
+
+/**
+ * The engine's own stop goes on with the runs it has: it executes the jobs already queued, and a thread that ends a step
+ * enters the run's next one. This one lets the steps in flight end and nothing else.
+ */
+internal class DrainingJobExecutor : DefaultJobExecutor() {
+    /** No job is acquired after this, and none that waits for a thread is executed. */
+    fun stopAcquiring() {
+        if (!isActive) return
+        // First of all: an active executor locks the job of the run's next step for itself.
+        isActive = false
+        acquireJobsRunnable.stop()
+        stopJobAcquisitionThread()
+        threadPoolExecutor.queue.clear()
+        threadPoolExecutor.shutdown()
+    }
+
+    /** False when a step is still in flight after [grace]. */
+    fun awaitSteps(grace: Duration): Boolean =
+        threadPoolExecutor?.awaitTermination(grace.toMillis(), TimeUnit.MILLISECONDS) ?: true
 }

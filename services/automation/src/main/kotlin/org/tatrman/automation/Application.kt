@@ -43,6 +43,7 @@ import org.tatrman.automation.api.opsRoutes
 import org.tatrman.automation.api.runImportRoutes
 import org.tatrman.automation.api.followingBundle
 import org.tatrman.automation.api.installRequestErrors
+import org.tatrman.automation.api.refusingWhile
 import org.tatrman.automation.api.requestRoutes
 import org.tatrman.automation.workflow.NoWorkflows
 import org.tatrman.automation.workflow.Workflows
@@ -73,6 +74,8 @@ import kotlinx.coroutines.launch
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
+import io.ktor.events.EventDefinition
 import javax.sql.DataSource
 
 private val log = LoggerFactory.getLogger("org.tatrman.automation.Application")
@@ -80,15 +83,43 @@ private val log = LoggerFactory.getLogger("org.tatrman.automation.Application")
 private const val SERVICE = "automation"
 private const val DEFAULT_PORT = 7131
 
+/** For the answers being written when the port closes; the runs have ended by then. */
+private const val STOP_GRACE_MILLIS = 1_000L
+private const val STOP_TIMEOUT_MILLIS = 5_000L
+
 fun main() = serve(ConfigFactory.load())
 
 fun serve(
     config: Config,
     workflows: Workflows = NoWorkflows,
 ) {
+    // Ktor's own hook closes the port first. Here it stays open until the steps in flight have ended: a client that still
+    // comes is told to go to another replica, and one that waits can read its run.
+    System.setProperty("io.ktor.server.engine.ShutdownHook", "false")
     val serverConfig = KtorConfigFactory.fromConfig(config, SERVICE, DEFAULT_PORT)
-    KtorServerBootstrap.createServer(serverConfig) { module(config, workflows) }.start(wait = true)
+    var running: Application? = null
+    val server =
+        KtorServerBootstrap.createServer(serverConfig) {
+            module(config, workflows)
+            running = this
+        }
+    Runtime.getRuntime().addShutdownHook(
+        Thread({
+            running?.let { app ->
+                try {
+                    app.monitor.raise(Draining, app)
+                } catch (e: Exception) {
+                    log.error("automation: the drain failed; stopping without it", e)
+                }
+            }
+            server.stop(STOP_GRACE_MILLIS, STOP_TIMEOUT_MILLIS)
+        }, "stop"),
+    )
+    server.start(wait = true)
 }
+
+/** The process was told to stop and HTTP still answers; whoever subscribes returns when its work has ended. */
+val Draining = EventDefinition<Application>()
 
 /**
  * The bootstrap (AU-server S0.1): config (fails at load on a missing required key) → OTel → the ledger's
@@ -215,6 +246,13 @@ fun Application.module(
                 }
             }
         }
+    }
+    val draining = AtomicBoolean()
+    refusingWhile(draining::get)
+    monitor.subscribe(ApplicationStopping) { draining.set(true) }
+    monitor.subscribe(Draining) {
+        draining.set(true)
+        workflowEngine.drain()
     }
     workflowEngine.start()
     val workflowRuns =
