@@ -17,6 +17,7 @@ import org.tatrman.automation.config.RetentionConfig
 import org.tatrman.automation.config.StagingConfig
 import org.tatrman.automation.ledger.*
 import org.tatrman.automation.runner.Table
+import org.tatrman.testkit.containers.withMemoryLimit
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.s3.S3Client
@@ -37,6 +38,7 @@ class RemoteStagingSpec :
             // the same official 8.2.2-alpine image (verified index digest in the AU progress record).
             GenericContainer(DockerImageName.parse("mirror.gcr.io/library/redis:8.2.2-alpine"))
                 .withExposedPorts(6379)
+                .withMemoryLimit()
         val seaweed =
             GenericContainer(DockerImageName.parse("chrislusf/seaweedfs:4.48"))
                 .withExposedPorts(8333)
@@ -56,7 +58,7 @@ class RemoteStagingSpec :
                         .forPort(8333)
                         .forStatusCode(200)
                         .withStartupTimeout(Duration.ofSeconds(90)),
-                )
+                ).withMemoryLimit()
         lateinit var redisUrl: String
         lateinit var s3Url: String
         beforeSpec {
