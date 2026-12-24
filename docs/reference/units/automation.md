@@ -22,7 +22,7 @@ store they share (`staging.kind` `redis` or `seaweed`); the chart does not rende
 - **A workflow run** (`/automation/requests`) goes on in any replica.
 - **A run that its caller drives** (`POST /automation/recipes/{name}/runs`) lives in the process that opened it: its pinned
   bundle, the caller's credentials, the open executor. While more than one replica serves, an open is refused with
-  `409 one-replica-only` and claims nothing. An answer to a waiting run is one call and is still taken.
+  `501 one-replica-only` and claims nothing. An answer to a waiting run is one call and is still taken.
 - **Such a run does not outlive its process.** After a restart, an update or a scale-up its next call answers
   `503 run-abandoned`, and the run is marked abandoned at its deadline. A dry run has written nothing: open it again, on one
   replica. The durable records stay readable.
@@ -156,7 +156,7 @@ Both need a role in `ops.roles`, or a service token whose subject is in `ops.rea
 are the `ErrorCode` enum in
 [`api/Errors.kt`](https://github.com/Collite/ttr-server/blob/master/services/automation/src/main/kotlin/org/tatrman/automation/api/Errors.kt);
 common ones: `401 unauthenticated`, `403 identity`, `404 recipe` / `deployment`, `409 recipe-stale`, `409 superseded`,
-`409 close-not-ready`, `409 run-closed`, `409 one-replica-only`, `410 staging-released`, `501 preview-unsupported`,
+`409 close-not-ready`, `409 run-closed`, `410 staging-released`, `501 preview-unsupported`, `501 one-replica-only`,
 `503 run-abandoned`,
 `503 paused`, `504 budget`. The codes of `/automation/requests` are `RequestErrorCode` in `api/RequestErrors.kt`, written
 with underscores. A refusal with a 5xx status also leaves one WARN line,

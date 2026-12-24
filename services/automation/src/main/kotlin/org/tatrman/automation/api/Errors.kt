@@ -56,7 +56,7 @@ enum class ErrorCode(
     RUN_ABANDONED("run-abandoned", HttpStatusCode.ServiceUnavailable, "S1.3"),
 
     // An open while several replicas serve: its run would live in one process, and the next call may reach another.
-    ONE_REPLICA_ONLY("one-replica-only", HttpStatusCode.Conflict, "S1.3"),
+    ONE_REPLICA_ONLY("one-replica-only", HttpStatusCode.NotImplemented, "S1.3"),
     PROTOCOL_RENDERER_UNAVAILABLE("protocol-renderer-unavailable", HttpStatusCode.NotImplemented, "S1.3"),
     PROTOCOL_EXPIRED("protocol-expired", HttpStatusCode.Gone, "S4.3"),
     PREVIEW_UNSUPPORTED("preview-unsupported", HttpStatusCode.NotImplemented, "S1.3"),

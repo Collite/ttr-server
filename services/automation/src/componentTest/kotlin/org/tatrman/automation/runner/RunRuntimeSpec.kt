@@ -2252,7 +2252,7 @@ class RunRuntimeComponentSpec :
                             runtime.sessions.open("release_order", request, f.caller)
                         }.code
                     refused.code shouldBe "one-replica-only"
-                    refused.status.value shouldBe 409
+                    refused.status.value shouldBe 501
                 }
                 transaction { Runs.selectAll().count() } shouldBe 0L
                 f.reads.get() shouldBe 0

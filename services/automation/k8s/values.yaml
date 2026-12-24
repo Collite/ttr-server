@@ -5,7 +5,7 @@
 
 # More than one replica, and the strategy RollingUpdate, need a staging store the replicas share (`staging.kind` below);
 # the render fails otherwise. ⚠ With more than one, a run that its caller drives (POST /automation/recipes/{name}/runs) is
-# refused with `409 one-replica-only`, because it lives in the process that opened it. Change the count here, never with
+# refused with `501 one-replica-only`, because it lives in the process that opened it. Change the count here, never with
 # `kubectl scale` or an autoscaler: the service learns it from this value.
 replicaCount: 1
 strategy:
