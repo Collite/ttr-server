@@ -54,6 +54,19 @@ data class Caller(
     val attributes: Set<String>,
 )
 
+/**
+ * Who may execute one stored procedure: a caller holding at least one of [roles]. It grants, where a [Policy] narrows:
+ * a procedure no rule names is denied to everyone. [connection] and [name] (`schema.name`) are compared exactly, in
+ * the database's own letter case. It says nothing about any table, and no [Policy] says anything about a procedure.
+ */
+data class ProcedureRule(
+    val id: String,
+    val connection: String,
+    val name: String,
+    val roles: List<String>,
+    val description: String = "",
+)
+
 /** A column-level access rule on a policy's matched tables. */
 data class ColumnRule(
     val column: String,

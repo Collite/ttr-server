@@ -40,6 +40,7 @@ import org.tatrman.worker.receipt.ExecutionReceiptBuilder
 import org.tatrman.worker.v1.ExecutionReceipt
 import org.tatrman.worker.v1.Notice
 import org.tatrman.worker.v1.ResultBatch
+import io.grpc.Status
 import io.opentelemetry.api.GlobalOpenTelemetry
 import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.api.common.AttributeKey
@@ -141,6 +142,7 @@ class QueryServiceImpl(
             if (protectedIngress) return single(scopedReadRefusal(ensureCorrelationId(request.context)))
             return runRowWrites(request)
         }
+        procedureCall(request)?.let { return runProcedure(request, it) }
         val context = ensureCorrelationId(request.context)
         val bearer = QueryBearer.current()
 
@@ -724,6 +726,7 @@ class QueryServiceImpl(
         model: QuestionModel,
     ): CompileResponse {
         if (isRowWrites(request)) return compileRowWrites(request, context, model)
+        procedureCall(request)?.let { return compileProcedure(request, it, context, model) }
         val window = request.rowWindow
         windowRefusal(window)?.let { reason ->
             return CompileResponse
@@ -1401,16 +1404,8 @@ class QueryServiceImpl(
                 val compiled =
                     withOneModel(context) { model -> compileRowWrites(request, context, model) }
                         ?: modelChanged(context)
-                if (!compiled.hasPlan() || compiled.messagesList.any { it.severity == Severity.ERROR }) {
-                    emit(
-                        ResultBatch
-                            .newBuilder()
-                            .setIsFirst(true)
-                            .setIsLast(true)
-                            .setContext(compiled.context)
-                            .addAllMessages(compiled.messagesList)
-                            .build(),
-                    )
+                if (compiled.isRefusal()) {
+                    emit(compiled.refusalBatch())
                     return@flow
                 }
                 val missing = ParameterCheck.unbound(compiled.plan, request.context)
@@ -1437,6 +1432,151 @@ class QueryServiceImpl(
                 activeRuns.decrementAndGet()
             }
         }.tracedFlow(tracer, "query.run")
+
+    private fun CompileResponse.isRefusal(): Boolean = !hasPlan() || messagesList.any { it.severity == Severity.ERROR }
+
+    private fun CompileResponse.refusalBatch(): ResultBatch =
+        ResultBatch
+            .newBuilder()
+            .setIsFirst(true)
+            .setIsLast(true)
+            .setContext(context)
+            .addAllMessages(messagesList)
+            .build()
+
+    /** The stored procedure [request] calls, or null. A call under another node is the translator's to refuse. */
+    private fun procedureCall(request: RunRequest): PlanNode? {
+        if (request.sourceLanguage != Language.REL_NODE) return null
+        val plan =
+            try {
+                PlanNode.parseFrom(request.source.toByteArray(Charsets.ISO_8859_1))
+            } catch (_: InvalidProtocolBufferException) {
+                return null // The ordinary translator path owns malformed input.
+            }
+        return plan.takeIf { it.hasProcedureCall() }
+    }
+
+    /**
+     * Compiled, with its retries, then dispatched once. A message in the answer says that nothing of the call stayed;
+     * what is not known is a gRPC status. So a dispatch that fails is not caught here: it leaves as its status.
+     */
+    private fun runProcedure(
+        request: RunRequest,
+        call: PlanNode,
+    ): Flow<ResultBatch> =
+        flow {
+            activeRuns.incrementAndGet()
+            val context = ensureCorrelationId(request.context)
+            try {
+                val compiled =
+                    withOneModel(context) { model -> compileProcedure(request, call, context, model) }
+                        ?: modelChanged(context)
+                if (compiled.isRefusal()) {
+                    emit(compiled.refusalBatch())
+                    return@flow
+                }
+                emitAll(
+                    dispatcher.dispatch(
+                        DispatchRequest
+                            .newBuilder()
+                            .setPlan(compiled.plan)
+                            .setContext(compiled.context)
+                            .setConnectionId(worlds.connectionOf(request.world).orEmpty())
+                            .setOptions(request.executionOptions)
+                            .build(),
+                    ),
+                )
+            } finally {
+                activeRuns.decrementAndGet()
+            }
+        }.tracedFlow(tracer, "query.run")
+
+    /**
+     * [call] as translate and validate leave it, which must be as it came. Everything refused here is a message with a
+     * code; only the policy's denial is a status, `PERMISSION_DENIED`, passed on as validate gave it.
+     */
+    private suspend fun compileProcedure(
+        request: RunRequest,
+        call: PlanNode,
+        context: PipelineContext,
+        model: QuestionModel,
+    ): CompileResponse {
+        val response = CompileResponse.newBuilder().setContext(context)
+
+        fun refuse(
+            code: String,
+            detail: String,
+        ): CompileResponse = response.clearPlan().addMessages(errorMessage(code, detail)).build()
+
+        fun changedBy(step: String) =
+            refuse(PROCEDURE_PLAN_CHANGED, "$step gave back another plan than the procedure call it was sent")
+
+        worlds.refusal(request.world)?.let { return refuse(it.first, it.second) }
+        val scoped = scopedReadAccess?.connection
+        if (protectedIngress ||
+            (scoped != null && scoped in listOf(call.procedureCall.connection, worlds.connectionOf(request.world)))
+        ) {
+            return refuse("access_denied", "A procedure cannot be called on a protected connection")
+        }
+        val misfit =
+            when {
+                request.hasRowWindow() -> "a row window"
+                request.hasAllowedErReads() -> "a read scope"
+                context.parametersCount > 0 -> "query parameters"
+                else -> null
+            }
+        if (misfit != null) {
+            return refuse(
+                PROCEDURE_REQUEST_INVALID,
+                "A procedure call carries its own arguments and cannot go with $misfit",
+            )
+        }
+        if (context.userId.isBlank()) return refuse("identity", "procedure_call requires user_id")
+
+        val parsed =
+            parseSingle(request.source, Language.REL_NODE, SchemaCode.DB, SchemaCode.DB, context, model)
+                ?: return refuse(TRANSLATOR_UNAVAILABLE, "procedure_call translation unavailable")
+        response.addAllMessages(parsed.messagesList)
+        if (parsed.messagesList.any { it.severity == Severity.ERROR }) return response.build()
+        if (parsed.plan != call) return changedBy("translate")
+
+        // The grant is read from what validate records, so the caller's own record must not reach it: a validate that
+        // does not know the node gives the plan and the context back as they came.
+        val asked = context.toBuilder().clearUsedObjects().build()
+
+        val validated =
+            when (
+                val result =
+                    retry.execute("validator.procedure_call") {
+                        validator.validate(
+                            ValidateRequest
+                                .newBuilder()
+                                .setPlan(call)
+                                .setContext(asked)
+                                .setOptions(ValidationOptions.newBuilder().setApplySecurity(true).setEnforceTopN(false))
+                                .build(),
+                        )
+                    }
+            ) {
+                is RetryOutcome.Success -> result.value
+                is RetryOutcome.Failure -> {
+                    val status = Status.fromThrowable(result.cause)
+                    if (status.code == Status.Code.PERMISSION_DENIED) throw status.asException()
+                    return refuse("validator_unavailable", "procedure_call validation unavailable")
+                }
+            }
+        response.addAllMessages(validated.messagesList)
+        if (validated.messagesList.any { it.severity == Severity.ERROR }) return response.build()
+        if (validated.plan != call) return changedBy("validate")
+        val granted = "${call.procedureCall.connection}/${call.procedureCall.procedure}"
+        if (validated.context.usedObjectsList.none { it.kind == "procedure" && it.qualifiedName == granted }) {
+            return refuse(
+                PROCEDURE_NOT_DECIDED,
+                "validate gave no decision on the procedure call; it may be too old for it",
+            )
+        }
+        return response.setPlan(call).setContext(validated.context).build()
+    }
 
     private suspend fun compileRowWrites(
         request: RunRequest,
@@ -1580,6 +1720,15 @@ class QueryServiceImpl(
         /** Codes that end in `_unavailable` tell a caller to ask again. */
         private const val TRANSLATOR_UNAVAILABLE = "translator_unavailable"
         private const val DETECTOR_UNAVAILABLE = "detector_unavailable"
+
+        /** Translate or validate gave back another plan than the procedure call query sent. */
+        private const val PROCEDURE_PLAN_CHANGED = "procedure_plan_changed"
+
+        /** Validate answered without a word that it granted the call, as one does that does not know the node. */
+        private const val PROCEDURE_NOT_DECIDED = "procedure_not_decided"
+
+        /** The request carries what a procedure call cannot go with. */
+        private const val PROCEDURE_REQUEST_INVALID = "procedure_request_invalid"
 
         /** The sentence that tells this from a Translate that did not answer. */
         private const val MODEL_CHANGED = "The model changed while the question was translated; ask again."

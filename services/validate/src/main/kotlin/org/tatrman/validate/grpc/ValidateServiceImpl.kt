@@ -9,14 +9,17 @@ import org.tatrman.validate.v1.ValidateRequest
 import org.tatrman.validate.v1.ValidateResponse
 import org.tatrman.validate.v1.ValidateServiceGrpcKt
 import io.grpc.Status
+import io.grpc.StatusRuntimeException
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.tatrman.validate.client.MetadataClient
+import org.tatrman.validate.policy.PolicyEngine
 import org.tatrman.validate.roles.BearerRoleSource
 import org.tatrman.validate.roles.RoleSource
 import org.tatrman.validate.roles.RoleSourceUnavailableException
 import org.tatrman.validate.stages.LlmGuard
 import org.tatrman.validate.stages.MixedLayerDetector
+import org.tatrman.validate.stages.PlanWalker
 import org.tatrman.validate.stages.RuleEnforcer
 import org.tatrman.validate.stages.SecurityApplier
 import org.tatrman.validate.stages.StrictCoercionChecker
@@ -72,13 +75,14 @@ class ValidateServiceImpl(
         val responseMessages = mutableListOf<ResponseMessage>()
         val contextBuilder = incomingContext.toBuilder()
 
-        if (incomingPlan.nodeCase == org.tatrman.plan.v1.PlanNode.NodeCase.ROW_WRITES &&
-            incomingContext.userId.isBlank()
-        ) {
+        val writesRows = incomingPlan.nodeCase == org.tatrman.plan.v1.PlanNode.NodeCase.ROW_WRITES
+        val callsProcedure = PlanWalker.callsProcedure(incomingPlan)
+        if ((writesRows || callsProcedure) && incomingContext.userId.isBlank()) {
+            val what = if (writesRows) "row_writes" else "procedure_call"
             return rejection(
                 incomingContext,
                 emptyList(),
-                listOf(message(Severity.ERROR, "identity", "row_writes requires user_id")),
+                listOf(message(Severity.ERROR, "identity", "$what requires user_id")),
             )
         }
 
@@ -153,8 +157,10 @@ class ValidateServiceImpl(
         // DF-V02 admin gating for `apply_security = false` — honoured iff the caller carries the
         // configured admin role in the effective role set (bearer, or bearer + whois enrichment).
         val applySecurity =
-            if (incomingPlan.nodeCase == org.tatrman.plan.v1.PlanNode.NodeCase.ROW_WRITES) {
-                true // Ordered writes always enforce the caller's row and column policies.
+            if (writesRows || callsProcedure) {
+                // Ordered writes always enforce the caller's row and column policies, and only a rule lets anyone
+                // execute a procedure: neither has an administrator's way round.
+                true
             } else if (!options.applySecurity) {
                 if (adminRole in effectiveRoles) {
                     false
@@ -200,10 +206,18 @@ class ValidateServiceImpl(
                 // sql-security is a HARD dependency too — same fail-fast posture as metadata above.
                 when (val decision = evaluateSecurityOrFail(incomingPlan, contextBuilder.build())) {
                     is SecurityApplier.Denied -> {
+                        if (callsProcedure) throw procedureDenied(incomingPlan, contextBuilder, decision.messages)
                         responseMessages.addAll(decision.messages)
                         return rejection(contextBuilder.build(), applied, responseMessages)
                     }
-                    is SecurityApplier.Decision.Allowed -> decision.also { responseMessages.addAll(it.messages) }
+                    is SecurityApplier.Decision.Allowed ->
+                        decision.also {
+                            if (callsProcedure) {
+                                requireGrant(incomingPlan, contextBuilder, it.messages)
+                            } else {
+                                responseMessages.addAll(it.messages)
+                            }
+                        }
                 }
             } else {
                 null
@@ -295,6 +309,42 @@ class ValidateServiceImpl(
             .addAllSecurityApplied(applied)
             .addAllMessages(messages.sortedByDescending { it.severity == Severity.ERROR })
             .build()
+
+    /** Silence is no grant: an engine without a word on the procedure (the fixture one) denies it. */
+    private fun requireGrant(
+        plan: org.tatrman.plan.v1.PlanNode,
+        context: PipelineContext.Builder,
+        messages: List<ResponseMessage>,
+    ) {
+        val grant =
+            messages.firstOrNull { it.code == PolicyEngine.PROCEDURE_GRANTED }
+                ?: throw procedureDenied(plan, context, messages)
+        log.info(
+            "Procedure granted for user '{}' (correlation_id={}): {}",
+            context.userId,
+            context.correlationId,
+            grant.humanMessage,
+        )
+    }
+
+    /** A denial is `PERMISSION_DENIED` with the reason. It is logged with the procedure and never with an argument. */
+    private fun procedureDenied(
+        plan: org.tatrman.plan.v1.PlanNode,
+        context: PipelineContext.Builder,
+        messages: List<ResponseMessage>,
+    ): StatusRuntimeException {
+        val reason =
+            messages.firstOrNull { it.severity == Severity.ERROR }?.humanMessage
+                ?: "The policy engine gave no grant for procedure '${plan.procedureCall.procedure}' " +
+                "on connection '${plan.procedureCall.connection}'."
+        log.warn(
+            "Procedure denied for user '{}' (correlation_id={}): {}",
+            context.userId,
+            context.correlationId,
+            reason,
+        )
+        return Status.PERMISSION_DENIED.withDescription(reason).asRuntimeException()
+    }
 
     /**
      * Read the metadata model version, mapping any downstream failure to a clean gRPC

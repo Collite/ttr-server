@@ -144,13 +144,7 @@ class CompileTool(
                     "unknown_source_language",
                     "Unknown source_language '$sourceLanguageStr'. Use sql | transdsl | dfdsl | rel_node.",
                 )
-        if (isRowWriteSource(source, sourceLanguage)) {
-            return buildErrorResult(
-                name,
-                "row_writes_not_at_edge",
-                "Row writes are accepted only from the service writer.",
-            )
-        }
+        ServiceOnlyPlan.of(source, sourceLanguage)?.let { return buildErrorResult(name, it.code, it.reason) }
         val targetDialect =
             parseSqlDialect(targetDialectStr)
                 ?: return buildErrorResult(

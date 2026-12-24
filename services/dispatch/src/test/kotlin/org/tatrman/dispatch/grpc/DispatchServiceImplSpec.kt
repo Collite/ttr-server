@@ -187,6 +187,41 @@ class DispatchServiceImplSpec :
             captured.single().plan shouldBe plan
         }
 
+        "a procedure call is answered with a message and reaches no worker, whatever the connection" {
+            val captured = mutableListOf<ExecuteRequest>()
+            val (svc, sticky) =
+                fixture(
+                    connections = listOf("writer"),
+                    execute = {
+                        captured += it
+                        defaultStream()
+                    },
+                )
+            val call =
+                org.tatrman.plan.v1.ProcedureCall
+                    .newBuilder()
+                    .setConnection("writer")
+                    .setProcedure("sales.release_order")
+            for (connection in listOf("writer", "nowhere", "")) {
+                val out =
+                    svc
+                        .dispatch(
+                            DispatchRequest
+                                .newBuilder()
+                                .setPlan(PlanNode.newBuilder().setProcedureCall(call))
+                                .setConnectionId(connection)
+                                .setContext(PipelineContext.newBuilder().setSessionId("s-1"))
+                                .build(),
+                        ).toList()
+                        .single()
+                out.messagesList.single().code shouldBe "no_procedure_worker"
+                out.isFirst shouldBe true
+                out.isLast shouldBe true
+            }
+            captured.size shouldBe 0
+            sticky.size() shouldBe 0
+        }
+
         "row writes refuse a conflicting table pattern before calling the worker" {
             val captured = mutableListOf<ExecuteRequest>()
             val (svc, _) =

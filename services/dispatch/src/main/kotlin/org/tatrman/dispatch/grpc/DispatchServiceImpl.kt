@@ -190,6 +190,14 @@ class DispatchServiceImpl(
         ) {
             throw RoutingError("access_denied", "This dispatcher requires its explicit protected read connection.")
         }
+        // No worker can say yet that it executes procedures, so none is asked: a worker that serves the connection
+        // for reads would refuse the node in its own words, or not know it.
+        if (request.plan.hasProcedureCall()) {
+            throw RoutingError(
+                "no_procedure_worker",
+                "No worker reports that it can execute a procedure on connection_id=${request.plan.procedureCall.connection}.",
+            )
+        }
         val tables = PlanScanCollector.collect(request.plan)
         val derived =
             if (request.plan.nodeCase == PlanNode.NodeCase.ROW_WRITES) {

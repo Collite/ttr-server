@@ -39,6 +39,36 @@ who the caller is.
 attributes (`roles`, `tenant_id`, `user_id`), and optional `column-rules`. To replace the set without a rebuild, mount a
 HOCON file and point `VALIDATE_POLICIES_FILE` at it; its `validate.policies` replaces the built-in set.
 
+### Procedures
+
+A stored procedure is executed only by a caller whom a rule names. The rule stands in the same list as the row policies
+and grants, where they narrow:
+
+```hocon
+{ id = "may_release", roles = ["order-releaser"]
+  match { type = "procedure", connection = "shop", name = "sales.release_order" } }
+```
+
+- **No rule = denied**, also for the administrator's role, and `apply_security = false` does not change that. A denial is
+  gRPC `PERMISSION_DENIED` with the reason.
+- `connection` and `name` (`schema.name`, two parts) are compared exactly, in the database's own letter case. A caller
+  needs one of the `roles`.
+- A rule with a `predicate`, `column-rules` or any other key fails the start: it could not narrow the call.
+- A row policy grants no procedure, and a rule on a procedure grants no table.
+- A granted call is listed in `PipelineContext.used_objects` with the kind `procedure` and the name `connection/schema.name`.
+  Query dispatches only when it finds that record.
+  Grants and denials are logged with the user and the procedure, without the arguments.
+
+What a rule does not reach:
+
+- **What the procedure does.** It runs with the worker's database login, and no row policy or column rule applies to what
+  it reads or changes.
+- **Who the caller is.** User and roles are what the calling service put into the `PipelineContext`.
+- **A caller that goes round query.** Whoever reaches dispatch or a worker on its gRPC port passes no policy. Keep those
+  ports closed to everything but their one caller.
+- **A running service.** Rules are read at the start, and a mounted set replaces the built-in one whole: a new rule is a
+  roll of validate.
+
 ## HTTP routes
 
 | Method | Path | Purpose |

@@ -12,6 +12,7 @@ import org.tatrman.plan.v1.SchemaCode
  */
 class PolicyRegistry(
     private val policies: List<Policy>,
+    private val procedureRules: List<ProcedureRule> = emptyList(),
 ) {
     /**
      * The policies that apply to [table] for [caller]: the table-match covers the table AND the
@@ -30,7 +31,13 @@ class PolicyRegistry(
         caller: Caller,
     ): List<Pair<Policy, ColumnRule>> = policiesFor(table, caller).flatMap { p -> p.columnRules.map { p to it } }
 
-    fun size(): Int = policies.size
+    /** The rules that name [procedure] on [connection], for any caller. */
+    fun procedureRulesFor(
+        connection: String,
+        procedure: String,
+    ): List<ProcedureRule> = procedureRules.filter { it.connection == connection && it.name == procedure }
+
+    fun size(): Int = policies.size + procedureRules.size
 
     private fun matches(
         matcher: TableMatcher,
