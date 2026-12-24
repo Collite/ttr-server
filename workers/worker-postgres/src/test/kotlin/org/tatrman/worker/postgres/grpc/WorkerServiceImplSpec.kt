@@ -207,4 +207,28 @@ class WorkerServiceImplSpec :
                 msg.code shouldBe "connection_not_supported"
             }
         }
+
+        "getCapabilities reports the connections that are for procedures, and them only" {
+            fun config(
+                id: String,
+                readOnly: Boolean,
+            ) = ConnectionConfig(
+                id = id,
+                jdbcUrl = "jdbc:postgresql://db.test:5432/sales",
+                username = "u",
+                password = "p",
+                database = "sales",
+                readOnly = readOnly,
+            )
+            val (svc, _) =
+                service(
+                    mapOf(
+                        "reads" to config("reads", readOnly = true),
+                        "writes" to config("writes", readOnly = false),
+                    ),
+                )
+            val caps = runBlocking { svc.getCapabilities(GetCapabilitiesRequest.getDefaultInstance()) }
+            caps.procedureConnectionsList shouldBe listOf("writes")
+            caps.supportedConnectionsList shouldContainExactlyInAnyOrder listOf("reads", "writes")
+        }
     })

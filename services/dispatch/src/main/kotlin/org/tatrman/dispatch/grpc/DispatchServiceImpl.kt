@@ -2,6 +2,7 @@
 package org.tatrman.dispatch.grpc
 
 import com.google.protobuf.kotlin.toByteString
+import io.grpc.Status
 import org.tatrman.dispatch.v1.DispatchRequest
 import org.tatrman.dispatch.v1.DispatchServiceGrpcKt
 import org.tatrman.dispatch.v1.GetStatusRequest
@@ -71,7 +72,7 @@ class DispatchServiceImpl(
         val worker = routing.worker
         val warnings = routing.warnings.toMutableList()
 
-        if (request.context.sessionId.isNotEmpty() && worker.supportsStateful) {
+        if (request.context.sessionId.isNotEmpty() && worker.supportsStateful && !request.plan.hasProcedureCall()) {
             sticky.recordSticky(request.context.sessionId, worker.endpoint)
         }
 
@@ -129,6 +130,14 @@ class DispatchServiceImpl(
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 log.warn("Worker stream failed: {}", t.message)
+                // For a stored procedure a message says that nothing of the call stayed, and nobody knows that here. It
+                // is one status for every cause: PERMISSION_DENIED is the policy's word and must not come from here.
+                if (request.plan.hasProcedureCall()) {
+                    throw Status.UNAVAILABLE
+                        .withDescription("procedure_call: no answer from the worker (${Status.fromThrowable(t).code})")
+                        .withCause(t)
+                        .asException()
+                }
                 emit(errorBatch("worker_stream_failed", t.message ?: "Worker stream failed."))
             } finally {
                 activeDispatches.decrementAndGet()
@@ -185,18 +194,15 @@ class DispatchServiceImpl(
             (
                 request.connectionId != protectedConnection ||
                     request.plan.nodeCase == PlanNode.NodeCase.ROW_WRITES ||
+                    request.plan.hasProcedureCall() ||
                     WorkspaceRefDetector.hasWorkspaceRef(request.plan)
             )
         ) {
             throw RoutingError("access_denied", "This dispatcher requires its explicit protected read connection.")
         }
-        // No worker can say yet that it executes procedures, so none is asked: a worker that serves the connection
-        // for reads would refuse the node in its own words, or not know it.
-        if (request.plan.hasProcedureCall()) {
-            throw RoutingError(
-                "no_procedure_worker",
-                "No worker reports that it can execute a procedure on connection_id=${request.plan.procedureCall.connection}.",
-            )
+        if (request.plan.hasProcedureCall()) return resolveProcedure(request)
+        if (ProcedureCallDetector.hasProcedureCall(request.plan)) {
+            throw RoutingError("procedure_shape", "A procedure call stands alone; this one is under another node.")
         }
         val tables = PlanScanCollector.collect(request.plan)
         val derived =
@@ -349,6 +355,35 @@ class DispatchServiceImpl(
             ),
         )
         return Routing(chosen, connectionId, warnings)
+    }
+
+    /**
+     * A stored procedure goes to one worker that reports that it executes procedures on the connection. The policy
+     * decided on the connection the node names, so the request must mean the same one. No session steers the call, and
+     * it leaves no pin.
+     */
+    private fun resolveProcedure(request: DispatchRequest): Routing {
+        val named = request.plan.procedureCall.connection
+        if (named.isBlank()) {
+            throw RoutingError("procedure_connection_missing", "The procedure call names no connection.")
+        }
+        val asked = request.connectionId.ifEmpty { world.defaultConnection }
+        if (named != asked) {
+            throw RoutingError(
+                "procedure_connection_mismatch",
+                "The procedure call names connection '$named'; the request goes to '$asked'.",
+            )
+        }
+        val candidates = registry.lookupForProcedures(named)
+        if (candidates.isEmpty()) {
+            throw RoutingError(
+                "no_procedure_worker",
+                "No HEALTHY worker reports that it can execute a procedure on connection_id=$named.",
+            )
+        }
+        val chosen = chooseLeastLoaded(candidates)
+        val decision = "Routed to ${chosen.endpoint} (procedure, connection=$named${databaseTag(chosen, named)})"
+        return Routing(chosen, named, listOf(warning("routing_decision", decision)))
     }
 
     /**

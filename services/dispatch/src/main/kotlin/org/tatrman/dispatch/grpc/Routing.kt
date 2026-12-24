@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.dispatch.grpc
 
+import com.google.protobuf.Descriptors.FieldDescriptor
+import com.google.protobuf.Message
 import org.tatrman.plan.v1.PlanNode
+import org.tatrman.plan.v1.ProcedureCall
 import org.tatrman.plan.v1.QualifiedName
 import org.tatrman.plan.v1.SchemaCode
 
@@ -239,5 +242,26 @@ internal object WorkspaceRefDetector {
             PlanNode.NodeCase.VALUES, PlanNode.NodeCase.NODE_NOT_SET, PlanNode.NodeCase.ROW_WRITES,
             PlanNode.NodeCase.PROCEDURE_CALL,
             -> false
+        }
+}
+
+/**
+ * Whether a stored procedure call is anywhere in a plan, also in the subquery of an expression. It reads the message
+ * field by field, so a node or an expression added to the plan later hides no call.
+ */
+internal object ProcedureCallDetector {
+    fun hasProcedureCall(plan: PlanNode): Boolean = holdsCall(plan)
+
+    private fun holdsCall(message: Message): Boolean =
+        message is ProcedureCall || message.allFields.any { (field, value) -> holdsCall(field, value) }
+
+    private fun holdsCall(
+        field: FieldDescriptor,
+        value: Any,
+    ): Boolean =
+        when {
+            field.javaType != FieldDescriptor.JavaType.MESSAGE -> false
+            field.isRepeated -> (value as List<*>).any { holdsCall(it as Message) }
+            else -> holdsCall(value as Message)
         }
 }

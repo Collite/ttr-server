@@ -110,6 +110,7 @@ class ExecutePipeline(
     private val allocator: RootAllocator = RootAllocator(Long.MAX_VALUE),
 ) {
     private val active = AtomicInteger(0)
+    private val procedures = ProcedureCalls(pool, allocator)
 
     val activeQueries: Int
         get() = active.get()
@@ -137,6 +138,9 @@ class ExecutePipeline(
                 ),
             )
         }
+
+        // A stored procedure asks for nothing below: no tenant, no translation, no read transaction.
+        if (request.plan.hasProcedureCall()) return executeProcedure(request)
 
         // Step 1.5 — RLS tenant precondition (fail closed BEFORE any work runs). Connections
         // marked `requires-tenant-id` must carry a valid tenant UUID in PipelineContext; without
@@ -445,6 +449,44 @@ class ExecutePipeline(
         }.flowOn(Dispatchers.IO)
     }
 
+    /** One batch with one row, or with one message; what is not known leaves as a gRPC status ([ProcedureCalls]). */
+    private fun executeProcedure(request: ExecuteRequest): Flow<ResultBatch> =
+        flow {
+            active.incrementAndGet()
+            val started = System.nanoTime()
+            try {
+                val outcome = procedures.call(request, clamp(request.options).timeoutSeconds)
+                val receipt =
+                    receipt(
+                        request,
+                        outcome.sql,
+                        ProcedureCalls.parametersOf(request.plan.procedureCall),
+                        rowsTotal = if (outcome is ProcedureCalls.Outcome.Row) 1L else 0L,
+                        startedNanos = started,
+                        rls = RlsOutcome.RLS_NOT_REQUIRED,
+                    )
+                emit(
+                    when (outcome) {
+                        is ProcedureCalls.Outcome.Row ->
+                            ResultBatch
+                                .newBuilder()
+                                .setIsFirst(true)
+                                .setIsLast(true)
+                                .setArrowIpc(outcome.arrowIpc.toByteString())
+                                .setBatchRowCount(1)
+                                .setSchemaFingerprint(ArrowIpcSerializer.fingerprintFor(outcome.schema))
+                                .setContext(request.context)
+                                .setReceiptIfPresent(receipt)
+                                .build()
+                        is ProcedureCalls.Outcome.Refused ->
+                            errorBatch(outcome.code, outcome.message, request.context, receipt, outcome.targetCode)
+                    },
+                )
+            } finally {
+                active.decrementAndGet()
+            }
+        }.flowOn(Dispatchers.IO)
+
     /** One ordered request, one transaction, and no success batch before commit. */
     private fun executeRowWrites(
         request: ExecuteRequest,
@@ -696,6 +738,7 @@ class ExecutePipeline(
             org.tatrman.plan.v1.PipelineContext
                 .getDefaultInstance(),
         receipt: ExecutionReceipt? = null,
+        targetCode: String = "",
     ): ResultBatch =
         ResultBatch
             .newBuilder()
@@ -709,7 +752,8 @@ class ExecutePipeline(
                     .newBuilder()
                     .setSeverity(Severity.ERROR)
                     .setCode(code)
-                    .setHumanMessage(message),
+                    .setHumanMessage(message)
+                    .setTargetCode(targetCode),
             ).build()
 
     data class ExecutionLimits(

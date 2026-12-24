@@ -339,4 +339,40 @@ class ConnectionPoolManagerSpec :
             mgr.lastProbe("id1")?.connected shouldBe true
             mgr.lastProbe("id1")?.lastProbed shouldBe now
         }
+
+        "a connection is for procedures when it writes, has no tenant, and its driver never sets savepoints" {
+            fun config(
+                id: String,
+                options: String = "",
+                readOnly: Boolean = false,
+                requiresTenantId: Boolean = false,
+            ) = ConnectionConfig(
+                id = id,
+                jdbcUrl = "jdbc:postgresql://db.test:5432/sales$options",
+                username = "u",
+                password = "p",
+                database = "sales",
+                readOnly = readOnly,
+                requiresTenantId = requiresTenantId,
+            )
+            val yes =
+                listOf(
+                    config("plain"),
+                    config("other-option", "?ApplicationName=worker"),
+                    config("never", "?autosave=never"),
+                    config("never-in-capitals", "?ssl=false&autosave=NEVER"),
+                )
+            val no =
+                listOf(
+                    config("reads", readOnly = true),
+                    config("tenant", requiresTenantId = true),
+                    config("always", "?autosave=always"),
+                    config("conservative", "?ssl=false&autosave=conservative"),
+                    config("encoded", "?autosave=%61lways"),
+                    config("not-postgresql").copy(jdbcUrl = "jdbc:other://db.test/sales"),
+                )
+            ConnectionPoolManager((yes + no).associateBy { it.id }).use { mgr ->
+                mgr.procedureConnections shouldBe yes.map { it.id }.toSet()
+            }
+        }
     })

@@ -295,6 +295,11 @@ message GetCapabilitiesResponse {
   // the worker's connection config (e.g. `connections.<id>.{database,default-schema}`).
   repeated ConnectionInfo connections = 11;
 
+  // The connections on which this worker executes a stored procedure (plan.v1 ProcedureCall): a subset of
+  // `supported_connections`. Empty = none, which is also what a worker older than the field reports; the
+  // dispatcher then sends it no call.
+  repeated string procedure_connections = 12;
+
   repeated org.tatrman.common.v1.ResponseMessage messages = 99;
   reserved 100 to 104;
 }

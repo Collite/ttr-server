@@ -26,6 +26,10 @@ data class WorkerEntry(
     val supportedConnections: Set<String>
         get() = capabilities?.supportedConnectionsList?.toSet() ?: emptySet()
 
+    /** The connections on which the worker executes stored procedures; a worker older than the field reports none. */
+    val procedureConnections: Set<String>
+        get() = capabilities?.procedureConnectionsList?.toSet() ?: emptySet()
+
     val supportsStateful: Boolean
         get() = capabilities?.supportsStatefulSessions == true
 
@@ -75,21 +79,31 @@ class WorkerRegistry(
             .values
             .filter { it.health == WorkerHealthStatus.HEALTHY && connectionId in it.supportedConnections }
 
+    /** Returns only HEALTHY workers that report that they execute procedures on [connectionId]. */
+    fun lookupForProcedures(connectionId: String): List<WorkerEntry> =
+        entries
+            .get()
+            .values
+            .filter { it.health == WorkerHealthStatus.HEALTHY && connectionId in it.procedureConnections }
+
     fun recordSuccess(
         endpoint: String,
         capabilities: GetCapabilitiesResponse,
     ) {
         update(endpoint) { existing ->
             val healthChanged = existing.health != WorkerHealthStatus.HEALTHY
-            val capsChanged = existing.capabilities?.supportedConnectionsList != capabilities.supportedConnectionsList
+            val capsChanged =
+                existing.capabilities?.supportedConnectionsList != capabilities.supportedConnectionsList ||
+                    existing.capabilities?.procedureConnectionsList != capabilities.procedureConnectionsList
             if (healthChanged) {
                 log.info("Worker {} recovered to HEALTHY after {} failures", endpoint, existing.consecutiveFailures)
             }
             if (capsChanged) {
                 log.info(
-                    "Worker {} capabilities changed: connections {}",
+                    "Worker {} capabilities changed: connections {}, for procedures {}",
                     endpoint,
                     capabilities.supportedConnectionsList,
+                    capabilities.procedureConnectionsList,
                 )
             }
             existing.copy(
