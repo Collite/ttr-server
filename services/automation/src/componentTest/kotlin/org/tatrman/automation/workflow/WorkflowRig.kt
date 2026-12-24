@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.Caller
@@ -11,9 +13,13 @@ import org.tatrman.automation.journal.readCommitted
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
+import java.sql.Connection
 import java.sql.ResultSet
+import java.sql.Timestamp
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.sql.DataSource
 
 const val PROCESS_KEY = "wf_demo_orders_release_order_0a1b2c3d4e5f"
 const val WORKFLOW = "demo.orders.release_order"
@@ -22,15 +28,51 @@ const val WORKFLOW = "demo.orders.release_order"
 class StandIns(
     private val steps: Map<String, Step>,
     deadline: Duration = Duration.ofMinutes(2),
+    name: String = WORKFLOW,
+    private val key: String = PROCESS_KEY,
 ) : Workflows {
-    private val workflow = Workflow(WORKFLOW, PROCESS_KEY, bpmn(PROCESS_KEY, steps.keys.toList()), deadline)
+    val workflow = Workflow(name, key, bpmn(key, steps.keys.toList(), steps.filterValues { it === DO }.keys), deadline)
 
     override fun all() = listOf(workflow)
 
     override fun step(
         processKey: String,
         activity: String,
-    ) = steps[activity].takeIf { processKey == PROCESS_KEY }
+    ) = steps[activity].takeIf { processKey == key }
+
+    override fun called(
+        run: UUID,
+        processKey: String,
+        activity: String,
+    ): String? = null
+
+    companion object {
+        /** Stands for a step that runs another workflow; the journal has no row of its own for it yet. */
+        val DO = read()
+    }
+}
+
+/** Several workflows. One served later under the same name is what the next request gets. */
+class Served(
+    vararg files: StandIns,
+    private val called: (UUID) -> String? = { null },
+) : Workflows {
+    private val files = CopyOnWriteArrayList(files)
+
+    fun serve(file: StandIns) = files.add(0, file)
+
+    override fun all() = files.map { it.workflow }
+
+    override fun step(
+        processKey: String,
+        activity: String,
+    ) = files.firstNotNullOfOrNull { it.step(processKey, activity) }
+
+    override fun called(
+        run: UUID,
+        processKey: String,
+        activity: String,
+    ) = called(run)
 }
 
 fun read(perform: (StepCall) -> StepAnswer = { StepAnswer.Done() }) = Step("query", write = false, perform = perform)
@@ -40,20 +82,20 @@ fun write(
     perform: (StepCall) -> StepAnswer = { StepAnswer.Done() },
 ) = Step("procedure", write = true, retryable = retryable, operation = "demo.orders.release", perform = perform)
 
-/** The service's own classes on the specs' PostgreSQL, with a clean ledger and an empty engine. */
+/** The service's own classes on the specs' PostgreSQL, with the settings that ship unless a spec says otherwise. */
 class WorkflowRig(
     val workflows: Workflows,
-    replica: String = "replica-0",
-    threads: Int = 4,
+    config: WorkflowConfig = WorkflowConfig("replica-0"),
+    val db: DataSource = LedgerTestDb.ready().getDataSource(),
 ) : AutoCloseable {
-    val db = LedgerTestDb.ready().getDataSource()
-    val engine = WorkflowEngine(LedgerTestDb.config, db, workflows, WorkflowConfig(replica, threads = threads))
+    val engine = WorkflowEngine(LedgerTestDb.config, db, workflows, config)
     val runs = WorkflowRuns(workflows, engine, db, Duration.ofMinutes(2))
 
     fun request(
         id: String,
         order: Int = 1,
-    ): UUID = runs.request(CALLER, RunRequest(WORKFLOW, key = key(order), requestId = id)).id
+        workflow: String = WORKFLOW,
+    ): UUID = runs.request(CALLER, RunRequest(workflow, key = key(order), requestId = id)).id
 
     fun result(run: UUID): JsonObject? = runs.read(CALLER, run.toString()).result
 
@@ -84,6 +126,61 @@ class WorkflowRig(
     /** Moves the run's deadline into the past; the engine's timer still stands where it was. */
     fun expire(run: UUID) =
         execute("UPDATE automation.runs SET deadline = clock_timestamp() - interval '1 second' WHERE id = ?", run)
+
+    /** Moves the deadline of these runs, for the ledger and for the engine's timers: now, or [after] a while. */
+    fun due(
+        vararg runs: UUID,
+        after: Duration = Duration.ZERO,
+    ) = db.readCommitted { c ->
+        runs.forEach {
+            c.exec(
+                "UPDATE automation.runs SET deadline = clock_timestamp() + ? * interval '1 second' WHERE id = ?",
+                after.seconds,
+                it,
+            )
+            c.timerDue(it, after)
+        }
+    }
+
+    /** Holds the run's row with its deadline passed: whoever seals the run waits in the middle of firing its timer. */
+    fun <T> holding(
+        run: UUID,
+        block: (pid: Int, release: () -> Unit) -> T,
+    ): T =
+        LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { c ->
+            c.autoCommit = false
+            c.exec("UPDATE automation.runs SET deadline = clock_timestamp() WHERE id = ?", run)
+            db.readCommitted { it.timerDue(run) }
+            await("a deadline thread waits for the run's row") {
+                rows("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") { it.getInt(1) }
+                    .single()
+                    .takeIf { it > 0 }
+            }
+            block(c.query("SELECT pg_backend_pid()") { it.getInt(1) }.single()) { c.commit() }
+        }
+
+    private fun Connection.timerDue(
+        run: UUID,
+        after: Duration = Duration.ZERO,
+    ) = exec(
+        "UPDATE engine.act_ru_job j SET duedate_ = ? FROM engine.act_ru_execution e " +
+            "WHERE j.type_ = 'timer' AND e.id_ = j.process_instance_id_ AND e.business_key_ = ?",
+        Timestamp(System.currentTimeMillis() + after.toMillis()),
+        run.toString(),
+    )
+
+    /** Seconds from each run's deadline to its seal. */
+    fun lateness(): List<Double> =
+        rows("SELECT extract(epoch FROM sealed_at - deadline) FROM automation.runs WHERE sealed_at IS NOT NULL") {
+            it.getDouble(1)
+        }
+
+    fun engineIsEmpty() =
+        await("nothing is left in the engine", Duration.ofSeconds(60)) {
+            rows("SELECT (SELECT count(*) FROM engine.act_ru_execution) + (SELECT count(*) FROM engine.act_ru_job)") {
+                it.getInt(1)
+            }.single().takeIf { it == 0 }
+        }
 
     override fun close() = engine.close()
 
@@ -116,6 +213,43 @@ class WorkflowRig(
                 block(it)
             }
         }
+
+        /** Two replicas on one database, each with its own pools and its own name. */
+        inline fun replicas(
+            workflows: Workflows,
+            first: WorkflowConfig = WorkflowConfig("replica-0"),
+            start: Boolean = true,
+            block: (WorkflowRig, WorkflowRig) -> Unit,
+        ) {
+            reset()
+            servicePool().use { own ->
+                WorkflowRig(workflows, first).use { a ->
+                    WorkflowRig(workflows, WorkflowConfig("replica-1"), own).use { b ->
+                        if (start) {
+                            a.engine.start()
+                            b.engine.start()
+                        }
+                        block(a, b)
+                    }
+                }
+            }
+        }
+
+        /** As the service makes its own; a second one of its class would take over Exposed's default database. */
+        fun servicePool(): HikariDataSource {
+            val db = LedgerTestDb.config
+            return HikariDataSource(
+                HikariConfig().apply {
+                    jdbcUrl =
+                        "jdbc:postgresql://${db.getString("host")}:${db.getString("port")}/${db.getString("database")}"
+                    username = db.getString("user")
+                    password = db.getString("password")
+                    maximumPoolSize = 3
+                    isAutoCommit = false
+                    transactionIsolation = "TRANSACTION_REPEATABLE_READ"
+                },
+            )
+        }
     }
 }
 
@@ -138,10 +272,12 @@ fun <T : Any> await(
 fun bpmn(
     process: String,
     steps: List<String>,
+    calls: Set<String> = emptySet(),
 ): String {
     val body =
         steps.withIndex().joinToString("\n") { (i, step) ->
             val next = steps.getOrNull(i + 1) ?: "done"
+            if (step in calls) return@joinToString call(step, next)
             """
             <serviceTask id="$step" camunda:asyncBefore="true" camunda:delegateExpression="${'$'}{ttrStep}"/>
             <sequenceFlow id="${step}__gate_in" sourceRef="$step" targetRef="${step}__gate"/>
@@ -175,6 +311,14 @@ $body
 </definitions>
 """
 }
+
+private fun call(
+    step: String,
+    next: String,
+) = "<callActivity id=\"$step\" calledElement=\"\${ttrRuns.called(execution)}\" " +
+    "camunda:variableMappingDelegateExpression=\"\${ttrRound}\"><extensionElements>" +
+    "<camunda:in businessKey=\"\${execution.processBusinessKey}\"/></extensionElements></callActivity>" +
+    "<sequenceFlow id=\"${step}__next\" sourceRef=\"$step\" targetRef=\"$next\"/>"
 
 private fun on(
     step: String,

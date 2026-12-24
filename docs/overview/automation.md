@@ -112,7 +112,8 @@ Runs abandoned by an earlier version have no such entry; their rows are in the r
 Beside recipe runs, which a caller takes through open, evaluate and close, the service can run a **workflow** by itself:
 the caller asks once (`POST /automation/requests`) under an id of its own and reads one result. An engine inside the
 service keeps the order of the steps and the run's deadline; the ledger's journal records each step before it runs and
-decides what may be repeated after a crash. A write whose answer was lost is never sent twice unless the step says that a
+decides what may be repeated after a crash. Threads of the service's own keep the deadline, so a run is sealed on time also
+while every step is waiting for an answer. A write whose answer was lost is never sent twice unless the step says that a
 repeat does no harm; the result then says `done_not_confirmed`. No workflow is served yet. Rules and routes:
 [unit page](../reference/units/automation.md#workflow-runs).
 

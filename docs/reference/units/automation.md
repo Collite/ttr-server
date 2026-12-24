@@ -160,7 +160,8 @@ harmless:
 - An id belongs to the client the token was issued to (`azp`, else `client_id`). A token that names no client is
   refused with `403 client_unknown`. Another client's run is `404 request_unknown`.
 - The same id with the same content is the same run. The content is the workflow, the key and the deployment; the order
-  of names and the spelling of a number (`1`, `1.0`) do not matter. The callback and the origin are not part of it.
+  of names and the spelling of a number (`1`, `1.0`) do not matter. A word or number that JSON does not have, such as
+  `TRUE` or `01`, is `400 bad-request`. The callback and the origin are not part of it.
 - The same id with another content is `409 request_id_conflict`. An id is never freed, also not by a failed run: another
   try is a new request with a new id.
 
@@ -177,6 +178,12 @@ whether a step may run when the engine enters it, for the first time or again:
 | started, and a repeat does no harm (every read; a write that says so of itself) | The step runs again. |
 | started, any other write | Nothing is sent. The effect is `done_not_confirmed` and the run goes on. |
 
+**The deadline.** The engine fires a run's deadline on one of its step threads, and a step holds its thread for its whole
+call. So `engine.deadlineThreads` threads of the service's own look for due deadlines every `engine.deadlineEveryMs` and
+seal the run, also while every step thread is in a call. A deadline that cannot be kept, for example because the database is
+away, is logged once and tried again after a pause that grows from `engine.deadlineEveryMs` to 30 seconds; it holds up no
+other run. A call still in flight then is not cut off: its answer changes nothing any more.
+
 A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
 deadline, and the first end wins. The result says `done` or `failed`; a failed run names the `step`, the `kind` (`step` or
 `deadline`) and a `message`. `effects` lists every write that may have happened: `done_confirmed`, or `done_not_confirmed`
@@ -184,7 +191,7 @@ with `why` (`restart`, `no_answer`, `target_error` or `deadline`).
 
 The engine's tables hold the run's id, its deadline and each step's outcome (`ok` or `failed`), and no business data.
 Each step in flight holds one database connection with an open transaction for as long as it runs. The engine has pools
-of its own, up to `engine.threads` + 7 connections, and turns the session limits
+of its own, up to `engine.threads` + `engine.deadlineThreads` + 7 connections, and turns the session limits
 `idle_in_transaction_session_timeout` and `transaction_timeout` off for them. A database that refuses this stops the start
 with a message. Behind a connection pooler, use one that keeps a session per client.
 
@@ -233,6 +240,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_ENGINE_URL` / `_CA` / `_CLIENT_ID` (`engine.*`) | unset / unset / `process-engine` | The process engine's REST base, its CA (PEM path) and the IdP client it is called as; `engine.timeout` `5s`. Unset disables engine checks. This is the engine outside; the next rows are the one inside the service. |
 | `HOSTNAME` (`engine.replica`) | the host's name | The name that owns the locks of the workflow jobs this process runs. Unique among live processes; a process that starts under the name of a dead one takes over its jobs at once. |
 | `AUTOMATION_ENGINE_THREADS` (`engine.threads`) | `10` | Workflow steps in flight at most (1 to 256). |
+| `engine.deadlineThreads` / `deadlineEveryMs` | `2` / `500` | Threads beside the step threads that seal a run at its deadline (0 to 16), and how often each looks. With `0` a run whose deadline passes while every step thread is in a call is sealed late. |
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end. |

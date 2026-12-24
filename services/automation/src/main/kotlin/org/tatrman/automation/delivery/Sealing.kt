@@ -16,6 +16,7 @@ import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import java.sql.Connection
+import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
 import javax.sql.DataSource
@@ -35,6 +36,23 @@ data class Failure(
 class Sealing(
     private val db: DataSource,
 ) {
+    fun sealed(run: UUID): Boolean =
+        db.readCommitted { c ->
+            c.query("SELECT sealed_at IS NOT NULL FROM automation.runs WHERE id = ?", run) { it.getBoolean(1) }.single()
+        }
+
+    /** What is left of the run's time, in whole seconds and never negative. */
+    fun rest(run: UUID): Duration =
+        db.readCommitted { c ->
+            c
+                .query(
+                    "SELECT greatest(0, ceil(extract(epoch FROM deadline - clock_timestamp())))::bigint " +
+                        "FROM automation.runs WHERE id = ?",
+                    run,
+                ) { Duration.ofSeconds(it.getLong(1)) }
+                .single()
+        }
+
     /** [kind] and [step] are what the workflow's failed end names; a null [kind] is the normal end. */
     fun seal(
         run: UUID,

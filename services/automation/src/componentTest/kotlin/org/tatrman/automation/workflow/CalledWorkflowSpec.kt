@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.longs.shouldBeInRange
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotContain
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.workflow.WorkflowRig.Companion.replicas
+import org.tatrman.automation.workflow.WorkflowRig.Companion.rig
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+
+private const val CALLED_1 = "wf_demo_orders_fetch_111111111111"
+private const val CALLED_2 = "wf_demo_orders_fetch_222222222222"
+
+/** A step that runs another workflow. Which process that is, the service answers for each run. */
+class CalledWorkflowSpec :
+    StringSpec({
+        val calls = CopyOnWriteArrayList<String>()
+        val pinned = ConcurrentHashMap<UUID, String>()
+        beforeEach {
+            calls.clear()
+            pinned.clear()
+        }
+
+        fun counted(answer: (StepCall) -> StepAnswer = { StepAnswer.Done() }) =
+            write {
+                calls += "${it.run} ${it.path}"
+                answer(it)
+            }
+
+        fun caller(deadline: Duration) =
+            StandIns(
+                linkedMapOf("read_type" to read(), "fetch" to StandIns.DO, "release" to counted()),
+                deadline,
+            )
+
+        /** One caller and two versions of the workflow it calls; [write] is the write of both. */
+        fun served(
+            deadline: Duration = Duration.ofMinutes(5),
+            write: Step = counted(),
+        ) = Served(
+            caller(deadline),
+            StandIns(linkedMapOf("read_a" to read(), "write_y" to write), name = "demo.orders.fetch", key = CALLED_1),
+            StandIns(
+                linkedMapOf("read_a" to read(), "read_b" to read(), "write_y" to write),
+                name = "demo.orders.fetch",
+                key = CALLED_2,
+            ),
+            called = { pinned[it] },
+        )
+
+        val journals =
+            mapOf(
+                CALLED_1 to listOf("read_type", "fetch/read_a", "fetch/write_y", "release"),
+                CALLED_2 to listOf("read_type", "fetch/read_a", "fetch/read_b", "fetch/write_y", "release"),
+            )
+
+        fun WorkflowRig.steps(run: UUID) = journal(run).map { it.substringBefore(' ') }
+
+        "two runs of one caller each run their own version of the called workflow, and its steps are the run's own" {
+            val served = served()
+            served.all().first().bpmn.let { caller ->
+                caller shouldNotContain CALLED_1
+                caller shouldNotContain CALLED_2
+            }
+            rig(served, start = false) {
+                served.all().forEach(it.engine::deploy)
+                listOf(CALLED_1, CALLED_2).forEach { key -> pinned[it.request(key)] = key }
+                it.engine.start()
+                pinned.forEach { (run, key) ->
+                    val result = it.sealed(run)
+                    result.text("status") shouldBe "done"
+                    it.steps(run) shouldContainExactly journals.getValue(key)
+                    result.getValue("effects").jsonArray.map { e -> e.jsonObject.text("step") } shouldContainExactly
+                        listOf("fetch/write_y", "release")
+                }
+                it.engineIsEmpty()
+            }
+        }
+
+        "on two replicas every run calls its own version, and every write is sent once" {
+            val served = served()
+            replicas(served, start = false) { a, b ->
+                served.all().forEach(a.engine::deploy)
+                repeat(20) { i -> pinned[a.request("r$i")] = if (i % 2 == 0) CALLED_1 else CALLED_2 }
+                a.engine.start()
+                b.engine.start()
+                pinned.forEach { (run, key) ->
+                    a.sealed(run).text("status") shouldBe "done"
+                    a.steps(run) shouldContainExactly journals.getValue(key)
+                }
+                calls shouldHaveSize 40
+                calls.toSet() shouldHaveSize 40
+                a.rows("SELECT DISTINCT replica FROM automation.effects ORDER BY 1") { it.getString(1) } shouldBe
+                    listOf("replica-0", "replica-1")
+                a.engineIsEmpty()
+            }
+        }
+
+        "the called process gets the rest of the run's time and a minute more, so that only the run's timer fires" {
+            val gate = CountDownLatch(1)
+            val slow =
+                counted {
+                    gate.await()
+                    StepAnswer.Done()
+                }
+            val served = served(Duration.ofSeconds(6), slow)
+            rig(served, start = false) {
+                try {
+                    served.all().forEach(it.engine::deploy)
+                    val run = it.request("r")
+                    pinned[run] = CALLED_1
+                    it.engine.start()
+                    await("the called write is in flight") { calls.firstOrNull() }
+                    val given =
+                        it.rows("SELECT text_ FROM engine.act_ru_variable WHERE name_ = 'ttr_deadline'") { r ->
+                            Duration.parse(r.getString(1)).seconds
+                        }
+                    given shouldHaveSize 2
+                    given.min() shouldBe 6
+                    given.max() shouldBeInRange 60L..66L
+                    val result = it.sealed(run)
+                    result.getValue("failure").jsonObject.text("kind") shouldBe "deadline"
+                    val effect =
+                        result
+                            .getValue("effects")
+                            .jsonArray
+                            .single()
+                            .jsonObject
+                    effect.text("step") shouldBe "fetch/write_y"
+                    effect.text("why") shouldBe "deadline"
+                    gate.countDown()
+                    it.engineIsEmpty()
+                    it.result(run) shouldBe result
+                    calls shouldContainExactly listOf("$run fetch/write_y")
+                } finally {
+                    gate.countDown()
+                }
+            }
+        }
+
+        "a step that fails in the called process ends the run, and the caller's next step is not performed" {
+            val served = served(write = counted { StepAnswer.Failed("no such order") })
+            rig(served, start = false) {
+                served.all().forEach(it.engine::deploy)
+                val run = it.request("r")
+                pinned[run] = CALLED_1
+                it.engine.start()
+                val failure = it.sealed(run).getValue("failure").jsonObject
+                failure.text("step") shouldBe "fetch/write_y"
+                failure.text("kind") shouldBe "step"
+                failure.text("message") shouldBe "no such order"
+                it.engineIsEmpty()
+                calls shouldContainExactly listOf("$run fetch/write_y")
+            }
+        }
+    })

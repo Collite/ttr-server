@@ -58,6 +58,16 @@ interface Workflows {
         processKey: String,
         activity: String,
     ): Step?
+
+    /**
+     * The process that the `do` behind an activity runs, for this run: two runs of one file may be pinned to different
+     * versions of the workflow it calls. Null when there is none.
+     */
+    fun called(
+        run: UUID,
+        processKey: String,
+        activity: String,
+    ): String?
 }
 
 /** The service serves no workflow yet: every request is answered `workflow_unknown`. */
@@ -68,4 +78,10 @@ object NoWorkflows : Workflows {
         processKey: String,
         activity: String,
     ): Step? = null
+
+    override fun called(
+        run: UUID,
+        processKey: String,
+        activity: String,
+    ): String? = null
 }

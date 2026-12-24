@@ -33,9 +33,10 @@ class WorkflowEngine(
     private val log = LoggerFactory.getLogger(WorkflowEngine::class.java)
 
     // A step in flight holds one connection and one open transaction for as long as it runs.
-    private val pool = pool(db, "engine", config.threads + 5, sessionSql)
+    private val pool = pool(db, "engine", config.threads + config.deadlineThreads + 5, sessionSql)
     private val locks = pool(db, "engine-locks", 2, sessionSql)
     private val internals = EngineInternals(locks, config.replica, config.lockTime, config.lockRenew)
+    private val sealing = Sealing(service)
 
     private val configuration =
         (
@@ -55,6 +56,8 @@ class WorkflowEngine(
             idGenerator = StrongUuidGenerator()
             // For the engine's own failures. A step's failure is an answer and never gets here.
             failedJobRetryTimeCycle = "R20/PT5S"
+            // A failed command reaches its caller, which knows whether it is an error; the engine would log each as one.
+            isEnableCmdExceptionLogging = false
             isCmmnEnabled = false
             isDmnEnabled = false
             // The engine builds this part even with DMN off; the other value needs the Scala library.
@@ -75,7 +78,8 @@ class WorkflowEngine(
             beans =
                 mapOf<Any, Any>(
                     "ttrStep" to TtrStep(workflows, Journal(service, config.replica), internals),
-                    "ttrRuns" to TtrRuns(Sealing(service)),
+                    "ttrRuns" to TtrRuns(workflows, sealing),
+                    "ttrRound" to TtrRound(sealing),
                 )
         }
 
@@ -87,12 +91,15 @@ class WorkflowEngine(
             throw e
         }
 
+    private val deadlines = DeadlineThreads(engine, sealing::sealed, config.deadlineThreads, config.deadlineEvery)
+
     /** Deploys what is served, takes over what a dead process of the same name left locked, and begins to work. */
     fun start() {
         workflows.all().forEach(::deploy)
         val released = internals.releaseOwnLocks()
         internals.start()
         configuration.jobExecutor.start()
+        deadlines.start()
         log.info("workflow engine started: {} workflow(s), {} lock(s) taken over", workflows.all().size, released)
     }
 
@@ -136,6 +143,7 @@ class WorkflowEngine(
     /** Steps in flight may end; the engine waits for them up to a minute. */
     override fun close() {
         try {
+            deadlines.close()
             engine.close()
         } finally {
             closePools()
