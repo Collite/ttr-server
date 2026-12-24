@@ -33,13 +33,13 @@ class LedgerSchemaSpec :
                 exec(sql) { rs -> buildList { while (rs.next()) add(read(rs)) } } ?: emptyList()
             }
 
-        "Flyway applies V1–V17 on a clean database; a second migrate applies nothing" {
-            LedgerTestDb.firstMigration shouldBe 17
+        "Flyway applies V1–V19 on a clean database; a second migrate applies nothing" {
+            LedgerTestDb.firstMigration shouldBe 19
             rows(
                 "SELECT version, success FROM automation.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank",
             ) {
                 it.getString(1) to it.getBoolean(2)
-            } shouldContainExactly (1..17).map { it.toString() to true }
+            } shouldContainExactly (1..19).map { it.toString() to true }
             migrateLedger(db) shouldBe 0
         }
 

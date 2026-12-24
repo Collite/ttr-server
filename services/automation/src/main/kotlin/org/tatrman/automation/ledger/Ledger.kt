@@ -141,6 +141,9 @@ const val RUN_KIND_PERFORM = "perform"
 const val RUN_KIND_ANSWER = "answer"
 const val RUN_KIND_IMPORT = "import"
 
+/** A run of `POST /automation/requests`; the workflow engine takes it through its steps. */
+const val RUN_KIND_WORKFLOW = "workflow"
+
 internal data class OfflineRunImport(
     val recipe: String,
     val program: String,
@@ -2288,6 +2291,8 @@ class Ledger(
                         WHERE status IN ('open', 'running', 'evaluated')
                           -- A verified expiry is linked to its original approval and retries only this hold run.
                           AND NOT (kind = '$RUN_KIND_PERFORM' AND engine_task_id IS NOT NULL)
+                          -- A workflow run ends by its own deadline, in the workflow engine.
+                          AND kind <> '$RUN_KIND_WORKFLOW'
                           AND EXTRACT(EPOCH FROM (?::timestamptz - started_at)) * 1000
                               > (CASE WHEN mode = ? THEN COALESCE(budget_sync, budget_batch, ?)
                                       ELSE COALESCE(budget_batch, budget_sync, ?) END)::numeric + ?

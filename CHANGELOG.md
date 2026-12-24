@@ -29,6 +29,13 @@ outside this repo could notice is in.
   - A sheet that names two items gives both to every section.
   - The golden files of the two sheets have `sectionKind`, `mentions` and a new key, `sheetItems`.
 
+- **`automation`: the ground for workflow runs.** New routes `POST /automation/requests` and
+  `GET /automation/requests/{runId}`; no workflow is served yet, so a request answers `404 workflow_unknown`. An embedded
+  workflow engine starts with the service. Migrations V18 and V19 add columns to `automation.runs`, the table
+  `automation.effects` and the schema `engine`; the database user must be able to create a schema, as before. The
+  service opens up to 17 more database connections at the default `automation.engine.threads` = 10 and does not start on
+  a database that refuses `idle_in_transaction_session_timeout` = 0. Recipe runs behave as before.
+
 - **`docwh-pipeline`: an abort stops a job's queued steps.** Before, `AbortJob` only marked the job, and what was queued
   still ran and cost. Now every step no worker holds is cancelled (`STEP_FAILED`, `job/aborted`) and its message
   removed. A step a worker holds runs to its end; nothing starts after it. The job's `detail` gives both counts. An

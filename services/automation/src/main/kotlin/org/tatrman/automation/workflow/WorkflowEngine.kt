@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import com.typesafe.config.Config
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
+import org.cibseven.bpm.engine.ProcessEngine
+import org.cibseven.bpm.engine.ProcessEngineConfiguration
+import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl
+import org.cibseven.bpm.engine.impl.interceptor.Command
+import org.cibseven.bpm.engine.impl.jobexecutor.DefaultJobExecutor
+import org.cibseven.bpm.engine.impl.persistence.StrongUuidGenerator
+import org.slf4j.LoggerFactory
+import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.delivery.Sealing
+import org.tatrman.automation.journal.Journal
+import java.sql.Connection
+import java.time.Duration
+import java.util.UUID
+import javax.sql.DataSource
+
+/**
+ * The embedded workflow engine. It keeps the order of a run's steps and its deadline timer; what a step did is in the
+ * journal, and no business data is given to it. [db] is the ledger's database, [service] the service's own pool.
+ */
+class WorkflowEngine(
+    db: Config,
+    service: DataSource,
+    private val workflows: Workflows,
+    config: WorkflowConfig,
+    sessionSql: String = NO_TIMEOUTS,
+) : AutoCloseable {
+    private val log = LoggerFactory.getLogger(WorkflowEngine::class.java)
+
+    // A step in flight holds one connection and one open transaction for as long as it runs.
+    private val pool = pool(db, "engine", config.threads + 5, sessionSql)
+    private val locks = pool(db, "engine-locks", 2, sessionSql)
+    private val internals = EngineInternals(locks, config.replica, config.lockTime, config.lockRenew)
+
+    private val configuration =
+        (
+            ProcessEngineConfiguration.createStandaloneProcessEngineConfiguration()
+                as ProcessEngineConfigurationImpl
+        ).apply {
+            processEngineName = "automation"
+            dataSource = pool
+            // The tables are the migration's; the engine only checks that they are there.
+            databaseSchema = SCHEMA
+            databaseTablePrefix = "$SCHEMA."
+            databaseSchemaUpdate = ProcessEngineConfiguration.DB_SCHEMA_UPDATE_FALSE
+            history = ProcessEngineConfiguration.HISTORY_NONE
+            historyTimeToLive = "P30D" // asked for at every deployment, without effect: no history is kept
+            isHistoryCleanupEnabled = false
+            // The default generator fetches blocks of ids over a second connection.
+            idGenerator = StrongUuidGenerator()
+            // For the engine's own failures. A step's failure is an answer and never gets here.
+            failedJobRetryTimeCycle = "R20/PT5S"
+            isCmmnEnabled = false
+            isDmnEnabled = false
+            // The engine builds this part even with DMN off; the other value needs the Scala library.
+            isDmnFeelEnableLegacyBehavior = true
+            isDbMetricsReporterActivate = false
+            isTaskMetricsEnabled = false
+            jobExecutor =
+                DefaultJobExecutor().apply {
+                    corePoolSize = config.threads
+                    maxPoolSize = config.threads
+                    queueSize = 3
+                    lockOwner = config.replica
+                    lockTimeInMillis = config.lockTime.toMillis().toInt()
+                    waitTimeInMillis = config.acquireWait.toMillis().toInt()
+                    maxWait = config.acquireMaxWait.toMillis()
+                }
+            isJobExecutorActivate = false
+            beans =
+                mapOf<Any, Any>(
+                    "ttrStep" to TtrStep(workflows, Journal(service, config.replica), internals),
+                    "ttrRuns" to TtrRuns(Sealing(service)),
+                )
+        }
+
+    private val engine: ProcessEngine =
+        try {
+            configuration.buildProcessEngine()
+        } catch (e: Throwable) {
+            closePools()
+            throw e
+        }
+
+    /** Deploys what is served, takes over what a dead process of the same name left locked, and begins to work. */
+    fun start() {
+        workflows.all().forEach(::deploy)
+        val released = internals.releaseOwnLocks()
+        internals.start()
+        configuration.jobExecutor.start()
+        log.info("workflow engine started: {} workflow(s), {} lock(s) taken over", workflows.all().size, released)
+    }
+
+    /**
+     * Under its process key as the deployment's name, with duplicate filtering: the same file deployed again, also by
+     * another replica, makes no second version.
+     */
+    fun deploy(workflow: Workflow) {
+        engine.repositoryService
+            .createDeployment()
+            .name(workflow.processKey)
+            .enableDuplicateFiltering(true)
+            .addString("${workflow.processKey}.bpmn", workflow.bpmn)
+            .deploy()
+    }
+
+    /**
+     * One transaction: [claim] writes the run's row on the engine's connection, then the instance is started with the
+     * run's id as its business key. Nothing is started, and the answer is false, when [claim] is.
+     */
+    fun start(
+        workflow: Workflow,
+        run: UUID,
+        deadline: Duration,
+        claim: (Connection) -> Boolean,
+    ): Boolean =
+        configuration.commandExecutorTxRequired.execute(
+            Command { _ ->
+                val claimed = claim(EngineInternals.connection())
+                if (claimed) {
+                    engine.runtimeService.startProcessInstanceByKey(
+                        workflow.processKey,
+                        run.toString(),
+                        mapOf<String, Any>("ttr_deadline" to deadline.toString()),
+                    )
+                }
+                claimed
+            },
+        )
+
+    /** Steps in flight may end; the engine waits for them up to a minute. */
+    override fun close() {
+        try {
+            engine.close()
+        } finally {
+            closePools()
+        }
+    }
+
+    private fun closePools() {
+        internals.close()
+        locks.close()
+        pool.close()
+    }
+
+    companion object {
+        const val SCHEMA = "engine"
+
+        /**
+         * A step's transaction is idle for the length of its call, so the database must not end it, whatever the
+         * database's or the user's default is. `transaction_timeout` exists from PostgreSQL 17 on.
+         */
+        internal val NO_TIMEOUTS =
+            """
+            DO 'BEGIN
+                PERFORM set_config(''idle_in_transaction_session_timeout'', ''0'', false);
+                IF current_setting(''server_version_num'')::int >= 170000 THEN
+                    PERFORM set_config(''transaction_timeout'', ''0'', false);
+                END IF;
+            END'
+            """.trimIndent()
+
+        /** The engine refuses the service's shared pool, which is REPEATABLE READ. */
+        private fun pool(
+            db: Config,
+            name: String,
+            size: Int,
+            sessionSql: String,
+        ): HikariDataSource {
+            val config =
+                HikariConfig().apply {
+                    jdbcUrl =
+                        "jdbc:postgresql://${db.getString("host")}:${db.getString("port")}/${db.getString("database")}"
+                    username = db.getString("user")
+                    password = db.getString("password")
+                    schema = SCHEMA
+                    poolName = name
+                    maximumPoolSize = size
+                    transactionIsolation = "TRANSACTION_READ_COMMITTED"
+                    connectionInitSql = sessionSql
+                }
+            return try {
+                HikariDataSource(config)
+            } catch (e: Exception) {
+                throw IllegalStateException(
+                    "automation cannot start: the workflow engine needs database sessions without idle and " +
+                        "transaction time-outs, and the database refused such a session",
+                    e,
+                )
+            }
+        }
+    }
+}

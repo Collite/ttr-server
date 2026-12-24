@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation
 
+import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.postgresql.ds.PGSimpleDataSource
@@ -30,20 +31,21 @@ object LedgerTestDb {
             }
     }
 
-    val db: DatabaseConnection by lazy {
-        DatabaseConnection(
-            ConfigFactory.parseString(
-                """
-                type = "POSTGRES"
-                host = "${container.host}"
-                port = "${container.firstMappedPort}"
-                database = "automation"
-                user = "automation"
-                password = "automation"
-                """.trimIndent(),
-            ),
-        ).also { it.init() }
+    /** The database as the service's configuration names it (`automation.db`). */
+    val config: Config by lazy {
+        ConfigFactory.parseString(
+            """
+            type = "POSTGRES"
+            host = "${container.host}"
+            port = "${container.firstMappedPort}"
+            database = "automation"
+            user = "automation"
+            password = "automation"
+            """.trimIndent(),
+        )
     }
+
+    val db: DatabaseConnection by lazy { DatabaseConnection(config).also { it.init() } }
 
     /**
      * A plain JDBC [DataSource] on the same server, for a spec that needs another role or database. Not a
