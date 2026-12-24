@@ -6,7 +6,6 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import org.cibseven.bpm.engine.ProcessEngine
 import org.cibseven.bpm.engine.ProcessEngineConfiguration
-import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl
 import org.cibseven.bpm.engine.impl.interceptor.Command
 import org.cibseven.bpm.engine.impl.persistence.StrongUuidGenerator
 import org.slf4j.LoggerFactory
@@ -54,10 +53,7 @@ class WorkflowEngine(
         }
 
     private val configuration =
-        (
-            ProcessEngineConfiguration.createStandaloneProcessEngineConfiguration()
-                as ProcessEngineConfigurationImpl
-        ).apply {
+        AutomationEngineConfiguration().apply {
             processEngineName = "automation"
             dataSource = pool
             // The tables are the migration's; the engine only checks that they are there.
