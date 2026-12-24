@@ -123,7 +123,7 @@ engine:
   # The embedded workflow engine: the longest a step's call may take.
   longestStepSeconds: 120
 
-# `true` answers queries `503 paused` (D-142: there is no scheduler to hold).
+# `true` answers queries `503 paused`; there is no scheduler to hold.
 paused: false
 
 # The `automation.ops` policies fragment (D-95, S4.2): rendered as the ConfigMap `<fullname>-policies`
