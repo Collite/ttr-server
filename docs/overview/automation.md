@@ -42,8 +42,8 @@ flowchart LR
 ```
 
 - **Bundles.** The service serves one bundle: the compiled automation objects (recipes, programs, deployments,
-  grants, identities) of a model repository's branch, read from git at start, on a poll or on
-  `POST /automation/refresh`. Preview branches can be loaded beside it for testing.
+  grants, identities) of a model repository's branch, read from git by a refresh
+  (`POST /automation/refresh` or a poll) and kept in the ledger, from which every replica and every start loads it. Preview branches can be loaded beside it for testing.
 - **Deployments** bind a program (a recipe with its parameters and budgets) to a world and say who it runs as: the
   caller, the deployment's author, or a named service identity. Anything other than "as caller" needs a grant in the
   model.

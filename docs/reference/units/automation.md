@@ -49,7 +49,7 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
 | GET | `/automation/programs/{p}/manifest` | The program's recipe `manifest.json`, byte for byte, with an ETag. `?bundle=<id>` reads a preview bundle. |
-| POST | `/automation/refresh` | Reload the served bundle from git. `?branch=<name>` loads an authorized preview. Needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, else `403 refresh-forbidden`. An authorized new preview at capacity receives `429 previews-full`. |
+| POST | `/automation/refresh` | Reload the served bundle from git, for every replica. `409 refresh-in-progress` while another refresh runs, or when one on another replica was quicker. `?branch=<name>` loads an authorized preview. Needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, else `403 refresh-forbidden`. An authorized new preview at capacity receives `429 previews-full`. |
 
 **Recipe runs**
 
@@ -167,6 +167,11 @@ harmless:
 
 `callback` is recorded and not called yet.
 
+**A replica that stops.** From the stop signal on, every call that is not a read is answered `503 draining` with
+`Retry-After`, before its token is looked at; send it again and another replica takes it. The steps in flight end, for up to
+`engine.longestStepSeconds`. The replica begins no other: the jobs it holds are free for the other replicas at once, and
+they go on with its runs. A replica that is killed instead leaves its steps locked for `engine.lockSeconds`.
+
 The run's row and the engine's instance are written in one transaction, so a run that was acknowledged will be worked on,
 also after a restart. What a step did is kept in the ledger's journal (`automation.effects`), and the journal decides
 whether a step may run when the engine enters it, for the first time or again:
@@ -198,6 +203,17 @@ with a message. Behind a connection pooler, use one that keeps a session per cli
 A connection that dies without a word, as after a network cut, ends by itself: a statement that waits longer than
 `engine.longestStepSeconds` and 30 seconds fails, the renewal of locks after `engine.lockRenewSeconds`, and the database
 ends a transaction of the service's own pool that is idle as long. A step's call is not affected, however long it takes.
+
+## The served bundle
+
+A refresh reads git in the one replica it reaches. That replica stores the files the bundle is loaded from
+(`automation.bundle_files`, with their sha256) and moves a shared slot (`automation.served_bundles`). Every replica reads the
+slot before it admits a request and loads a new bundle from the stored files. If a bundle does not load on a replica, it
+goes on with the one it has, reports `refreshFailed` and tries again.
+
+A start takes the bundle the slot names, and git is read only when there is none for the configured branch. **A restart does
+not pick up a newer commit**; that takes a refresh or the poll. A preview has a slot of its own, and its owner can use it on
+every replica.
 
 ## Configuration
 
@@ -234,8 +250,9 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_BUNDLE_CHECKOUT_DIR` (`bundle.git.checkoutDir`) | `/tmp/automation-bundles` | Local checkout directory. |
 | `AUTOMATION_BUNDLE_METADATA_SOURCE` (`bundle.metadataSource`) | unset | The `metadata` source that must serve this repository's model; unset accepts any. |
 | `bundle.previews.allowedBranches` / `idleEvictHours` | `[]` / `24` | Preview branches that may be loaded (exact names or prefixes). The service sweeps idle entries every minute even when served-bundle polling is off. |
-| `bundle.previews.max` | `16` | Positive per-instance limit on loaded preview branches. Expiry frees a slot, and refreshing an active branch does not consume another slot. |
+| `bundle.previews.max` | `16` | Positive limit on loaded preview branches, for all replicas together. Expiry frees a slot, and refreshing an active branch does not consume another slot. |
 | `AUTOMATION_CHANGE_PREVIEW_AUTHORITY_URL`, `_REPOSITORY_ID`, `_CREDENTIAL`, `_AUTHORITY_CA_FILE`, `_TOKEN_URL`, `_TOKEN_CA_FILE` (`bundle.previews.authority.*`) | unset | The external service that authorizes preview branches for a verified person. All unset disables it; when set, the origin, a numeric repository id, a client credential and an HTTPS token URL are required. |
+| `AUTOMATION_REPLICAS` (`replicas`) | `1` | How many processes serve this ledger together. Above 1 the service starts only with `redis` or `seaweed` as its staging store. |
 | `AUTOMATION_STAGING_KIND` (`staging.kind`) | `local` | `local`, `redis` or `seaweed` (S3). |
 | `AUTOMATION_STAGING_PATH` | `/tmp/automation-staging` | Local staging root. |
 | `AUTOMATION_STAGING_URL` | unset | Redis `redis[s]://…` URL, or the S3 endpoint origin. |

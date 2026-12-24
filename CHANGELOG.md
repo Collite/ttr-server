@@ -46,6 +46,16 @@ outside this repo could notice is in.
   `automation.engine.longestStepSeconds` (120) and 30 seconds more now fails instead of waiting for good. Recipe runs
   behave as before.
 
+- **`automation`: a bundle is kept in the ledger and shared.** A refresh stores the files it loaded and serves them on every
+  replica. What an operator can notice:
+  - **A restart no longer picks up a newer commit.** It serves the bundle that was served before. Use
+    `POST /automation/refresh` or the poll. The first start of this release reads git once.
+  - Migration V20 adds the tables `automation.bundle_files` and `automation.served_bundles` and the column
+    `automation.bundles.author`. A bundle's files stay in the database.
+  - On a stop signal the service answers everything but reads with `503 draining` and waits for workflow steps in flight, up
+    to `automation.engine.longestStepSeconds` (120). Give the pod a grace period of 30 seconds more.
+  - `automation.replicas` (`AUTOMATION_REPLICAS`) above 1 needs a shared staging store. The chart still allows one replica.
+
 - **`docwh-pipeline`: an abort stops a job's queued steps.** Before, `AbortJob` only marked the job, and what was queued
   still ran and cost. Now every step no worker holds is cancelled (`STEP_FAILED`, `job/aborted`) and its message
   removed. A step a worker holds runs to its end; nothing starts after it. The job's `detail` gives both counts. An
