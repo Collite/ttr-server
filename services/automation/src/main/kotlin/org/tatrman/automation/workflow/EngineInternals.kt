@@ -2,9 +2,15 @@
 package org.tatrman.automation.workflow
 
 import org.cibseven.bpm.engine.OptimisticLockingException
+import org.cibseven.bpm.engine.impl.cfg.StandaloneProcessEngineConfiguration
 import org.cibseven.bpm.engine.impl.cfg.TransactionState
 import org.cibseven.bpm.engine.impl.context.Context
 import org.cibseven.bpm.engine.impl.jobexecutor.DefaultJobExecutor
+import org.cibseven.bpm.engine.impl.persistence.deploy.cache.BpmnModelInstanceCache
+import org.cibseven.bpm.engine.impl.persistence.deploy.cache.CacheFactory
+import org.cibseven.bpm.engine.impl.persistence.deploy.cache.DeploymentCache
+import org.cibseven.bpm.engine.impl.persistence.deploy.cache.ProcessDefinitionCache
+import org.cibseven.bpm.engine.impl.persistence.entity.ProcessDefinitionEntity
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.journal.exec
 import java.sql.Connection
@@ -20,7 +26,8 @@ import javax.sql.DataSource
  * 1. the locks of its jobs, by SQL on `act_ru_job`: renewed while a step runs, released at start;
  * 2. [connection], the connection of its running transaction with a rollback of our own;
  * 3. the unique index on `act_ru_execution` (V19): one instance per run;
- * 4. the drain: [DrainingJobExecutor] and [handBack].
+ * 4. the drain: [DrainingJobExecutor] and [handBack];
+ * 5. [WholeDefinitions]: a process definition is used only when it is loaded to the end.
  *
  * [locks] is a small pool of its own. A step's thread already holds a connection of the engine's pool; were it to wait
  * there for a second one, enough such threads would stop each other for good.
@@ -159,4 +166,30 @@ internal class DrainingJobExecutor : DefaultJobExecutor() {
     /** False when a step is still in flight after [grace]. */
     fun awaitSteps(grace: Duration): Boolean =
         threadPoolExecutor?.awaitTermination(grace.toMillis(), TimeUnit.MILLISECONDS) ?: true
+}
+
+/**
+ * The engine puts a definition into its cache before it has given the definition's jobs their ids. A second thread that
+ * takes it from there in between fails: a request is refused, a job waits until its lock lapses. The engine loads under
+ * the cache's own monitor, so a look-up under the same monitor waits until the definition is whole.
+ */
+private class WholeDefinitions(
+    factory: CacheFactory,
+    capacity: Int,
+) : DeploymentCache(factory, capacity) {
+    init {
+        processDefinitionEntityCache =
+            object : ProcessDefinitionCache(factory, capacity, cacheDeployer) {
+                override fun resolveDefinition(definition: ProcessDefinitionEntity): ProcessDefinitionEntity =
+                    synchronized(this) { super.resolveDefinition(definition) }
+            }
+        bpmnModelInstanceCache = BpmnModelInstanceCache(factory, capacity, processDefinitionEntityCache)
+    }
+}
+
+internal class AutomationEngineConfiguration : StandaloneProcessEngineConfiguration() {
+    override fun initDeployers() {
+        super.initDeployers()
+        deploymentCache = WholeDefinitions(cacheFactory, cacheCapacity).also { it.setDeployers(deployers) }
+    }
 }
