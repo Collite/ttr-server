@@ -28,6 +28,7 @@ import java.security.interfaces.RSAPublicKey
 import java.sql.DriverManager
 import java.util.Base64
 import java.util.Date
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * The prompt-log inspect surface through the wire (PT contracts §5), against
@@ -43,6 +44,7 @@ class PromptLogsRoutesSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")

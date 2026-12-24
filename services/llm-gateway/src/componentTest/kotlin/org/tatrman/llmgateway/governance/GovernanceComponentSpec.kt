@@ -11,6 +11,7 @@ import org.tatrman.llmgateway.auth.PgKeyValidator
 import org.tatrman.llmgateway.config.Team
 import org.tatrman.llmgateway.store.Pg
 import org.testcontainers.containers.PostgreSQLContainer
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P4·S1 — the PG-backed governance domain end to end (Testcontainers). Covers T2 (V2 applies additively
@@ -23,6 +24,7 @@ class GovernanceComponentSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")

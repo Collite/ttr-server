@@ -16,6 +16,7 @@ import org.tatrman.llmgateway.config.SeededKey
 import org.tatrman.llmgateway.module
 import org.tatrman.llmgateway.store.Pg
 import org.testcontainers.containers.PostgreSQLContainer
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P4·S1·T7 — stage smoke through the wire (P-1). A PG-backed boot: a `governance.yaml` seeded key
@@ -28,6 +29,7 @@ class GovernanceSmokeSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")

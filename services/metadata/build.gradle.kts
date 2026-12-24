@@ -150,5 +150,6 @@ dependencies {
     // Docker-free).
     "componentTestImplementation"(libs.tatrman.ttr.concept)
     "componentTestImplementation"(libs.testcontainers.postgresql)
+    "componentTestImplementation"(project(":shared:libs:kotlin:component-testkit"))
     "componentTestImplementation"(libs.postgresql)
 }

@@ -10,6 +10,7 @@ import org.tatrman.llmgateway.config.Team
 import org.tatrman.llmgateway.store.Pg
 import org.testcontainers.containers.PostgreSQLContainer
 import java.time.LocalDate
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P4·S2·T2 — monthly money budgets over real Postgres (Testcontainers). Proves the settle is ONE atomic
@@ -22,6 +23,7 @@ class BudgetComponentSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")

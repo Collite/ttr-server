@@ -131,6 +131,7 @@ dependencies {
     // project()/kotest/testcontainers; these are geo-main `implementation` deps the
     // spec imports directly (not on the componentTest compile classpath transitively).
     "componentTestImplementation"(libs.testcontainers.postgresql)
+    "componentTestImplementation"(project(":shared:libs:kotlin:component-testkit"))
     "componentTestImplementation"(project(":shared:libs:kotlin:db-common"))
     "componentTestImplementation"(libs.exposed.core)
     "componentTestImplementation"(libs.exposed.jdbc)

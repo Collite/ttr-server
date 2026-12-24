@@ -12,6 +12,7 @@ import org.testcontainers.utility.DockerImageName
 import java.sql.Connection
 import java.sql.DriverManager
 import java.time.Duration
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * Disposable PostgreSQL with pgvector and Apache AGE from an explicitly selected local image.
@@ -46,6 +47,7 @@ object DocwhPg {
     fun container(preload: Boolean = true): GenericContainer<*> {
         val preloadArg = if (preload) " -c shared_preload_libraries=age" else ""
         return GenericContainer(DockerImageName.parse(image))
+            .withMemoryLimit()
             .withImagePullPolicy { false }
             .withExposedPorts(5432)
             .withCommand(

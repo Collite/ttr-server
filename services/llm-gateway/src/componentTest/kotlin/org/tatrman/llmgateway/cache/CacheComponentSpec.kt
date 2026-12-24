@@ -43,6 +43,7 @@ import java.net.URI
 import java.sql.DriverManager
 import java.time.LocalDate
 import java.time.ZoneOffset
+import org.tatrman.testkit.containers.withMemoryLimit
 
 /**
  * LG-P5·S1·T2/T5/T6 — the exact-match cache through the wire (E-1). Real PG + Redis + a WireMock upstream.
@@ -57,10 +58,11 @@ class CacheComponentSpec :
 
         val pgc =
             PostgreSQLContainer("postgres:16-alpine")
+                .withMemoryLimit()
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")
-        val redisC = GenericContainer("redis:7-alpine").apply { withExposedPorts(6379) }
+        val redisC = GenericContainer("redis:7-alpine").withMemoryLimit().apply { withExposedPorts(6379) }
         val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
 
         val key = KeyMint.generate()
