@@ -32,7 +32,6 @@ nav:
       - Connect Superset: how-to/connect-superset.md
       - Run morph-studio: how-to/run-morph-studio.md
       - Issue LLM gateway keys: how-to/issue-llm-gateway-keys.md
-      - Debug an automation run: how-to/debug-an-automation-run.md
       - Use the n8n nodes: how-to/use-the-n8n-nodes.md
       - Sync to OpenMetadata: how-to/sync-to-openmetadata.md
   - Reference:

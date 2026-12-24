@@ -20,10 +20,9 @@ Monday at 05:00 UTC (the OpenMetadata conformance).
 | `om-conformance` | the connector against a disposable local OpenMetadata, when it changed and weekly | `just om-up`, `just om-test`, `just om-image-test`, then `just om-down` ([sync to OpenMetadata](sync-to-openmetadata.md)) |
 | `morph-studio-frontend` | type-check, unit tests and build of the Vue frontend | `just fe-install`, then `just fe-test` and `just fe-build` |
 | `superset-image` | the Superset image builds, only when `images/superset` changed | `docker build -t superset-ttr:ci images/superset` |
-| `automation-debug` | the debug-run script and its mocked HTTP contracts | `just test-automation-debug` |
 | `dependency-rules` | no dependency on closed or foreign namespaces in build files and protos | `bash scripts/check-dependency-rules.sh` |
 | `dco` | every commit of the pull request has a `Signed-off-by` trailer | sign off with `git commit -s`; fix a missing one with `git commit --amend -s` or `git rebase --signoff` |
-| `spdx` | the SPDX header on every source file, plus the self-tests of the guard scripts | `bash scripts/check-spdx.sh` (`bash scripts/add-spdx.sh` adds headers) |
+| `spdx` | the SPDX header on every source file, plus the self-tests of the guard scripts and of the metadata certification script | `bash scripts/check-spdx.sh` (`bash scripts/add-spdx.sh` adds headers) |
 | `helm` | the umbrella chart lints, its golden output is current, the render guards refuse bad values | `just charts` |
 | `helm-install` | the `values-kind-ci.yaml` subset installs on a kind cluster and becomes Ready; the published metadata image answers over gRPC | see [run locally](run-locally.md#install-a-subset-in-a-local-kind-cluster); runs nightly, on dispatch, or on a pull request labelled `chart-install` |
 
