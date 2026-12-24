@@ -140,8 +140,8 @@ with the same key; a new key is never used to bypass a slow evaluation.
 - **The door is the only data path.** The service holds no warehouse credentials; every read and write is a governed
   `query` call as the run's identity, scoped to the recipe's declared objects.
 - **One process owns a run.** Execution contexts (pinned bundle, credentials, executor) are never reconstructed from
-  today's bundle. While several replicas serve, a run that its caller drives is refused; workflow runs go on in any
-  replica.
+  today's bundle. While several replicas serve, a run that its caller drives is refused, and so is a decision on
+  a waiting one; workflow runs go on in any replica.
 - **Durable before visible.** Decisions, outputs and protocol entries are committed under a per-run lock before a
   response reports them; identical retries are harmless, changed ones refuse.
 - **Evidence, not side effects, in previews.** A preview proposes inserts, updates and transitions with their

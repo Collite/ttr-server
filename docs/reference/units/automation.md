@@ -17,18 +17,25 @@ with a sealed protocol. What it is and how a run flows: [automation overview](..
 | Helm value key | `automation` (opt-in: off by default in the umbrella chart) |
 
 The chart runs one replica with the `Recreate` strategy by default. More replicas, and `RollingUpdate`, need a staging
-store they share (`staging.kind` `redis` or `seaweed`); the chart does not render otherwise.
+store they share (`staging.kind` `redis` or `seaweed`); the chart does not render otherwise. `RollingUpdate` also needs two
+replicas or more: with one, an update would run two processes that each believe they are alone. So an install with one
+replica is away for a short time at every update.
 
 - **A workflow run** (`/automation/requests`) goes on in any replica.
 - **A run that its caller drives** (`POST /automation/recipes/{name}/runs`) lives in the process that opened it: its pinned
   bundle, the caller's credentials, the open executor. While more than one replica serves, an open is refused with
-  `501 one-replica-only` and claims nothing. An answer to a waiting run is one call and is still taken.
+  `501 one-replica-only` and claims nothing.
+- **A decision on a waiting run** (an answer, a held commit or reject, an expired approval) and a **revert** are safe only
+  under a lock inside one process, so they are refused in the same way. **A run that waits when you scale up is answered only
+  after you go back to one replica**; until then it keeps waiting and nothing of it is lost.
 - **Such a run does not outlive its process.** After a restart, an update or a scale-up its next call answers
   `503 run-abandoned`, and the run is marked abandoned at its deadline. A dry run has written nothing: open it again, on one
   replica. The durable records stay readable.
 
 The service learns the count from the chart's `replicaCount` (`AUTOMATION_REPLICAS`), so a change of it replaces the pods.
-`kubectl scale` and an autoscaler change the count without telling the service; do not use them.
+`kubectl scale` and an autoscaler change the count without telling the service; do not use them. The clocks of the machines
+must agree: a replica whose clock is about 20 seconds ahead can take over steps that are still running, and their writes
+are then reported as not confirmed.
 
 ### Identity
 

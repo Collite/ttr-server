@@ -4,9 +4,14 @@
 # is missing (AU contracts §8: a misconfigured pod should not get as far as a crash loop).
 
 # More than one replica, and the strategy RollingUpdate, need a staging store the replicas share (`staging.kind` below);
-# the render fails otherwise. ⚠ With more than one, a run that its caller drives (POST /automation/recipes/{name}/runs) is
-# refused with `501 one-replica-only`, because it lives in the process that opened it. Change the count here, never with
-# `kubectl scale` or an autoscaler: the service learns it from this value.
+# the render fails otherwise. ⚠ With more than one, the service refuses with `501 one-replica-only` to open a run that its
+# caller drives (POST /automation/recipes/{name}/runs), to decide a waiting run (an answer, a commit or reject, an expired
+# approval) and to revert one: the run and the locks of its decisions live in one process. So a run that waits when you
+# scale up is answered only after you go back to one replica. Change the count here, never with `kubectl scale` or an
+# autoscaler: the service learns it from this value.
+#
+# RollingUpdate needs two replicas or more: with one, an update would run two processes that each believe they are alone.
+# The price: with one replica the service is away for a short time at every update.
 replicaCount: 1
 strategy:
   type: Recreate

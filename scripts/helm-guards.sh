@@ -72,6 +72,9 @@ SHARING="automation: more than one replica, or a RollingUpdate, needs a shared s
 expect_refusal "automation: two replicas on local staging" "$SHARING" "${AUTOMATION[@]}" --set automation.replicaCount=2
 expect_refusal "automation: a rolling update on local staging" "$SHARING" \
   "${AUTOMATION[@]}" --set automation.strategy.type=RollingUpdate
+expect_refusal "automation: a rolling update of one replica" \
+  "automation: RollingUpdate needs replicaCount 2 or more" \
+  "${AUTOMATION[@]}" "${SHARED[@]}" --set automation.strategy.type=RollingUpdate
 expect_refusal "automation: no replica" "automation: replicaCount must be 1 or more" \
   "${AUTOMATION[@]}" --set automation.replicaCount=0
 expect_refusal "automation: an unknown staging store" "automation: staging.kind must be local, redis or seaweed" \

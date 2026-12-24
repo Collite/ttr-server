@@ -59,7 +59,10 @@ outside this repo could notice is in.
 - **`automation`: the chart runs several replicas.** `automation.replicaCount` above 1 and the strategy `RollingUpdate` render
   when the new `automation.staging.kind` is `redis` or `seaweed`. The defaults stay one replica, `Recreate` and `local`.
   - While more than one replica serves, `POST /automation/recipes/{name}/runs` answers `501 one-replica-only`: such a run
-    lives in the process that opened it.
+    lives in the process that opened it. So do an answer to a waiting run, a held commit or reject, an expired approval and
+    a revert. **A run that waits when you scale up is answered only after you go back to one replica.**
+  - `RollingUpdate` also needs `replicaCount` 2 or more. With one replica the service is away for a short time at every
+    update, as before.
   - The pod's grace period is now 150 seconds (`automation.terminationGracePeriodSeconds`), so an update can take that long
     while a workflow step is in flight.
   - A staging store set through `extraEnv` or `configFragment` keeps working with one replica.
