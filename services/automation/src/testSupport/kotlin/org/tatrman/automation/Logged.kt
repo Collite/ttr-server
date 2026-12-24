@@ -31,6 +31,8 @@ class Logged : AutoCloseable {
     fun ofDeadlines(): List<String> =
         events.filter { it.loggerName.endsWith(".DeadlineThreads") }.map { it.formattedMessage }
 
+    fun of(source: Class<*>): List<String> = events.filter { it.loggerName == source.name }.map { it.formattedMessage }
+
     override fun close() {
         root.detachAppender(appender)
         appender.stop()

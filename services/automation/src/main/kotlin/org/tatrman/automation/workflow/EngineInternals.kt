@@ -32,7 +32,10 @@ internal class EngineInternals(
     private val renewEvery: Duration,
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(EngineInternals::class.java)
-    private val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** How many calls run under each job's lock: more than one when a step came back here while its first call went on. */
+    private val inFlight = ConcurrentHashMap<String, Int>()
+    private val lost: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     @Volatile private var draining = false
     private val timer =
@@ -40,7 +43,7 @@ internal class EngineInternals(
 
     fun start() {
         val every = renewEvery.toMillis()
-        timer.scheduleAtFixedRate({ inFlight.forEach(::renewQuietly) }, every, every, TimeUnit.MILLISECONDS)
+        timer.scheduleAtFixedRate({ inFlight.keys.forEach(::renewQuietly) }, every, every, TimeUnit.MILLISECONDS)
     }
 
     /** A dead predecessor's locks are ours by name: no other live process can be running those jobs. */
@@ -61,7 +64,7 @@ internal class EngineInternals(
             c.exec(
                 "UPDATE act_ru_job SET lock_owner_ = NULL, lock_exp_time_ = NULL WHERE lock_owner_ = ? AND id_ <> ALL (?)",
                 replica,
-                c.createArrayOf("text", inFlight.toTypedArray()),
+                c.createArrayOf("text", inFlight.keys.toTypedArray()),
             )
         }
     }
@@ -79,19 +82,23 @@ internal class EngineInternals(
         if (!renew(job, lockTime.dividedBy(10))) {
             throw OptimisticLockingException("the lock of job $job was lost before its step began")
         }
-        inFlight += job
+        inFlight.merge(job, 1, Int::plus)
         try {
             // Asked after the job is in flight: [handBack] either sees it there, or stops it here.
             if (draining) throw OptimisticLockingException("job $job is not begun, because this replica is stopping")
             return block()
         } finally {
-            inFlight -= job
+            if (inFlight.computeIfPresent(job) { _, calls -> (calls - 1).takeIf { it > 0 } } == null) lost -= job
         }
     }
 
     private fun renewQuietly(job: String) {
         try {
-            if (!renew(job, Duration.ZERO)) log.warn("the lock of job {} is no longer ours", job)
+            if (renew(job, Duration.ZERO)) {
+                lost -= job
+            } else if (inFlight.containsKey(job) && lost.add(job)) {
+                log.warn("the lock of job {} is no longer ours", job)
+            }
         } catch (e: Exception) {
             log.warn("the lock of job {} could not be renewed: {}", job, e.javaClass.simpleName)
         }
