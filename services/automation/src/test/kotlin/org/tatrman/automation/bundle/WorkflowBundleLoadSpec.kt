@@ -234,6 +234,85 @@ class WorkflowBundleLoadSpec :
             } shouldContain "bundle release_order: step release does not say whether it writes"
         }
 
+        "a step the manifest and the file do not both have refuses the commit, also in a loop's round" {
+            refusal { replace(manifest("release_order"), "\"name\": \"read_tail\"", "\"name\": \"read_end\"") } shouldBe
+                listOf(
+                    "bundle release_order: step read_end has no activity in the process ${WorkflowBundles.RELEASE_ORDER}",
+                    "bundle release_order: the process ${WorkflowBundles.RELEASE_ORDER} has the activity read_tail, " +
+                        "which is no step of the manifest",
+                )
+            val body = "${WorkflowBundles.RELEASE_ALL}__per_order"
+            refusal { replace(manifest("release_all"), "\"name\": \"released\"", "\"name\": \"other\"") } shouldBe
+                listOf(
+                    "bundle release_all: step other has no activity in the process $body",
+                    "bundle release_all: the process $body has the activity released, which is no step of the manifest",
+                )
+            refusal {
+                editBpmn("release_order") {
+                    it.replace("<endEvent id=\"ttr_end\">", "<serviceTask id=\"extra\"/><endEvent id=\"ttr_end\">")
+                }
+            } shouldBe
+                listOf(
+                    "bundle release_order: the process ${WorkflowBundles.RELEASE_ORDER} has the activity extra, " +
+                        "which is no step of the manifest",
+                )
+        }
+
+        "a task of a step is found by the end of its id, whatever the step is called" {
+            val dir = WorkflowBundles.copy()
+            dir.edit(manifest("release_order")) { it.replace("\"read_tail\"", "\"a_\"") }
+            dir.editBpmn("release_order") {
+                it
+                    .replace("\"read_tail\"", "\"a_\"")
+                    .replace("<endEvent id=\"ttr_end\">", "<serviceTask id=\"a___done\"/><endEvent id=\"ttr_end\">")
+            }
+            val piece = WorkflowBundles.load(dir).pieces.getValue("release_order")
+            piece.stepAt(WorkflowBundles.RELEASE_ORDER, "a___done")?.name shouldBe "a_"
+            piece.stepAt(WorkflowBundles.RELEASE_ORDER, "a___other").shouldBeNull()
+        }
+
+        "two steps of one name, a step without a name and one of an unknown kind refuse the commit" {
+            refusal {
+                replace(
+                    manifest("release_order"),
+                    "\"name\": \"read_tail\"",
+                    "\"name\": \"read_type\"",
+                )
+            } shouldBe
+                listOf("bundle release_order: step read_type is there twice")
+            // The name of a round's step counts in the whole workflow.
+            refusal { replace(manifest("release_all"), "\"name\": \"released\"", "\"name\": \"orders\"") } shouldBe
+                listOf("bundle release_all: step orders is there twice")
+            for (value in listOf("\"nme\": \"read_tail\"", "\"name\": \" \"")) {
+                refusal { replace(manifest("release_order"), "\"name\": \"read_tail\"", value) } shouldBe
+                    listOf("bundle release_order: the call at read_tail has no name")
+            }
+            refusal { replace(manifest("settle_order"), "\"kind\": \"call\"", "\"kind\": \"cal\"") } shouldBe
+                listOf("bundle settle_order: step read_type is of the kind cal, which is not known")
+        }
+
+        "a return whose end the file does not have refuses the commit" {
+            refusal {
+                replace(
+                    manifest("release_order"),
+                    "\"id\": \"ttr_return_1\"",
+                    "\"id\": \"ttr_return_2\"",
+                )
+            } shouldBe
+                listOf(
+                    "bundle release_order: the return ttr_return_2 has no end event in the process " +
+                        WorkflowBundles.RELEASE_ORDER,
+                )
+            refusal {
+                replace(
+                    manifest("release_order"),
+                    "\"id\": \"ttr_return_1\"",
+                    "\"di\": \"ttr_return_1\"",
+                )
+            } shouldBe
+                listOf("bundle release_order: a return has no id")
+        }
+
         "a bundle of a kind this service does not know is named and not loaded" {
             val dir = WorkflowBundles.copy()
             dir.replace(manifest("route_order"), "\"kind\": \"workflow\"", "\"kind\": \"wrkflow\"")

@@ -115,6 +115,10 @@ data class WorkflowStep(
         const val CALL = "call"
         const val DO = "do"
         const val FOR_EACH = "for_each"
+
+        /** The kinds that have an activity in the file, and those that are an end of it. */
+        val ACTIVITIES = setOf(CALL, "decide", DO, FOR_EACH, "let", "if", "switch")
+        val ENDS = setOf("return", "fail")
     }
 }
 
@@ -159,33 +163,45 @@ class LoadedPiece(
 ) {
     val name: String get() = manifest.name
 
-    /** The steps of each process of the file, by the process's key and the step's name. */
-    val processes: Map<String, Map<String, WorkflowStep>> =
-        manifest.workflow?.let { w -> processes(w.bpmn.processKey, w.steps).toMap() }.orEmpty()
-
-    /** Every step, also one without a name, of the workflow, its branches and its rounds. */
-    val steps: List<WorkflowStep> =
+    /** The steps of each process of the file, in the order of the text; those of a `return` and a `fail` too. */
+    val stepsOf: Map<String, List<WorkflowStep>> =
         manifest.workflow
-            ?.steps
+            ?.let { w -> processes(w.bpmn.processKey, w.steps) }
             .orEmpty()
-            .flatMap(::withInner)
+            .groupBy({ it.first }, { it.second })
+            .mapValues { it.value.flatten() }
+
+    /** The same by the step's name. */
+    val processes: Map<String, Map<String, WorkflowStep>> =
+        stepsOf.mapValues { (_, steps) -> steps.mapNotNull { s -> s.name?.let { it to s } }.toMap() }
+
+    val steps: List<WorkflowStep> = stepsOf.values.flatten()
+
+    /** The step an activity of the file belongs to: its id is the step's name, or that and a suffix of the binding. */
+    fun stepAt(
+        processKey: String,
+        activity: String,
+    ): WorkflowStep? {
+        val named = processes[processKey] ?: return null
+        return named[activity]
+            ?: SUFFIXES.firstNotNullOfOrNull { if (activity.endsWith(it)) named[activity.removeSuffix(it)] else null }
+    }
 
     private companion object {
+        /** The task after a loop, and the one after the wait of a call that is answered later. */
+        val SUFFIXES = listOf("__close", "__done")
+
         /** A round of a loop is a process of its own; the steps of a branch are in the process of their `if`. */
         fun processes(
             key: String,
             steps: List<WorkflowStep>,
-        ): List<Pair<String, Map<String, WorkflowStep>>> {
+        ): List<Pair<String, List<WorkflowStep>>> {
             val own = steps.flatMap(::withBranches)
-            val named = own.mapNotNull { s -> s.name?.let { it to s } }.toMap()
-            return listOf(key to named) +
+            return listOf(key to own) +
                 own.filter { it.kind == WorkflowStep.FOR_EACH }.flatMap {
                     processes(it.bodyProcessKey.orEmpty(), it.steps.orEmpty())
                 }
         }
-
-        fun withInner(step: WorkflowStep): List<WorkflowStep> =
-            withBranches(step).flatMap { listOf(it) + it.steps.orEmpty().flatMap(::withInner) }
 
         fun withBranches(step: WorkflowStep): List<WorkflowStep> =
             listOf(step) +

@@ -44,8 +44,7 @@ class ServedWorkflows(
         processKey: String,
         activity: String,
     ): Step? {
-        // A name holds no `__`: what follows it is the binding's, for a second task of the same step.
-        val step = pinned(run).stepAt(processKey, activity.substringBefore("__")) ?: return null
+        val step = pinned(run).stepAt(processKey, activity) ?: return null
         val performer = (performers ?: NotBuilt).of(step.kind)
         // The load refuses a call that does not say it; should one come here, it is not repeated.
         val write = step.writes ?: (step.kind == WorkflowStep.CALL)
@@ -77,7 +76,7 @@ class ServedWorkflows(
     private fun Bundle.stepAt(
         processKey: String,
         activity: String,
-    ): WorkflowStep? = pieces.values.firstNotNullOfOrNull { it.processes[processKey] }?.get(activity)
+    ): WorkflowStep? = pieces.values.firstNotNullOfOrNull { it.stepAt(processKey, activity) }
 }
 
 /** What the engine is given of a bundle. */

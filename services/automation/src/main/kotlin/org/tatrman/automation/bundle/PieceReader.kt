@@ -156,16 +156,59 @@ internal class PieceReader(
         }
     }
 
+    /** What a process of the file has that a step can be. */
+    private class FileProcess(
+        val activities: Set<String>,
+        val ends: Set<String>,
+    )
+
     private fun processProblems(
         piece: LoadedPiece,
         file: String,
     ): List<String> {
-        val inFile = processIds(checkNotNull(piece.bpmn)) ?: return listOf("$file is not BPMN")
-        return (inFile - piece.processes.keys).map { "$file has the process $it, which the manifest does not name" } +
-            (piece.processes.keys - inFile).map { "$file has no process $it" }
+        val inFile = processes(checkNotNull(piece.bpmn)) ?: return listOf("$file is not BPMN")
+        val problems =
+            (inFile.keys - piece.stepsOf.keys).map { "$file has the process $it, which the manifest does not name" } +
+                (piece.stepsOf.keys - inFile.keys).map { "$file has no process $it" } +
+                stepProblems(piece.steps)
+        return problems.ifEmpty { inFile.flatMap { (key, process) -> disagreements(piece, key, process) } }
     }
 
-    private fun processIds(bpmn: String): Set<String>? =
+    private fun stepProblems(steps: List<WorkflowStep>): List<String> {
+        val (ends, others) = steps.partition { it.kind in WorkflowStep.ENDS }
+        return ends.filter { it.id.isNullOrBlank() }.map { "a ${it.kind} has no id" } +
+            others.filter { it.name.isNullOrBlank() }.map { "the ${it.kind} at ${it.path} has no name" } +
+            others.filter { it.kind !in WorkflowStep.ACTIVITIES }.map {
+                "step ${it.name ?: it.path} is of the kind ${it.kind}, which is not known"
+            } +
+            others
+                .mapNotNull { it.name?.ifBlank { null } }
+                .groupBy { it }
+                .filterValues { it.size > 1 }
+                .keys
+                .map { "step $it is there twice" }
+    }
+
+    /** A run would come to an activity without a step, or never to a step without an activity. */
+    private fun disagreements(
+        piece: LoadedPiece,
+        key: String,
+        process: FileProcess,
+    ): List<String> =
+        piece.stepsOf.getValue(key).mapNotNull {
+            when {
+                it.kind in WorkflowStep.ENDS && it.id !in process.ends ->
+                    "the ${it.kind} ${it.id} has no end event in the process $key"
+                it.kind in WorkflowStep.ACTIVITIES && it.name !in process.activities ->
+                    "step ${it.name} has no activity in the process $key"
+                else -> null
+            }
+        } +
+            process.activities.filter { piece.stepAt(key, it) == null }.map {
+                "the process $key has the activity $it, which is no step of the manifest"
+            }
+
+    private fun processes(bpmn: String): Map<String, FileProcess>? =
         try {
             val root =
                 DocumentBuilderFactory
@@ -178,11 +221,18 @@ internal class PieceReader(
                     .apply { setErrorHandler(DefaultHandler()) }
                     .parse(bpmn.byteInputStream())
                     .documentElement
-            val found = root.getElementsByTagNameNS(BPMN, "process")
-            (0 until found.length).map { (found.item(it) as Element).getAttribute("id") }.toSet()
+            root.all("process").associate {
+                it.getAttribute("id") to
+                    FileProcess(it.ids("serviceTask") + it.ids("callActivity"), it.ids("endEvent"))
+            }
         } catch (_: org.xml.sax.SAXException) {
             null
         }
+
+    private fun Element.all(element: String): List<Element> =
+        getElementsByTagNameNS(BPMN, element).let { found -> (0 until found.length).map { found.item(it) as Element } }
+
+    private fun Element.ids(element: String): Set<String> = all(element).map { it.getAttribute("id") }.toSet()
 
     /** A write taken for a read would be sent again after an attempt whose outcome is not known. */
     private fun callProblem(step: WorkflowStep): String? =

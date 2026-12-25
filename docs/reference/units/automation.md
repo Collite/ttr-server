@@ -248,6 +248,7 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | a `call` does not say `write`, or names no `operation` | a write taken for a read could be sent twice |
 | `binding` is not 1 | the agreement between the process file and this service |
 | the processes of the file are not those the manifest names | the process of the workflow, and one per loop |
+| the steps and the file do not agree | a step without a name, twice or of an unknown kind; a step without its activity, a `return` or `fail` without its end event; an activity that is no step |
 | a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |
 | a step's time-out is above `engine.longestStepSeconds` | or in a unit the service does not know |
 | two bundles have a process of one key | |
