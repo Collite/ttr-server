@@ -168,7 +168,12 @@ class TableWriteAnswerSpec :
             failing["source.Statement.close"] = reset
             move() shouldBe "rows 2"
             stored() shouldBe 2
-            opened.all { it.isClosed } shouldBe true
+        }
+
+        "a source statement that fails to close still gives its connection back" {
+            failing["source.Statement.close"] = reset
+            move()
+            opened.map { it.isClosed } shouldBe listOf(true, true)
         }
 
         "a source that fails to close does not turn an unknown commit into a move not started" {
