@@ -96,11 +96,11 @@ class DbAppendCommitSpec :
                 ),
             )
 
-        fun refused(): CharonError.EndpointUnavailable {
+        fun refused(): CharonError.WriteRefused {
             val result = append()
             count() shouldBe 0L
             result.shouldBeInstanceOf<Either.Left<CharonError>>()
-            return result.value.shouldBeInstanceOf<CharonError.EndpointUnavailable>()
+            return result.value.shouldBeInstanceOf<CharonError.WriteRefused>()
         }
 
         "an append that commits answers with its row count" {

@@ -5,7 +5,9 @@ import org.tatrman.charon.core.AdbcWriter
 import org.tatrman.charon.core.ConnectionHandle
 import org.tatrman.charon.core.DbConnectionProvider
 import org.tatrman.charon.core.DbTypeMapping
+import org.tatrman.charon.core.DbCommitUnknownException
 import org.tatrman.charon.core.DbWritePreconditionException
+import org.tatrman.charon.core.DbWriteRefusedException
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Target
 import org.apache.arrow.vector.BigIntVector
@@ -24,6 +26,8 @@ import org.apache.arrow.vector.VarBinaryVector
 import org.apache.arrow.vector.VarCharVector
 import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.types.pojo.Schema
+import org.postgresql.util.PSQLException
+import org.postgresql.util.PSQLWarning
 import org.slf4j.LoggerFactory
 import org.tatrman.transfer.v1.DbWriteMode
 import java.math.BigDecimal
@@ -65,10 +69,10 @@ class JdbcAdbcWriter(
     ): Target =
         object : Target {
             override fun begin(arrowSchema: Schema): Any {
-                val conn = provider.open(handle)
-                conn.autoCommit = false
                 val qualified = DbTypeMapping.qualify(schema, table, handle.dialect)
+                val conn = provider.open(handle)
                 try {
+                    conn.autoCommit = false
                     when (writeMode) {
                         DbWriteMode.CREATE -> {
                             if (tableExists(conn, qualified)) {
@@ -93,8 +97,8 @@ class JdbcAdbcWriter(
                     return DbWriteReceipt(conn, insert, arrowSchema, schema, table)
                 } catch (e: Exception) {
                     runCatching { conn.rollback() }
-                    conn.close()
-                    throw e
+                    runCatching { conn.close() }
+                    throw if (e is SQLException) beforeTheCommit(e, ref()) else e
                 }
             }
 
@@ -111,8 +115,7 @@ class JdbcAdbcWriter(
                     ps.addBatch()
                     r.pending++
                     if (r.pending >= insertBatchRows) {
-                        ps.executeBatch()
-                        r.pending = 0
+                        insertPending(r, ref())
                     }
                 }
             }
@@ -120,8 +123,8 @@ class JdbcAdbcWriter(
             override fun commit(receipt: Any): Any {
                 val r = receipt as DbWriteReceipt
                 try {
-                    if (r.pending > 0) r.insert.executeBatch()
-                    commitSeen(r.conn)
+                    if (r.pending > 0) insertPending(r, ref())
+                    commitSeen(r.conn, ref())
                 } finally {
                     r.close()
                 }
@@ -144,16 +147,66 @@ class JdbcAdbcWriter(
             override fun ref(): String = "${handle.id}:$schema.$table"
         }
 
-    /**
-     * After a COMMIT refused with SQLSTATE 26000, or because a cached plan has changed, the PostgreSQL driver sends it
-     * again by itself. That one finds no transaction, and the database answers with this warning and success.
-     */
-    private fun commitSeen(conn: Connection) {
-        conn.clearWarnings()
-        conn.commit()
-        if (generateSequence(conn.warnings) { it.nextWarning }.any { it.sqlState == NO_TRANSACTION }) {
-            throw SQLException("the database refused the commit, nothing was written", NO_TRANSACTION)
+    /** Sends the waiting rows. */
+    private fun insertPending(
+        r: DbWriteReceipt,
+        target: String,
+    ) {
+        try {
+            r.insert.executeBatch()
+        } catch (e: SQLException) {
+            throw beforeTheCommit(e, target)
         }
+        r.pending = 0
+    }
+
+    /**
+     * A failure before the commit was sent leaves nothing behind. Unless the session is gone, the database has refused
+     * the write, and [e] becomes a refusal.
+     */
+    private fun beforeTheCommit(
+        e: SQLException,
+        target: String,
+    ): Exception {
+        val state = e.sqlState
+        return if (state == null || SESSION_LOST.any(state::startsWith)) e else DbWriteRefusedException(target, e)
+    }
+
+    /**
+     * Commits, and returns only when the transaction was committed. Once the commit is sent, every failure means that
+     * nobody knows what became of the rows, unless the database itself has proved that it refused ([provesRefusal]).
+     *
+     * After a COMMIT refused with SQLSTATE 26000, or because a cached plan has changed, the PostgreSQL driver sends it
+     * again by itself. That one finds no transaction, and the database answers with a warning and success. The warning
+     * counts only when the server's own COMMIT gives it: a trigger can raise the same code and still be committed.
+     */
+    private fun commitSeen(
+        conn: Connection,
+        target: String,
+    ) {
+        conn.clearWarnings()
+        val warnings =
+            try {
+                conn.commit()
+                generateSequence(conn.warnings) { it.nextWarning }.toList()
+            } catch (e: Exception) {
+                throw if (provesRefusal(e)) DbWriteRefusedException(target, e) else DbCommitUnknownException(target, e)
+            }
+        val noTransaction = warnings.firstOrNull { it.sqlState == NO_TRANSACTION } ?: return
+        val routine = (noTransaction as? PSQLWarning)?.serverErrorMessage?.routine
+        throw if (routine == COMMIT_ROUTINE) {
+            val said = SQLException("the database refused the commit", NO_TRANSACTION, noTransaction)
+            DbWriteRefusedException(target, said)
+        } else {
+            DbCommitUnknownException(target, noTransaction)
+        }
+    }
+
+    /** A plain ERROR of a class that speaks about the transaction's own work, never about a connection or a pooler. */
+    private fun provesRefusal(e: Exception): Boolean {
+        val said = (e as? PSQLException)?.serverErrorMessage ?: return false
+        val state = said.sqlState ?: return false
+        return said.severity == "ERROR" && state.take(2) in REFUSAL_CLASSES && state != COMPLETION_UNKNOWN
     }
 
     private fun prepareInsert(
@@ -313,6 +366,22 @@ private data class DbCommitReceipt(
  *  timeout, connection drop) is a real fault and is rethrown rather than read
  *  as "absent". */
 private val TABLE_NOT_FOUND_SQL_STATES = setOf("42P01", "42S02", "S0002", "42S04", "90079")
+
+/** SQLSTATEs of a session that has ended: a lost connection, a shutdown by the server, and its idle timeouts. */
+private val SESSION_LOST = setOf("08", "57P0", "25P03", "25P04")
+
+/**
+ * SQLSTATE classes that prove a refused commit: feature, data, constraint, prepared statement, rollback, access rule,
+ * view check, PL/pgSQL. Not among them are the classes that a lost server or a pooler can report as well, such as 08,
+ * 25, 53, 57, 58 and XX. The unit page lists them too.
+ */
+private val REFUSAL_CLASSES = setOf("0A", "22", "23", "26", "40", "42", "44", "P0")
+
+/** Class 40, but it says that nobody knows whether the statement was completed. */
+private const val COMPLETION_UNKNOWN = "40003"
+
+/** The function of the PostgreSQL server that carries out a COMMIT. */
+private const val COMMIT_ROUTINE = "EndTransactionBlock"
 
 /** PostgreSQL: no transaction is active. */
 private const val NO_TRANSACTION = "25P01"

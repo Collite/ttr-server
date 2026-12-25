@@ -77,8 +77,11 @@ class JdbcAdbcReader(
                     }
                 return try {
                     JdbcArrowReader(parentAllocator, rs, arrowSchema, chunkRows) {
-                        stmt.close()
-                        restoreAndClose(conn, priorAutoCommit)
+                        try {
+                            stmt.close()
+                        } finally {
+                            restoreAndClose(conn, priorAutoCommit)
+                        }
                     }
                 } catch (e: Throwable) {
                     // Constructing the reader allocates; if it fails, the rs /

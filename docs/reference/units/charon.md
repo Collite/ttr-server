@@ -33,7 +33,24 @@ or describe result) with the schema fingerprint it computed. Locations (`transfe
 - An illegal pair is refused with `INVALID_ARGUMENT` naming the pair. A move to a `db_table` needs a write mode.
 
 A move into a `db_table` is one transaction, and a `MoveResult` comes only after a commit that charon has seen succeed. A
-commit that the database refuses is an error, and none of the move's rows stay.
+commit that the database refuses is an error, and none of the move's rows stay. What a failed write into a table tells its
+caller depends first on whether the gRPC status carries a response message (trailer `charon-response-messages-bin`). Only
+charon itself sends one.
+
+| Code in the response message | gRPC status | What happened | Repeat the move? |
+|---|---|---|---|
+| `commit_outcome_unknown` | `UNKNOWN` | the commit was sent, and nothing proves what became of it; the rows may be stored | only after a look at the table: a repeated append can store the rows twice |
+| `write_refused` | `FAILED_PRECONDITION` | the database refused to prepare the table, or refused the rows or the commit; nothing was written | safe, but it will usually be refused again; a deadlock (`40P01`) or a serialization failure (`40001`) can pass the next time |
+| `endpoint_unavailable` | `UNAVAILABLE` | a database or the source could not be reached or read, or was lost before the commit was sent; nothing was written | yes |
+| any other code | the code's own | charon refused the move, or ended it before the commit; nothing was written | safe, once its cause is gone |
+| **no response message** | `DEADLINE_EXCEEDED`, `CANCELLED`, `UNAVAILABLE`, `UNKNOWN` or any other | the answer came from gRPC, not from charon: the caller's deadline passed, or the connection to charon broke; charon may go on and commit | as for `commit_outcome_unknown` |
+
+After the commit is sent, charon answers `write_refused` only when PostgreSQL proves the refusal: a plain `ERROR` with an
+SQLSTATE of class `0A`, `22`, `23`, `26`, `40` (without `40003`), `42`, `44` or `P0`, or the server's own warning that no
+transaction is in progress (`25P01`). Those speak about the transaction's work. Every other class, such as `08`, `25`, `53`,
+`57`, `58` or `XX`, can also come from a lost server or a connection pooler, so it is `commit_outcome_unknown`, as is every
+failed commit on SQL Server. A foreign table is outside this proof: when a commit reaches several foreign servers and one of
+them refuses, the others may keep their rows.
 
 When the request carries an expected schema fingerprint it is verified end to end; the fingerprint is the same
 cross-engine algorithm the workers stamp on their first batch. Charon consumes `transfer-core` (shared move types,

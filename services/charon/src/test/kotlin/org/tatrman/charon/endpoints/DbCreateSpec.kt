@@ -116,7 +116,7 @@ class DbCreateSpec :
             val connections = HikariConnectionProvider()
             try {
                 val result = move(warehouse.copy(username = "mover", password = "mover"), connections)
-                result shouldFailWith "endpoint_unavailable"
+                result shouldFailWith "write_refused"
                 withClue(result) { result.toString() shouldContain "permission denied" }
             } finally {
                 connections.close()

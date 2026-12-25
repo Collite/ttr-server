@@ -33,6 +33,8 @@ class CharonErrorSpec :
                     CharonError.SourceNotFound(LocationKind.SEAWEED, "run/key.arrow") to Status.Code.NOT_FOUND,
                     CharonError.ByteCapExceeded(9, 8) to Status.Code.RESOURCE_EXHAUSTED,
                     CharonError.WorkerResourceExhausted("workspace_cap_exceeded") to Status.Code.RESOURCE_EXHAUSTED,
+                    CharonError.WriteRefused("erp:public.orders", "duplicate key") to Status.Code.FAILED_PRECONDITION,
+                    CharonError.CommitOutcomeUnknown("erp:public.orders", "I/O error") to Status.Code.UNKNOWN,
                     CharonError.EndpointUnavailable("s3") to Status.Code.UNAVAILABLE,
                     CharonError.WorkerEngineUnavailable("polars") to Status.Code.UNAVAILABLE,
                     CharonError.DeadlineExceeded(5_000) to Status.Code.DEADLINE_EXCEEDED,

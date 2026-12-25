@@ -2,6 +2,7 @@
 package org.tatrman.charon.core
 
 import org.apache.arrow.vector.ipc.ArrowReader
+import org.slf4j.LoggerFactory
 import org.tatrman.transfer.v1.Location
 import org.tatrman.transfer.v1.MoveResult
 
@@ -29,6 +30,8 @@ import org.tatrman.transfer.v1.MoveResult
  *     is unwound (the endpoint's `discard()` hook).
  */
 object ArrowPipe {
+    private val log = LoggerFactory.getLogger(ArrowPipe::class.java)
+
     /**
      * Pump bytes from [source] to [target]. Returns the assembled [MoveResult]
      * on success; `Either.Left(CharonError)` on any failure (typed per
@@ -50,7 +53,8 @@ object ArrowPipe {
                 CharonError.SourceNotFound(source.kind(), source.ref()),
             )
 
-        stream.use { src ->
+        try {
+            val src = stream
             // 2. Pre-write integrity check: schema fingerprint.
             val actualFp = Integrity.fingerprint(src.vectorSchemaRoot.schema)
             if (options.expectedSchemaFingerprint != null &&
@@ -66,7 +70,7 @@ object ArrowPipe {
 
             // 3. Open the target — gives the endpoint a chance to set up
             //    its atomic-write strategy (e.g. S3 temp-key). If it fails,
-            //    the source stream is closed by the `use` above.
+            //    the source stream is closed at the end.
             val writeReceipt =
                 try {
                     target.begin(src.vectorSchemaRoot.schema)
@@ -77,6 +81,11 @@ object ArrowPipe {
                 } catch (e: DbWritePreconditionException) {
                     // CREATE-on-existing / APPEND-incompatible — FAILED_PRECONDITION.
                     throw e
+                } catch (e: InvalidIdentifierException) {
+                    // INVALID_ARGUMENT, mapped by the executor.
+                    throw e
+                } catch (e: DbWriteRefusedException) {
+                    return Either.Left(CharonError.WriteRefused(e.target, e.message.orEmpty()))
                 } catch (e: Exception) {
                     return Either.Left(
                         CharonError.EndpointUnavailable(target.ref() + ": " + e.message),
@@ -116,7 +125,9 @@ object ArrowPipe {
                 // idempotent w.r.t. the cleanup `commit` already did in its own
                 // `finally`, so a commit-failure → discard is safe, not a
                 // double-free (review finding, 2026-06-26).
-                val commitReceipt = target.commit(writeReceipt)
+                // Everything that can fail is done before the commit: after it, the
+                // rows are there and the answer must say so. The endpoint-specific
+                // receipt of `commit()` is not consumed yet.
                 val result =
                     MoveResult
                         .newBuilder()
@@ -125,16 +136,8 @@ object ArrowPipe {
                         .setSchemaJson(src.vectorSchemaRoot.schema.toString())
                         .setRowCount(rowCount)
                         .setSizeBytes(byteCount)
-                        .setDurationMs(System.currentTimeMillis() - started)
-                        .build()
-
-                // `commitReceipt` is the endpoint-specific return from
-                // `commit()` (e.g. the real S3 key). It's reserved for
-                // future per-endpoint metrics (move bytes via the receipt
-                // header, etc.) — not consumed at Stage 1.2.
-                @Suppress("UNUSED_VARIABLE")
-                val unusedReceipt = commitReceipt
-                return Either.Right(result)
+                target.commit(writeReceipt)
+                return Either.Right(result.setDurationMs(System.currentTimeMillis() - started).build())
             } catch (e: WorkerOpUnsupportedException) {
                 // A worker engine with no ingest path (POLARS stage-in) —
                 // unwind and let the executor map it to UNIMPLEMENTED.
@@ -152,10 +155,15 @@ object ArrowPipe {
             } catch (e: io.grpc.StatusRuntimeException) {
                 target.discard(writeReceipt)
                 throw e
+            } catch (e: DbWriteRefusedException) {
+                target.discard(writeReceipt)
+                return Either.Left(CharonError.WriteRefused(e.target, e.message.orEmpty()))
+            } catch (e: DbCommitUnknownException) {
+                // Nothing is left to unwind: after a commit was sent, a rollback means nothing.
+                return Either.Left(CharonError.CommitOutcomeUnknown(e.target, e.message.orEmpty()))
             } catch (e: Exception) {
                 // 5. Mid-stream / commit failure — unwind the target (no visible
-                //    partial object). The source stream is closed by
-                //    `use` above.
+                //    partial object). The source stream is closed below.
                 target.discard(writeReceipt)
                 return Either.Left(
                     CharonError.EndpointUnavailable(
@@ -163,6 +171,21 @@ object ArrowPipe {
                     ),
                 )
             }
+        } finally {
+            closeSource(stream, source)
+        }
+    }
+
+    /** The move has its answer when its source is closed. A source that fails to close must not replace that answer: the
+     *  rows may be committed. */
+    private fun closeSource(
+        stream: ArrowReader,
+        source: Source,
+    ) {
+        try {
+            stream.close()
+        } catch (e: Exception) {
+            log.warn("closing the source {} failed after the move had ended: {}", source.ref(), e.message)
         }
     }
 }

@@ -204,6 +204,20 @@ class DbWritePreconditionException(
     val detail: String,
 ) : RuntimeException("$schemaName.$table: $detail")
 
+/** Thrown by the DB writer when the database refused the rows or the commit, so
+ *  that nothing was written; mapped to [CharonError.WriteRefused]. */
+class DbWriteRefusedException(
+    val target: String,
+    cause: Exception,
+) : RuntimeException(cause.message, cause)
+
+/** Thrown by the DB writer when nobody can tell whether the commit was carried
+ *  out; mapped to [CharonError.CommitOutcomeUnknown]. */
+class DbCommitUnknownException(
+    val target: String,
+    cause: Exception,
+) : RuntimeException(cause.message, cause)
+
 /** Thrown by [DbTypeMapping.quoteIdent] for a structurally invalid SQL
  *  identifier (blank, control characters); the executor maps it to
  *  [CharonError.InvalidIdentifier] (`INVALID_ARGUMENT`). */
