@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`charon`: a move with the write mode `CREATE` works on PostgreSQL.** When the table did not exist, the move failed with
+  `endpoint_unavailable` and "current transaction is aborted": the look for the table had failed inside the transaction, and
+  PostgreSQL refused the `CREATE TABLE` after it. The table is now made and filled. A `CREATE` into an existing table is
+  refused as before.
+
 - **gRPC header values no longer appear in the logs.** At DEBUG, gRPC's shaded Netty transport logs every HTTP/2 frame with
   its headers, a caller's `authorization` included. `metadata`, `lex-matcher`, `grounding-mcp`, `worker-postgres`,
   `worker-mssql`, `lex-matcher-mcp`, `meta-mcp` and `nlp-mcp` now keep that logger at INFO, as the other services do.
