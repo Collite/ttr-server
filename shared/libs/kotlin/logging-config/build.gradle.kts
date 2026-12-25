@@ -12,6 +12,14 @@ kotlin {
 
 tasks.test {
     useJUnitPlatform()
+    // GrpcHeaderLogTest calls gRPC under the logback.xml each service ships. Files of other modules are no inputs by
+    // themselves, so without this a change to one of them would leave the test up to date.
+    val serviceLogbacks =
+        rootProject.fileTree(rootProject.projectDir) {
+            listOf("infra", "services", "tools", "workers").forEach { include("$it/*/src/main/resources/logback.xml") }
+        }
+    inputs.files(serviceLogbacks).withPropertyName("serviceLogbacks").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("repoRoot", rootProject.projectDir.absolutePath)
 }
 
 dependencies {
@@ -49,6 +57,7 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.grpc.kotlin.stub)
     testImplementation(libs.grpc.inprocess)
+    testImplementation(libs.grpc.netty.shaded)
     testImplementation(libs.protobuf.java)
     testImplementation(libs.opentelemetry.extension.kotlin)
     testImplementation(libs.opentelemetry.sdk)

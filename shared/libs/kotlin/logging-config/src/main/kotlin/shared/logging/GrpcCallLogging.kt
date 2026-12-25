@@ -179,7 +179,8 @@ class OutgoingCallLoggingInterceptor : ClientInterceptor {
                 responseListener: Listener<RespT>,
                 headers: Metadata,
             ) {
-                if (log.isDebugEnabled) log.debug("→ {} starting (headers={})", name, headers)
+                // Names only: a value can be a credential (`authorization`, an API key).
+                if (log.isDebugEnabled) log.debug("→ {} starting (headers={})", name, headers.keys())
                 val wrapped =
                     object : ForwardingClientCallListener.SimpleForwardingClientCallListener<RespT>(responseListener) {
                         override fun onMessage(message: RespT) {

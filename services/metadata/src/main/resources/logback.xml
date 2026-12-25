@@ -20,8 +20,9 @@
     <logger name="org.tatrman.metadata" level="DEBUG"/>
 
     <!-- Transport/VCS libraries are noisy at DEBUG (gRPC's shaded Netty; JGit's clone/fetch on the
-         GitHub model source). Pin them to INFO so they don't drown the app's own DEBUG output. -->
-    <logger name="io.grpc.netty.shaded.io.netty" level="INFO"/>
+         GitHub model source). Pin them to INFO so they don't drown the app's own DEBUG output. gRPC's
+         transport also logs every HTTP/2 frame at DEBUG, headers and their values included. -->
+    <logger name="io.grpc.netty.shaded" level="INFO"/>
     <logger name="io.netty" level="INFO"/>
     <logger name="org.eclipse.jgit" level="INFO"/>
 </configuration>
