@@ -24,8 +24,14 @@ outside this repo could notice is in.
     the table first.
 
   `endpoint_unavailable` stays for a database that cannot be reached or is lost before the commit. A refused commit, which
-  was answered with it, now answers `write_refused`. `transfer.proto` is unchanged: only the library and the answers change. In Kotlin, `CharonError` has the variants
-  `WriteRefused` and `CommitOutcomeUnknown`, so an exhaustive `when` over it needs two more branches.
+  was answered with it, now answers `write_refused`. `transfer.proto` is unchanged: only the library and the answers change.
+  In Kotlin, `CharonError` has the variants `WriteRefused` and `CommitOutcomeUnknown`, so an exhaustive `when` over it
+  needs two more branches.
+
+- **`charon`: a move with the write mode `CREATE` works on PostgreSQL.** When the table did not exist, the move failed with
+  `endpoint_unavailable` and "current transaction is aborted": the look for the table had failed inside the transaction, and
+  PostgreSQL refused the `CREATE TABLE` after it. The table is now made and filled. A `CREATE` into an existing table is
+  refused as before.
 
 - **gRPC header values no longer appear in the logs.** At DEBUG, gRPC's shaded Netty transport logs every HTTP/2 frame with
   its headers, a caller's `authorization` included. `metadata`, `lex-matcher`, `grounding-mcp`, `worker-postgres`,
