@@ -80,9 +80,21 @@ charon connects when it starts.
 A Redis in **cluster mode** refuses the script with `CROSSSLOT`, and the move answers `write_refused` and changes nothing,
 unless the key has a hash tag, such as `{k}x`: only then the value and its fingerprint lie in the same slot.
 
-**Memory.** Redis copies the value once more for the script. In one measurement on Redis 7.4 a value of 48 MiB took 225 MiB
-at the highest point, where two separate commands took 169 MiB. Allow Redis at least five times the largest value
-(`charon.redis.max-value-bytes`) beside what it holds already.
+**Redis 7.0 or later is needed.** The script starts with `#!lua`, which an older Redis does not know: there every move into
+Redis answers `write_refused` and changes nothing. The address must be that of the primary; a read-only replica refuses the
+write in the same way.
+
+**Memory.** A write needs several times the size of its value for a moment, and one copy can stay in the script engine's
+memory after a stored value until later scripts clear it. Measured on Redis 7.4 with an append-only file and values of 48
+and 64 MiB (`charon.redis.max-value-bytes` is 64 MiB):
+
+- **Without `maxmemory`**, one write into an empty Redis took about five times the value, twelve writes without a pause up to
+  7.2 times. Allow eight times the largest value beside what Redis holds already.
+- **With `maxmemory`** (and `noeviction`), Redis checks before it runs the script. It counts the arriving value too, about
+  two and a half times its size, so a value is refused well before the limit is full. A refused write answers
+  `write_refused`, keeps the older value and leaves no copy behind. An accepted one took up to 2.7 times the value above
+  `maxmemory`: give the container at least `maxmemory` plus four times the largest value. For about a second after a large
+  write Redis can refuse small writes of others.
 
 When the request carries an expected schema fingerprint it is verified end to end; the fingerprint is the same
 cross-engine algorithm the workers stamp on their first batch. Charon consumes `transfer-core` (shared move types,
