@@ -7,8 +7,11 @@ import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
 import org.tatrman.charon.core.WriteRefusedException
+import io.lettuce.core.RedisChannelHandler
 import io.lettuce.core.RedisClient
 import io.lettuce.core.RedisCommandExecutionException
+import io.lettuce.core.RedisConnectionStateListener
+import io.lettuce.core.RedisException
 import io.lettuce.core.RedisURI
 import io.lettuce.core.ScriptOutputType
 import io.lettuce.core.api.StatefulRedisConnection
@@ -22,6 +25,7 @@ import org.tatrman.transfer.v1.EvictResult
 import org.tatrman.transfer.v1.RedisEntry
 import java.io.ByteArrayInputStream
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 
 private val log = LoggerFactory.getLogger(RedisEndpoint::class.java)
 
@@ -43,7 +47,8 @@ interface RedisOps {
     fun get(key: ByteArray): ByteArray?
 
     /** Sets [key] to [value] and [otherKey] to [otherValue] in one step, both with the same time to live, if any.
-     *  Either both are set or neither is, and then the older values stay. */
+     *  Either both are set or neither is, and then the older values stay. Throws [RedisCommandExecutionException]
+     *  only when Redis has refused the one and only try, so that nothing was set. */
     fun setBoth(
         key: ByteArray,
         value: ByteArray,
@@ -67,6 +72,19 @@ class LettuceRedisOps(
 ) : RedisOps {
     private val sync get() = connection.sync()
 
+    /** How often the line to Redis was lost. */
+    private val lostLines = AtomicInteger()
+
+    init {
+        connection.addListener(
+            object : RedisConnectionStateListener {
+                override fun onRedisDisconnected(connection: RedisChannelHandler<*, *>) {
+                    lostLines.incrementAndGet()
+                }
+            },
+        )
+    }
+
     override fun get(key: ByteArray): ByteArray? = sync.get(key)
 
     override fun setBoth(
@@ -77,7 +95,14 @@ class LettuceRedisOps(
         ttlSeconds: Long?,
     ) {
         val ttl = ttlSeconds?.toString().orEmpty().toByteArray(Charsets.UTF_8)
-        sync.eval<String>(SET_BOTH, ScriptOutputType.STATUS, arrayOf(key, otherKey), value, otherValue, ttl)
+        val before = lostLines.get()
+        try {
+            sync.eval<String>(SET_BOTH, ScriptOutputType.STATUS, arrayOf(key, otherKey), value, otherValue, ttl)
+        } catch (e: RedisCommandExecutionException) {
+            if (lostLines.get() == before) throw e
+            // Lettuce sends a write without an answer again on the next line. This refusal is the repeat's.
+            throw RedisException("the connection was lost during the write, the repeat was refused: ${e.message}", e)
+        }
     }
 
     override fun del(vararg keys: ByteArray): Long = sync.del(*keys)

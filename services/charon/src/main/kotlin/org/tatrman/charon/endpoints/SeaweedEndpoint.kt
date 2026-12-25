@@ -202,7 +202,7 @@ class SeaweedEndpoint(
 
     /**
      * The object appears with this copy, together with its retention tag (lifecycle rules in the GitOps repo act on it).
-     * Once the copy is sent, only the store's own refusal proves that nothing appears.
+     * Once the copy is sent, only the store's refusal of the one and only try proves that nothing appears.
      */
     private fun copyToRealKey(r: S3WriteReceipt) {
         val copy =
@@ -225,7 +225,13 @@ class SeaweedEndpoint(
             client.copyObject(copy.build())
         } catch (e: Exception) {
             removeTemp(r)
-            throw if (refuses(e)) WriteRefusedException(r.target(), e) else CommitUnknownException(r.target(), e)
+            // The client repeats a copy without an answer. A refusal of the repeat says nothing about the first try.
+            val onlyTry = e is S3Exception && e.numAttempts() == 1
+            throw if (onlyTry && refuses(e)) {
+                WriteRefusedException(r.target(), e)
+            } else {
+                CommitUnknownException(r.target(), e)
+            }
         }
     }
 

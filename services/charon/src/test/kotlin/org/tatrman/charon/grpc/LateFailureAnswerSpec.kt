@@ -66,6 +66,7 @@ import software.amazon.awssdk.services.s3.model.GetObjectResponse
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.model.PutObjectResponse
 import software.amazon.awssdk.services.s3.model.S3Exception
+import software.amazon.awssdk.services.s3.model.TaggingDirective
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
@@ -95,6 +96,7 @@ class LateFailureAnswerSpec :
                 .builder()
                 .statusCode(403)
                 .message("access denied")
+                .numAttempts(1)
                 .build()
 
         val objects = mutableMapOf<String, ByteArray>()
@@ -116,7 +118,9 @@ class LateFailureAnswerSpec :
             val request = firstArg<CopyObjectRequest>()
             step("copy") {
                 objects[request.destinationKey()] = objects.getValue(request.sourceKey())
-                copyTags[request.destinationKey()] = request.tagging()
+                // Without the directive the store takes the tags of the source and ignores these.
+                val replaces = request.taggingDirective() == TaggingDirective.REPLACE
+                copyTags[request.destinationKey()] = if (replaces) request.tagging() else null
             }
             CopyObjectResponse.builder().build()
         }
