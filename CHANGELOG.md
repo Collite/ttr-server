@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **gRPC header values no longer appear in the logs.** At DEBUG, gRPC's shaded Netty transport logs every HTTP/2 frame with
+  its headers, a caller's `authorization` included. `metadata`, `lex-matcher`, `grounding-mcp`, `worker-postgres`,
+  `worker-mssql`, `lex-matcher-mcp`, `meta-mcp` and `nlp-mcp` now keep that logger at INFO, as the other services do.
+  In `logging-config`, `OutgoingCallLoggingInterceptor` prints the names of a call's headers and no longer their values.
+
 - **`query`, `validate`: a stored procedure call has a policy.** Both now know the plan's `ProcedureCall` node
   (`ttr-plan-proto` and `ttr-translator` 0.15.0). A caller may execute a procedure only when a rule in `validate.policies`
   names it: `match { type = "procedure", connection, name = "schema.name" }` with `roles`. Without a rule the call is denied
