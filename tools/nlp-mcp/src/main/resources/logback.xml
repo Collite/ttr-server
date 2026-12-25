@@ -21,4 +21,7 @@
         <appender-ref ref="JSON_CONSOLE"/>
         <appender-ref ref="OTEL"/>
     </root>
+
+    <!-- gRPC's shaded transport logs every HTTP/2 frame at DEBUG, headers and their values included. -->
+    <logger name="io.grpc.netty.shaded" level="INFO"/>
 </configuration>
