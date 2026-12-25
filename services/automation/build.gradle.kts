@@ -49,6 +49,7 @@ tasks.named<Test>("componentTest") {
     inputs.dir("src/test/resources/bundles")
     inputs.dir("src/test/resources/approval-evidence")
     inputs.dir("src/test/resources/calendar-preview")
+    inputs.dir("src/test/resources/workflow-bundles")
 }
 
 val osArch = System.getProperty("os.arch").lowercase()
