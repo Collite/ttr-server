@@ -140,8 +140,7 @@ val Draining = EventDefinition<Application>()
 
 /**
  * The bootstrap (AU-server S0.1): config (fails at load on a missing required key) → OTel → the ledger's
- * database + Flyway (V1–V12: the ledger, its dispatch journal, subjects, release fences; V12 removes D-142's
- * queues, tasks and windows) → bearer
+ * database + Flyway ([migrateLedger]) → bearer
  * check (S0.3: every route under `/automation` but `/automation/health` answers 401 without a verified token) →
  * Ktor with the preview runtime and durable readers → the served bundle loaded in the background (S0.2), then
  * polled. Several replicas may serve one ledger.

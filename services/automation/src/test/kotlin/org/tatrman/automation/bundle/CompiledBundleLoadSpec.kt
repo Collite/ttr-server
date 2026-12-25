@@ -2,6 +2,7 @@
 package org.tatrman.automation.bundle
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
@@ -10,7 +11,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.config.PreviewsConfig
+import org.tatrman.automation.identity.AuthorMap
+import java.time.Clock
 import java.time.Duration
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /** The bundles the compiler makes load as they are. */
 class CompiledBundleLoadSpec :
@@ -51,6 +56,36 @@ class CompiledBundleLoadSpec :
             loop.stepAt(process, "a_")?.kind shouldBe "for_each"
             loop.stepAt(process, "a") shouldBe null
             loop.stepAt("${process}__a_", "b_")?.kind shouldBe "do"
+        }
+
+        "the service's own loader refuses what the grammar has cut, and names it" {
+            fun refusal(
+                file: String,
+                change: (String) -> String,
+            ): List<String> {
+                val dir = WorkflowBundles.compiled()
+                dir.resolve(file).let { it.writeText(change(it.readText())) }
+                val loader = BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), Duration.ofSeconds(120))
+                return shouldThrow<BundleInvalidException> {
+                    loader.load(WorkflowBundles.checkout(dir), BundleKind.SERVED)
+                }.diagnostics
+            }
+            val world = "model/worlds/hero.ttrm"
+            val model = "automation/operations.ttrm"
+            val cut =
+                mapOf(
+                    "TTRP-CUT-019" to refusal(model) { "$it\ndef program morning { recipe: release_order }\n" },
+                    "TTRP-CUT-026" to refusal(model) { "$it\ndef approval program { }\n" },
+                    "TTRP-CUT-023" to
+                        refusal(world) {
+                            it.replace("order_desk, workflow: release_blocked_order", "order_desk, program: morning")
+                        },
+                    "TTRP-CUT-020" to
+                        refusal(world) { it.replace(" workflow: release_blocked_order,\n", " program: morning,\n") },
+                )
+            for ((code, findings) in cut) {
+                withClue("$code in $findings") { findings.any { code in it } shouldBe true }
+            }
         }
 
         "a lower limit refuses a commit that comes now and not a bundle that is stored" {

@@ -22,9 +22,9 @@ outside this repo could notice is in.
   wrong refuses the whole commit, as before.
 - **`automation`, `metadata`, `resolver`: the grammar is 0.23. Breaking for a model with programs.** The three units read
   models with `tatrman-grammar` and `ttr-metadata` 0.23.0. A model that still has `def program`, a grant or a deployment with
-  `program:`, or `def approval program` has load errors, and `automation` refuses its commit. **Take them out of the model
-  first, then update.** `metadata` serves the new kinds, for example `operation`, `llm_call` and `client`, among its objects;
-  the export `defs.json` names the grammar 0.23.
+  `program:`, or `def approval program` has load errors: `automation` refuses its commit, `resolver` logs them and
+  serves on. **Take them out of the model first, then update.** `metadata` serves the new kinds, for example `operation`,
+  `llm_call` and `client`, among its objects; the export `defs.json` names the grammar 0.23.
 - **`automation`: a lower `automation.engine.longestStepSeconds` no longer takes a stored bundle out.** It judges only
   commits that are loaded for the first time; before, the replicas could not load the served bundle after the change.
 - **`automation`: two replicas that start together on an older database both come up.** One of them ended at a migration
