@@ -2,14 +2,14 @@
 package org.tatrman.charon.endpoints
 
 import org.tatrman.charon.core.AdbcWriter
+import org.tatrman.charon.core.CommitUnknownException
 import org.tatrman.charon.core.ConnectionHandle
 import org.tatrman.charon.core.DbConnectionProvider
 import org.tatrman.charon.core.DbTypeMapping
-import org.tatrman.charon.core.DbCommitUnknownException
 import org.tatrman.charon.core.DbWritePreconditionException
-import org.tatrman.charon.core.DbWriteRefusedException
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Target
+import org.tatrman.charon.core.WriteRefusedException
 import org.apache.arrow.vector.BigIntVector
 import org.apache.arrow.vector.BitVector
 import org.apache.arrow.vector.DateDayVector
@@ -169,7 +169,7 @@ class JdbcAdbcWriter(
         target: String,
     ): Exception {
         val state = e.sqlState
-        return if (state == null || SESSION_LOST.any(state::startsWith)) e else DbWriteRefusedException(target, e)
+        return if (state == null || SESSION_LOST.any(state::startsWith)) e else WriteRefusedException(target, e)
     }
 
     /**
@@ -190,15 +190,15 @@ class JdbcAdbcWriter(
                 conn.commit()
                 generateSequence(conn.warnings) { it.nextWarning }.toList()
             } catch (e: Exception) {
-                throw if (provesRefusal(e)) DbWriteRefusedException(target, e) else DbCommitUnknownException(target, e)
+                throw if (provesRefusal(e)) WriteRefusedException(target, e) else CommitUnknownException(target, e)
             }
         val noTransaction = warnings.firstOrNull { it.sqlState == NO_TRANSACTION } ?: return
         val routine = (noTransaction as? PSQLWarning)?.serverErrorMessage?.routine
         throw if (routine == COMMIT_ROUTINE) {
             val said = SQLException("the database refused the commit", NO_TRANSACTION, noTransaction)
-            DbWriteRefusedException(target, said)
+            WriteRefusedException(target, said)
         } else {
-            DbCommitUnknownException(target, noTransaction)
+            CommitUnknownException(target, noTransaction)
         }
     }
 

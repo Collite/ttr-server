@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
+import org.tatrman.charon.core.CommitUnknownException
 import org.tatrman.charon.core.Integrity
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
+import org.tatrman.charon.core.WriteRefusedException
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.ipc.ArrowStreamReader
@@ -24,10 +26,10 @@ import software.amazon.awssdk.services.s3.model.HeadObjectResponse
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
-import software.amazon.awssdk.services.s3.model.PutObjectTaggingRequest
 import software.amazon.awssdk.services.s3.model.S3Exception
 import software.amazon.awssdk.services.s3.model.Tag
 import software.amazon.awssdk.services.s3.model.Tagging
+import software.amazon.awssdk.services.s3.model.TaggingDirective
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.UUID
@@ -175,54 +177,22 @@ class SeaweedEndpoint(
             val bytes = serializeBatchesToIpcStream(r.schema, r.pendingBatches, r.allocator)
             // Upload to the temp key with the schema fingerprint in
             // user-metadata; copy to the real key; delete the temp.
-            client.putObject(
-                PutObjectRequest
-                    .builder()
-                    .bucket(r.realBucket)
-                    .key(r.tempKey)
-                    .contentType("application/vnd.apache.arrow.stream")
-                    .metadata(mapOf(SCHEMA_FP_METADATA_KEY to r.fingerprint()))
-                    .build(),
-                RequestBody.fromInputStream(ByteArrayInputStream(bytes), bytes.size.toLong()),
-            )
-            client.copyObject(
-                CopyObjectRequest
-                    .builder()
-                    .sourceBucket(r.realBucket)
-                    .sourceKey(r.tempKey)
-                    .destinationBucket(r.realBucket)
-                    .destinationKey(r.realKey)
-                    .build(),
-            )
-            client.deleteObject(
-                DeleteObjectRequest
-                    .builder()
-                    .bucket(r.realBucket)
-                    .key(r.tempKey)
-                    .build(),
-            )
-            // Retention-tag object tags (lifecycle rules in the GitOps repo
-            // act on these; local MinIO ignores tags).
-            val tag = r.retentionTag
-            if (!tag.isNullOrBlank()) {
-                client.putObjectTagging(
-                    PutObjectTaggingRequest
+            try {
+                client.putObject(
+                    PutObjectRequest
                         .builder()
                         .bucket(r.realBucket)
-                        .key(r.realKey)
-                        .tagging(
-                            Tagging
-                                .builder()
-                                .tagSet(
-                                    Tag
-                                        .builder()
-                                        .key("retention")
-                                        .value(tag)
-                                        .build(),
-                                ).build(),
-                        ).build(),
+                        .key(r.tempKey)
+                        .contentType("application/vnd.apache.arrow.stream")
+                        .metadata(mapOf(SCHEMA_FP_METADATA_KEY to r.fingerprint()))
+                        .build(),
+                    RequestBody.fromInputStream(ByteArrayInputStream(bytes), bytes.size.toLong()),
                 )
+            } catch (e: S3Exception) {
+                throw if (refuses(e)) WriteRefusedException(r.target(), e) else e
             }
+            copyToRealKey(r)
+            removeTemp(r)
         } finally {
             r.closeAll()
             r.allocator.close()
@@ -230,12 +200,47 @@ class SeaweedEndpoint(
         return CommitReceipt(key = "${r.realBucket}/${r.realKey}")
     }
 
-    override fun discard(receipt: Any) {
-        val r = receipt as? S3WriteReceipt ?: return
-        // Delete the temp key — the real key is never visible because
-        // it only appears after the `copyObject` in [commit]. If the
-        // temp was never written (failure before PUT), the delete is a
-        // harmless no-op.
+    /**
+     * The object appears with this copy, together with its retention tag (lifecycle rules in the GitOps repo act on it).
+     * Once the copy is sent, only the store's refusal of the one and only try proves that nothing appears.
+     */
+    private fun copyToRealKey(r: S3WriteReceipt) {
+        val copy =
+            CopyObjectRequest
+                .builder()
+                .sourceBucket(r.realBucket)
+                .sourceKey(r.tempKey)
+                .destinationBucket(r.realBucket)
+                .destinationKey(r.realKey)
+        if (!r.retentionTag.isNullOrBlank()) {
+            val retention =
+                Tag
+                    .builder()
+                    .key("retention")
+                    .value(r.retentionTag)
+                    .build()
+            copy.taggingDirective(TaggingDirective.REPLACE).tagging(Tagging.builder().tagSet(retention).build())
+        }
+        try {
+            client.copyObject(copy.build())
+        } catch (e: Exception) {
+            removeTemp(r)
+            // The client repeats a copy without an answer. A refusal of the repeat says nothing about the first try.
+            val onlyTry = e is S3Exception && e.numAttempts() == 1
+            throw if (onlyTry && refuses(e)) {
+                WriteRefusedException(r.target(), e)
+            } else {
+                CommitUnknownException(r.target(), e)
+            }
+        }
+    }
+
+    /** A clear no from the store. A timeout (408) and a throttled request (429) are none. */
+    private fun refuses(e: Exception): Boolean =
+        e is S3Exception && e.statusCode() in 400..499 && e.statusCode() !in setOf(408, 429)
+
+    /** Whatever happens to the temporary object, it does not change what became of the real one. */
+    private fun removeTemp(r: S3WriteReceipt) {
         try {
             client.deleteObject(
                 DeleteObjectRequest
@@ -244,9 +249,17 @@ class SeaweedEndpoint(
                     .key(r.tempKey)
                     .build(),
             )
-        } catch (e: S3Exception) {
-            log.debug("discard: temp key {} cleanup failed: {}", r.tempKey, e.message)
+        } catch (e: Exception) {
+            log.warn("temporary object {} could not be removed: {}", r.tempKey, e.message)
         }
+    }
+
+    override fun discard(receipt: Any) {
+        val r = receipt as? S3WriteReceipt ?: return
+        // The real key only appears with the `copyObject` in [commit]. If the
+        // temp was never written (failure before PUT), the delete is a
+        // harmless no-op.
+        removeTemp(r)
         r.closeAll()
         r.allocator.close()
     }
@@ -455,6 +468,8 @@ internal data class S3WriteReceipt(
     val pendingBatches: MutableList<VectorSchemaRoot> = mutableListOf(),
 ) {
     fun fingerprint(): String = Integrity.fingerprint(schema)
+
+    fun target(): String = "$realBucket/$realKey"
 
     fun closeAll() {
         pendingBatches.forEach { it.close() }

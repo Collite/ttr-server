@@ -204,16 +204,16 @@ class DbWritePreconditionException(
     val detail: String,
 ) : RuntimeException("$schemaName.$table: $detail")
 
-/** Thrown by the DB writer when the database refused the rows or the commit, so
- *  that nothing was written; mapped to [CharonError.WriteRefused]. */
-class DbWriteRefusedException(
+/** Thrown by a target when the database, the store or the worker refused the
+ *  write, so that nothing was written; mapped to [CharonError.WriteRefused]. */
+class WriteRefusedException(
     val target: String,
     cause: Exception,
 ) : RuntimeException(cause.message, cause)
 
-/** Thrown by the DB writer when nobody can tell whether the commit was carried
- *  out; mapped to [CharonError.CommitOutcomeUnknown]. */
-class DbCommitUnknownException(
+/** Thrown by a target when nothing proves what became of the commit, so that the
+ *  data may be stored; mapped to [CharonError.CommitOutcomeUnknown]. */
+class CommitUnknownException(
     val target: String,
     cause: Exception,
 ) : RuntimeException(cause.message, cause)

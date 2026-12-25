@@ -50,7 +50,39 @@ SQLSTATE of class `0A`, `22`, `23`, `26`, `40` (without `40003`), `42`, `44` or 
 transaction is in progress (`25P01`). Those speak about the transaction's work. Every other class, such as `08`, `25`, `53`,
 `57`, `58` or `XX`, can also come from a lost server or a connection pooler, so it is `commit_outcome_unknown`, as is every
 failed commit on SQL Server. A foreign table is outside this proof: when a commit reaches several foreign servers and one of
-them refuses, the others may keep their rows.
+them refuses, the others may keep their rows. A PostgreSQL server whose `lc_messages` is another
+language translates the word `ERROR`, so there every refused commit is `commit_outcome_unknown`.
+
+A failed write into **object storage, Redis or a worker** has the same codes with the same meaning. These targets have no
+append: one move writes one named object, key or DataFrame, so **repeating the same move is safe, also after
+`commit_outcome_unknown`** and after a status without a response message. It replaces the data and does not store it twice.
+
+| Target | `write_refused` | `commit_outcome_unknown` |
+|---|---|---|
+| `seaweed` | the store answers the upload, or the first try of the copy to the real key, with a 4xx status (not `408` or `429`) | the copy to the real key was sent and has no such answer |
+| `redis` | Redis answers the first try of the write with an error; the older value under the key stays (also when the Redis user may not run `EVAL`) | the write was sent and has no answer; the key holds either the older value or the whole new one |
+| `worker_df` | the worker answers `INVALID_ARGUMENT`, `FAILED_PRECONDITION`, `NOT_FOUND`, `PERMISSION_DENIED` or `UNAUTHENTICATED` | the whole DataFrame was handed over, and the call ended in another way; a full workspace keeps its code `worker_resource_exhausted` |
+
+The clients of the object store and of Redis repeat a write by themselves when its answer is lost. If the repeat succeeds, so
+does the move. If the repeat is refused, the answer is `commit_outcome_unknown`, because the first try may be stored.
+
+A temporary object that cannot be deleted does not fail the move: charon logs it, and the object stays under
+`<key>.tmp.<uuid>`. An object and its retention tag appear in one step: a tag that the store refuses fails the move with
+`write_refused`, and an older object under the key stays.
+
+**The Redis user needs the right to run `EVAL`.** Charon sets a value and its schema fingerprint in one script, so that they
+appear together. An ACL for its user has to allow the commands `EVAL`, `SET` and `MSET` (inside the script), `GET`, `DEL`,
+`EXISTS`, `STRLEN` and `PTTL`, on the keys of the moves and on `<key>:schema-fp`. Without the right to run `EVAL` every
+move into Redis answers `write_refused` and changes nothing. The default user of Redis has all of these rights.
+A `CHARON_REDIS_URL` that names a database (`redis://host:6379/1`) needs `SELECT` too: without it the connection fails, and
+charon connects when it starts.
+
+A Redis in **cluster mode** refuses the script with `CROSSSLOT`, and the move answers `write_refused` and changes nothing,
+unless the key has a hash tag, such as `{k}x`: only then the value and its fingerprint lie in the same slot.
+
+**Memory.** Redis copies the value once more for the script. In one measurement on Redis 7.4 a value of 48 MiB took 225 MiB
+at the highest point, where two separate commands took 169 MiB. Allow Redis at least five times the largest value
+(`charon.redis.max-value-bytes`) beside what it holds already.
 
 When the request carries an expected schema fingerprint it is verified end to end; the fingerprint is the same
 cross-engine algorithm the workers stamp on their first batch. Charon consumes `transfer-core` (shared move types,

@@ -28,6 +28,7 @@ import org.tatrman.worker.v1.ExecuteRequest
 import org.tatrman.worker.v1.ImportChunk
 import org.tatrman.worker.v1.ImportHeader
 import org.tatrman.worker.v1.WorkerServiceGrpcKt
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The POLARS / Polars worker gateway (charon/plan.md §5 Stage 3.1) over
@@ -60,6 +61,7 @@ class PolarsWorkerGateway(
         val alloc =
             org.apache.arrow.memory
                 .RootAllocator()
+        val handedOver = AtomicBoolean()
         return try {
             val chunks: Flow<ImportChunk> =
                 flow {
@@ -86,8 +88,11 @@ class PolarsWorkerGateway(
                             emit(b.build())
                         }
                     }
+                    handedOver.set(true)
                 }
             runBlocking { stub.importDataFrame(chunks) }.rows
+        } catch (e: Exception) {
+            throw stageInFailure(e, kind(), "${kind()}:$sessionId/$dfName", handedOver.get())
         } finally {
             alloc.close()
         }

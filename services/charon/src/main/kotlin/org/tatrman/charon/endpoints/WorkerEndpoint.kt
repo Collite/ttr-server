@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
+import org.tatrman.charon.core.CommitUnknownException
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
 import org.tatrman.charon.core.WorkerGateway
+import org.tatrman.charon.core.WorkerOpUnsupportedException
+import org.tatrman.charon.core.WriteRefusedException
+import io.grpc.Status
+import io.grpc.StatusException
+import io.grpc.StatusRuntimeException
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.ipc.ArrowReader
 import org.apache.arrow.vector.types.pojo.Schema
+import org.tatrman.transfer.v1.WorkerKind
 import java.util.UUID
 
 /**
@@ -106,3 +113,33 @@ internal data class WorkerCommitReceipt(
     val ref: String,
     val rows: Long,
 )
+
+/** Statuses with which a worker, or what stands before it, refuses a frame. */
+private val STAGE_IN_REFUSALS =
+    setOf(
+        Status.Code.INVALID_ARGUMENT,
+        Status.Code.FAILED_PRECONDITION,
+        Status.Code.NOT_FOUND,
+        Status.Code.PERMISSION_DENIED,
+        Status.Code.UNAUTHENTICATED,
+    )
+
+/**
+ * What a failed stage-in of [target] means. A worker stores a frame only after it has read the whole stream, so before
+ * [handedOver] nothing can be stored, and [e] stays what it is. After that only a refusal by name proves it.
+ */
+internal fun stageInFailure(
+    e: Exception,
+    engine: WorkerKind,
+    target: String,
+    handedOver: Boolean,
+): Exception {
+    val status = (e as? StatusException)?.status ?: (e as? StatusRuntimeException)?.status
+    return when (status?.code) {
+        in STAGE_IN_REFUSALS -> WriteRefusedException(target, e)
+        Status.Code.UNIMPLEMENTED -> WorkerOpUnsupportedException(engine, "stage-in", status.description.orEmpty())
+        // The worker's workspace is full; the executor has a code of its own for it.
+        Status.Code.RESOURCE_EXHAUSTED -> e
+        else -> if (handedOver) CommitUnknownException(target, e) else e
+    }
+}

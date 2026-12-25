@@ -25,6 +25,7 @@ import org.tatrman.metis.v1.MetisServiceGrpcKt
 import org.tatrman.transfer.v1.DescribeResult
 import org.tatrman.transfer.v1.EvictResult
 import org.tatrman.transfer.v1.WorkerKind
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The METIS worker gateway (charon/plan.md §5 Stage 3.1 T7) over
@@ -56,6 +57,7 @@ class MetisWorkerGateway(
         val alloc =
             org.apache.arrow.memory
                 .RootAllocator()
+        val handedOver = AtomicBoolean()
         return try {
             val chunks: Flow<ArrowChunk> =
                 flow {
@@ -82,9 +84,11 @@ class MetisWorkerGateway(
                             emit(b.build())
                         }
                     }
+                    handedOver.set(true)
                 }
-            val result = runBlocking { stub.importDataFrame(chunks) }
-            result.rows
+            runBlocking { stub.importDataFrame(chunks) }.rows
+        } catch (e: Exception) {
+            throw stageInFailure(e, kind(), "${kind()}:$sessionId/$dfName", handedOver.get())
         } finally {
             alloc.close()
         }

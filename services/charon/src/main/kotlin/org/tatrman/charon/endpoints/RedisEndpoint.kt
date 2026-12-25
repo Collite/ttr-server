@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
+import org.tatrman.charon.core.CommitUnknownException
 import org.tatrman.charon.core.Integrity
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
+import org.tatrman.charon.core.WriteRefusedException
+import io.lettuce.core.RedisChannelHandler
 import io.lettuce.core.RedisClient
+import io.lettuce.core.RedisCommandExecutionException
+import io.lettuce.core.RedisConnectionStateListener
+import io.lettuce.core.RedisException
 import io.lettuce.core.RedisURI
-import io.lettuce.core.SetArgs
+import io.lettuce.core.ScriptOutputType
 import io.lettuce.core.api.StatefulRedisConnection
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
@@ -19,6 +25,7 @@ import org.tatrman.transfer.v1.EvictResult
 import org.tatrman.transfer.v1.RedisEntry
 import java.io.ByteArrayInputStream
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 
 private val log = LoggerFactory.getLogger(RedisEndpoint::class.java)
 
@@ -28,8 +35,8 @@ private val log = LoggerFactory.getLogger(RedisEndpoint::class.java)
  * `RedisCommands<K,V>` is a 19-inheritance-deep union of every Redis
  * command group (string, hash, sorted set, stream, JSON, vector, …)
  * and proxies it via mockk/byte-buddy blow the JVM method limit
- * (`Method[] too large`). The endpoint only needs six commands: get,
- * set, del, exists, strlen, pttl — so we declare them on a small
+ * (`Method[] too large`). The endpoint only needs six: get, a set
+ * of two keys, del, exists, strlen, pttl — so we declare them on a small
  * interface and have Lettuce's `RedisCommands` fulfil it via a thin
  * default impl.
  *
@@ -39,11 +46,16 @@ private val log = LoggerFactory.getLogger(RedisEndpoint::class.java)
 interface RedisOps {
     fun get(key: ByteArray): ByteArray?
 
-    fun set(
+    /** Sets [key] to [value] and [otherKey] to [otherValue] in one step, both with the same time to live, if any.
+     *  Either both are set or neither is, and then the older values stay. Throws [RedisCommandExecutionException]
+     *  only when Redis has refused the one and only try, so that nothing was set. */
+    fun setBoth(
         key: ByteArray,
         value: ByteArray,
-        args: SetArgs,
-    ): String
+        otherKey: ByteArray,
+        otherValue: ByteArray,
+        ttlSeconds: Long?,
+    )
 
     fun del(vararg keys: ByteArray): Long
 
@@ -60,13 +72,38 @@ class LettuceRedisOps(
 ) : RedisOps {
     private val sync get() = connection.sync()
 
+    /** How often the line to Redis was lost. */
+    private val lostLines = AtomicInteger()
+
+    init {
+        connection.addListener(
+            object : RedisConnectionStateListener {
+                override fun onRedisDisconnected(connection: RedisChannelHandler<*, *>) {
+                    lostLines.incrementAndGet()
+                }
+            },
+        )
+    }
+
     override fun get(key: ByteArray): ByteArray? = sync.get(key)
 
-    override fun set(
+    override fun setBoth(
         key: ByteArray,
         value: ByteArray,
-        args: SetArgs,
-    ): String = sync.set(key, value, args)
+        otherKey: ByteArray,
+        otherValue: ByteArray,
+        ttlSeconds: Long?,
+    ) {
+        val ttl = ttlSeconds?.toString().orEmpty().toByteArray(Charsets.UTF_8)
+        val before = lostLines.get()
+        try {
+            sync.eval<String>(SET_BOTH, ScriptOutputType.STATUS, arrayOf(key, otherKey), value, otherValue, ttl)
+        } catch (e: RedisCommandExecutionException) {
+            if (lostLines.get() == before) throw e
+            // Lettuce sends a write without an answer again on the next line. This refusal is the repeat's.
+            throw RedisException("the connection was lost during the write, the repeat was refused: ${e.message}", e)
+        }
+    }
 
     override fun del(vararg keys: ByteArray): Long = sync.del(*keys)
 
@@ -75,18 +112,27 @@ class LettuceRedisOps(
     override fun strlen(key: ByteArray): Long = sync.strlen(key)
 
     override fun pttl(key: ByteArray): Long = sync.pttl(key)
+
+    private companion object {
+        /** One script and not MULTI: all moves share one connection, and a MULTI would take in other moves' commands. */
+        val SET_BOTH =
+            """
+            if ARGV[3] == '' then
+              return redis.call('MSET', KEYS[1], ARGV[1], KEYS[2], ARGV[2])
+            end
+            redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+            return redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+            """.trimIndent()
+    }
 }
 
 /**
  * Redis-backed endpoint for the platform Redis (charon/architecture.md §2).
  *
- * **Atomicity strategy.** Redis `SET key value EX ttl` is a single atomic
- * command; no temp-key dance is needed (architecture §5 "no-partial-write"
- * invariant). The fingerprint rides alongside the value as a sidecar key
- * `[key]:schema-fp` with the same TTL — set together via Lettuce's sync
- * API (each SET is a single Redis command; the server applies them
- * sequentially within the same connection, and Redis guarantees that
- * a `SET … EX` is atomic for the value itself).
+ * **Atomicity strategy.** The value and its fingerprint, a sidecar key
+ * `[key]:schema-fp` with the same TTL, are set by one script, which Redis runs
+ * as one step (architecture §5 "no-partial-write" invariant). A write that
+ * fails leaves the older value and its fingerprint.
  *
  * **Sidecar convention.** The schema fingerprint is stored at `[key]:schema-fp`
  * (Lettuce synchronous GET). A missing sidecar is drift: the pipe treats it
@@ -218,43 +264,26 @@ class RedisEndpoint(
                 throw e
             }
         val fp = Integrity.fingerprint(r.schema)
-        val setArgs =
-            r.ttlSeconds?.let { SetArgs.Builder.ex(it) }
-                ?: SetArgs() // no TTL: SET key value (no EX)
-        // Two SETs back-to-back on the same connection. Each is atomic at
-        // the server; the value + sidecar land with the same TTL. If the
-        // second SET fails the value is still visible (so the pipe's
-        // discard() must also DEL the value — which it does, see
-        // [discard]).
+        // Value and sidecar appear together, with the same TTL, or not at all.
+        // Once the command is sent, only Redis's own refusal proves that nothing
+        // was set: Lettuce sends a command that waits for a lost connection later.
         try {
-            val valueResp = ops.set(keyOf(r.key), bytes, setArgs)
-            val fpResp = ops.set(keyOf(fpKey(r.key)), fp.toByteArray(Charsets.UTF_8), setArgs)
-            log.debug(
-                "commit: redis key {} ({} bytes, value={}, fp={}, ttl={}s)",
-                r.key,
-                bytes.size,
-                valueResp,
-                fpResp,
-                r.ttlSeconds,
-            )
+            ops.setBoth(keyOf(r.key), bytes, keyOf(fpKey(r.key)), fp.toByteArray(Charsets.UTF_8), r.ttlSeconds)
+            log.debug("commit: redis key {} ({} bytes, ttl={}s)", r.key, bytes.size, r.ttlSeconds)
+        } catch (e: RedisCommandExecutionException) {
+            throw WriteRefusedException(r.key, e)
         } catch (e: Exception) {
+            throw CommitUnknownException(r.key, e)
+        } finally {
             r.closeAll()
             r.allocator.close()
-            throw e
         }
-        r.closeAll()
-        r.allocator.close()
         return CommitReceipt(key = r.key)
     }
 
     override fun discard(receipt: Any) {
         val r = receipt as? RedisWriteReceipt ?: return
-        try {
-            val delCount = ops.del(keyOf(r.key), keyOf(fpKey(r.key)))
-            log.debug("discard: redis key {} (del {} keys)", r.key, delCount)
-        } catch (e: Exception) {
-            log.debug("discard: redis del failed for {}: {}", r.key, e.message)
-        }
+        // Nothing is deleted here: before [commit] this move has set nothing, and a value under the key is an older one.
         r.closeAll()
         r.allocator.close()
     }
