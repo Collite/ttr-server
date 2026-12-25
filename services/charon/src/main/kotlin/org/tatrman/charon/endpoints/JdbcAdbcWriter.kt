@@ -170,8 +170,11 @@ class JdbcAdbcWriter(
     private fun tableExists(
         conn: Connection,
         qualified: String,
-    ): Boolean =
-        try {
+    ): Boolean {
+        // PostgreSQL refuses every later statement of a transaction in which one has failed, the CREATE TABLE too.
+        // Back to here, the transaction goes on. Not released: the SQL Server driver has no release.
+        val beforeTheLook = conn.setSavepoint()
+        return try {
             conn.createStatement().use { it.executeQuery("SELECT 1 FROM $qualified WHERE 1=0").close() }
             true
         } catch (e: SQLException) {
@@ -179,8 +182,11 @@ class JdbcAdbcWriter(
             // error, lock timeout, or dropped connection must NOT be silently
             // read as "table does not exist" (it would mis-report APPEND
             // preconditions and mask real faults) — rethrow those.
-            if (e.sqlState in TABLE_NOT_FOUND_SQL_STATES) false else throw e
+            if (e.sqlState !in TABLE_NOT_FOUND_SQL_STATES) throw e
+            conn.rollback(beforeTheLook)
+            false
         }
+    }
 
     private fun assertAppendCompatible(
         conn: Connection,
