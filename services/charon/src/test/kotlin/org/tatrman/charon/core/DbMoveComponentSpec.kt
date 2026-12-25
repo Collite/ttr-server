@@ -35,8 +35,6 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest
 import software.amazon.awssdk.services.s3.model.GetObjectResponse
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.model.PutObjectResponse
-import software.amazon.awssdk.services.s3.model.PutObjectTaggingRequest
-import software.amazon.awssdk.services.s3.model.PutObjectTaggingResponse
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
@@ -106,8 +104,6 @@ class DbMoveComponentSpec :
             }
             every { s3.copyObject(any<CopyObjectRequest>()) } returns CopyObjectResponse.builder().build()
             every { s3.deleteObject(any<DeleteObjectRequest>()) } returns DeleteObjectResponse.builder().build()
-            every { s3.putObjectTagging(any<PutObjectTaggingRequest>()) } returns
-                PutObjectTaggingResponse.builder().build()
 
             val plan =
                 Plan(
@@ -131,7 +127,7 @@ class DbMoveComponentSpec :
                     }
             }
             // Retention tag flowed to the object (lifecycle rules act on it).
-            verify(exactly = 1) { s3.putObjectTagging(any<PutObjectTaggingRequest>()) }
+            verify(exactly = 1) { s3.copyObject(match<CopyObjectRequest> { it.tagging() == "retention=production" }) }
         }
 
         "seaweed→db ingests the Arrow object into a new table (CREATE)" {

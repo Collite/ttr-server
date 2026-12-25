@@ -48,6 +48,8 @@ outside this repo could notice is in.
   above: `write_refused` when the store, Redis or the worker itself refused, `commit_outcome_unknown` when nothing proves what
   became of the write. On these targets a repeat of the same move is safe after either code: it replaces the data.
   - A temporary object that cannot be deleted no longer fails the move.
+  - An object and its retention tag now appear in one step. Before, a tag that could not be set failed the move after the
+    object was stored.
   - A source that cannot be opened (a database or a store that is not there) answers `endpoint_unavailable`. It gave a bare
     `UNKNOWN` without a response message.
   - A worker without a workspace answers `worker_op_unsupported` (`UNIMPLEMENTED`) for a move into it.

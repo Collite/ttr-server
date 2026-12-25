@@ -216,8 +216,7 @@ class WriteRefusedException(
 class CommitUnknownException(
     val target: String,
     cause: Exception,
-    detail: String? = cause.message,
-) : RuntimeException(detail, cause)
+) : RuntimeException(cause.message, cause)
 
 /** Thrown by [DbTypeMapping.quoteIdent] for a structurally invalid SQL
  *  identifier (blank, control characters); the executor maps it to

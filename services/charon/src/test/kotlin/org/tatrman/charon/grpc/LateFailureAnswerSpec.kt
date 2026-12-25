@@ -66,8 +66,6 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest
 import software.amazon.awssdk.services.s3.model.GetObjectResponse
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.model.PutObjectResponse
-import software.amazon.awssdk.services.s3.model.PutObjectTaggingRequest
-import software.amazon.awssdk.services.s3.model.PutObjectTaggingResponse
 import software.amazon.awssdk.services.s3.model.S3Exception
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -101,6 +99,7 @@ class LateFailureAnswerSpec :
                 .build()
 
         val objects = mutableMapOf<String, ByteArray>()
+        val copyTags = mutableMapOf<String, String?>()
         val s3 = mockk<S3Client>()
         every { s3.getObject(any<GetObjectRequest>()) } answers {
             val key = firstArg<GetObjectRequest>().key()
@@ -116,16 +115,16 @@ class LateFailureAnswerSpec :
         }
         every { s3.copyObject(any<CopyObjectRequest>()) } answers {
             val request = firstArg<CopyObjectRequest>()
-            step("copy") { objects[request.destinationKey()] = objects.getValue(request.sourceKey()) }
+            step("copy") {
+                objects[request.destinationKey()] = objects.getValue(request.sourceKey())
+                copyTags[request.destinationKey()] = request.tagging()
+            }
             CopyObjectResponse.builder().build()
         }
         every { s3.deleteObject(any<DeleteObjectRequest>()) } answers {
             val key = firstArg<DeleteObjectRequest>().key()
             step("delete") { objects.remove(key) }
             DeleteObjectResponse.builder().build()
-        }
-        every { s3.putObjectTagging(any<PutObjectTaggingRequest>()) } answers {
-            step("tag") { PutObjectTaggingResponse.builder().build() }
         }
 
         val redis = MemoryRedis(::step)
@@ -266,11 +265,11 @@ class LateFailureAnswerSpec :
             objects.keys.count { it == "t" } shouldBe 1
         }
 
-        "object storage: a retention tag that fails is no move that did not start" {
-            refused["tag"] = connectionLost
-            move(blob("t", tag = "30d")) shouldBe unknown
-            objects.containsKey("t") shouldBe true
-            said shouldContain "retention tag"
+        "object storage: the object and its retention tag appear in one step" {
+            move(blob("t", tag = "30 d+a=b")) shouldBe "rows 2"
+            copyTags["t"] shouldBe "retention=30%20d%2Ba%3Db"
+            move(blob("u")) shouldBe "rows 2"
+            copyTags["u"] shouldBe null
         }
 
         "object storage: a copy whose answer is lost is unknown, and leaves no temporary object" {

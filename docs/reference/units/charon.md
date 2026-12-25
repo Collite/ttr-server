@@ -59,7 +59,7 @@ append: one move writes one named object, key or DataFrame, so **repeating the s
 
 | Target | `write_refused` | `commit_outcome_unknown` |
 |---|---|---|
-| `seaweed` | the store answers the upload or the copy to the real key with a 4xx status (not `408` or `429`) | the copy to the real key was sent and has no such answer; or the object is stored and its retention tag could not be set, which the message says |
+| `seaweed` | the store answers the upload or the copy to the real key with a 4xx status (not `408` or `429`) | the copy to the real key was sent and has no such answer |
 | `redis` | Redis answers the first `SET` with an error | that `SET` was sent and has no answer, or the fingerprint after it failed; an older value under the key may be gone |
 | `worker_df` | the worker answers `INVALID_ARGUMENT`, `FAILED_PRECONDITION`, `NOT_FOUND`, `PERMISSION_DENIED` or `UNAUTHENTICATED` | the whole DataFrame was handed over, and the call ended in another way; a full workspace keeps its code `worker_resource_exhausted` |
 

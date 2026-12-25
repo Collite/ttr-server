@@ -26,10 +26,10 @@ import software.amazon.awssdk.services.s3.model.HeadObjectResponse
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
-import software.amazon.awssdk.services.s3.model.PutObjectTaggingRequest
 import software.amazon.awssdk.services.s3.model.S3Exception
 import software.amazon.awssdk.services.s3.model.Tag
 import software.amazon.awssdk.services.s3.model.Tagging
+import software.amazon.awssdk.services.s3.model.TaggingDirective
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.UUID
@@ -193,7 +193,6 @@ class SeaweedEndpoint(
             }
             copyToRealKey(r)
             removeTemp(r)
-            tag(r)
         } finally {
             r.closeAll()
             r.allocator.close()
@@ -201,46 +200,32 @@ class SeaweedEndpoint(
         return CommitReceipt(key = "${r.realBucket}/${r.realKey}")
     }
 
-    /** The object appears with this copy. Once it is sent, only the store's own refusal proves that it does not. */
+    /**
+     * The object appears with this copy, together with its retention tag (lifecycle rules in the GitOps repo act on it).
+     * Once the copy is sent, only the store's own refusal proves that nothing appears.
+     */
     private fun copyToRealKey(r: S3WriteReceipt) {
-        try {
-            client.copyObject(
-                CopyObjectRequest
+        val copy =
+            CopyObjectRequest
+                .builder()
+                .sourceBucket(r.realBucket)
+                .sourceKey(r.tempKey)
+                .destinationBucket(r.realBucket)
+                .destinationKey(r.realKey)
+        if (!r.retentionTag.isNullOrBlank()) {
+            val retention =
+                Tag
                     .builder()
-                    .sourceBucket(r.realBucket)
-                    .sourceKey(r.tempKey)
-                    .destinationBucket(r.realBucket)
-                    .destinationKey(r.realKey)
-                    .build(),
-            )
+                    .key("retention")
+                    .value(r.retentionTag)
+                    .build()
+            copy.taggingDirective(TaggingDirective.REPLACE).tagging(Tagging.builder().tagSet(retention).build())
+        }
+        try {
+            client.copyObject(copy.build())
         } catch (e: Exception) {
             removeTemp(r)
             throw if (refuses(e)) WriteRefusedException(r.target(), e) else CommitUnknownException(r.target(), e)
-        }
-    }
-
-    /** Retention-tag object tags (lifecycle rules in the GitOps repo act on these; local MinIO ignores tags). */
-    private fun tag(r: S3WriteReceipt) {
-        val tag = r.retentionTag
-        if (tag.isNullOrBlank()) return
-        val retention =
-            Tag
-                .builder()
-                .key("retention")
-                .value(tag)
-                .build()
-        try {
-            client.putObjectTagging(
-                PutObjectTaggingRequest
-                    .builder()
-                    .bucket(r.realBucket)
-                    .key(r.realKey)
-                    .tagging(Tagging.builder().tagSet(retention).build())
-                    .build(),
-            )
-        } catch (e: Exception) {
-            val detail = "the object is stored, but its retention tag '$tag' could not be set: ${e.message}"
-            throw CommitUnknownException(r.target(), e, detail)
         }
     }
 

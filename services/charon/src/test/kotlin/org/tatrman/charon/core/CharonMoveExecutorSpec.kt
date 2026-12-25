@@ -37,8 +37,6 @@ import software.amazon.awssdk.services.s3.model.HeadObjectResponse
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.model.PutObjectResponse
-import software.amazon.awssdk.services.s3.model.PutObjectTaggingRequest
-import software.amazon.awssdk.services.s3.model.PutObjectTaggingResponse
 import software.amazon.awssdk.services.s3.model.S3Exception
 import java.io.ByteArrayInputStream
 
@@ -411,8 +409,6 @@ class CharonMoveExecutorSpec :
                 PutObjectResponse.builder().build()
             every { s3.copyObject(any<CopyObjectRequest>()) } returns CopyObjectResponse.builder().build()
             every { s3.deleteObject(any<DeleteObjectRequest>()) } returns DeleteObjectResponse.builder().build()
-            every { s3.putObjectTagging(any<PutObjectTaggingRequest>()) } returns
-                PutObjectTaggingResponse.builder().build()
             val executor = CharonMoveExecutor(s3, noopRedis)
             val plan =
                 Plan(
@@ -442,7 +438,7 @@ class CharonMoveExecutorSpec :
                 )
             val result = executor.copy(plan)
             result.shouldBeInstanceOf<Either.Right<MoveResult>>()
-            verify(exactly = 1) { s3.putObjectTagging(any<PutObjectTaggingRequest>()) }
+            verify(exactly = 1) { s3.copyObject(match<CopyObjectRequest> { it.tagging() == "retention=shallow" }) }
         }
 
         // --- the seaweed -> redis cross-endpoint move (Stage 1.3) ---

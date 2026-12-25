@@ -40,8 +40,6 @@ import software.amazon.awssdk.services.s3.model.ListObjectsV2Response
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.model.PutObjectResponse
-import software.amazon.awssdk.services.s3.model.PutObjectTaggingRequest
-import software.amazon.awssdk.services.s3.model.PutObjectTaggingResponse
 import software.amazon.awssdk.services.s3.model.S3Object
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -341,7 +339,7 @@ private fun contentDigest(
 /**
  * A stateful in-memory S3 stand-in for the staging tier — the object-store side of the contract tests
  * without a live SeaweedFS/MinIO. Round-trips the six calls Charon's SeaweedEndpoint makes
- * (PUT/GET/HEAD/COPY/DELETE + tagging), keyed by "bucket/key".
+ * (PUT/GET/HEAD/COPY/DELETE), keyed by "bucket/key".
  */
 private class InMemoryS3 {
     data class Stored(
@@ -415,7 +413,5 @@ private class InMemoryS3 {
                 .isTruncated(false)
                 .build()
         }
-        every { client.putObjectTagging(any<PutObjectTaggingRequest>()) } returns
-            PutObjectTaggingResponse.builder().build()
     }
 }
