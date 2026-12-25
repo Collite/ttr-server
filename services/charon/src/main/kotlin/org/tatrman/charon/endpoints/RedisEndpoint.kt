@@ -223,9 +223,7 @@ class RedisEndpoint(
                 ?: SetArgs() // no TTL: SET key value (no EX)
         // Two SETs back-to-back on the same connection. Each is atomic at
         // the server; the value + sidecar land with the same TTL. If the
-        // second SET fails the value is still visible (so the pipe's
-        // discard() must also DEL the value — which it does, see
-        // [discard]).
+        // second SET fails the value is still visible, so it is removed.
         try {
             val valueResp = ops.set(keyOf(r.key), bytes, setArgs)
             val fpResp = ops.set(keyOf(fpKey(r.key)), fp.toByteArray(Charsets.UTF_8), setArgs)
@@ -238,6 +236,7 @@ class RedisEndpoint(
                 r.ttlSeconds,
             )
         } catch (e: Exception) {
+            remove(r.key)
             r.closeAll()
             r.allocator.close()
             throw e
@@ -247,14 +246,18 @@ class RedisEndpoint(
         return CommitReceipt(key = r.key)
     }
 
+    /** Removes what a failed [commit] has set. */
+    private fun remove(key: String) {
+        try {
+            ops.del(keyOf(key), keyOf(fpKey(key)))
+        } catch (e: Exception) {
+            log.warn("commit: redis key {} could not be removed: {}", key, e.message)
+        }
+    }
+
     override fun discard(receipt: Any) {
         val r = receipt as? RedisWriteReceipt ?: return
-        try {
-            val delCount = ops.del(keyOf(r.key), keyOf(fpKey(r.key)))
-            log.debug("discard: redis key {} (del {} keys)", r.key, delCount)
-        } catch (e: Exception) {
-            log.debug("discard: redis del failed for {}: {}", r.key, e.message)
-        }
+        // Nothing is deleted here: before [commit] this move has set nothing, and a value under the key is an older one.
         r.closeAll()
         r.allocator.close()
     }

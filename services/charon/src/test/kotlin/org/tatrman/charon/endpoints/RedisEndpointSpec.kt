@@ -131,9 +131,9 @@ class RedisEndpointSpec :
             }
         }
 
-        // --- Target: discard deletes both keys (the no-partial-write unwind) ---
+        // --- Target: discard, before anything was set, leaves an older value under the key ---
 
-        "Target.discard deletes value and sidecar fingerprint (no partial write)" {
+        "Target.discard deletes nothing: before the commit a value under the key is an older one" {
             val ops = mockk<RedisOps>(relaxed = false)
             val endpoint = RedisEndpoint(ops)
             endpoint.setLocation(RedisEntry.newBuilder().setKey("k").build())
@@ -150,12 +150,10 @@ class RedisEndpointSpec :
                         ),
                     ),
                 )
-            // The endpoint builds the vararg list internally and
-            // calls `ops.del(valueKey, fpKey)`.
-            every { ops.del(k("k"), k("k:schema-fp")) } returns 0L
+            // `ops` answers nothing, so any call to Redis would fail here.
             val receipt = endpoint.begin(schema)
             endpoint.discard(receipt)
-            verify(exactly = 1) { ops.del(k("k"), k("k:schema-fp")) }
+            verify(exactly = 0) { ops.del(any<ByteArray>(), any<ByteArray>()) }
         }
 
         // --- Describe: fingerprint + size_bytes + expires_at computed from PTTL ---
