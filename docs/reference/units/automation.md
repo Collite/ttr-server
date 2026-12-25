@@ -235,13 +235,17 @@ A commit has one bundle per named piece, `automation/<name>/<name>.bundle/`. The
 
 A bundle of **another version is passed over**, and the rest of the commit loads. The warnings of the refresh's answer, the
 descriptor and the log name the bundle and its version. Nothing of it is served, and a deployment whose program runs it is
-passed over with it: it is answered as an unknown one.
+passed over with it: it is answered as an unknown one. A bundle of a `kind` the service does not know is named and passed
+over too. A deployment on a recipe of version 5 is served with a warning: this version cannot evaluate recipes yet.
 
 A bundle of version 5 that is wrong **refuses the whole commit**, and the served one stays:
 
 | Finding | |
 |---|---|
-| a file is missing, or does not match its `sha256` | also when its path leaves the bundle |
+| a file is missing, or does not match its `sha256` | also when its path leaves the bundle or goes through a link |
+| the folder of a bundle, or one above it in `automation/`, is a link | the other replicas load stored files, which do not follow it |
+| `manifest.json` is missing or cannot be read, or its `name` is not the folder's | |
+| a `call` does not say `write`, or names no `operation` | a write taken for a read could be sent twice |
 | `binding` is not 1 | the agreement between the process file and this service |
 | the processes of the file are not those the manifest names | the process of the workflow, and one per loop |
 | a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |

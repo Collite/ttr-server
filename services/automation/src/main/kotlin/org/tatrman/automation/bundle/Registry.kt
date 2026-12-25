@@ -100,9 +100,10 @@ class Registry(
             }
             val recipeName = p.recipe ?: continue
             // The load refuses a commit with a program whose recipe has no bundle; never call such a cell ok.
+            val without = if (recipeName in bundle.pieces) "cannot be evaluated by this Server yet" else "has no bundle"
             val recipe =
                 bundle.recipes[recipeName]
-                    ?: return refused("recipe $recipeName of program ${p.qname.name} has no bundle")
+                    ?: return refused("recipe $recipeName of program ${p.qname.name} $without")
             recipe.coverage.refusal?.let { return refused("coverage ${recipe.coverage.coverage?.wire}: $it") }
             for (k in recipe.recipe.kinds) {
                 val how = type.kinds[k]

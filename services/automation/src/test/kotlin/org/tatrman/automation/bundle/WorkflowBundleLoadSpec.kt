@@ -63,7 +63,7 @@ class WorkflowBundleLoadSpec :
             release.bpmn shouldBe WorkflowBundles.copy().resolve(bpmn("release_order")).readText()
             release.processes.getValue(WorkflowBundles.RELEASE_ORDER).getValue("release").let {
                 it.operation shouldBe "release_order"
-                it.write shouldBe true
+                it.writes shouldBe true
                 it.retryable shouldBe false
                 it.input shouldBe mapOf("order" to StepInput("request.order", set = false))
             }
@@ -128,14 +128,7 @@ class WorkflowBundleLoadSpec :
 
         "of another kind the head is read, and its files are checked" {
             val dir = WorkflowBundles.copy()
-            val bundle = dir.resolve("automation/pick_route/pick_route.bundle/islands").createDirectories().parent
-            bundle.resolve("islands/a.sql").writeText("SELECT 1")
-            bundle.resolve("manifest.json").writeText(
-                """{"schemaVersion":5,"kind":"recipe","ttrpVersion":2,"name":"pick_route",
-                "fingerprints":{"text":"sha256:a","values":"sha256:b","labels":"sha256:c"},"uses":[],"tests":[],
-                "files":[{"path":"islands/a.sql","sha256":"${Fingerprints.sha256("SELECT 1")}"}],
-                "recipe":{"anything":"at all"}}""",
-            )
+            val bundle = dir.recipe("pick_route")
             val piece = WorkflowBundles.load(dir).pieces.getValue("pick_route")
             piece.manifest.kind shouldBe "recipe"
             piece.manifest.fingerprints.text shouldBe "sha256:a"
@@ -179,6 +172,96 @@ class WorkflowBundleLoadSpec :
                 bpmn.moveTo(resolve("elsewhere"))
                 bpmn.createSymbolicLinkPointingTo(resolve("elsewhere"))
             } shouldBe listOf("bundle release_order: bpmn/release_order.bpmn is missing")
+        }
+
+        "a link inside a bundle is not followed, wherever it leads" {
+            // The stored files would be without what a linked folder holds.
+            refusal {
+                val file = resolve(bpmn("release_order"))
+                file.moveTo(file.resolveSibling("real.bpmn"))
+                file.createSymbolicLinkPointingTo(file.resolveSibling("real.bpmn"))
+            } shouldBe listOf("bundle release_order: bpmn/release_order.bpmn is missing")
+            refusal {
+                val folder = resolve(bpmn("release_order")).parent
+                folder.moveTo(folder.resolveSibling("real"))
+                folder.createSymbolicLinkPointingTo(folder.resolveSibling("real"))
+            } shouldBe listOf("bundle release_order: bpmn/release_order.bpmn is missing")
+            refusal {
+                val file = resolve(manifest("release_order"))
+                file.moveTo(file.resolveSibling("real.json"))
+                file.createSymbolicLinkPointingTo(file.resolveSibling("real.json"))
+            } shouldContain "bundle release_order: no manifest.json"
+        }
+
+        "a bundle whose folder is a link refuses the commit, as does one in a linked folder" {
+            for (linked in listOf("automation/route_order/route_order.bundle", "automation/route_order")) {
+                refusal {
+                    resolve(linked).moveTo(resolve("elsewhere"))
+                    resolve(linked).createSymbolicLinkPointingTo(resolve("elsewhere"))
+                } shouldBe listOf("bundle route_order: ${linked.removePrefix("automation/")} is a link")
+            }
+            refusal {
+                resolve("automation").moveTo(resolve("elsewhere"))
+                resolve("automation").createSymbolicLinkPointingTo(resolve("elsewhere"))
+            } shouldBe listOf("`automation/` is a link")
+        }
+
+        "a call that does not say whether it writes, or what it calls, refuses the commit" {
+            for (value in listOf(
+                "",
+                "\"write\": null,",
+                "\"write\": \"true\",",
+                "\"write\": \"maybe\",",
+                "\"write\": {},",
+            )) {
+                refusal { replace(manifest("release_order"), "\"write\": true,", value) } shouldBe
+                    listOf("bundle release_order: step release does not say whether it writes")
+            }
+            for (value in listOf("", "\"operation\": \"\",")) {
+                refusal { replace(manifest("route_order"), "\"operation\": \"release_order\",", value) } shouldBe
+                    listOf("bundle route_order: step release names no operation")
+            }
+        }
+
+        "a call without a name is checked too" {
+            refusal {
+                edit(manifest("release_order")) { text ->
+                    val at = text.indexOf("\"operation\": \"release_order\"")
+                    val name = text.lastIndexOf("\"name\": \"release\"", at)
+                    text.replaceRange(name, name + "\"name\": \"release\"".length, "\"nme\": \"release\"")
+                }
+                replace(manifest("release_order"), "\"write\": true,", "")
+            } shouldContain "bundle release_order: step release does not say whether it writes"
+        }
+
+        "a bundle of a kind this service does not know is named and not loaded" {
+            val dir = WorkflowBundles.copy()
+            dir.replace(manifest("route_order"), "\"kind\": \"workflow\"", "\"kind\": \"wrkflow\"")
+            val b = WorkflowBundles.load(dir)
+            b.warnings shouldContainExactly listOf("bundle route_order: kind wrkflow is not known; it is not loaded")
+            b.pieces.keys shouldBe setOf("format_answer", "release_all", "release_order", "settle_order")
+        }
+
+        "a deployment of a recipe of version 5 is served with a warning, and the registry says why it cannot run" {
+            val dir = mixed()
+            dir.resolve("automation/settle").toFile().deleteRecursively()
+            dir.recipe("settle")
+            val b = WorkflowBundles.load(dir)
+            b.warnings shouldContain
+                "deployment settle_native_batch: program settle_daily's recipe settle cannot be evaluated by this Server yet"
+            Registry(ExecutorType.builtin()).cell(b, b.deployments.getValue("settle_native_batch")).reason shouldBe
+                "recipe settle of program settle_daily cannot be evaluated by this Server yet"
+        }
+
+        "a deployment whose program names a workflow as its recipe refuses the commit" {
+            shouldThrow<BundleInvalidException> {
+                WorkflowBundles.load(
+                    mixed().apply {
+                        edit("automation/programs.ttrm") { it.replace("recipe: settle,", "recipe: route_order,") }
+                    },
+                )
+            }.diagnostics shouldContain
+                "deployment settle_native_batch: program settle_daily's recipe route_order has no bundle"
         }
 
         "a process whose key is not the manifest's refuses the commit" {
@@ -259,4 +342,17 @@ private fun mixed(): Path {
     listOf("release_order", "release_all").forEach { dir.resolve("automation/$it").toFile().deleteRecursively() }
     copyFixtureTree(BundleFixture.copy(), dir)
     return dir
+}
+
+/** A recipe of version 5 with one file, as `automation/<name>/<name>.bundle`; answers the bundle's folder. */
+private fun Path.recipe(name: String): Path {
+    val bundle = resolve("automation/$name/$name.bundle/islands").createDirectories().parent
+    bundle.resolve("islands/a.sql").writeText("SELECT 1")
+    bundle.resolve("manifest.json").writeText(
+        """{"schemaVersion":5,"kind":"recipe","ttrpVersion":2,"name":"$name",
+        "fingerprints":{"text":"sha256:a","values":"sha256:b","labels":"sha256:c"},"uses":[],"tests":[],
+        "files":[{"path":"islands/a.sql","sha256":"${Fingerprints.sha256("SELECT 1")}"}],
+        "recipe":{"anything":"at all"}}""",
+    )
+    return bundle
 }

@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 /**
  * The `manifest.json` of one named piece, `schemaVersion: 5`: the head every kind has, and the [workflow] of
@@ -29,6 +30,7 @@ data class PieceManifest(
         const val SCHEMA_VERSION = 5
         const val WORKFLOW = "workflow"
         const val RECIPE = "recipe"
+        val KINDS = setOf(WORKFLOW, RECIPE)
     }
 }
 
@@ -79,7 +81,8 @@ data class WorkflowStep(
     val id: String? = null,
     val path: String? = null,
     val operation: String? = null,
-    val write: Boolean = false,
+    /** Of a `call`, `true` or `false`; one that does not say so is refused at load. */
+    val write: JsonElement? = null,
     /** Whether it may be sent again after an attempt whose outcome is not known. */
     val retryable: Boolean? = null,
     val recipe: NamedFingerprint? = null,
@@ -105,6 +108,9 @@ data class WorkflowStep(
     val value: Map<String, String>? = null,
     val message: String? = null,
 ) {
+    /** Null when the manifest does not say it. */
+    val writes: Boolean? get() = (write as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+
     companion object {
         const val CALL = "call"
         const val DO = "do"
@@ -157,6 +163,13 @@ class LoadedPiece(
     val processes: Map<String, Map<String, WorkflowStep>> =
         manifest.workflow?.let { w -> processes(w.bpmn.processKey, w.steps).toMap() }.orEmpty()
 
+    /** Every step, also one without a name, of the workflow, its branches and its rounds. */
+    val steps: List<WorkflowStep> =
+        manifest.workflow
+            ?.steps
+            .orEmpty()
+            .flatMap(::withInner)
+
     private companion object {
         /** A round of a loop is a process of its own; the steps of a branch are in the process of their `if`. */
         fun processes(
@@ -170,6 +183,9 @@ class LoadedPiece(
                     processes(it.bodyProcessKey.orEmpty(), it.steps.orEmpty())
                 }
         }
+
+        fun withInner(step: WorkflowStep): List<WorkflowStep> =
+            withBranches(step).flatMap { listOf(it) + it.steps.orEmpty().flatMap(::withInner) }
 
         fun withBranches(step: WorkflowStep): List<WorkflowStep> =
             listOf(step) +

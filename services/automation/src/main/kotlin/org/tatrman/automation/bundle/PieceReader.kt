@@ -51,12 +51,25 @@ internal class PieceReader(
         val passedOver = sortedMapOf<String, String>()
         val pieces = sortedMapOf<String, LoadedPiece>()
         val broken = mutableSetOf<String>()
+        if (Files.isSymbolicLink(automationRoot)) {
+            findings += "`${automationRoot.name}/` is a link"
+            return PiecesRead(emptyMap(), emptyMap())
+        }
         val dirs = Files.list(automationRoot).use { it.sorted().toList() }
         for (dir in dirs) {
             val bundle = dir.resolve("${dir.name}.bundle")
             if (!dir.isDirectory() || !bundle.isDirectory() || dir.name in skip) continue
             try {
-                pieces[dir.name] = piece(dir.name, bundle)
+                // The stored files do not follow a link: the other replicas would not have what this one loads.
+                for (folder in listOf(dir, bundle)) {
+                    if (Files.isSymbolicLink(folder)) refuse("${automationRoot.relativize(folder)} is a link")
+                }
+                val piece = piece(dir.name, bundle)
+                if (piece.manifest.kind in PieceManifest.KINDS) {
+                    pieces[dir.name] = piece
+                } else {
+                    warnings += "bundle ${dir.name}: kind ${piece.manifest.kind} is not known; it is not loaded"
+                }
             } catch (e: OtherVersion) {
                 passedOver[dir.name] = "bundle ${dir.name}: ${e.message}"
             } catch (e: BundleInvalidException) {
@@ -86,7 +99,9 @@ internal class PieceReader(
         val bpmn = manifest.workflow?.bpmn?.file
         if (problems.isEmpty() && bpmn != null) {
             val piece = LoadedPiece(manifest, dir.resolve(bpmn).readBytes().decodeToString())
-            problems += processProblems(piece, bpmn) + piece.steps().mapNotNull(::timeoutProblem)
+            problems +=
+                processProblems(piece, bpmn) + piece.steps.mapNotNull(::callProblem) +
+                piece.steps.mapNotNull(::timeoutProblem)
             if (problems.isEmpty()) return piece
         }
         if (problems.isNotEmpty()) throw BundleInvalidException(problems)
@@ -129,8 +144,11 @@ internal class PieceReader(
         sum: String,
     ): String? {
         val file = dir.resolve(path)
-        // Links and `..` followed, it must still be in the bundle.
-        val inside = Files.isRegularFile(file, NOFOLLOW_LINKS) && file.toRealPath().startsWith(dir.toRealPath())
+        // No link on the way and no `..` out of the bundle: the stored files have it at the same place.
+        val inside =
+            Files.isRegularFile(file) &&
+                file.toRealPath().startsWith(dir.toRealPath()) &&
+                file.toRealPath() == dir.toRealPath().resolve(path).normalize()
         return when {
             !inside -> "$path is missing"
             Fingerprints.sha256(file.readBytes()) != sum -> "$path does not match its sha256"
@@ -166,6 +184,15 @@ internal class PieceReader(
             null
         }
 
+    /** A write taken for a read would be sent again after an attempt whose outcome is not known. */
+    private fun callProblem(step: WorkflowStep): String? =
+        when {
+            step.kind != WorkflowStep.CALL -> null
+            step.writes == null -> "step ${step.path} does not say whether it writes"
+            step.operation.isNullOrBlank() -> "step ${step.path} names no operation"
+            else -> null
+        }
+
     private fun timeoutProblem(step: WorkflowStep): String? {
         val timeout = step.timeout ?: return null
         val written = "${timeout.amount.content} ${timeout.unit}"
@@ -185,7 +212,7 @@ internal class PieceReader(
         broken: Set<String>,
     ): List<String> =
         pieces.values.flatMap { piece ->
-            piece.steps().filter { it.kind == WorkflowStep.DO }.mapNotNull { step ->
+            piece.steps.filter { it.kind == WorkflowStep.DO }.mapNotNull { step ->
                 val called = step.workflow
                 val key =
                     called?.let {
@@ -210,8 +237,6 @@ internal class PieceReader(
             .groupBy({ it.first }, { it.second })
             .filterValues { it.size > 1 }
             .map { (key, names) -> "the process $key is in the bundles ${names.joinToString(" and ")}" }
-
-    private fun LoadedPiece.steps(): List<WorkflowStep> = processes.values.flatMap { it.values }
 
     private fun refuse(message: String): Nothing = throw BundleInvalidException(listOf(message))
 

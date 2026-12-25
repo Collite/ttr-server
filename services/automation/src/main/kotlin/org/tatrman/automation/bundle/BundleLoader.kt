@@ -123,6 +123,10 @@ open class BundleLoader(
                     warnings += "deployment $name: program ${d.program}'s recipe $passedOver is not loaded; nor is it"
                     continue
                 }
+                programs[d.program]?.recipe?.takeIf { it in read.pieces }?.let {
+                    warnings +=
+                        "deployment $name: program ${d.program}'s recipe $it cannot be evaluated by this Server yet"
+                }
                 deployments[name] = d
                 deploymentWorlds[name] = scope.name
             }

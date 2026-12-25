@@ -47,10 +47,12 @@ class ServedWorkflows(
         // A name holds no `__`: what follows it is the binding's, for a second task of the same step.
         val step = pinned(run).stepAt(processKey, activity.substringBefore("__")) ?: return null
         val performer = (performers ?: NotBuilt).of(step.kind)
+        // The load refuses a call that does not say it; should one come here, it is not repeated.
+        val write = step.writes ?: (step.kind == WorkflowStep.CALL)
         return Step(
             kind = step.kind,
-            write = step.write,
-            retryable = !step.write || step.retryable == true,
+            write = write,
+            retryable = !write || step.retryable == true,
             operation = step.operation,
         ) { performer.perform(step, it) }
     }
