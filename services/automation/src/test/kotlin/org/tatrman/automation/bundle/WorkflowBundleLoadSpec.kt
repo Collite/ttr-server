@@ -15,8 +15,11 @@ import org.tatrman.automation.bundle.WorkflowBundles.editBpmn
 import org.tatrman.automation.bundle.WorkflowBundles.manifest
 import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.copyTo
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.moveTo
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -166,15 +169,16 @@ class WorkflowBundleLoadSpec :
             } shouldBe listOf("bundle release_order: bpmn/release_order.bpmn does not match its sha256")
         }
 
-        "a file outside the bundle is not read" {
+        "a file outside the bundle is not read, by its path or by a link" {
             refusal {
-                replace(
-                    manifest("release_order"),
-                    "\"path\": \"bpmn/",
-                    "\"path\": \"../../route_order/route_order.bundle/bpmn/",
-                )
-            } shouldContain
-                "bundle release_order: ../../route_order/route_order.bundle/bpmn/release_order.bpmn is missing"
+                resolve(bpmn("release_order")).copyTo(resolve("automation/release_order/outside.bpmn"))
+                replace(manifest("release_order"), "\"path\": \"bpmn/release_order.bpmn", "\"path\": \"../outside.bpmn")
+            } shouldBe listOf("bundle release_order: ../outside.bpmn is missing")
+            refusal {
+                val bpmn = resolve(bpmn("release_order")).parent
+                bpmn.moveTo(resolve("elsewhere"))
+                bpmn.createSymbolicLinkPointingTo(resolve("elsewhere"))
+            } shouldBe listOf("bundle release_order: bpmn/release_order.bpmn is missing")
         }
 
         "a process whose key is not the manifest's refuses the commit" {
