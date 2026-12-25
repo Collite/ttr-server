@@ -366,7 +366,14 @@ private fun bundleLoader(
     clock: Clock,
 ) = BundleLoader(AuthorMap(automation.auth.authorMap), clock, automation.workflow.longestStep)
 
-/** Flyway over schema `automation` (its history table lives there too); answers how many migrations ran. */
+/**
+ * Flyway over schema `automation` (its history table lives there too); answers how many migrations ran.
+ *
+ * Replicas start together, and Flyway lets one of them migrate at a time. Its lock belongs to the session here, not to
+ * a transaction as by default. In one long transaction under the pool's REPEATABLE READ, the replica that waits would go
+ * on seeing the database as it was at its first try, and would run the other's migrations once more. With this lock
+ * Flyway also needs only one connection, and commits a migration together with its row in the history.
+ */
 fun migrateLedger(db: DatabaseConnection): Int = migrateLedger(db.getDataSource())
 
 fun migrateLedger(dataSource: DataSource): Int =
@@ -374,6 +381,7 @@ fun migrateLedger(dataSource: DataSource): Int =
         .configure()
         .dataSource(dataSource)
         .schemas("automation")
+        .configuration(mapOf("flyway.postgresql.transactional.lock" to "false"))
         .load()
         .migrate()
         .migrationsExecuted

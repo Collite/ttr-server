@@ -27,6 +27,8 @@ outside this repo could notice is in.
   the export `defs.json` names the grammar 0.23.
 - **`automation`: a lower `automation.engine.longestStepSeconds` no longer takes a stored bundle out.** It judges only
   commits that are loaded for the first time; before, the replicas could not load the served bundle after the change.
+- **`automation`: two replicas that start together on an older database both come up.** One of them ended at a migration
+  that the other had just run, and came up only when it was started again.
 - **`automation`: a workflow of only a `return`, or with a `do` as its first step, can run.** Its request failed.
 - **`automation`: a restart alone does not bring a commit compiled anew.** The service starts with the bundle it has stored.
   After the update, compile the repository to version 5, then call `POST /automation/refresh`, or let the poll do it.
