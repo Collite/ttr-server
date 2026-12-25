@@ -196,8 +196,8 @@ internal class PieceReader(
                 if (called?.name in broken || (key != null && key == called?.processKey)) {
                     null
                 } else {
-                    "bundle ${piece.name}: step ${step.path} runs the workflow ${called?.name}, and the commit has none " +
-                        "with the process ${called?.processKey}"
+                    "bundle ${piece.name}: step ${step.path} runs the workflow ${called?.name}, and the commit has " +
+                        "none with the process ${called?.processKey}"
                 }
             }
         }

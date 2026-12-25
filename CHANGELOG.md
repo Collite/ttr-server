@@ -16,6 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: only bundles of version 5 are loaded.** A bundle whose `manifest.json` has `schemaVersion` 3 or 4 is passed
+  over and named in the warnings of `POST /automation/refresh` (a new field of its answer), the descriptor and the log; the
+  rest of the commit loads. A deployment whose program runs such a recipe is no longer served. A bundle of version 5 that is
+  wrong refuses the whole commit, as before.
+- **`automation`: a restart alone does not bring a commit compiled anew.** The service starts with the bundle it has stored.
+  After the update, compile the repository to version 5, then call `POST /automation/refresh`, or let the poll do it.
+- **`automation`: the stored files of a bundle are deleted** a day after it was last served, unless an unfinished run needs
+  them. `automation_refresh_total` has a new `outcome`, `not-followed`: a replica could not load what the others serve.
+
 - **`charon`: a move with the write mode `CREATE` works on PostgreSQL.** When the table did not exist, the move failed with
   `endpoint_unavailable` and "current transaction is aborted": the look for the table had failed inside the transaction, and
   PostgreSQL refused the `CREATE TABLE` after it. The table is now made and filled. A `CREATE` into an existing table is

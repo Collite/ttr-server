@@ -106,8 +106,8 @@ class DrainSpec :
                     await("the other jobs are handed back") { rig.locked("replica-0").takeIf { it == 1 } }
                     // As a thread does that had taken a job from the queue just before, and then does not begin it.
                     rig.execute(
-                        "UPDATE engine.act_ru_job SET lock_owner_ = 'replica-0', lock_exp_time_ = now() + interval '1 hour' " +
-                            "WHERE lock_owner_ IS NULL AND type_ = 'message'",
+                        "UPDATE engine.act_ru_job SET lock_owner_ = 'replica-0', " +
+                            "lock_exp_time_ = now() + interval '1 hour' WHERE lock_owner_ IS NULL AND type_ = 'message'",
                     ) shouldBe 2
                     gate.countDown()
                     drained.get(10, TimeUnit.SECONDS) shouldBe true

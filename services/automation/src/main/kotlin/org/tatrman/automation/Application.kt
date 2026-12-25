@@ -150,6 +150,7 @@ val Draining = EventDefinition<Application>()
 fun Application.module(
     config: Config,
     workflowsOf: (Bundles) -> Workflows = ::ServedWorkflows,
+    loaderOf: (AutomationConfig, Clock) -> BundleLoader = ::bundleLoader,
 ) {
     val automation = AutomationConfig.load(config)
     val previewAuthority =
@@ -212,8 +213,7 @@ fun Application.module(
             servedBranch = automation.bundleGit.branch,
             previewsConfig = automation.previews,
             source = GitBundleSource(automation.bundleGit, Path.of(automation.bundleGit.checkoutDir)),
-            loader =
-                BundleLoader(AuthorMap(automation.auth.authorMap), clock, automation.workflow.longestStep),
+            loader = loaderOf(automation, clock),
             book = ledgerBundles,
             clock = clock,
             refreshed = telemetry::refreshed,
@@ -360,6 +360,11 @@ fun Application.module(
         }
     }
 }
+
+private fun bundleLoader(
+    automation: AutomationConfig,
+    clock: Clock,
+) = BundleLoader(AuthorMap(automation.auth.authorMap), clock, automation.workflow.longestStep)
 
 /** Flyway over schema `automation` (its history table lives there too); answers how many migrations ran. */
 fun migrateLedger(db: DatabaseConnection): Int = migrateLedger(db.getDataSource())

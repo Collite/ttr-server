@@ -60,7 +60,7 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
 | GET | `/automation/programs/{p}/manifest` | The program's recipe `manifest.json`, byte for byte, with an ETag. `?bundle=<id>` reads a preview bundle. |
-| POST | `/automation/refresh` | Reload the served bundle from git, for every replica. `409 refresh-in-progress` while another refresh runs, or when one on another replica was quicker. `?branch=<name>` loads an authorized preview. Needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, else `403 refresh-forbidden`. An authorized new preview at capacity receives `429 previews-full`. |
+| POST | `/automation/refresh` | Reload the served bundle from git, for every replica: `{bundle, commit, changed, warnings}`. A commit with a bundle that is wrong is `422 bundle-invalid`, and `diagnostics` names every finding ([what is loaded](#what-is-loaded)). `409 refresh-in-progress` while another refresh runs, or when one on another replica was quicker. `?branch=<name>` loads an authorized preview. Needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, else `403 refresh-forbidden`. An authorized new preview at capacity receives `429 previews-full`. |
 
 **Past runs** (reads only; nothing here starts or changes a run)
 
@@ -78,7 +78,7 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
 
-The service serves no workflow yet, so `POST` answers `404 workflow_unknown`. See [Workflow runs](#workflow-runs).
+The steps of a workflow cannot be performed yet, so no run can be asked for: `POST` answers `404 workflow_unknown`, also for a workflow of the served bundle. See [Workflow runs](#workflow-runs).
 
 **Queries and lists**
 
@@ -220,6 +220,36 @@ goes on with the one it has, reports `refreshFailed` and tries again.
 A start takes the bundle the slot names, and git is read only when there is none for the configured branch. **A restart does
 not pick up a newer commit**; that takes a refresh or the poll. A preview has a slot of its own, and its owner can use it on
 every replica.
+
+The stored files of a bundle go a day after it was last served or used, unless an unfinished run was started with it. A run
+keeps the bundle it was started with until it ends, also after a refresh.
+
+A bad commit takes no replica out: `/ready` stays `UP`, `/automation/health` shows `refreshFailed`, and
+`automation_refresh_total` counts by `outcome`: `loaded`, `unchanged`, the error code of a refresh that failed, or
+`not-followed` each time a replica could not load what the others serve.
+
+### What is loaded
+
+A commit has one bundle per named piece, `automation/<name>/<name>.bundle/`. The service reads **version 5** of its
+`manifest.json`: of every kind the common fields, and every file against its `sha256`; of `kind: workflow` also the steps.
+
+A bundle of **another version is passed over**, and the rest of the commit loads. The warnings of the refresh's answer, the
+descriptor and the log name the bundle and its version. Nothing of it is served, and a deployment whose program runs it is
+passed over with it: it is answered as an unknown one.
+
+A bundle of version 5 that is wrong **refuses the whole commit**, and the served one stays:
+
+| Finding | |
+|---|---|
+| a file is missing, or does not match its `sha256` | also when its path leaves the bundle |
+| `binding` is not 1 | the agreement between the process file and this service |
+| the processes of the file are not those the manifest names | the process of the workflow, and one per loop |
+| a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |
+| a step's time-out is above `engine.longestStepSeconds` | or in a unit the service does not know |
+| two bundles have a process of one key | |
+| the engine refuses the process file | |
+
+Every replica gives the engine the process files of a bundle before it serves the bundle; the same file is deployed once.
 
 ## Configuration
 

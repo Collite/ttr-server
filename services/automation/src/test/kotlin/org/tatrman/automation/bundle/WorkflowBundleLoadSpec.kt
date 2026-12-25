@@ -86,7 +86,9 @@ class WorkflowBundleLoadSpec :
                 "deployment settle_native_batch: program settle_daily's recipe settle is not loaded; nor is it"
             b.deployments shouldBe emptyMap()
             b.deploymentFps shouldBe emptyMap()
-            b.packages.keys.filter { ".bundle/" in it }.shouldBeEmpty()
+            b.packages.keys
+                .filter { ".bundle/" in it }
+                .shouldBeEmpty()
 
             // Another replica loads it from the files stored here, and passes the same bundles over.
             val files = BundleFiles.read(dir, b.passedOver)
@@ -166,7 +168,11 @@ class WorkflowBundleLoadSpec :
 
         "a file outside the bundle is not read" {
             refusal {
-                replace(manifest("release_order"), "\"path\": \"bpmn/", "\"path\": \"../../route_order/route_order.bundle/bpmn/")
+                replace(
+                    manifest("release_order"),
+                    "\"path\": \"bpmn/",
+                    "\"path\": \"../../route_order/route_order.bundle/bpmn/",
+                )
             } shouldContain
                 "bundle release_order: ../../route_order/route_order.bundle/bpmn/release_order.bpmn is missing"
         }

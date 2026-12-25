@@ -137,9 +137,9 @@ class WorkflowRuns(
     ): Boolean {
         val inserted =
             c.exec(
-                "INSERT INTO automation.runs (id, kind, recipe, workflow, bundle_id, status, client, request_id, content_hash, " +
-                    "key, deployment, origin, callback_address, callback_correlation, caller_principal, " +
-                    "caller_roles, started_at, deadline) " +
+                "INSERT INTO automation.runs (id, kind, recipe, workflow, bundle_id, status, client, request_id, " +
+                    "content_hash, key, deployment, origin, callback_address, callback_correlation, " +
+                    "caller_principal, caller_roles, started_at, deadline) " +
                     "SELECT ?, 'workflow', ?, ?, ?, 'running', ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, " +
                     "t.at, t.at + ? * interval '1 millisecond' FROM (SELECT clock_timestamp() AS at) t " +
                     "ON CONFLICT (client, request_id) DO NOTHING",

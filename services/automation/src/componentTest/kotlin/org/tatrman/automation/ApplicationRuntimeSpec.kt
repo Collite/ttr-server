@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation
 
+import kotlinx.serialization.json.JsonArray
 import com.google.protobuf.ByteString
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -325,6 +326,31 @@ class ApplicationRuntimeSpec :
                     connection.autoCommit = true
                     connection.createStatement().use { it.execute("DROP SCHEMA IF EXISTS cz CASCADE") }
                 }
+            }
+        }
+
+        "a refresh names the bundles it passes over, and a deployment of one is answered as an unknown one" {
+            val f = fixture()
+            val operator = realm.person(roles = listOf("ops"))
+            try {
+                f.api(asShipped = true) { _ ->
+                    val refreshed = client.post("/automation/refresh") { bearerAuth(operator) }
+                    refreshed.status shouldBe HttpStatusCode.OK
+                    refreshed.bodyAsText() shouldContain
+                        "bundle release_order: manifest schemaVersion 3, this Server reads 5; it is not loaded"
+
+                    suspend fun answer(deployment: String) =
+                        client.get("/automation/deployments/$deployment") { bearerAuth(operator) }.let {
+                            it.status to it.bodyAsText().replace(deployment, "<name>")
+                        }
+                    answer("release_native_event").first shouldBe HttpStatusCode.NotFound
+                    answer("release_native_event") shouldBe answer("no_such_deployment")
+                    Json
+                        .parseToJsonElement(client.get("/automation/") { bearerAuth(operator) }.bodyAsText())
+                        .jsonObject["deployments"] shouldBe JsonArray(emptyList())
+                }
+            } finally {
+                f.close()
             }
         }
 
@@ -992,6 +1018,8 @@ private class ApplicationRuntimeFixture(
         previewAuthorityCa: Path? = null,
         previewTokenCa: Path? = null,
         extraConfig: String = "",
+        /** The service's own loader, which passes the recipes of the fixture over. */
+        asShipped: Boolean = false,
         block: suspend ApplicationTestBuilder.(Application) -> Unit,
     ) {
         val db = LedgerTestDb.db
@@ -1055,7 +1083,14 @@ private class ApplicationRuntimeFixture(
             testApplication {
                 lateinit var installed: Application
                 application {
-                    module(config)
+                    if (asShipped) {
+                        module(config)
+                    } else {
+                        module(
+                            config,
+                            loaderOf = { _, clock -> RecipeLoader(AuthorMap(emptyMap()), clock) },
+                        )
+                    }
                     installed = this
                 }
                 startApplication()

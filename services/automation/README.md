@@ -4,7 +4,8 @@ The automation service serves the automation objects of a model repository, runs
 ledger and a sealed protocol of every run. Its API is under `/automation/...`.
 
 It also holds the engine for [workflow runs](../../docs/reference/units/automation.md#workflow-runs), asked for through
-`POST /automation/requests`. No workflow is served yet.
+`POST /automation/requests`. Workflows are loaded from the served bundle; their steps cannot be performed yet, so no run can
+be asked for.
 
 Since 0.12.0 a caller no longer opens, evaluates or closes a recipe run: see
 [what is no longer served](../../docs/reference/units/automation.md#no-longer-served). Past runs stay readable.

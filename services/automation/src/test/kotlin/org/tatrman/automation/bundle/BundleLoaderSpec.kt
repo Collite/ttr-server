@@ -153,7 +153,11 @@ class BundleLoaderSpec :
         }
 
         "a deployment whose program's recipe has no bundle refuses the commit" {
-            refusal { resolve("automation/settle/settle.bundle").toFile().deleteRecursively() } shouldContainExactlyInAnyOrder
+            refusal {
+                resolve(
+                    "automation/settle/settle.bundle",
+                ).toFile().deleteRecursively()
+            } shouldContainExactlyInAnyOrder
                 listOf(
                     "deployment settle_native_event: program settle_on_document's recipe settle has no bundle",
                     "deployment settle_native_batch: program settle_daily's recipe settle has no bundle",

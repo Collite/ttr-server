@@ -45,7 +45,7 @@ are on each unit page:
 | [resolver](units/resolver.md#http-routes) | 7275 | probes |
 | [chrono](units/chrono.md), [geo](units/geo.md), [money](units/money.md) | 7120, 7121, 7122 | probes, `/refresh` |
 | [charon](units/charon.md#http-routes) | 7250 | probes, `/refresh` |
-| [automation](units/automation.md#http-routes) | 7131 | queries, reads of past runs and the descriptor under `/automation/…` |
+| [automation](units/automation.md#http-routes) | 7131 | queries, requests for workflow runs (`POST /automation/requests`), reads of past runs and the descriptor under `/automation/…` |
 | [llm-gateway](units/llm-gateway.md#http-routes) | 7280 | OpenAI-compatible `/v1/chat/completions`, `/v1/embeddings`, `/v1/models`; `/admin/keys` |
 | [health](units/health.md#http-routes) | 7000 | the status page and health rollups |
 | [identity](units/identity.md#http-routes) | 7110 | `/whois`, OPA role bundles |
