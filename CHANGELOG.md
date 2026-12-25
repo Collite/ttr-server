@@ -24,6 +24,21 @@ outside this repo could notice is in.
   After the update, compile the repository to version 5, then call `POST /automation/refresh`, or let the poll do it.
 - **`automation`: the stored files of a bundle are deleted** a day after it was last served, unless an unfinished run needs
   them. `automation_refresh_total` has a new `outcome`, `not-followed`: a replica could not load what the others serve.
+- **`charon`, `transfer-core`: contract change, a failed write into a table says what became of the rows.** Every such
+  failure was answered `endpoint_unavailable` (`UNAVAILABLE`) with "move not started", also when the commit had been carried
+  out and only its answer was lost. A caller that repeated the append could store the rows twice. Two codes are new:
+  - `write_refused` (`FAILED_PRECONDITION`): the database refused the table, the rows or the commit, nothing was written.
+  - `commit_outcome_unknown` (`UNKNOWN`): the commit was sent and nothing proves what became of it, the rows may be stored.
+    **Do not retry on it**; look at the table first.
+
+  `endpoint_unavailable` stays for a database that cannot be reached or is lost before the commit. What the database refuses,
+  which was answered with it, now answers `write_refused`. A status **without** a response message, such as
+  `DEADLINE_EXCEEDED` or an `UNAVAILABLE` that gRPC gives by itself, is to be treated like `commit_outcome_unknown`; that was
+  so before. A failure to close the source after the commit no longer hides the result. A target name that is no identifier
+  answers `invalid_identifier` (`INVALID_ARGUMENT`).
+
+  `transfer.proto` is unchanged: only the library and the answers change. In Kotlin, `CharonError` has the variants
+  `WriteRefused` and `CommitOutcomeUnknown`, so an exhaustive `when` over it needs two more branches.
 
 - **`charon`: a move with the write mode `CREATE` works on PostgreSQL.** When the table did not exist, the move failed with
   `endpoint_unavailable` and "current transaction is aborted": the look for the table had failed inside the transaction, and
@@ -58,7 +73,7 @@ outside this repo could notice is in.
   commit with SQLSTATE `26000`, or because a cached plan has changed, the PostgreSQL driver sends the commit again and reports
   success. A row write was then answered with its row counts, and an append by charon with a `MoveResult`, although
   nothing was stored. The row write now answers `row_writes commit: …`, as for every other failed commit, and charon answers
-  `endpoint_unavailable`.
+  `write_refused`.
 
 - **`dx-fixtures`: in the `hartland-mini` pack, every section of a product sheet is linked to the sheet's item.** The feed
   `mini-rag` has three more steps: `classify-sheet`, `sheet-mentions` and `sheet-item`. A section that does

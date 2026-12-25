@@ -199,6 +199,31 @@ sealed class CharonError(
             grpcStatusCode = Code.UNAVAILABLE,
         )
 
+    /** The database refused the write or its commit. Nothing was written. The
+     *  same write will usually be refused again, so it is no `UNAVAILABLE`. */
+    data class WriteRefused(
+        val target: String,
+        val detail: String,
+    ) : CharonError(
+            code = "write_refused",
+            humanMessage = "The database refused the write to '$target', nothing was written: $detail",
+            grpcStatusCode = Code.FAILED_PRECONDITION,
+        )
+
+    /** The commit was sent and got no answer, so the rows may be stored. A
+     *  caller must not repeat the move before it has looked at the target:
+     *  a repeated append can store the rows twice. */
+    data class CommitOutcomeUnknown(
+        val target: String,
+        val detail: String,
+    ) : CharonError(
+            code = "commit_outcome_unknown",
+            humanMessage =
+                "The commit to '$target' got no answer, the rows may be stored; " +
+                    "look at the target before repeating the move: $detail",
+            grpcStatusCode = Code.UNKNOWN,
+        )
+
     /** The RPC hit the gRPC deadline. The move's partial state, if any, is
      *  unwound. */
     data class DeadlineExceeded(
