@@ -82,8 +82,8 @@ Errors travel in `ResultBatch.messages` with severity ERROR.
 
 `workers_polars.local_foreign_supervisor` is a local-only HTTP supervisor (`POST /v1/foreign-dry/evaluate`, bearer
 token, Arrow stream out) that runs each request in one disposable, confined Polars container built from
-`Dockerfile.local-foreign` through Podman: read-only root, no network, no ambient environment or secrets. The
-automation service's component tests use it for dry runs. It is not part of the worker image.
+`Dockerfile.local-foreign` through Podman: read-only root, no network, no ambient environment or secrets. It is
+not part of the worker image, and nothing else in this repository calls it.
 
 ## HTTP routes
 

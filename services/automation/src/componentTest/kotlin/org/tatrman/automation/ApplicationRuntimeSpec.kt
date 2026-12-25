@@ -628,11 +628,12 @@ class ApplicationRuntimeSpec :
             }
         }
 
-        "the upkeep abandons a run an older version left open, sweeps staging and purges old route rows" {
+        "the upkeep ends the runs an older version left open or waiting, sweeps staging and purges old route rows" {
             val f = fixture()
             try {
                 val old = Ledger(Duration.ofMinutes(30), Clock.offset(appClock, Duration.ofHours(-2)))
                 val open = old.claimRun(RunOpen("release_order", callerSubject = "sub-maya")).runId
+                val waiting = waitingRun(old)
                 val history = pastRun(Clock.offset(appClock, Duration.ofDays(-401)))
                 val closed = pastRun(Clock.offset(appClock, Duration.ofDays(-2)))
                 val staged = f.stagedRun(closed.toString()).resolve("rows.arrow")
@@ -646,6 +647,7 @@ class ApplicationRuntimeSpec :
                         while (Files.exists(staged) || routeRows(history) > 0) delay(25)
                     }
                     old.findRun(open)!!.status shouldBe RunStatus.ABANDONED
+                    old.findRun(waiting)!!.status shouldBe RunStatus.FAILED
                     Files.readString(sibling) shouldBe "rows"
                     routeRows(closed) shouldBe 1L
                 }
@@ -657,6 +659,29 @@ class ApplicationRuntimeSpec :
 
 /** The clock of the service under test: [ApplicationRuntimeFixture] sets it 30 days back. */
 private val appClock = Clock.offset(Clock.systemUTC(), Duration.ofHours(-720))
+
+/** A run of `sub-maya` whose close held one row for a decision that nobody made. */
+private fun waitingRun(ledger: Ledger): UUID {
+    val id = ledger.claimRun(RunOpen("release_order", callerSubject = "sub-maya")).runId
+    val key = buildJsonObject { put("order_number", "4711") }
+    val held =
+        ApplyRow(
+            1,
+            "er.entity.order",
+            "update",
+            key,
+            set = buildJsonObject { put("held_for", "Sales") },
+            group = key,
+        )
+    ledger.completeEvaluation(
+        id,
+        EvaluationResult(VerdictSummary(mapOf("hold" to RouteSummary(1, "saved")), 0), emptyList()),
+        PreviewPlan(UUID.randomUUID().toString(), id.toString(), listOf(held), emptyList()),
+    )
+    ledger.closeCommitted(id, "sub-maya")
+    ledger.findRun(id)!!.status shouldBe RunStatus.WAITING
+    return id
+}
 
 /** A closed dry run of `sub-maya` with one proposed row and one row of route `release`, as the ledger kept it. */
 private fun pastRun(clock: Clock = appClock): UUID {

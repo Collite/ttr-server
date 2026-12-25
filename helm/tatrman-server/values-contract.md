@@ -54,7 +54,7 @@ directory names for several services. Use the key in the left column in your val
 | `money` | `money` | `services/money` | grounding — money |
 | `grounding-mcp` | `grounding-mcp` | `services/grounding-mcp` | grounding MCP door |
 | `resolver` | `resolver` | `services/resolver` | resolve core + `resolve.bind:v1` door + the cn doors (CN-P5) |
-| `automation` | `automation` | `services/automation` | the automation service — run API, ledger, protocol (AU; opt-in) |
+| `automation` | `automation` | `services/automation` | the automation service — queries, past runs, ledger, protocol (AU; opt-in) |
 | `docwh-store` | `docwh-store` | `services/docwh-store` | document warehouse — corpus store (opt-in, §5.6) |
 | `docwh-pipeline` | `docwh-pipeline` | `services/docwh-pipeline` | document warehouse — pipeline (opt-in, §5.6) |
 | `docwh-mcp` | `docwh-mcp` | `tools/docwh-mcp` | document warehouse — MCP adapter over the store (opt-in, §5.6) |
