@@ -114,9 +114,16 @@ class LettuceRedisOps(
     override fun pttl(key: ByteArray): Long = sync.pttl(key)
 
     private companion object {
-        /** One script and not MULTI: all moves share one connection, and a MULTI would take in other moves' commands. */
+        /**
+         * One script and not MULTI: all moves share one connection, and a MULTI would take in other moves' commands.
+         *
+         * With `#!lua` as the very first line Redis checks its memory limit before it copies the value for the script.
+         * Without it a refused write leaves that copy behind, and Redis refuses the small writes of others too.
+         * Redis knows this line since 7.0; an older one refuses the script.
+         */
         val SET_BOTH =
             """
+            #!lua
             if ARGV[3] == '' then
               return redis.call('MSET', KEYS[1], ARGV[1], KEYS[2], ARGV[2])
             end

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
+import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.longs.shouldBeInRange
+import io.kotest.matchers.longs.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.lettuce.core.RedisClient
@@ -15,6 +17,9 @@ import org.tatrman.testkit.containers.withMemoryLimit
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.utility.DockerImageName
 import java.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+private const val MIB = 1024 * 1024
 
 /** The one step that sets a value and its fingerprint, on a real Redis. */
 class RedisWriteSpec :
@@ -39,6 +44,14 @@ class RedisWriteSpec :
             client.shutdown()
             container.stop()
         }
+
+        fun memory(name: String): Long =
+            redis("INFO", "memory")
+                .lines()
+                .first { it.startsWith("$name:") }
+                .substringAfter(':')
+                .trim()
+                .toLong()
 
         fun bytes(text: String): ByteArray = text.toByteArray()
 
@@ -74,6 +87,28 @@ class RedisWriteSpec :
             redis("CONFIG", "SET", "maxmemory", "1")
             try {
                 shouldThrow<RedisCommandExecutionException> { set(bytes("new"), "fp-new", 60) }
+            } finally {
+                redis("CONFIG", "SET", "maxmemory", "0")
+            }
+            admin.get(bytes("k")) shouldBe bytes("old")
+            admin.get(bytes("k:schema-fp")) shouldBe bytes("fp-old")
+        }
+
+        "a large write that Redis refuses leaves none of its memory behind, and others can write at once" {
+            set(bytes("old"), "fp-old", null)
+            redis("SCRIPT", "FLUSH")
+            val room = 8L * MIB
+            redis("CONFIG", "SET", "maxmemory", "${memory("used_memory") + room}")
+            try {
+                repeat(2) {
+                    shouldThrow<RedisCommandExecutionException> {
+                        set(ByteArray(16 * MIB), "fp-new", 60)
+                    }.message shouldContain "OOM"
+                }
+                // Redis keeps the buffer of a large command for about a second.
+                eventually(5.seconds) { memory("mem_clients_normal") shouldBeLessThan 1L * MIB }
+                memory("used_memory_vm_eval") shouldBeLessThan 1L * MIB
+                redis("SET", "neighbour", "small") shouldBe "OK"
             } finally {
                 redis("CONFIG", "SET", "maxmemory", "0")
             }
