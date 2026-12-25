@@ -45,6 +45,13 @@ class NamedMembersTest :
         fun ResolveResponse.gapsOn(text: String) =
             resolutionState.gapsList.filter { it.span.text == text }.map { it.kind }
 
+        /** The state without the measured `elapsed_ms` of its rung log: two equal resolves may take different times. */
+        fun ResolveResponse.stateWithoutDurations() =
+            resolutionState
+                .toBuilder()
+                .apply { rungLogBuilderList.forEach { it.clearElapsedMs() } }
+                .build()
+
         // ── the profile, read ──────────────────────────────────────────────────────────────────
 
         "a category is named for the types its values' entities classify to, by the question's own classifier" {
@@ -452,7 +459,7 @@ class NamedMembersTest :
             val without = resolveBrno(ostrava, status = null, tokens = tokens, text = text)
 
             fuzzy.asked.any { it.query == "Ostrava DC" && MhMembers.WAREHOUSE_NAME in it.categoriesList } shouldBe true
-            with.resolutionState shouldBe without.resolutionState
+            with.stateWithoutDurations() shouldBe without.stateWithoutDurations()
             with.resolution shouldBe without.resolution
             with.hasAwaiting() shouldBe without.hasAwaiting()
         }
@@ -568,7 +575,7 @@ class NamedMembersTest :
             val with = MhMembers.resolve("Stores in TN", MhMembers.e11En(), entities = entities, status = profile)
             val without = MhMembers.resolve("Stores in TN", MhMembers.e11En(), entities = entities)
 
-            with.resolutionState shouldBe without.resolutionState
+            with.stateWithoutDurations() shouldBe without.stateWithoutDurations()
             with
                 .findingsOn("TN")
                 .single()
