@@ -50,6 +50,7 @@ import org.tatrman.ttr.metadata.source.LocalFsStorage
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.TableScanNode
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import org.tatrman.ttr.metadata.source.ModelStorage
 import org.tatrman.ttr.metadata.source.StorageFile
 import java.nio.file.Files
@@ -264,6 +265,8 @@ class TagScopeSpec :
                 val service = MetadataServiceImpl(registry, packageIndex = index)
                 service.resolveTags(request("a")).packagesList shouldBe listOf("sample")
                 Files.writeString(file, "def entity !!! broken")
+                // The source's version comes from the files' times in milliseconds: a write within the same one is no change.
+                Files.setLastModifiedTime(file, FileTime.fromMillis(Files.getLastModifiedTime(file).toMillis() + 1_000))
                 refresher.refresh("", true).single().success shouldBe false
                 (registry.read() === accepted) shouldBe true
                 testApplication {
