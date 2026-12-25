@@ -67,9 +67,12 @@ interface RedisOps {
 }
 
 /** The production impl — thin delegates onto Lettuce's sync commands. */
-class LettuceRedisOps(
+class LettuceRedisOps internal constructor(
     private val connection: StatefulRedisConnection<ByteArray, ByteArray>,
+    private val setBothScript: String,
 ) : RedisOps {
+    constructor(connection: StatefulRedisConnection<ByteArray, ByteArray>) : this(connection, SET_BOTH)
+
     private val sync get() = connection.sync()
 
     /** How often the line to Redis was lost. */
@@ -97,7 +100,7 @@ class LettuceRedisOps(
         val ttl = ttlSeconds?.toString().orEmpty().toByteArray(Charsets.UTF_8)
         val before = lostLines.get()
         try {
-            sync.eval<String>(SET_BOTH, ScriptOutputType.STATUS, arrayOf(key, otherKey), value, otherValue, ttl)
+            sync.eval<String>(setBothScript, ScriptOutputType.STATUS, arrayOf(key, otherKey), value, otherValue, ttl)
         } catch (e: RedisCommandExecutionException) {
             if (lostLines.get() == before) throw e
             // Lettuce sends a write without an answer again on the next line. This refusal is the repeat's.
@@ -113,22 +116,34 @@ class LettuceRedisOps(
 
     override fun pttl(key: ByteArray): Long = sync.pttl(key)
 
-    private companion object {
+    internal companion object {
         /**
          * One script and not MULTI: all moves share one connection, and a MULTI would take in other moves' commands.
          *
          * With `#!lua` as the very first line Redis checks its memory limit before it copies the value for the script.
          * Without it a refused write leaves that copy behind, and Redis refuses the small writes of others too.
          * Redis knows this line since 7.0; an older one refuses the script.
+         *
+         * The end clears the copy of a stored value, which would count against the memory limit until some 50 later
+         * scripts have run. The argument has to go first, else the copy is still in use. Both keys are set by then and
+         * Redis takes nothing back, so an error here would be a false refusal: it stays inside `pcall`. The inner
+         * function is needed, because a missing name fails before `pcall(name)` starts.
          */
         val SET_BOTH =
             """
             #!lua
+            local answer
             if ARGV[3] == '' then
-              return redis.call('MSET', KEYS[1], ARGV[1], KEYS[2], ARGV[2])
+              answer = redis.call('MSET', KEYS[1], ARGV[1], KEYS[2], ARGV[2])
+            else
+              redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+              answer = redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
             end
-            redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
-            return redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+            pcall(function()
+              ARGV[1] = nil
+              collectgarbage()
+            end)
+            return answer
             """.trimIndent()
     }
 }

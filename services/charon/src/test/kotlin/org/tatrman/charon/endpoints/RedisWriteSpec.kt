@@ -7,13 +7,16 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.longs.shouldBeInRange
 import io.kotest.matchers.longs.shouldBeLessThan
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.lettuce.core.RedisClient
 import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisCommandTimeoutException
 import io.lettuce.core.RedisURI
 import io.lettuce.core.codec.ByteArrayCodec
+import org.apache.arrow.vector.types.pojo.Schema
 import org.tatrman.testkit.containers.withMemoryLimit
+import org.tatrman.transfer.v1.RedisEntry
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.utility.DockerImageName
 import java.time.Duration
@@ -94,7 +97,7 @@ class RedisWriteSpec :
             admin.get(bytes("k:schema-fp")) shouldBe bytes("fp-old")
         }
 
-        "a large write that Redis refuses leaves none of its memory behind, and others can write at once" {
+        "a large write that Redis refuses leaves none of its memory behind, and others can write" {
             set(bytes("old"), "fp-old", null)
             redis("SCRIPT", "FLUSH")
             val room = 8L * MIB
@@ -105,15 +108,52 @@ class RedisWriteSpec :
                         set(ByteArray(16 * MIB), "fp-new", 60)
                     }.message shouldContain "OOM"
                 }
-                // Redis keeps the buffer of a large command for about a second.
-                eventually(5.seconds) { memory("mem_clients_normal") shouldBeLessThan 1L * MIB }
                 memory("used_memory_vm_eval") shouldBeLessThan 1L * MIB
-                redis("SET", "neighbour", "small") shouldBe "OK"
+                // The buffer of the large command counts until a timer of Redis has taken it back. A copy in the
+                // script engine would stay: only later scripts clear it, and none runs here.
+                eventually(5.seconds) { redis("SET", "neighbour", "small") shouldBe "OK" }
             } finally {
                 redis("CONFIG", "SET", "maxmemory", "0")
             }
             admin.get(bytes("k")) shouldBe bytes("old")
             admin.get(bytes("k:schema-fp")) shouldBe bytes("fp-old")
+        }
+
+        for (ttl in listOf(null, 60L)) {
+            "a large value that was stored leaves no copy in the script engine, time to live $ttl" {
+                redis("SCRIPT", "FLUSH")
+                repeat(2) { set(ByteArray(64 * MIB), "fp", ttl) }
+                memory("used_memory_vm_eval") shouldBeLessThan 1L * MIB
+                admin.strlen(bytes("k")) shouldBe 64L * MIB
+            }
+        }
+
+        "a large value can be written over itself again and again under a memory limit" {
+            redis("SCRIPT", "FLUSH")
+            redis("CONFIG", "SET", "maxmemory", "256mb")
+            try {
+                repeat(5) {
+                    set(ByteArray(64 * MIB), "fp-$it", 60)
+                    // The value itself takes 81 MiB. The rest is the command's buffer, which goes by a timer of Redis.
+                    eventually(5.seconds) { memory("used_memory") shouldBeLessThan 90L * MIB }
+                }
+            } finally {
+                redis("CONFIG", "SET", "maxmemory", "0")
+            }
+            admin.get(bytes("k:schema-fp")) shouldBe bytes("fp-4")
+        }
+
+        for ((name, clearing) in listOf("is missing" to "noSuchFunction()", "fails" to "error('no')")) {
+            "the value is stored and the move succeeds when the function that clears the copy $name" {
+                val script = LettuceRedisOps.SET_BOTH.replace("collectgarbage()", clearing)
+                script shouldContain clearing
+                set(bytes("old"), "fp-old", null)
+                val endpoint = RedisEndpoint(LettuceRedisOps(client.connect(ByteArrayCodec.INSTANCE), script))
+                endpoint.setLocation(RedisEntry.newBuilder().setKey("k").build())
+                endpoint.commit(endpoint.begin(Schema(emptyList())))
+                admin.get(bytes("k")) shouldNotBe bytes("old")
+                admin.get(bytes("k:schema-fp")) shouldNotBe bytes("fp-old")
+            }
         }
 
         "a user without the right to run EVAL gets a refusal, and the older value stays" {
