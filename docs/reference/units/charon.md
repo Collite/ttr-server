@@ -50,7 +50,21 @@ SQLSTATE of class `0A`, `22`, `23`, `26`, `40` (without `40003`), `42`, `44` or 
 transaction is in progress (`25P01`). Those speak about the transaction's work. Every other class, such as `08`, `25`, `53`,
 `57`, `58` or `XX`, can also come from a lost server or a connection pooler, so it is `commit_outcome_unknown`, as is every
 failed commit on SQL Server. A foreign table is outside this proof: when a commit reaches several foreign servers and one of
-them refuses, the others may keep their rows.
+them refuses, the others may keep their rows. A PostgreSQL server whose `lc_messages` is another
+language translates the word `ERROR`, so there every refused commit is `commit_outcome_unknown`.
+
+A failed write into **object storage, Redis or a worker** has the same codes with the same meaning. These targets have no
+append: one move writes one named object, key or DataFrame, so **repeating the same move is safe, also after
+`commit_outcome_unknown`** and after a status without a response message. It replaces the data and does not store it twice.
+
+| Target | `write_refused` | `commit_outcome_unknown` |
+|---|---|---|
+| `seaweed` | the store answers the upload or the copy to the real key with a 4xx status (not `408` or `429`) | the copy to the real key was sent and has no such answer; or the object is stored and its retention tag could not be set, which the message says |
+| `redis` | Redis answers the first `SET` with an error | that `SET` was sent and has no answer, or the fingerprint after it failed; an older value under the key may be gone |
+| `worker_df` | the worker answers `INVALID_ARGUMENT`, `FAILED_PRECONDITION`, `NOT_FOUND`, `PERMISSION_DENIED` or `UNAUTHENTICATED` | the whole DataFrame was handed over, and the call ended in another way; a full workspace keeps its code `worker_resource_exhausted` |
+
+A temporary object that cannot be deleted does not fail the move: charon logs it, and the object stays under
+`<key>.tmp.<uuid>`.
 
 When the request carries an expected schema fingerprint it is verified end to end; the fingerprint is the same
 cross-engine algorithm the workers stamp on their first batch. Charon consumes `transfer-core` (shared move types,

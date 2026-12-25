@@ -40,6 +40,19 @@ outside this repo could notice is in.
   `transfer.proto` is unchanged: only the library and the answers change. In Kotlin, `CharonError` has the variants
   `WriteRefused` and `CommitOutcomeUnknown`, so an exhaustive `when` over it needs two more branches.
 
+- **`charon`: a failed move no longer deletes a value that was in Redis before.** When a move to a `redis` target failed
+  before charon had set anything, because its source broke off or was too large, the clean-up deleted the key all the same,
+  and the older value was lost.
+- **`charon`, `transfer-core`: contract change, late failures on object storage, Redis and workers are answered truly.** They
+  could answer `endpoint_unavailable`, "move not started", although the data was stored. They now use the codes of the entry
+  above: `write_refused` when the store, Redis or the worker itself refused, `commit_outcome_unknown` when nothing proves what
+  became of the write. On these targets a repeat of the same move is safe after either code: it replaces the data.
+  - A temporary object that cannot be deleted no longer fails the move.
+  - A source that cannot be opened (a database or a store that is not there) answers `endpoint_unavailable`. It gave a bare
+    `UNKNOWN` without a response message.
+  - A worker without a workspace answers `worker_op_unsupported` (`UNIMPLEMENTED`) for a move into it.
+  - The texts of `WriteRefused` and `CommitOutcomeUnknown` no longer speak of a database, nor of an answer that did not come.
+
 - **`charon`: a move with the write mode `CREATE` works on PostgreSQL.** When the table did not exist, the move failed with
   `endpoint_unavailable` and "current transaction is aborted": the look for the table had failed inside the transaction, and
   PostgreSQL refused the `CREATE TABLE` after it. The table is now made and filled. A `CREATE` into an existing table is

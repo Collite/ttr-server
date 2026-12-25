@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
+import org.tatrman.charon.core.CommitUnknownException
 import org.tatrman.charon.core.Integrity
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
+import org.tatrman.charon.core.WriteRefusedException
 import io.lettuce.core.RedisClient
+import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisURI
 import io.lettuce.core.SetArgs
 import io.lettuce.core.api.StatefulRedisConnection
@@ -222,28 +225,46 @@ class RedisEndpoint(
             r.ttlSeconds?.let { SetArgs.Builder.ex(it) }
                 ?: SetArgs() // no TTL: SET key value (no EX)
         // Two SETs back-to-back on the same connection. Each is atomic at
-        // the server; the value + sidecar land with the same TTL. If the
-        // second SET fails the value is still visible, so it is removed.
+        // the server; the value + sidecar land with the same TTL. Once the
+        // first one is sent, only Redis's own refusal proves that nothing was set.
+        // Lettuce sends a command that waits for a lost connection again later.
         try {
-            val valueResp = ops.set(keyOf(r.key), bytes, setArgs)
-            val fpResp = ops.set(keyOf(fpKey(r.key)), fp.toByteArray(Charsets.UTF_8), setArgs)
-            log.debug(
-                "commit: redis key {} ({} bytes, value={}, fp={}, ttl={}s)",
-                r.key,
-                bytes.size,
-                valueResp,
-                fpResp,
-                r.ttlSeconds,
-            )
-        } catch (e: Exception) {
-            remove(r.key)
+            setValue(r.key, bytes, setArgs)
+            setFingerprint(r.key, fp, setArgs)
+            log.debug("commit: redis key {} ({} bytes, ttl={}s)", r.key, bytes.size, r.ttlSeconds)
+        } finally {
             r.closeAll()
             r.allocator.close()
-            throw e
         }
-        r.closeAll()
-        r.allocator.close()
         return CommitReceipt(key = r.key)
+    }
+
+    private fun setValue(
+        key: String,
+        value: ByteArray,
+        args: SetArgs,
+    ) {
+        try {
+            ops.set(keyOf(key), value, args)
+        } catch (e: RedisCommandExecutionException) {
+            throw WriteRefusedException(key, e)
+        } catch (e: Exception) {
+            throw CommitUnknownException(key, e)
+        }
+    }
+
+    /** Without its fingerprint the new value is incomplete, and the older one is gone. */
+    private fun setFingerprint(
+        key: String,
+        fingerprint: String,
+        args: SetArgs,
+    ) {
+        try {
+            ops.set(keyOf(fpKey(key)), fingerprint.toByteArray(Charsets.UTF_8), args)
+        } catch (e: Exception) {
+            remove(key)
+            throw CommitUnknownException(key, e)
+        }
     }
 
     /** Removes what a failed [commit] has set. */

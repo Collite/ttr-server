@@ -5,6 +5,7 @@ import org.apache.arrow.vector.ipc.ArrowReader
 import org.slf4j.LoggerFactory
 import org.tatrman.transfer.v1.Location
 import org.tatrman.transfer.v1.MoveResult
+import java.sql.SQLException
 
 /**
  * The single streaming pump over any Source→Target pair — the heart of the
@@ -49,7 +50,12 @@ object ArrowPipe {
 
         // 1. Open the source — fail-fast on a missing key.
         val stream =
-            source.open() ?: return Either.Left(
+            try {
+                source.open()
+            } catch (e: Exception) {
+                if (hasItsOwnCode(e)) throw e
+                return Either.Left(CharonError.EndpointUnavailable(source.ref() + ": " + e.message))
+            } ?: return Either.Left(
                 CharonError.SourceNotFound(source.kind(), source.ref()),
             )
 
@@ -84,7 +90,7 @@ object ArrowPipe {
                 } catch (e: InvalidIdentifierException) {
                     // INVALID_ARGUMENT, mapped by the executor.
                     throw e
-                } catch (e: DbWriteRefusedException) {
+                } catch (e: WriteRefusedException) {
                     return Either.Left(CharonError.WriteRefused(e.target, e.message.orEmpty()))
                 } catch (e: Exception) {
                     return Either.Left(
@@ -119,9 +125,8 @@ object ArrowPipe {
                     previousBytes = currentBytes
                 }
                 // `commit()` stays inside this try on purpose: endpoints rely on
-                // `discard()` to clean up after a *failed* commit (e.g. Seaweed's
-                // commit writes a temp key then copy+delete — only `discard`
-                // removes the temp key if the copy fails). Endpoint `discard` is
+                // `discard()` to clean up after a *failed* commit (e.g. the
+                // rollback of a table's transaction). Endpoint `discard` is
                 // idempotent w.r.t. the cleanup `commit` already did in its own
                 // `finally`, so a commit-failure → discard is safe, not a
                 // double-free (review finding, 2026-06-26).
@@ -155,10 +160,10 @@ object ArrowPipe {
             } catch (e: io.grpc.StatusRuntimeException) {
                 target.discard(writeReceipt)
                 throw e
-            } catch (e: DbWriteRefusedException) {
+            } catch (e: WriteRefusedException) {
                 target.discard(writeReceipt)
                 return Either.Left(CharonError.WriteRefused(e.target, e.message.orEmpty()))
-            } catch (e: DbCommitUnknownException) {
+            } catch (e: CommitUnknownException) {
                 // Nothing is left to unwind: after a commit was sent, a rollback means nothing.
                 return Either.Left(CharonError.CommitOutcomeUnknown(e.target, e.message.orEmpty()))
             } catch (e: Exception) {
@@ -175,6 +180,16 @@ object ArrowPipe {
             closeSource(stream, source)
         }
     }
+
+    /** Failures of a source that the executor maps to a code of their own. */
+    private fun hasItsOwnCode(e: Exception): Boolean =
+        e is InvalidIdentifierException ||
+            e is UnmappableTypeException ||
+            e is WorkerOpUnsupportedException ||
+            e is WorkerDfNotFoundException ||
+            e is SQLException ||
+            e is io.grpc.StatusException ||
+            e is io.grpc.StatusRuntimeException
 
     /** The move has its answer when its source is closed. A source that fails to close must not replace that answer: the
      *  rows may be committed. */
