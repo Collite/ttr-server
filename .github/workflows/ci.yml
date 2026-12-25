@@ -12,21 +12,6 @@ on:
     - cron: '0 5 * * 1' # XM: weekly OM conformance
 
 jobs:
-  automation-debug:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - name: AU debug-run mocked HTTP contracts
-        run: |
-          bash -n scripts/debug-run.sh
-          python3 -m unittest discover -s scripts/tests -p 'test_debug_run.py' -v
-          python3 scripts/test_metadata_ops_cert.py
-
   # The generated Backstage catalog and the docs site. `just docs-check` fails when a committed catalog
   # file differs from what scripts/catalog_gen.py writes, a unit has no docs/unit.toml,
   # `mkdocs build --strict` (the portal's techdocs-core pin, through uvx) fails on the site in docs/,
@@ -961,6 +946,9 @@ jobs:
 
       - name: self-test the release lane's Maven Central dependency check
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_central_deps.py' -v
+
+      - name: offline checks of the metadata operations certification
+        run: python3 scripts/test_metadata_ops_cert.py
 
       - name: enforce SPDX license headers
         run: bash scripts/check-spdx.sh

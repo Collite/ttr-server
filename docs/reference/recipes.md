@@ -77,4 +77,3 @@ See [run morph-studio](../how-to/run-morph-studio.md).
 
 | Recipe | What it does |
 |---|---|
-| `test-automation-debug` | the debug-run script's mocked HTTP contract checks |

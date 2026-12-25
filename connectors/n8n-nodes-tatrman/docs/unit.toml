@@ -1,1 +1,1 @@
-description = "n8n nodes that run governed automation recipes using the identity stored in the Tatrman Automation credential."
+description = "n8n nodes that start a workflow when an automation run closes, using the identity stored in the Tatrman Automation credential."

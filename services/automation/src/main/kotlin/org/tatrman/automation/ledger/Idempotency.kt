@@ -23,7 +23,7 @@ enum class RunStatus(
 
     val terminal: Boolean get() = this == CLOSED || this == FAILED || this == ABANDONED
 
-    /** The statuses this one may move to. `waiting` is left only by its last answer or `due` (D-97). */
+    /** The statuses this one may move to. `waiting` is left by its last decision, or fails when nothing can decide it. */
     val next: Set<RunStatus>
         get() =
             when (this) {

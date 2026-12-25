@@ -18,8 +18,6 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -32,52 +30,13 @@ import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import org.tatrman.automation.identity.TestRealm
-import org.tatrman.automation.ledger.HeldGroup
-import org.tatrman.automation.ledger.Ledger
-import org.tatrman.automation.ledger.RunNames
-import org.tatrman.automation.ledger.RunStatus
-import org.tatrman.automation.runner.RunFingerprints
-import org.tatrman.automation.writer.Apply
-import org.tatrman.automation.writer.DeferredContexts
-import org.tatrman.automation.writer.Held
-import java.net.URLEncoder
-import java.time.Duration
-import java.util.UUID
 
-/**
- * S2.3 T3/T4 — the dev face: 404 unless AUTOMATION_DEV_ROUTES=true; 403 identity without role.ops (D-138, the world's);
- * D-184's approvals seeding through the same approve() (201 `{id}`, 409 golden-required).
- */
+/** The approvals seed: 404 unless AUTOMATION_DEV_ROUTES=true, 403 without role.ops, and through the same approve(). */
 class DevRoutesSpec :
     StringSpec({
         val realm = TestRealm()
         afterSpec { realm.close() }
         val bundle = BundleFixture.load()
-        val id = UUID.randomUUID()
-        val ledger = mockk<Ledger>()
-        every { ledger.heldGroup(any(), any()) } answers {
-            HeldGroup(
-                id,
-                UUID.randomUUID(),
-                RunStatus.WAITING,
-                "held",
-                RunNames("release_order", "release_on_placement", "release_native_event", bundle.id, "maya"),
-                RunFingerprints(null, null, null, null, null),
-                emptyList(),
-                emptyList(),
-                emptyList(),
-                Duration.ofMinutes(30),
-            )
-        }
-        val held =
-            Held(
-                ledger,
-                Apply(mockk(), BundleFixture.clock),
-                DeferredContexts { _, _, _ -> error("no apply before the role check") },
-                { bundle },
-                BundleFixture.clock,
-            )
-        val group = URLEncoder.encode("""{"order_number":"4711"}""", Charsets.UTF_8)
         val written = mutableListOf<org.tatrman.automation.bundle.ApprovalRecord>()
         val approver = Approver({ bundle }, ApprovalBook { it.also(written::add) }, { BundleFixture.clock.instant() })
         val recipe = "release_order"
@@ -93,7 +52,7 @@ class DevRoutesSpec :
         suspend fun post(
             enabled: Boolean,
             token: String,
-            path: String = "/automation/dev/runs/$id/held/$group/commit",
+            path: String,
             body: String? = null,
         ): Pair<HttpStatusCode, String> {
             var answer: Pair<HttpStatusCode, String>? = null
@@ -113,7 +72,7 @@ class DevRoutesSpec :
                             ),
                         )
                     }
-                    routing { authenticate(AUTOMATION_AUTH) { devRoutes(enabled, held, approver, { bundle }) } }
+                    routing { authenticate(AUTOMATION_AUTH) { devRoutes(enabled, approver, { bundle }) } }
                 }
                 val response =
                     client.post(path) {
@@ -126,16 +85,6 @@ class DevRoutesSpec :
                 answer = response.status to response.bodyAsText()
             }
             return answer!!
-        }
-
-        "the dev routes answer 404 unless AUTOMATION_DEV_ROUTES=true" {
-            post(enabled = false, realm.person()).first shouldBe HttpStatusCode.NotFound
-        }
-
-        "a caller outside the world's role.ops is 403 identity, before any apply" {
-            val (status, body) = post(enabled = true, realm.person(roles = listOf("hartland-sales-managers")))
-            status shouldBe HttpStatusCode.Forbidden
-            Json.parseToJsonElement(body).jsonObject["error"]!!.jsonObject["code"] shouldBe JsonPrimitive("identity")
         }
 
         "the approvals seed is 404 unless AUTOMATION_DEV_ROUTES=true, and 403 without role.ops; nothing is written" {

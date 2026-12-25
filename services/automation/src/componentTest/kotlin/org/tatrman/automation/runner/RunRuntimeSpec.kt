@@ -24,9 +24,6 @@ import org.tatrman.automation.bundle.*
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.*
-import org.tatrman.automation.obs.AdHocTelemetry
-import org.tatrman.automation.obs.WriteObservations
-import org.tatrman.automation.obs.WriteTelemetry
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.ValuesNode
@@ -54,16 +51,13 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import org.tatrman.ttr.metadata.model.RunAsRef as ModelRunAs
 
-/** Real ledger + default pgmq adapter + workers + executor; only Query is a canned governed dependency. */
+/** The real ledger and executor, driven by [RecipeRuns]; only Query is a canned governed dependency. */
 class RunRuntimeComponentSpec :
     StringSpec({
         LedgerTestDb.ready()
-        val observations = WriteObservations()
         beforeEach {
             LedgerTestDb.reset()
-            observations.reset()
         }
-        afterSpec { observations.close() }
 
         "dry H-1 journals exactly plan() in one preview batch stable across repeated close" {
             val root = ApprovalFixture.copyTo(tempdir().toPath().resolve("ddl-catalog"))
@@ -1201,8 +1195,8 @@ class RunRuntimeComponentSpec :
         /**
          * D-206 (F5) + D-210: two runs of one program over overlapping windows, evaluated by the real producers — the
          * second ([second], [advance] later) plans [entity] rows whose ids its own run seeded and whose [changed] value
-         * differs from the first's; they settle on what the first applied all the same (an insert on a business key: the
-         * first proposal stands), and no row reaches the door.
+         * differs from the first's; the ledger settles them on what the first applied all the same (an insert on a business
+         * key: the first proposal stands).
          */
         suspend fun settlesAcrossRuns(
             first: DurableRuntimeFixture,
@@ -1212,12 +1206,12 @@ class RunRuntimeComponentSpec :
             changed: String,
             between: () -> Unit = {},
         ) {
-            val runtimes = mutableListOf<RunRuntime>()
+            val runtimes = mutableListOf<RecipeRuns>()
             try {
                 suspend fun evaluated(
                     f: DurableRuntimeFixture,
                     key: String,
-                ): Pair<UUID, RunContext> {
+                ): UUID {
                     val runtime = f.start().also { runtimes += it }
                     val opened = runtime.sessions.open("release_order", f.request.copy(idempotencyKey = key), f.caller)
                     val id = UUID.fromString(opened.response.runId)
@@ -1232,12 +1226,12 @@ class RunRuntimeComponentSpec :
                         }
                     }
                     runtime.shutdown()
-                    return id to opened.context!!
+                    return id
                 }
-                val (one, _) = evaluated(first, "f5-first")
+                val one = evaluated(first, "f5-first")
                 second.base.now = first.base.now.plus(advance)
                 between()
-                val (two, context) = evaluated(second, "f5-second")
+                val two = evaluated(second, "f5-second")
                 val theirs = first.ledger.readRunBatch(one, first.caller.sub)
                 first.ledger.recordApply(
                     UUID.fromString(theirs.batch),
@@ -1255,40 +1249,11 @@ class RunRuntimeComponentSpec :
                 (mine.map { it.key }.toSet() intersect earlier.map { it.key }.toSet()) shouldBe emptySet()
                 // D-210: the planned value differs too (a window-relative `due`, a changed writer argument).
                 mine.map { it.row!![changed] } shouldNotBe earlier.map { it.row!![changed] }
-                val recorded = mutableListOf<org.tatrman.automation.writer.RowOutcome>()
-                val metadata = requireNotNull(context.previewMetadata)
-                org.tatrman.automation.writer
-                    .Apply(Door { error("a settled row reaches no door") }, second.clock)
-                    .apply(
-                        org.tatrman.automation.writer.ApplyInput(
-                            two,
-                            context.world,
-                            context.identity,
-                            context.modelFp,
-                            state.deadline,
-                            mine,
-                            state.actions,
-                            requireNotNull(metadata.planSource),
-                            metadata.entities,
-                            emptyList(),
-                            settled = state.settled,
-                        ),
-                        object : org.tatrman.automation.writer.ApplyJournal {
-                            override fun begin(
-                                seqs: List<Int>,
-                                request: String,
-                            ) = error("a settled row is never sent")
-
-                            override fun release(seqs: List<Int>) = Unit
-
-                            override fun record(outcomes: List<org.tatrman.automation.writer.RowOutcome>) {
-                                recorded += outcomes
-                            }
-                        },
-                    )
-                recorded.map { it.seq } shouldBe mine.map { it.seq }
-                recorded.map { it.status to it.error }.toSet() shouldBe
-                    setOf("skipped" to org.tatrman.automation.writer.RowOutcome.SETTLED)
+                mine
+                    .map {
+                        org.tatrman.automation.writer.RowIdentity
+                            .of(it)
+                    }.all { it in state.settled } shouldBe true
             } finally {
                 runtimes.forEach { runCatching { it.shutdown() } }
                 first.close()
@@ -1478,11 +1443,7 @@ class RunRuntimeComponentSpec :
             }
         }
 
-        // ---- S2.2: the apply through the door, end to end (open → evaluate → close) ----
-
-        fun sqlAuto(text: String) = wetSql(text)
-
-        fun query(text: String): List<List<String?>> = wetQuery(text)
+        // ---- a wet run, end to end (open → evaluate → close) ----
 
         fun wetFixture(
             protocol: String? = null,
@@ -1490,7 +1451,6 @@ class RunRuntimeComponentSpec :
             initial: String = "held",
             keys: List<String> = listOf("4711"),
             wire: String = "release",
-            observe: WriteTelemetry? = null,
         ) = wetRuntimeFixture(
             tempdir(prefix = "automation-bundles-").toPath(),
             protocol,
@@ -1498,512 +1458,9 @@ class RunRuntimeComponentSpec :
             initial,
             keys,
             wire,
-            writeTelemetry = observe,
         )
 
         fun dropWet() = dropWetRuntime()
-
-        "a committed H-1 run applies through the door; a second run is idempotent; a dry run sends no row_writes" {
-            val (f, fake, _) = wetFixture()
-            val runtime = f.start()
-            try {
-                val wet = f.request.copy(dryRun = null)
-
-                suspend fun run(request: OpenRequest): UUID {
-                    val id =
-                        UUID.fromString(
-                            runtime.sessions
-                                .open("release_order", request, f.caller)
-                                .response.runId,
-                        )
-                    runtime.sessions.evaluate(id, f.caller)
-                    runtime.closer.close(id, f.caller).status shouldBe "closed"
-                    return id
-                }
-                val first = run(wet)
-                val batch = runtime.status.batch(first, f.caller)
-                batch.mode shouldBe "auto"
-                batch.statuses
-                    .filter {
-                        it.status != "applied"
-                    }.map { "${batch.rows[it.seq - 1]} ${it.error}" } shouldBe
-                    emptyList()
-                transaction { Batches.selectAll().where { Batches.run eq first }.single()[Batches.state] } shouldBe
-                    "committed"
-                query("SELECT run, order_number, route FROM wet_runtime.release_order_verdict") shouldBe
-                    listOf(listOf("$first", "4711", "release"))
-                query("SELECT run FROM wet_runtime.release_order_verdict_current") shouldBe listOf(listOf("$first"))
-                // The held order is transitioned, with its history row.
-                query("SELECT state FROM public.sales_order") shouldBe listOf(listOf("released"))
-                query("SELECT from_state, to_state, run, by FROM wet_runtime.state_history") shouldBe
-                    listOf(listOf("held", "released", "$first", "maya"))
-                val transition = batch.rows.single { it.op == "transition" }
-                batch.statuses.single { it.seq == transition.seq }.prior shouldBe
-                    buildJsonObject { put("state", "held") }
-                val writes =
-                    runtime.protocol
-                        .read(
-                            first,
-                            f.caller,
-                        ).sections
-                        .getValue("writes")
-                        .last()
-                        .payload.jsonObject
-                writes["state"] shouldBe JsonPrimitive("committed")
-                writes["applied"] shouldBe JsonPrimitive(batch.rows.size)
-                fake.writes.map { it.world } shouldBe listOf("w-auto", "w-erp", "w-auto")
-                fake.writes.forEach { it.context.userId shouldBe "maya" }
-                // A second run: released → released is silent (no history), verdicts accumulate, current moves.
-                f.base.now = f.base.now.plusSeconds(60)
-                val second = run(wet)
-                runtime.status
-                    .batch(second, f.caller)
-                    .statuses
-                    .map { it.status }
-                    .toSet() shouldBe setOf("applied")
-                query("SELECT count(*) FROM wet_runtime.state_history") shouldBe listOf(listOf("1"))
-                query("SELECT count(*) FROM wet_runtime.release_order_verdict") shouldBe listOf(listOf("2"))
-                query("SELECT run FROM wet_runtime.release_order_verdict_current") shouldBe listOf(listOf("$second"))
-                // A dry run plans the same rows and sends zero row_writes requests (R217-L5).
-                val sent = f.rowWrites.get()
-                f.base.now = f.base.now.plusSeconds(60)
-                val dry = run(f.request)
-                runtime.status.batch(dry, f.caller).mode shouldBe "preview"
-                f.rowWrites.get() shouldBe sent
-                query("SELECT count(*) FROM wet_runtime.release_order_verdict") shouldBe listOf(listOf("2"))
-            } finally {
-                runtime.shutdown()
-                f.close()
-                dropWet()
-            }
-        }
-
-        suspend fun decideHeldRows(observed: Boolean) {
-            val observe = observations.telemetry.takeIf { observed }
-            val (f, fake, _) =
-                wetFixture(
-                    keys = listOf("4711", "4712"),
-                    wire = "release_confirmed",
-                    initial = "placed",
-                    observe = observe,
-                )
-            sqlAuto("INSERT INTO public.sales_order VALUES ('4712', 'placed', NULL)")
-            val runtime = f.start()
-            try {
-                val id =
-                    UUID.fromString(
-                        runtime.sessions
-                            .open(
-                                "release_order",
-                                f.request.copy(
-                                    dryRun = null,
-                                    port =
-                                        buildJsonObject {
-                                            put(
-                                                "keys",
-                                                JsonArray(listOf(JsonPrimitive("4711"), JsonPrimitive("4712"))),
-                                            )
-                                        },
-                                ),
-                                f.caller,
-                            ).response.runId,
-                    )
-                runtime.sessions.evaluate(id, f.caller)
-                val pinned = requireNotNull(runtime.sessions.pinned(id))
-                val close = runtime.closer.close(id, f.caller)
-                close.status shouldBe "waiting"
-                close.batch.state shouldBe "held"
-                // The verdict rows committed `auto`; the ERP transitions wait.
-                query("SELECT order_number FROM wet_runtime.release_order_verdict ORDER BY 1") shouldBe
-                    listOf(listOf("4711"), listOf("4712"))
-                query("SELECT order_number, state FROM public.sales_order ORDER BY 1") shouldBe
-                    listOf(listOf("4711", "placed"), listOf("4712", "placed"))
-                val batch = runtime.status.batch(id, f.caller)
-                batch.mode shouldBe "hold"
-                val held = batch.rows.filter { it.group != null }
-                held.map { it.op }.toSet() shouldBe setOf("transition")
-                held.map { it.group } shouldBe
-                    listOf("4711", "4712").map { buildJsonObject { put("order_number", it) } }
-                held.forEach { r -> r.group shouldBe r.key }
-                batch.statuses
-                    .filter { s -> s.seq in held.map { it.seq } }
-                    .map { it.status } shouldBe listOf("staged", "staged")
-                batch.statuses
-                    .filter { s -> s.seq !in held.map { it.seq } }
-                    .map { it.status }
-                    .toSet() shouldBe setOf("applied")
-                val sealed = runtime.protocol.read(id, f.caller).sections
-                sealed.getValue("automation").last().payload shouldBe buildJsonObject { put("sealed", true) }
-                sealed.getValue("writes").last().payload.jsonObject.let {
-                    it["state"] shouldBe JsonPrimitive("held")
-                    it["held"] shouldBe JsonPrimitive(2)
-                    it["groups"] shouldBe JsonPrimitive(2)
-                }
-                // Waiting is never abandoned (D-97), however late. Three days on, the run's own deadline (open + its
-                // batch budget) has long passed; every decision below is bounded by its own budget instead (D-186 (b)).
-                f.base.now = f.base.now.plusSeconds(3 * 86_400)
-                f.ledger.abandonExpiredRuns().contains(id) shouldBe false
-                f.ledger.findRun(id)!!.status shouldBe RunStatus.WAITING
-                // A retried close answers the waiting state again.
-                runtime.closer.close(id, f.caller).status shouldBe "waiting"
-
-                val door =
-                    QueryDoor(
-                        fake,
-                        emptyMap(),
-                        ServiceTokens(emptyMap(), { error("unused") }),
-                        mapOf("demo/erp_db" to "w-erp", "demo/automation_db" to "w-auto"),
-                    )
-
-                fun decider(served: Bundle = f.served) =
-                    org.tatrman.automation.writer.Held(
-                        f.ledger,
-                        org.tatrman.automation.writer
-                            .Apply(door, f.clock, observe),
-                        org.tatrman.automation.writer
-                            .BundleDeferredContexts(
-                                { null },
-                                ServiceTokens(emptyMap(), { error("unused") }),
-                            ) { pinned },
-                        { served },
-                        f.clock,
-                    )
-                val ops =
-                    Caller("sub-olga", "olga", emptySet(), TokenKind.PERSON, "t", groups = setOf("hartland-ops"))
-                val k4711 = buildJsonObject { put("order_number", "4711") }
-                val k4712 = buildJsonObject { put("order_number", "4712") }
-                // role.ops through the world's `def role ops` (hartland-ops); Maya is not in it.
-                shouldThrow<AutomationException> { decider().commitHeld(id, k4711, f.caller) }.code shouldBe
-                    ErrorCode.IDENTITY
-                // D-99: a refresh that moved the recipe's text fp supersedes the held group; nothing is applied.
-                val r = f.served.recipes.getValue("release_order")
-                val moved = r.recipe.copy(fingerprints = r.recipe.fingerprints.copy(text = "sha256:moved"))
-                val refreshed =
-                    f.served.copy(
-                        recipes =
-                            f.served.recipes + ("release_order" to r.copy(recipe = moved)),
-                    )
-                val writesBefore = fake.writes.size
-                val superseded = shouldThrow<AutomationException> { decider(refreshed).commitHeld(id, k4711, ops) }
-                superseded.code shouldBe ErrorCode.SUPERSEDED
-                superseded.detail!!.jsonObject["differs"] shouldBe JsonArray(listOf(JsonPrimitive("text")))
-                fake.writes.size shouldBe writesBefore
-                query("SELECT state FROM public.sales_order WHERE order_number = '4711'") shouldBe
-                    listOf(listOf("placed"))
-                observations.outcomes(id) shouldBe if (observed) listOf("group/acknowledged") else emptyList()
-                // commitHeld applies that group only.
-                val committed = decider().commitHeld(id, k4711, ops)
-                committed.applied shouldBe 1
-                committed.runStatus shouldBe "waiting"
-                query("SELECT order_number, state FROM public.sales_order ORDER BY 1") shouldBe
-                    listOf(listOf("4711", "released"), listOf("4712", "placed"))
-                query("SELECT from_state, to_state, run FROM wet_runtime.state_history") shouldBe
-                    listOf(listOf("placed", "released", "$id"))
-                // A second identical commit answers the first outcome and sends nothing.
-                val sent = fake.writes.size
-                decider().commitHeld(id, k4711, ops).applied shouldBe 1
-                fake.writes.size shouldBe sent
-                // rejectHeld marks the group's rows skipped and records who; the last decision closes the run.
-                val rejected = decider().rejectHeld(id, k4712, ops)
-                rejected.discarded shouldBe 1
-                rejected.runStatus shouldBe "closed"
-                query("SELECT state FROM public.sales_order WHERE order_number = '4712'") shouldBe
-                    listOf(listOf("placed"))
-                observations.outcomes(id) shouldBe
-                    if (observed) {
-                        listOf(
-                            "group/acknowledged",
-                            "group/acknowledged",
-                            "history/acknowledged",
-                        )
-                    } else {
-                        emptyList()
-                    }
-                val after = f.ledger.readRunBatch(id, f.caller.sub)
-                after.mode shouldBe "auto"
-                val row4712 = held.single { it.group == k4712 }.seq
-                after.statuses.single { it.seq == row4712 }.let {
-                    it.status shouldBe "skipped"
-                    it.error shouldBe "rejected"
-                    it.decided!!["by"] shouldBe JsonPrimitive("olga")
-                    it.decided!!["decision"] shouldBe JsonPrimitive("reject")
-                }
-                f.ledger.findRun(id)!!.status shouldBe RunStatus.CLOSED
-                transaction {
-                    Batches.selectAll().where { Batches.run eq id }.single().let {
-                        it[Batches.state] shouldBe "committed"
-                        it[Batches.committedBy] shouldBe "olga"
-                    }
-                }
-                val entries =
-                    runtime.protocol
-                        .read(id, f.caller)
-                        .sections
-                        .getValue("writes")
-                        .map { it.payload.jsonObject }
-                        .filter { it["after_seal"] == JsonPrimitive(true) }
-                entries.map { it["event"] } shouldBe
-                    listOf(JsonPrimitive("held-commit"), JsonPrimitive("held-reject"))
-                entries.map { it["by"] } shouldBe listOf(JsonPrimitive("olga"), JsonPrimitive("olga"))
-                entries.last()["last"] shouldBe JsonPrimitive(true)
-            } finally {
-                runtime.shutdown()
-                f.close()
-                dropWet()
-            }
-        }
-
-        for (observed in listOf(false, true)) {
-            "a held commit and reject settle their keys (telemetry = $observed)" {
-                decideHeldRows(observed)
-            }
-        }
-
-        "review-258 B3/B4: an interrupted held commit keeps the run waiting; its retry re-reads, never resends" {
-            val (f, fake, _) =
-                wetFixture(
-                    keys = listOf("4711", "4712"),
-                    wire = "release_confirmed",
-                    initial = "placed",
-                    observe = observations.telemetry,
-                )
-            sqlAuto("INSERT INTO public.sales_order VALUES ('4712', 'placed', NULL)")
-            val runtime = f.start()
-            try {
-                val id =
-                    UUID.fromString(
-                        runtime.sessions
-                            .open(
-                                "release_order",
-                                f.request.copy(
-                                    dryRun = null,
-                                    port =
-                                        buildJsonObject {
-                                            put("keys", JsonArray(listOf(JsonPrimitive("4711"), JsonPrimitive("4712"))))
-                                        },
-                                ),
-                                f.caller,
-                            ).response.runId,
-                    )
-                runtime.sessions.evaluate(id, f.caller)
-                val pinned = requireNotNull(runtime.sessions.pinned(id))
-                runtime.closer.close(id, f.caller).status shouldBe "waiting"
-                val door =
-                    QueryDoor(
-                        fake,
-                        emptyMap(),
-                        ServiceTokens(emptyMap(), { error("unused") }),
-                        mapOf("demo/erp_db" to "w-erp", "demo/automation_db" to "w-auto"),
-                    )
-                val decider =
-                    org.tatrman.automation.writer.Held(
-                        f.ledger,
-                        org.tatrman.automation.writer
-                            .Apply(door, f.clock, observations.telemetry),
-                        org.tatrman.automation.writer
-                            .BundleDeferredContexts(
-                                { null },
-                                ServiceTokens(emptyMap(), { error("unused") }),
-                            ) { pinned },
-                        { f.served },
-                        f.clock,
-                    )
-                val ops = Caller("sub-olga", "olga", emptySet(), TokenKind.PERSON, "t", groups = setOf("hartland-ops"))
-                val k4711 = buildJsonObject { put("order_number", "4711") }
-                val k4712 = buildJsonObject { put("order_number", "4712") }
-
-                // A's transition commits in the ERP, but the answer is lost: no decision is recorded over it.
-                fake.loseCommit = { it.world == "w-erp" }
-                val lost = shouldThrow<AutomationException> { decider.commitHeld(id, k4711, ops) }
-                fake.loseCommit = { false }
-                lost.code shouldBe ErrorCode.CLOSE_NOT_READY
-                lost.detail!!.jsonObject["reason"] shouldBe JsonPrimitive("unresolved-outcome")
-                query("SELECT state FROM public.sales_order WHERE order_number = '4711'") shouldBe
-                    listOf(listOf("released"))
-                f.ledger.findRun(id)!!.status shouldBe RunStatus.WAITING
-                // A commit that already sent rows cannot be rejected.
-                shouldThrow<AutomationException> {
-                    decider.rejectHeld(
-                        id,
-                        k4711,
-                        ops,
-                    )
-                }.detail!!.jsonObject["reason"] shouldBe
-                    JsonPrimitive("commit-started")
-
-                // B4: deciding B while A has no decision does not close the run.
-                decider.rejectHeld(id, k4712, ops).runStatus shouldBe "waiting"
-                f.ledger.findRun(id)!!.status shouldBe RunStatus.WAITING
-                transaction {
-                    Batches.selectAll().where { Batches.run eq id }.single()[Batches.state] shouldBe "held"
-                }
-
-                // A's retry re-reads the ERP row (one probe, nothing written), finds the transition there, does not
-                // resend it, records A's decision, and that last decision closes the run.
-                val erpBefore = fake.writes.filter { it.world == "w-erp" }.map { it.context.correlationId }
-                val committed = decider.commitHeld(id, k4711, ops)
-                val erpAfter = fake.writes.filter { it.world == "w-erp" }.map { it.context.correlationId }
-                (erpAfter - erpBefore.toSet()).map { it.substringAfter('/').substringBefore('/') } shouldBe
-                    listOf("reconcile")
-                observations.outcomes(id) shouldBe listOf("group/acknowledged", "group/unknown")
-                committed.applied shouldBe 1
-                committed.runStatus shouldBe "closed"
-                query("SELECT state FROM public.sales_order WHERE order_number = '4711'") shouldBe
-                    listOf(listOf("released"))
-                f.ledger.findRun(id)!!.status shouldBe RunStatus.CLOSED
-                f.ledger
-                    .readRunBatch(id, f.caller.sub)
-                    .statuses
-                    .filter { it.decided != null }
-                    .map { (it.decided!!["decision"] as JsonPrimitive).content }
-                    .sorted() shouldBe listOf("commit", "reject")
-            } finally {
-                runtime.shutdown()
-                f.close()
-                dropWet()
-            }
-        }
-
-        "review-258 B3 (D-188): a held retry resends only a transition its CAS still guards; a moved row stays held" {
-            val (f, fake, _) =
-                wetFixture(
-                    keys = listOf("4711", "4712"),
-                    wire = "release_confirmed",
-                    initial = "placed",
-                    observe = observations.telemetry,
-                )
-            sqlAuto("INSERT INTO public.sales_order VALUES ('4712', 'placed', NULL)")
-            val runtime = f.start()
-            try {
-                val id =
-                    UUID.fromString(
-                        runtime.sessions
-                            .open(
-                                "release_order",
-                                f.request.copy(
-                                    dryRun = null,
-                                    port =
-                                        buildJsonObject {
-                                            put("keys", JsonArray(listOf(JsonPrimitive("4711"), JsonPrimitive("4712"))))
-                                        },
-                                ),
-                                f.caller,
-                            ).response.runId,
-                    )
-                runtime.sessions.evaluate(id, f.caller)
-                val pinned = requireNotNull(runtime.sessions.pinned(id))
-                runtime.closer.close(id, f.caller).status shouldBe "waiting"
-                val door =
-                    QueryDoor(
-                        fake,
-                        emptyMap(),
-                        ServiceTokens(emptyMap(), { error("unused") }),
-                        mapOf("demo/erp_db" to "w-erp", "demo/automation_db" to "w-auto"),
-                    )
-                // The ERP apply request is lost before it reaches the ERP; re-reads pass.
-                val dropping =
-                    object : Door {
-                        override suspend fun read(read: DoorRead) = door.read(read)
-
-                        override suspend fun write(write: DoorWrite): WriteResult {
-                            if (write.storage == "erp_db" && write.label.startsWith("apply/")) {
-                                throw DoorWriteFailure.Unknown("worker_execution_failed", "connection lost")
-                            }
-                            return door.write(write)
-                        }
-                    }
-
-                fun decider(d: Door) =
-                    org.tatrman.automation.writer.Held(
-                        f.ledger,
-                        org.tatrman.automation.writer
-                            .Apply(d, f.clock, observations.telemetry),
-                        org.tatrman.automation.writer
-                            .BundleDeferredContexts(
-                                { null },
-                                ServiceTokens(emptyMap(), { error("unused") }),
-                            ) { pinned },
-                        { f.served },
-                        f.clock,
-                    )
-                val ops = Caller("sub-olga", "olga", emptySet(), TokenKind.PERSON, "t", groups = setOf("hartland-ops"))
-                val k4711 = buildJsonObject { put("order_number", "4711") }
-                val k4712 = buildJsonObject { put("order_number", "4712") }
-
-                fun erpLabels() =
-                    fake.writes.filter { it.world == "w-erp" }.map {
-                        it.context.correlationId
-                            .substringAfter('/')
-                            .substringBefore('/')
-                    }
-
-                // 4711: lost before it landed; the order is still placed, a state its compare-and-set accepts → resent.
-                shouldThrow<AutomationException> { decider(dropping).commitHeld(id, k4711, ops) }.code shouldBe
-                    ErrorCode.CLOSE_NOT_READY
-                query("SELECT state FROM public.sales_order WHERE order_number = '4711'") shouldBe
-                    listOf(listOf("placed"))
-                val before = erpLabels().size
-                val committed = decider(door).commitHeld(id, k4711, ops)
-                erpLabels().drop(before) shouldBe listOf("reconcile", "apply")
-                committed.applied shouldBe 1
-                committed.runStatus shouldBe "waiting"
-                query("SELECT state FROM public.sales_order WHERE order_number = '4711'") shouldBe
-                    listOf(listOf("released"))
-                query("SELECT from_state, to_state FROM wet_runtime.state_history") shouldBe
-                    listOf(listOf("placed", "released"))
-
-                // 4712: lost, and another writer has moved the order on: no proof either way, nothing resent, undecided.
-                shouldThrow<AutomationException> { decider(dropping).commitHeld(id, k4712, ops) }
-                sqlAuto("UPDATE public.sales_order SET state = 'cancelled' WHERE order_number = '4712'")
-                val sent = erpLabels().size
-                val stuck = shouldThrow<AutomationException> { decider(door).commitHeld(id, k4712, ops) }
-                stuck.code shouldBe ErrorCode.CLOSE_NOT_READY
-                stuck.detail!!.jsonObject["reason"] shouldBe JsonPrimitive("unresolved-outcome")
-                erpLabels().drop(sent) shouldBe listOf("reconcile")
-                query("SELECT state FROM public.sales_order WHERE order_number = '4712'") shouldBe
-                    listOf(listOf("cancelled"))
-                observations.outcomes(id) shouldBe
-                    listOf(
-                        "group/acknowledged",
-                        "group/unknown",
-                        "group/acknowledged",
-                        "history/acknowledged",
-                        "group/unknown",
-                    )
-                f.ledger.findRun(id)!!.status shouldBe RunStatus.WAITING
-            } finally {
-                runtime.shutdown()
-                f.close()
-                dropWet()
-            }
-        }
-
-        "an auto close after its executor is gone refuses instead of re-resolving a newer bundle" {
-            val (f, fake, _) = wetFixture()
-            val runtime = f.start()
-            try {
-                val id =
-                    UUID.fromString(
-                        runtime.sessions
-                            .open("release_order", f.request.copy(dryRun = null), f.caller)
-                            .response.runId,
-                    )
-                runtime.sessions.evaluate(id, f.caller)
-                runtime.shutdown()
-                val restarted = f.start()
-                try {
-                    shouldThrow<AutomationException> { restarted.closer.close(id, f.caller) }.code shouldBe
-                        ErrorCode.CLOSE_NOT_READY
-                    fake.writes.size shouldBe 0
-                } finally {
-                    restarted.shutdown()
-                }
-            } finally {
-                runtime.shutdown()
-                f.close()
-                dropWet()
-            }
-        }
 
         "protocol: on_route omits the document when every route is none, and keeps it when a route fired" {
             for (routed in listOf(false, true)) {
@@ -2042,255 +1499,6 @@ class RunRuntimeComponentSpec :
                 }
             }
         }
-
-        "runtime maintenance collects abandoned orphans and closed previews release only after grace" {
-            val f = DurableRuntimeFixture()
-            val abandoned = f.ledger.claimRun(RunOpen("orphan", callerSubject = f.caller.sub)).runId
-            f.ledger.markStatus(abandoned, RunStatus.ABANDONED)
-            val store = LocalStagingStore(f.stagingRoot)
-            store.putIfAbsent("runs/$abandoned/orphan.arrow", byteArrayOf(1))
-            val runtime = f.start()
-            try {
-                eventually { !Files.exists(f.stagingRoot.resolve("runs/$abandoned")) }
-                val opened = runtime.sessions.open("release_order", f.request, f.caller)
-                val id = UUID.fromString(opened.response.runId)
-                runtime.sessions.evaluate(id, f.caller)
-                runtime.closer.close(id, f.caller)
-                val protocol = runtime.protocol.read(id, f.caller)
-                runtime.sweeper.sweep()
-                Files.exists(f.stagingRoot.resolve("runs/$id")) shouldBe true
-                f.base.now = f.base.now.plusSeconds(3600)
-                runtime.sweeper.sweep()
-                Files.exists(f.stagingRoot.resolve("runs/$id")) shouldBe false
-                transaction {
-                    RunOutputs.selectAll().where { RunOutputs.run eq id }.all { it[RunOutputs.releasedAt] != null }
-                } shouldBe true
-                runtime.protocol.read(id, f.caller) shouldBe protocol
-                runtime.status.read(id, f.caller).status shouldBe "closed"
-                f.reads.get() shouldBe 2
-            } finally {
-                runtime.shutdown()
-                f.close()
-            }
-        }
-
-        "the assembled runtime uses the configured clock through durable dispatch, staging and decision commit" {
-            val f = DurableRuntimeFixture()
-            val runtime = f.start()
-            try {
-                val opened = runtime.sessions.open("release_order", f.request, f.caller)
-                val id = UUID.fromString(opened.response.runId)
-                opened.context!!.startedAt shouldBe f.clock.instant()
-                runtime.sessions
-                    .evaluate(id, f.caller)!!
-                    .verdict.routes
-                    .getValue("release")
-                    .rowCount shouldBe 1L
-                f.ledger.findRun(id)!!.status shouldBe RunStatus.EVALUATED
-                f.ledger
-                    .findRun(id)!!
-                    .open.asOf shouldBe f.clock.instant()
-                transaction { RunOutputs.selectAll().where { RunOutputs.run eq id }.count() } shouldBe 2L
-                transaction {
-                    RunProtocol.selectAll().where { RunProtocol.run eq id }.count()
-                } shouldBe 6L // Opening + two outputs + decision + action preview + write preview.
-                eventually {
-                    transaction { RunEvaluations.selectAll().single()[RunEvaluations.archivedAt] != null }
-                }
-                transaction {
-                    val ticket = RunEvaluations.selectAll().single()
-                    ticket[RunEvaluations.owner] shouldBe runtime.owner
-                    (ticket[RunEvaluations.claimedAt] != null) shouldBe true
-                }
-                f.reads.get() shouldBe 2
-                runtime.sessions.open("release_order", f.request, f.caller).httpStatus shouldBe 202
-                runtime.sessions
-                    .evaluate(id, f.caller)!!
-                    .verdict.none shouldBe 0L
-                f.reads.get() shouldBe 2
-                val document = runtime.protocol.read(id, f.caller)
-                val progress = runtime.status.read(id, f.caller)
-                val batch = runtime.status.batch(id, f.caller)
-                batch.mode shouldBe "preview"
-                batch.rows.map { it.op } shouldBe listOf("insert", "transition", "delete", "insert")
-                progress.batch!!.rows shouldBe 4
-                progress.actions.single().would shouldBe "would release order 4711"
-                progress.status shouldBe "evaluated"
-                progress.verdict!!
-                    .routes
-                    .getValue("release")
-                    .rowCount shouldBe 1L
-                progress.bundle shouldBe
-                    f.ledger
-                        .findRun(id)!!
-                        .open.bundle
-                document.sections.getValue("islands").size shouldBe 2
-                document.sections.getValue("islands").forEach {
-                    it.payload.jsonObject["engine"] shouldBe JsonPrimitive("query")
-                    it.payload.jsonObject["rows"] shouldBe JsonPrimitive(1)
-                    (
-                        it.payload.jsonObject["bytes"]!!
-                            .jsonPrimitive.long > 0
-                    ) shouldBe true
-                }
-                runtime.shutdown()
-                val restarted = f.start()
-                try {
-                    restarted.protocol.read(id, f.caller) shouldBe document
-                    restarted.status.read(id, f.caller) shouldBe progress
-                    restarted.status.batch(id, f.caller) shouldBe batch
-                    f.reads.get() shouldBe 2
-                } finally {
-                    restarted.shutdown()
-                }
-            } finally {
-                runtime.shutdown()
-                f.close()
-            }
-        }
-
-        "close releases the pinned runtime and retries after restart without any new Query work" {
-            val f = DurableRuntimeFixture()
-            val runtime = f.start()
-            try {
-                val id =
-                    UUID.fromString(
-                        runtime.sessions
-                            .open("release_order", f.request, f.caller)
-                            .response.runId,
-                    )
-                shouldThrow<AutomationException> { runtime.closer.close(id, f.caller) }.code shouldBe
-                    ErrorCode.CLOSE_NOT_READY
-                runtime.sessions.evaluate(id, f.caller)
-                val batch = runtime.status.batch(id, f.caller)
-                val closed = runtime.closer.close(id, f.caller)
-                closed.batch.state shouldBe "preview"
-                runtime.status.batch(id, f.caller) shouldBe batch
-                runtime.status.read(id, f.caller).status shouldBe "closed"
-                shouldThrow<AutomationException> { runtime.sessions.evaluate(id, f.caller) }.code shouldBe
-                    ErrorCode.RUN_CLOSED
-                shouldThrow<AutomationException> {
-                    runtime.sessions.read(
-                        id,
-                        f.caller,
-                        { Unit },
-                    ) { _, _ -> Unit }
-                }.code shouldBe
-                    ErrorCode.RUN_CLOSED
-                runtime.sessions.open("release_order", f.request, f.caller).httpStatus shouldBe 200
-                val protocol = runtime.protocol.read(id, f.caller)
-                runtime.shutdown()
-                val restarted = f.start()
-                try {
-                    restarted.closer.close(id, f.caller) shouldBe closed
-                    restarted.protocol.read(id, f.caller) shouldBe protocol
-                    restarted.status.batch(id, f.caller) shouldBe batch
-                    shouldThrow<AutomationException> { restarted.sessions.evaluate(id, f.caller) }.code shouldBe
-                        ErrorCode.RUN_CLOSED
-                    f.reads.get() shouldBe 2
-                } finally {
-                    restarted.shutdown()
-                }
-            } finally {
-                runtime.shutdown()
-                f.close()
-            }
-        }
-
-        "the assembled deadline cancels actual queued execution and persists the typed public refusal" {
-            val entered = CompletableDeferred<Unit>()
-            val cancelled = CompletableDeferred<Unit>()
-            val f =
-                DurableRuntimeFixture(sync = "20ms", beforeRead = {
-                    entered.complete(Unit)
-                    try {
-                        awaitCancellation()
-                    } finally {
-                        cancelled.complete(Unit)
-                    }
-                })
-            val runtime = f.start()
-            try {
-                val id =
-                    UUID.fromString(
-                        runtime.sessions
-                            .open("release_order", f.request, f.caller)
-                            .response.runId,
-                    )
-                runtime.sessions.evaluate(id, f.caller) shouldBe null
-                withTimeout(5000) { entered.await() }
-                f.base.now = f.base.now.plusSeconds(10)
-                withTimeout(5000) { cancelled.await() }
-                eventually { f.ledger.findRun(id)!!.status == RunStatus.FAILED }
-                runtime.status.read(id, f.caller).status shouldBe "failed"
-                runtime.status.read(id, f.caller).error shouldBe buildJsonObject { put("code", "budget") }
-                shouldThrow<AutomationException> { runtime.sessions.progress(id, f.caller) }.code shouldBe
-                    ErrorCode.BUDGET
-                transaction {
-                    Runs.selectAll().single()[Runs.error] shouldBe buildJsonObject { put("code", "budget") }
-                    RunOutputs.selectAll().count() shouldBe 0L
-                    RunProtocol.selectAll().count() shouldBe 1L
-                }
-                f.reads.get() shouldBe 1
-            } finally {
-                runtime.shutdown()
-                f.close()
-            }
-        }
-
-        "with several replicas an open is refused before it claims a run: the next call may reach another process" {
-            val f = DurableRuntimeFixture()
-            val runtime = f.start(replicas = 2)
-            try {
-                for (request in listOf(
-                    f.request,
-                    f.request.copy(dryRun = null),
-                    f.request.copy(idempotencyKey = "k"),
-                )) {
-                    val refused =
-                        shouldThrow<AutomationException> {
-                            runtime.sessions.open("release_order", request, f.caller)
-                        }.code
-                    refused.code shouldBe "one-replica-only"
-                    refused.status.value shouldBe 501
-                }
-                transaction { Runs.selectAll().count() } shouldBe 0L
-                f.reads.get() shouldBe 0
-            } finally {
-                runtime.shutdown()
-                f.close()
-            }
-        }
-
-        "startup maintenance abandons and archives a lost owner's trigger without executing its context" {
-            val f = DurableRuntimeFixture()
-            val lost = UUID.randomUUID()
-            val id =
-                f.ledger
-                    .claimRun(
-                        RunOpen("lost", budgetBatch = f.config.budgets.batchDefault, callerSubject = f.caller.sub),
-                    ).runId
-            RunQueue(clock = f.clock, defaultBudget = f.config.budgets.batchDefault).enqueue(id, lost)
-            f.base.now = f.base.now.plusSeconds(131) // Strict budget + two minute recovery grace.
-            val runtime = f.start()
-            try {
-                eventually { f.ledger.findRun(id)!!.status == RunStatus.ABANDONED }
-                eventually {
-                    transaction { RunEvaluations.selectAll().single()[RunEvaluations.archivedAt] != null }
-                }
-                transaction {
-                    val ticket = RunEvaluations.selectAll().single()
-                    ticket[RunEvaluations.owner] shouldBe lost
-                    ticket[RunEvaluations.claimedAt] shouldBe null
-                }
-                shouldThrow<AutomationException> { runtime.sessions.evaluate(id, f.caller) }.code shouldBe
-                    ErrorCode.RUN_ABANDONED
-                f.reads.get() shouldBe 0
-            } finally {
-                runtime.shutdown()
-                f.close()
-            }
-        }
     })
 
 private suspend fun eventually(predicate: () -> Boolean) {
@@ -2321,16 +1529,11 @@ internal class DurableRuntimeFixture(
     /** S2.2: AUTOMATION_DOOR_WRITE_ROUTES, and the row_writes seam (the component fake). */
     writeRoutes: String = "",
     private val writes: QueryRun? = null,
-    /** S3.5: the engine's task history for answer runs (default: none configured). */
-    private val engineHistory: org.tatrman.automation.engine.EngineHistory = org.tatrman.automation.engine.NoEngine,
     /** S3.5: the service credentials (a deployment that runs as a declared identity needs its own). */
     private val tokens: ServiceTokens = ServiceTokens(emptyMap(), { error("unused") }),
     /** The specs run `release_native_event` as its caller; S3.5 keeps its declared `identity.automation_decider`. */
     runAsCaller: Boolean = true,
-    /** S3.5 review-354 F2: the ledger the runtime gets (a spy injects faults); the fixture's own [ledger] by default. */
-    private val ledgerFor: (Ledger) -> Ledger = { it },
     terminalRun: (TerminalRun) -> Unit = {},
-    private val writeTelemetry: WriteTelemetry? = null,
 ) {
     /** Every row_writes request that reached the door — a dry run must leave it at zero (R217-L5). */
     val rowWrites = AtomicInteger()
@@ -2352,7 +1555,6 @@ internal class DurableRuntimeFixture(
                     automation.clock.skew = 90s
                     automation.budgets.syncDefault = $sync
                     automation.budgets.batchDefault = 10s
-                    automation.runner.workers = 1
                     """.trimIndent(),
                 ).withFallback(ConfigFactory.parseResources("application.conf"))
                 .resolve(),
@@ -2516,15 +1718,9 @@ internal class DurableRuntimeFixture(
 
     fun start(
         previewBundle: ((String, Caller) -> PreviewAccess)? = null,
-        adHocTelemetry: AdHocTelemetry? = null,
-        recipeEvaluation: org.tatrman.automation.obs.RecipeEvaluationTelemetry? = null,
-        replicas: Int = 1,
-    ) = RunRuntime(
-        if (replicas == 1) {
-            config
-        } else {
-            config.copy(replicas = replicas, staging = config.staging.copy(kind = "redis", url = "redis://unused"))
-        },
+        foreignWorker: ForeignDryWorker? = null,
+    ) = RecipeRuns(
+        config,
         { refreshed ?: bundle },
         approvalReader ?: ApprovalReader {
             _,
@@ -2534,16 +1730,13 @@ internal class DurableRuntimeFixture(
             true
         },
         tokens,
-        ledgerFor(ledger),
+        ledger,
         scope,
         clock,
         query,
         LocalStagingStore(stagingRoot),
-        engineHistory = engineHistory,
         previewBundle = previewBundle,
-        writeTelemetry = writeTelemetry,
-        adHocTelemetry = adHocTelemetry,
-        recipeEvaluation = recipeEvaluation,
+        foreignWorker = foreignWorker,
     )
 
     fun close() {

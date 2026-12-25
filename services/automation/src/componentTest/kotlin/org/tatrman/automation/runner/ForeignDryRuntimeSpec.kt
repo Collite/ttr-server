@@ -23,10 +23,6 @@ import io.opentelemetry.api.trace.Tracer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
@@ -44,8 +40,6 @@ import org.apache.arrow.vector.types.pojo.Schema
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
-import org.tatrman.automation.api.AutomationException
-import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.*
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.identity.AuthorMap
@@ -142,6 +136,7 @@ class ForeignDryRuntimeSpec :
                             .jsonObject.keys shouldBe
                             setOf("investigate", "accept")
                     }
+                    postForeign("$path/close", token).first shouldBe HttpStatusCode.OK
                     val investigate = client.get("$path/routes/investigate") { bearerAuth(token) }.bodyAsText()
                     val accept = client.get("$path/routes/accept") { bearerAuth(token) }.bodyAsText()
                     Json.parseToJsonElement(investigate).jsonObject.getValue("rows").jsonArray.single().jsonObject.let {
@@ -176,129 +171,6 @@ class ForeignDryRuntimeSpec :
                 f.writes.get() shouldBe 0
                 verify(exactly = 0) { tracer.spanBuilder(any()) }
                 verify(exactly = 0) { logger.atInfo() }
-            }
-        }
-
-        "local worker executes an approved synthetic bundle, pins exact body bytes and closes dry".config(
-            enabled = LocalForeignSupervisorFixture.enabled,
-        ) {
-            val root = tempdir().toPath()
-            Path
-                .of("src/componentTest/resources/foreign-v4-local-worker")
-                .toFile()
-                .copyRecursively(root.toFile(), overwrite = true)
-            val bundle = loadForeign(root)
-            val bodyPath = root.resolve(bundlePath).resolve("islands/score.results.py")
-            val approvedBody = bodyPath.readText()
-            val f = DryForeignFixture(bundle, tempdir().toPath(), realm)
-            LocalForeignSupervisorFixture.run { local ->
-                f.approve(stale = true)
-                f.useRuntime(
-                    ForeignDryWorker { call ->
-                        call.verifiedBody shouldBe approvedBody
-                        call.bodyHash shouldBe Fingerprints.sha256(approvedBody)
-                        call.inputFields.map { it.physical } shouldBe listOf("int64", "int64", "int64")
-                        call.outputFields.map { it.physical } shouldBe listOf("int64", "float64")
-                        local.worker.evaluate(call)
-                    },
-                ) { runtime ->
-                    routeApi(runtime, realm) {
-                        val token = owner()
-                        postForeign(OPEN, token, openBody()).second.code() shouldBe "recipe-stale"
-                        postForeign(OPEN, token, openBody(false)).first shouldBe HttpStatusCode.BadRequest
-                        postForeign(OPEN, realm.person(roles = emptyList()), openBody()).first shouldBe
-                            HttpStatusCode.Forbidden
-                        f.calls.get() shouldBe 0
-                        f.reads.get() shouldBe 0
-                        f.approve()
-                        val path = openForeign(token)
-                        bodyPath.writeText("modified after approved Open")
-                        repeat(2) {
-                            val (status, result) = postForeign("$path/evaluate", token)
-                            withClue(result) { status shouldBe HttpStatusCode.OK }
-                        }
-                        val investigated = client.get("$path/routes/investigate") { bearerAuth(token) }
-                        val accepted = client.get("$path/routes/accept") { bearerAuth(token) }
-                        investigated.status shouldBe HttpStatusCode.OK
-                        accepted.status shouldBe HttpStatusCode.OK
-                        val review = rowFrom(investigated.bodyAsText())
-                        review["reading_id"] shouldBe JsonPrimitive(101)
-                        review["verdict_reason"] shouldBe JsonPrimitive("indicator 0.7500 requires review")
-                        val accept = rowFrom(accepted.bodyAsText())
-                        accept["reading_id"] shouldBe JsonPrimitive(202)
-                        accept["verdict_reason"] shouldBe JsonPrimitive("within limit (indicator: )")
-                        val (status, result) = postForeign("$path/close", token)
-                        withClue(result) { status shouldBe HttpStatusCode.OK }
-                        result["status"] shouldBe JsonPrimitive("closed")
-                        result.getValue("batch").jsonObject["state"] shouldBe JsonPrimitive("preview")
-                    }
-                }
-                transaction {
-                    val protocol =
-                        RunProtocol.selectAll().map {
-                            it[RunProtocol.section] to
-                                it[RunProtocol.payload].jsonObject
-                        }
-                    protocol.count { (_, payload) -> payload["sealed"] == JsonPrimitive(true) } shouldBe 1
-                    val close =
-                        protocol.single { (section, payload) ->
-                            section == "writes" &&
-                                payload["event"] == JsonPrimitive("closed")
-                        }
-                    close.second["applied"] shouldBe JsonPrimitive(0)
-                }
-                f.reads.get() shouldBe 1
-                f.calls.get() shouldBe 1
-                f.writes.get() shouldBe 0
-                local.awaitClean()
-            }
-        }
-
-        "local worker refuses changed bytes and a malformed worker output and reaps each child".config(
-            enabled = LocalForeignSupervisorFixture.enabled,
-        ) {
-            LocalForeignSupervisorFixture.run { local ->
-                val body =
-                    """
-                    port = inputs["rows"].select(pl.col("reading_id").cast(pl.Int32), pl.lit(0.5).alias("ratio"))
-                    outputs = {"results": port}
-                    """.trimIndent()
-                shouldThrow<AutomationException> {
-                    local.worker.evaluate(probeCall(body, bodyHash = Fingerprints.sha256("different body")))
-                }.code shouldBe ErrorCode.DOOR_REFUSED
-                local.awaitClean()
-                val oversize =
-                    "import sys\nsys.stdout.buffer.write(b'x' * (1024 * 1024 + 1))\nsys.stdout.buffer.flush()"
-                for (refused in listOf(body, oversize)) {
-                    shouldThrow<AutomationException> {
-                        local.worker.evaluate(probeCall(refused))
-                    }.code shouldBe ErrorCode.DOOR_REFUSED
-                    local.awaitClean()
-                }
-            }
-        }
-
-        "local worker reaps a running child on deadline and on caller disconnect".config(
-            enabled = LocalForeignSupervisorFixture.enabled,
-        ) {
-            LocalForeignSupervisorFixture.run { local ->
-                val body = "import time\ntime.sleep(20)"
-                coroutineScope {
-                    val timed =
-                        async {
-                            shouldThrow<AutomationException> {
-                                local.worker.evaluate(probeCall(body, budgetMillis = 4_000))
-                            }.code shouldBe ErrorCode.BUDGET
-                        }
-                    local.awaitRunning()
-                    timed.await()
-                    local.awaitClean()
-
-                    val disconnected = async { local.worker.evaluate(probeCall(body, budgetMillis = 20_000)) }
-                    local.awaitRunning()
-                    disconnected.cancelAndJoin()
-                    local.awaitClean()
-                }
             }
         }
 
@@ -414,32 +286,6 @@ class ForeignDryRuntimeSpec :
                 }
             }
             f.calls.get() shouldBe 4
-            f.writes.get() shouldBe 0
-        }
-
-        "the run deadline cancels the fake worker and refuses close" {
-            val f = DryForeignFixture(loadForeign(fixtureRoot), tempdir().toPath(), realm, budget = "4s")
-            val cancelled = AtomicInteger()
-            f.approve()
-            f.useRuntime(
-                ForeignDryWorker {
-                    try {
-                        awaitCancellation()
-                    } finally {
-                        cancelled.incrementAndGet()
-                    }
-                },
-            ) { runtime ->
-                routeApi(runtime, realm) {
-                    val path = openForeign(owner())
-                    val (status, result) = postForeign("$path/evaluate", owner())
-                    withClue(result) { status shouldBe HttpStatusCode.GatewayTimeout }
-                    result.code() shouldBe "budget"
-                    postForeign("$path/close", owner()).first shouldBe HttpStatusCode.Conflict
-                }
-            }
-            f.calls.get() shouldBe 1
-            cancelled.get() shouldBe 1
             f.writes.get() shouldBe 0
         }
     })
@@ -646,11 +492,11 @@ private class DryForeignFixture(
 
     suspend fun useRuntime(
         worker: ForeignDryWorker?,
-        block: suspend (RunRuntime) -> Unit,
+        block: suspend (RecipeRuns) -> Unit,
     ) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val runtime =
-            RunRuntime(
+            RecipeRuns(
                 config,
                 { bundle },
                 book,
@@ -662,7 +508,6 @@ private class DryForeignFixture(
                 clock,
                 query,
                 LocalStagingStore(staging),
-                nativeTelemetry = nativeTelemetry,
                 foreignWorker =
                     worker?.let { delegate ->
                         ForeignDryWorker { call ->
@@ -670,6 +515,7 @@ private class DryForeignFixture(
                             delegate.evaluate(call)
                         }
                     },
+                nativeTelemetry = nativeTelemetry,
             )
         try {
             block(runtime)
@@ -688,23 +534,3 @@ private fun rowFrom(response: String): JsonObject =
         .jsonArray
         .single()
         .jsonObject
-
-private fun probeCall(
-    body: String,
-    budgetMillis: Long = 12_000,
-    bodyHash: String = Fingerprints.sha256(body),
-): ForeignDryCall =
-    ForeignDryCall(
-        "rows",
-        "results",
-        body,
-        bodyHash,
-        readingColumns.map { ForeignField(it.name, it.name != "reading_id", "int64", true, "integer") },
-        listOf(
-            ForeignField("reading_id", false, "int64", true, "integer"),
-            ForeignField("ratio", true, "float64", true, "double"),
-        ),
-        listOf("reading_id"),
-        ArrowTables.encode(Table(readingColumns, readingRows), setOf("reading_id")),
-        budgetMillis,
-    )

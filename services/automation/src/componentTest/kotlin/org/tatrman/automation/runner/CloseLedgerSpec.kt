@@ -13,8 +13,6 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.apply.*
 import org.tatrman.automation.ledger.*
-import org.tatrman.automation.identity.Caller
-import org.tatrman.automation.identity.TokenKind
 import java.time.*
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -139,24 +137,6 @@ class CloseLedgerSpec :
             }
         }
 
-        "close observes a committed run before cleanup and does not count a retry from a new runtime" {
-            val id = open()
-            evaluate(id)
-            val caller = Caller("owner", "owner", emptySet(), TokenKind.PERSON, "test")
-            clock.now = now.plusSeconds(1)
-            val closer =
-                RunCloser(ledger, release = {
-                    endings.size shouldBe 1
-                    error("injected cleanup failure")
-                })
-            shouldThrow<IllegalStateException> { closer.close(id, caller) }.message shouldBe "injected cleanup failure"
-            val restarted = Ledger(Duration.ofMinutes(30), clock, terminalRun = { endings.add(it) })
-            RunCloser(restarted).close(id, caller).status shouldBe "closed"
-            restarted.findRun(id)!!.open.dryRun shouldBe true
-            endings.toList() shouldBe
-                listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, now, clock.now))
-        }
-
         "owner filtering precedes status and seal checks for unknown, other and legacy handles" {
             val id = open()
             evaluate(id)
@@ -195,7 +175,7 @@ class CloseLedgerSpec :
             shouldThrow<NoRunBatch> { ledger.closePreview(noBatch, "owner") }
             val wet = open(dry = false)
             ledger.completeEvaluation(wet, decision)
-            // S2.2: an auto run is the committed close's (RunCloser applies first); the preview close hands it back.
+            // An auto run is the committed close's, after its apply; the preview close hands it back.
             shouldThrow<WetRunClose> { ledger.closePreview(wet, "owner") }
         }
 

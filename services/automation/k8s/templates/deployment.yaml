@@ -8,9 +8,6 @@
 {{- if and (eq $kind "local") (or (gt (int .Values.replicaCount) 1) (ne .Values.strategy.type "Recreate")) }}
 {{- fail "automation: more than one replica, or a RollingUpdate, needs a shared staging store: set staging.kind to redis or seaweed" }}
 {{- end }}
-{{- if and (eq (int .Values.replicaCount) 1) (ne .Values.strategy.type "Recreate") }}
-{{- fail "automation: RollingUpdate needs replicaCount 2 or more: it runs two processes during an update, and with one replica each believes it is alone; set strategy.type to Recreate" }}
-{{- end }}
 {{- $grace := add (int .Values.engine.longestStepSeconds) 30 }}
 {{- if lt (int .Values.terminationGracePeriodSeconds) (int $grace) }}
 {{- fail (printf "automation: terminationGracePeriodSeconds must be at least %d: engine.longestStepSeconds and 30 seconds more" $grace) }}

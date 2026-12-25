@@ -11,12 +11,9 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.assertions.withClue
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.jetbrains.exposed.v1.core.eq
@@ -35,8 +32,6 @@ import org.tatrman.automation.bundle.BundleKind
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.Checkout
 import org.tatrman.automation.bundle.ManifestParameter
-import org.tatrman.automation.engine.EngineHistory
-import org.tatrman.automation.engine.HistoricTask
 import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.ServiceTokens
@@ -46,20 +41,14 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import org.tatrman.ttr.metadata.model.RunAsRef as ModelRunAs
 
 /**
- * S3.2 T1 on a real ledger: D-143's watermark (a windowed program's first open runs over `[epoch, as_of)`, the next over
- * `[previous as_of, as_of)`; a dry run and an explicit window never advance it; count/gap windows are gated) and the
- * engine seam (D-150/D-159: the six columns and the protocol; an answer the engine's history does not back is refused
- * before any claim; a backed one goes on to the D-99 fingerprint check; the engine cannot run as its caller).
- * review-280: one unsealed wet watermark run per program (✅R280-A `409 window-open`), answers from the engine client
- * only (✅R280-B), only a clock `asOf` keeps the watermark (F3), the cheap refusals before the engine call (F4), the
- * reserved window bindings (F5) and the engine predicate's token kind (F6).
+ * The open of a windowed program on a real ledger. Its first run covers `[epoch, as_of)`, the next `[previous as_of,
+ * as_of)`. A dry run and an explicit window never advance the watermark, nor does an `asOf` that is not the clock's;
+ * count and gap windows are refused. One unsealed run per program holds the watermark (`409 window-open`). The engine
+ * cannot run as its caller.
  */
 class EngineSeamOpenSpec :
     StringSpec({
@@ -569,111 +558,6 @@ class EngineSeamOpenSpec :
             transaction { Runs.selectAll().count() } shouldBe 0L
         }
 
-        "an engine open stores the six columns and names them in the protocol" {
-            // S3.5: an answer (a verified `answeredBy`) decides at Open through AnswerRuns (AnswerRunSpec); a task the
-            // engine names without an answer is still an ordinary engine run of the recipe.
-            val ref = EngineRef("pi-1", "4711", "dep-7", taskId = "task-3")
-            val history = EngineHistory { _, _ -> error("nothing is asserted, so no history is read") }
-            val verified = runBlocking { engineSeam(history).verify(ref, engine) }
-            val opened = open(named).open(recipe, OpenRequest(deployment, keyPort(), engine = ref), engine, verified)
-            val id = UUID.fromString(opened.response.runId)
-            transaction {
-                val row = Runs.selectAll().where { Runs.id eq id }.single()
-                listOf(
-                    row[Runs.engineInstanceId],
-                    row[Runs.businessKey],
-                    row[Runs.engineDeploymentId],
-                    row[Runs.engineTaskId],
-                    row[Runs.assertedPerson],
-                ) shouldBe listOf("pi-1", "4711", "dep-7", "task-3", null)
-                row[Runs.personVerified] shouldBe null
-            }
-            ledger.findRun(id)!!.open.engine shouldBe EngineColumns("pi-1", "4711", "dep-7", "task-3", null, null)
-            val protocol = ledger.readProtocol(id, engine.sub).sections
-            protocol
-                .getValue("automation")
-                .first()
-                .payload.jsonObject["engine"] shouldBe
-                buildJsonObject {
-                    put("instanceId", "pi-1")
-                    put("businessKey", "4711")
-                    put("deploymentId", "dep-7")
-                    put("taskId", "task-3")
-                }
-            protocol["people"] shouldBe emptyList()
-            // A verified answer never reaches Open.open: it is a decision, not a run of the recipe (D-230).
-            val answer = ref.copy(answeredBy = "maya")
-            val answered =
-                runBlocking {
-                    engineSeam(
-                        { _, _ -> listOf(HistoricTask("task-3", "pi-1", "maya", null, null)) },
-                    ).verify(answer, engine)
-                }
-            shouldThrow<IllegalStateException> {
-                open(named).open(recipe, OpenRequest(deployment, keyPort(), engine = answer), engine, answered)
-            }
-            // A run the engine starts without an answer records the instance and nothing asserted.
-            val started =
-                open(plain).open(
-                    recipe,
-                    OpenRequest(
-                        deployment,
-                        buildJsonObject { put("key", "4712") },
-                        engine = EngineRef("pi-2", "4712", "dep-7"),
-                    ),
-                    maya,
-                )
-            ledger.findRun(UUID.fromString(started.response.runId))!!.open.engine shouldBe
-                EngineColumns("pi-2", "4712", "dep-7", null, null, null)
-            ledger.readProtocol(UUID.fromString(started.response.runId), maya.sub).sections["people"] shouldBe
-                emptyList()
-        }
-
-        "an answer whose task history names another assignee is 403 unverified-answer and nothing is claimed" {
-            val ref = EngineRef("pi-1", "4711", "dep-7", taskId = "task-3", answeredBy = "maya")
-            for (history in listOf(
-                listOf(HistoricTask("task-3", "pi-1", "petr", null, null)),
-                listOf(HistoricTask("task-3", "pi-OTHER", "maya", null, null)),
-                emptyList(),
-            )) {
-                val refused =
-                    shouldThrow<AutomationException> {
-                        runBlocking { engineSeam({ _, _ -> history }).verify(ref, engine) }
-                    }
-                refused.code shouldBe ErrorCode.IDENTITY
-                refused.detail!!.jsonObject["reason"] shouldBe JsonPrimitive("unverified-answer")
-            }
-            // Open itself never records an unverified answer (fail closed), and an answer needs its task id.
-            shouldThrow<AutomationException> {
-                open(plain).open(recipe, OpenRequest(deployment, keyPort(), engine = ref), maya)
-            }.detail!!.jsonObject["reason"] shouldBe JsonPrimitive("unverified-answer")
-            shouldThrow<AutomationException> {
-                runBlocking { engineSeam({ _, _ -> error("not read") }).verify(ref.copy(taskId = null), engine) }
-            }.detail!!.jsonObject["reason"] shouldBe JsonPrimitive("unverified-answer")
-            transaction { Runs.selectAll().count() } shouldBe 0L
-        }
-
-        "a matching answer is verified with the engine's bearer; Open.open never runs it (S3.5: AnswerRuns decides)" {
-            val ref = EngineRef("pi-1", "4711", "dep-7", taskId = "task-3", answeredBy = "maya")
-            var bearer: String? = null
-            val verified =
-                runBlocking {
-                    engineSeam({ _, token ->
-                        bearer = token
-                        listOf(HistoricTask("task-3", "pi-1", "maya", "2026-11-14T06:00:00Z", "completed"))
-                    }).verify(ref, engine)
-                }
-            bearer shouldBe "engine-token"
-            verified!!.personVerified shouldBe true
-            shouldThrow<IllegalStateException> {
-                open(
-                    named,
-                    approved = false,
-                ).open(recipe, OpenRequest(deployment, keyPort(), engine = ref), engine, verified)
-            }
-            transaction { Runs.selectAll().count() } shouldBe 0L
-        }
-
         "the engine client cannot run a deployment as its caller (403 token-exchange)" {
             val refused =
                 shouldThrow<AutomationException> {
@@ -689,115 +573,6 @@ class EngineSeamOpenSpec :
         "F6: a person whose username is the engine's client id is not the engine (runs as caller, 201)" {
             val person = Caller("p-id", "process-engine", emptySet(), TokenKind.PERSON, "person-token")
             open(plain).open(recipe, OpenRequest(deployment, keyPort()), person).httpStatus shouldBe 201
-        }
-
-        "✅R280-B: an answer is accepted from the engine client only — refused before the history call" {
-            val ref = EngineRef("pi-1", "4711", "dep-7", taskId = "task-3", answeredBy = "maya")
-            val calls = AtomicInteger()
-            val engineRuns =
-                engineSeam({ _, _ ->
-                    calls.incrementAndGet()
-                    listOf(HistoricTask("task-3", "pi-1", "maya", null, null))
-                })
-            for (caller in listOf(
-                // A person, even one whose username is the engine's client id; a service of another client.
-                Caller("p-id", "process-engine", emptySet(), TokenKind.PERSON, "person-token"),
-                maya,
-                Caller("svc-id", "n8n-hartland", emptySet(), TokenKind.SERVICE, "svc-token"),
-            )) {
-                val refused = shouldThrow<AutomationException> { runBlocking { engineRuns.verify(ref, caller) } }
-                refused.code shouldBe ErrorCode.IDENTITY
-                refused.detail!!.jsonObject["reason"] shouldBe JsonPrimitive("unverified-answer")
-            }
-            calls.get() shouldBe 0
-            runBlocking { engineRuns.verify(ref, engine) }!!.personVerified shouldBe true
-            calls.get() shouldBe 1
-            // An engine block that asserts nobody is open to any caller with the grant.
-            runBlocking { engineRuns.verify(EngineRef("pi-2", "4712", "dep-7"), maya) }!!.personVerified shouldBe null
-            calls.get() shouldBe 1
-        }
-
-        "F4: a paused service refuses an answer open 503 paused without an engine round-trip" {
-            val calls = AtomicInteger()
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val sessions =
-                RunSessions(
-                    open(named, paused = true),
-                    scope,
-                    { _, _ -> error("nothing is claimed") },
-                    { null },
-                    { _, _ -> },
-                    clock = clock,
-                    engineRuns =
-                        engineSeam({ _, _ ->
-                            calls.incrementAndGet()
-                            listOf(HistoricTask("task-3", "pi-1", "maya", null, null))
-                        }),
-                )
-            val ref = EngineRef("pi-1", "4711", "dep-7", taskId = "task-3", answeredBy = "maya")
-            val refused =
-                shouldThrow<AutomationException> {
-                    runBlocking { sessions.open(recipe, OpenRequest(deployment, keyPort(), engine = ref), engine) }
-                }
-            refused.code shouldBe ErrorCode.PAUSED
-            calls.get() shouldBe 0
-            runs() shouldBe 0L
-            scope.cancel()
-        }
-
-        "N3: the stopping pre-check takes no lock — an answer open reaches the engine while another open holds it" {
-            val inside = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val reached = CountDownLatch(1)
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            // The first open blocks inside policy.open (its watermark read), so it holds the registry lock.
-            val sessions =
-                RunSessions(
-                    open(windowed, watermark = { _, _ ->
-                        inside.countDown()
-                        release.await()
-                        error("released")
-                    }),
-                    scope,
-                    { _, _ -> error("nothing is claimed") },
-                    { null },
-                    { _, _ -> },
-                    clock = clock,
-                    engineRuns =
-                        engineSeam({ _, _ ->
-                            reached.countDown()
-                            listOf(HistoricTask("task-3", "pi-1", "maya", null, null))
-                        }),
-                )
-            val ref = EngineRef("pi-1", "4711", "dep-7", taskId = "task-3", answeredBy = "maya")
-            val held =
-                scope.async {
-                    runCatching {
-                        sessions.open(
-                            recipe,
-                            OpenRequest(deployment, windowPort()),
-                            maya,
-                        )
-                    }
-                }
-            inside.await(10, TimeUnit.SECONDS) shouldBe true
-            val answer =
-                scope.async {
-                    runCatching {
-                        sessions.open(
-                            recipe,
-                            OpenRequest(deployment, keyPort(), engine = ref),
-                            engine,
-                        )
-                    }
-                }
-            try {
-                reached.await(5, TimeUnit.SECONDS) shouldBe true
-            } finally {
-                release.countDown()
-                runBlocking { listOf(held, answer).awaitAll() }
-                scope.cancel()
-            }
         }
 
         "D-195 (C): a transient failed or an unknown row seals but holds the watermark; the next window re-reads" {
@@ -1079,53 +854,6 @@ class EngineSeamOpenSpec :
 
         // ---- review-354 (S3.5) ----
 
-        "review-354 F6: shutdown starting during an answer's engine check refuses it (503) and claims nothing" {
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            lateinit var sessions: RunSessions
-            val held =
-                org.tatrman.automation.writer.Held(
-                    ledger,
-                    org.tatrman.automation.writer
-                        .Apply(Door { error("no door read") }, clock),
-                    { _, _, _ -> error("no decision") },
-                    { named },
-                    clock,
-                )
-            sessions =
-                RunSessions(
-                    open(named),
-                    scope,
-                    { _, _ -> error("nothing is claimed") },
-                    { null },
-                    { _, _ -> },
-                    clock = clock,
-                    engineRuns =
-                        engineSeam({ _, _ ->
-                            sessions.stopAccepting()
-                            listOf(HistoricTask("task-3", "pi-1", "maya", null, null))
-                        }),
-                    answers = AnswerRuns(open(named), ledger, held),
-                )
-            val ref = EngineRef("pi-1", "4711", "dep-7", taskId = "task-3", answeredBy = "maya")
-            val refused =
-                shouldThrow<AutomationException> {
-                    runBlocking {
-                        sessions.open(
-                            recipe,
-                            OpenRequest(
-                                deployment,
-                                buildJsonObject { put("key", buildJsonObject { put("order_number", "4711") }) },
-                                engine = ref,
-                            ),
-                            engine,
-                        )
-                    }
-                }
-            refused.code shouldBe ErrorCode.RUN_ABANDONED
-            runs() shouldBe 0L
-            scope.cancel()
-        }
-
         "review-354 F7: an unheld batch's status read finds no held rows through the held-row index (held null)" {
             val id = runId(open(plain).open(recipe, OpenRequest(deployment, keyPort()), maya))
             ledger.completeEvaluation(
@@ -1195,6 +923,3 @@ class EngineSeamOpenSpec :
             progress.batch!!.held shouldBe 1
         }
     })
-
-/** The engine check as `RunRuntime` wires it (review-280 N6: the client id is required). */
-private fun engineSeam(history: EngineHistory) = EngineRuns(history, "process-engine")

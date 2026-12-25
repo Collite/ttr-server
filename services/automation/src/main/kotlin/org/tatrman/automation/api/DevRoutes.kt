@@ -2,13 +2,10 @@
 package org.tatrman.automation.api
 
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.Dispatchers
@@ -21,9 +18,6 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.WorldScope
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.caller
-import org.tatrman.automation.ledger.HeldDecision
-import org.tatrman.automation.writer.Held
-import org.tatrman.automation.writer.holdsOps
 
 /** D-184's request: one approval of a served object's current fingerprint(s). */
 @Serializable
@@ -35,15 +29,9 @@ data class DevApprovalRequest(
     val note: String? = null,
 )
 
-/**
- * Amendment 2026-11-03: P2's only way to decide a held group, and dev-only after P3; with D-184, the approvals seed. Mounted only when
- * `AUTOMATION_DEV_ROUTES=true` (otherwise the path is a plain 404), inside the bearer check. `{group}` is the group
- * key's canonical JSON, URL-encoded; `role.ops` is checked against the run's world (Held). Answers `{ batch, group, applied }` or `{ batch, group, discarded }`; `409
- * superseded` when the run's fingerprints moved (D-99).
- */
+/** The approvals seed, mounted only when `AUTOMATION_DEV_ROUTES=true` (otherwise the path is a plain 404), inside the bearer check. */
 fun Route.devRoutes(
     enabled: Boolean,
-    held: Held,
     approver: Approver? = null,
     served: () -> Bundle? = { null },
 ) {
@@ -70,33 +58,6 @@ fun Route.devRoutes(
             call.respond(HttpStatusCode.Created, buildJsonObject { put("id", record.id) })
         }
     }
-    post("/automation/dev/runs/{id}/held/{group}/commit") {
-        val caller = call.caller()
-        call.respond(held.commitHeld(call.runId(), call.group(), caller).wire("applied") { it.applied })
-    }
-    post("/automation/dev/runs/{id}/held/{group}/reject") {
-        val caller = call.caller()
-        call.respond(held.rejectHeld(call.runId(), call.group(), caller).wire("discarded") { it.discarded })
-    }
-}
-
-private fun ApplicationCall.group(): JsonObject {
-    val raw = parameters["group"].orEmpty()
-    return runCatching {
-        kotlinx.serialization.json.Json
-            .parseToJsonElement(raw)
-    }.getOrNull() as? JsonObject
-        ?: throw AutomationException(ErrorCode.BAD_REQUEST, "the group is the key's canonical JSON object, URL-encoded")
-}
-
-private fun HeldDecision.wire(
-    count: String,
-    value: (HeldDecision) -> Int,
-) = buildJsonObject {
-    put("batch", batch)
-    put("group", group)
-    put(count, JsonPrimitive(value(this@wire)))
-    put("status", runStatus)
 }
 
 /** The worlds an approval of ([objectKind], [obj]) speaks for: those of the deployments that use it. */
@@ -135,9 +96,17 @@ private fun requireOps(
     if (!allowed) {
         throw AutomationException(
             ErrorCode.IDENTITY,
-            "${caller.principal} may not seed approvals of $objectKind $obj: it needs role.${Held.OPS} in " +
+            "${caller.principal} may not seed approvals of $objectKind $obj: it needs role.$OPS in " +
                 (worlds.map { it.name }.ifEmpty { listOf("a served world") }).joinToString(", "),
             buildJsonObject { put("reason", "no-grant") },
         )
     }
+}
+
+/** The role that may seed approvals. */
+private const val OPS = "ops"
+
+private fun Caller.holdsOps(world: WorldScope?): Boolean {
+    val ops = world?.roles?.firstOrNull { it.name == OPS } ?: return false
+    return ops.keycloakGroups.any { it in roles || it in groups }
 }

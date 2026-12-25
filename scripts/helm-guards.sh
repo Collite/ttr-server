@@ -72,9 +72,6 @@ SHARING="automation: more than one replica, or a RollingUpdate, needs a shared s
 expect_refusal "automation: two replicas on local staging" "$SHARING" "${AUTOMATION[@]}" --set automation.replicaCount=2
 expect_refusal "automation: a rolling update on local staging" "$SHARING" \
   "${AUTOMATION[@]}" --set automation.strategy.type=RollingUpdate
-expect_refusal "automation: a rolling update of one replica" \
-  "automation: RollingUpdate needs replicaCount 2 or more" \
-  "${AUTOMATION[@]}" "${SHARED[@]}" --set automation.strategy.type=RollingUpdate
 expect_refusal "automation: no replica" "automation: replicaCount must be 1 or more" \
   "${AUTOMATION[@]}" --set automation.replicaCount=0
 expect_refusal "automation: an unknown staging store" "automation: staging.kind must be local, redis or seaweed" \
@@ -108,6 +105,9 @@ owner="- name: HOSTNAME~ +valueFrom:~ +fieldRef:~ +fieldPath: metadata.name~"
 expect_lines "automation: one replica with Recreate" "$(automation_deployment)" \
   '~  replicas: 1~' '~  strategy:~    type: Recreate~' '~      terminationGracePeriodSeconds: 150~' "$owner" \
   '- name: AUTOMATION_REPLICAS~ +value: "1"~' '- name: AUTOMATION_ENGINE_LONGEST_STEP_SECONDS~ +value: "120"~'
+expect_lines "automation: a rolling update of one replica on a shared store" \
+  "$(automation_deployment "${SHARED[@]}" --set automation.strategy.type=RollingUpdate)" \
+  '~  replicas: 1~' '~  strategy:~    type: RollingUpdate~'
 expect_lines "automation: two replicas with a rolling update on a shared store" \
   "$(automation_deployment "${SHARED[@]}" --set automation.replicaCount=2 --set automation.strategy.type=RollingUpdate)" \
   '~  replicas: 2~' '~  strategy:~    type: RollingUpdate~' '~      terminationGracePeriodSeconds: 150~' "$owner" \

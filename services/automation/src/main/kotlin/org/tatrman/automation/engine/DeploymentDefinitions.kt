@@ -24,7 +24,7 @@ class DeploymentDefinitions(
     url: String,
     ca: String?,
     private val timeout: Duration,
-    private val http: HttpClient = HttpEngineHistory.client(ca, timeout),
+    private val http: HttpClient = EngineHttp.client(ca, timeout),
 ) {
     private val base = url.trimEnd('/')
 

@@ -30,8 +30,8 @@ import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.MutableClock
 import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.api.descriptorRoutes
+import org.tatrman.automation.api.durableRunRoutes
 import org.tatrman.automation.api.installAutomationErrors
-import org.tatrman.automation.api.runRoutes
 import org.tatrman.automation.bundle.*
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.identity.AUTOMATION_AUTH
@@ -306,7 +306,8 @@ class DraftValuesPreviewSpec :
                             }
                             routing {
                                 authenticate(AUTOMATION_AUTH) {
-                                    runRoutes(runtime)
+                                    drivenRuns(runtime)
+                                    durableRunRoutes(runtime.status, runtime.protocol, displayRows = 200)
                                     descriptorRoutes(
                                         DescriptorSources(
                                             bundles,

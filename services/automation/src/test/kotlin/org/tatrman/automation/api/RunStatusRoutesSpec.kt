@@ -28,12 +28,11 @@ class RunStatusRoutesSpec :
         val realm = TestRealm()
         afterSpec { realm.close() }
         val ledger = mockk<Ledger>()
-        val sessions = mockk<RunSessions>()
         val id = UUID.randomUUID()
         val token = realm.person()
         var progress = RunProgress(id.toString(), "open", protocolRef = "/automation/runs/$id/protocol")
         beforeEach {
-            clearMocks(ledger, sessions)
+            clearMocks(ledger)
             progress = RunProgress(id.toString(), "open", protocolRef = "/automation/runs/$id/protocol")
             every { ledger.readRunProgress(any(), any()) } answers {
                 if (firstArg<UUID>() == id &&
@@ -103,7 +102,6 @@ class RunStatusRoutesSpec :
                 }
             }
             verify(exactly = 2) { ledger.readRunProgress(id, "sub-maya") }
-            verify { sessions wasNot Called }
             confirmVerified(ledger)
         }
 
@@ -119,7 +117,6 @@ class RunStatusRoutesSpec :
                 Json.parseToJsonElement(response.bodyAsText()).jsonObject["warnings"] shouldBe
                     Json.parseToJsonElement("""[{"code":"route_padded","port":"to_customer_care","rows":2}]""")
             }
-            verify { sessions wasNot Called }
         }
 
         "authentication and UUID validation run before reading the ledger" {
@@ -130,7 +127,6 @@ class RunStatusRoutesSpec :
             }
             verify {
                 ledger wasNot Called
-                sessions wasNot Called
             }
         }
 
@@ -151,7 +147,6 @@ class RunStatusRoutesSpec :
                     }
                 hidden.distinct().size shouldBe 1
             }
-            verify { sessions wasNot Called }
         }
 
         "all persisted statuses are observable and only open and running carry a retry hint" {
@@ -169,6 +164,5 @@ class RunStatusRoutesSpec :
                     Json.decodeFromString<RunProgress>(response.bodyAsText()) shouldBe progress
                 }
             }
-            verify { sessions wasNot Called }
         }
     })
