@@ -84,17 +84,26 @@ unless the key has a hash tag, such as `{k}x`: only then the value and its finge
 Redis answers `write_refused` and changes nothing. The address must be that of the primary; a read-only replica refuses the
 write in the same way.
 
-**Memory.** A write needs several times the size of its value for a moment, and one copy can stay in the script engine's
-memory after a stored value until later scripts clear it. Measured on Redis 7.4 with an append-only file and values of 48
-and 64 MiB (`charon.redis.max-value-bytes` is 64 MiB):
+**Memory.** A write needs several times the size of its value for a moment. After it the script clears its own copy, whether
+the value was stored or refused; `used_memory_vm_eval` in `INFO memory` is then far below the size of a value. The clearing
+uses Lua's `collectgarbage`, which Redis 7.0, 7.2 and 7.4 allow in scripts. On a server without it the value is stored and
+the move succeeds all the same, but one copy stays in the script engine: `used_memory_vm_eval` shows it. On
+Redis 7.4 that copy counts against `maxmemory`, so other writes are refused earlier; on 7.0 it does not.
 
-- **Without `maxmemory`**, one write into an empty Redis took about five times the value, twelve writes without a pause up to
-  7.2 times. Allow eight times the largest value beside what Redis holds already.
+Measured on Redis 7.4 with an append-only file and values of 16 to 64 MiB (`charon.redis.max-value-bytes` is 64 MiB):
+
+- **Without `maxmemory`**, writes without a pause took up to 6.0 times the value, by the memory of the container. Allow seven
+  times the largest value beside what Redis holds already.
 - **With `maxmemory`** (and `noeviction`), Redis checks before it runs the script. It counts the arriving value too, about
-  two and a half times its size, so a value is refused well before the limit is full. A refused write answers
-  `write_refused`, keeps the older value and leaves no copy behind. An accepted one took up to 2.7 times the value above
-  `maxmemory`: give the container at least `maxmemory` plus four times the largest value. For about a second after a large
-  write Redis can refuse small writes of others.
+  two to two and a half times its size, so a value is refused well before the limit is full. A refused write answers
+  `write_refused` and keeps the older value. An accepted one took up to 1.6 times the value above `maxmemory`: give the
+  container at least `maxmemory` plus three times the largest value. For about a second after a large write its buffer still
+  counts, and Redis can refuse a further write.
+- **Large values that are read at the same time** need their size once more each, on top of this.
+- **`used_memory_peak` is no guide to the container's limit.** For 64 MiB values it shows 321 MiB with and without the
+  clearing, because Redis reaches that point inside the script, before the clearing. The container's highest point comes
+  after the script, when Redis writes the append-only file: there one copy less is held, 331 to 384 MiB instead of 385 to
+  435 in four runs each. Without an append-only file the clearing does not lower the container's highest point.
 
 When the request carries an expected schema fingerprint it is verified end to end; the fingerprint is the same
 cross-engine algorithm the workers stamp on their first batch. Charon consumes `transfer-core` (shared move types,
