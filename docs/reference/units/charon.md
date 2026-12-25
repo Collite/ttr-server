@@ -96,10 +96,13 @@ Measured on Redis 7.4 with an append-only file and values of 16 to 64 MiB (`char
   times the largest value beside what Redis holds already.
 - **With `maxmemory`** (and `noeviction`), Redis checks before it runs the script. It counts the arriving value too, about
   two to two and a half times its size, so a value is refused well before the limit is full. A refused write answers
-  `write_refused` and keeps the older value. An accepted one took up to 1.6 times the value above `maxmemory`: give the
-  container at least `maxmemory` plus three times the largest value. For about a second after a large write its buffer still
-  counts, and Redis can refuse a further write.
-- **Large values that are read at the same time** need their size once more each, on top of this.
+  `write_refused` and keeps the older value. One connection that writes took up to 2.1 times the value above `maxmemory`:
+  give the container at least `maxmemory` plus three times the largest value. For a moment after a large write its buffer
+  still counts, and Redis can refuse the writes of others: after a refused 16 MiB write that was over within 250 ms.
+- **More than one large value at the same time** needs more, on top of this: the largest value once more for each further
+  connection that writes, also when Redis refuses the write (every charon has one connection), and once more for each value
+  that is read. With `maxmemory` 256 MiB and values of 64 MiB, three writers got a container with 448 MiB killed; with 512 MiB
+  three were safe and four were not.
 - **`used_memory_peak` is no guide to the container's limit.** For 64 MiB values it shows 321 MiB with and without the
   clearing, because Redis reaches that point inside the script, before the clearing. The container's highest point comes
   after the script, when Redis writes the append-only file: there one copy less is held, 331 to 384 MiB instead of 385 to
