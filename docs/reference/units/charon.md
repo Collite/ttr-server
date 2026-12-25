@@ -98,7 +98,8 @@ Measured on Redis 7.4 with an append-only file and values of 16 to 64 MiB (`char
   two to two and a half times its size, so a value is refused well before the limit is full. A refused write answers
   `write_refused` and keeps the older value. One connection that writes took up to 2.1 times the value above `maxmemory`:
   give the container at least `maxmemory` plus three times the largest value. For a moment after a large write its buffer
-  still counts, and Redis can refuse the writes of others: after a refused 16 MiB write that was over within 250 ms.
+  still counts, and Redis can refuse the writes of others. With few connections that was over within 250 ms, with 200 open
+  connections it took up to two seconds.
 - **More than one large value at the same time** needs more, on top of this: the largest value once more for each further
   connection that writes, also when Redis refuses the write (every charon has one connection), and once more for each value
   that is read. With `maxmemory` 256 MiB and values of 64 MiB, three writers got a container with 448 MiB killed; with 512 MiB
