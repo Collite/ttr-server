@@ -5,7 +5,7 @@ metadata:
   annotations:
     backstage.io/source-location: url:https://github.com/Collite/ttr-server/tree/master/services/automation/
     github.com/project-slug: Collite/ttr-server
-  description: "Runs automation recipes through the query door, keeps the ledger and the protocol of every run, and exposes the run API in and the connector SPI out."
+  description: "Serves the automation recipes of a model repository and their approvals, runs governed queries, keeps the ledger and the protocol of every run, and holds the engine for workflow runs."
   name: automation
   namespace: ttr-server
 spec:

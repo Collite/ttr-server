@@ -1,1 +1,1 @@
-description = "Runs automation recipes through the query door, keeps the ledger and the protocol of every run, and exposes the run API in and the connector SPI out."
+description = "Serves the automation recipes of a model repository and their approvals, runs governed queries, keeps the ledger and the protocol of every run, and holds the engine for workflow runs."
