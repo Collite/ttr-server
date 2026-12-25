@@ -16,11 +16,15 @@ internal class LedgerLog : AutoCloseable {
         logger.addAppender(events)
     }
 
-    fun abandoned(): List<String> =
+    fun abandoned(): List<String> = lines("run abandoned")
+
+    fun failed(): List<String> = lines("waiting run failed")
+
+    private fun lines(start: String): List<String> =
         synchronized(events) { events.list.toList() }
             .filter { it.level == Level.INFO }
             .map { it.formattedMessage }
-            .filter { it.startsWith("run abandoned") }
+            .filter { it.startsWith(start) }
 
     fun reset() = synchronized(events) { events.list.clear() }
 

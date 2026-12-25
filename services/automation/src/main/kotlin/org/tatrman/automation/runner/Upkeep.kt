@@ -12,8 +12,8 @@ import org.slf4j.LoggerFactory
 import java.time.Duration
 
 /**
- * The service's periodic work, each [tasks] entry by its name: runs left open are marked abandoned, staged outputs are
- * swept and old history is purged. A task that fails is reported and holds up no other; the next pass tries it again.
+ * The service's periodic work, each [tasks] entry by its name: runs left open are marked abandoned, runs that wait
+ * for a decision nobody can make fail, staged outputs are swept and old history is purged. A task that fails is reported and holds up no other; the next pass tries it again.
  * Every replica runs it: each task takes its rows under the run's lock.
  */
 class Upkeep(

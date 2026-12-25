@@ -60,7 +60,8 @@ The ledger keeps runs permanently and protocols for 400 days by default. The sub
 protocol, batch and stored route rows; staged outputs are released an hour after close, or 24 hours after start.
 
 Run statuses: `open`, `running`, `evaluated`, `waiting`, `closed`, `failed`, `abandoned`. A run that an older
-version left open is marked `abandoned` after its budget plus two minutes. A run can also miss its deadline after its rows were
+version left open is marked `abandoned` after its budget plus two minutes. A run that an older version left `waiting`
+for a decision on a held group becomes `failed`, and its undecided rows are recorded as rejected. A run can also miss its deadline after its rows were
 written but before its close committed. When such a run is abandoned, its protocol gets a last `writes` entry with state
 `deadline-exceeded` and is sealed. The entry counts the rows by outcome, so the writes stay visible. It is a snapshot at
 that moment: the batch stays a preview.

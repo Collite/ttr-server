@@ -291,6 +291,7 @@ fun Application.module(
             UPKEEP_EVERY,
             mapOf(
                 "abandoned runs" to { ledger.abandonExpiredRuns() },
+                "waiting runs" to { ledger.failWaitingRuns() },
                 "staged outputs" to { sweeper.sweep() },
                 "refusal locations" to { ledger.purgeExpiredRefusalLocations() },
                 "route history" to { ledger.purgeExpiredRouteHistory() },

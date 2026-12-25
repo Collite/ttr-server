@@ -83,7 +83,11 @@ outside this repo could notice is in.
   - Past runs stay readable: status, protocol, batch, stored route rows and the list. `POST /automation/query` and
     `POST /automation/dev/approvals` stay too. A route without stored rows now always answers `409 run-closed`, also for a run
     that is still open; before, it could be `503 run-abandoned`, `410 staging-released` or `409 close-not-ready`.
-  - A run that an older version left open is marked abandoned at its deadline.
+  - **Decide the held groups before this version is rolled.** No call can decide one afterwards. A run that an older version
+    left waiting for such a decision becomes `failed` at the first upkeep pass: its undecided rows are recorded as rejected,
+    and nothing is sent.
+  - A run that an older version left open is marked abandoned at its deadline. That now includes a run that was interrupted
+    while it wrote the hold of an expired approval; its unanswered rows stay unknown and never count as applied.
   - Update from an older version with the strategy `Recreate`, the default. A rolling update runs both versions side by side
     for a short time.
   - The setting `automation.runner.workers` (`AUTOMATION_RUNNER_WORKERS`) is gone and ignored if set. No migration; no table

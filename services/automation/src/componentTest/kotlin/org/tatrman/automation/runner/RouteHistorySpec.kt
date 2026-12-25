@@ -32,6 +32,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.durableRunRoutes
+import org.tatrman.automation.apply.ApplyRow
 import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.ManifestRoute
@@ -334,6 +335,61 @@ class RouteHistorySpec :
                         .jsonObject
                         .getValue("hold_sales")
                         .jsonObject["rowCount"] shouldBe JsonPrimitive(1)
+                }
+            } finally {
+                runtime.shutdown()
+                f.close()
+            }
+        }
+
+        "the pages of a failed waiting run stay readable until their retention ends, then the purge takes them" {
+            val f = routeFixture(mapOf("hold_sales" to emptyList()))
+            val runtime = f.start()
+            try {
+                val order = buildJsonObject { put("order_number", "219990304") }
+                val held =
+                    ApplyRow(
+                        1,
+                        "er.entity.order",
+                        "update",
+                        order,
+                        set = buildJsonObject { put("held_for", "Sales") },
+                        group = order,
+                    )
+                val id = f.ledger.claimRun(RunOpen("release_order", callerSubject = f.caller.sub)).runId
+                f.ledger.completeEvaluation(
+                    id,
+                    EvaluationResult(
+                        VerdictSummary(mapOf("hold_sales" to RouteSummary(1, "saved")), 0),
+                        emptyList(),
+                    ),
+                    PreviewPlan(UUID.randomUUID().toString(), id.toString(), listOf(held), emptyList()),
+                    mapOf("hold_sales" to listOf(order)),
+                )
+                f.ledger.closeCommitted(id, f.caller.sub)
+                val base = "/automation/runs/$id"
+                val token = realm.person()
+                routeApi(runtime, realm) {
+                    page(base, token)["status"] shouldBe JsonPrimitive("waiting")
+                    val stored = page("$base/routes/hold_sales", token)
+                    stored["rowCount"] shouldBe JsonPrimitive(1)
+
+                    f.ledger.failWaitingRuns() shouldBe listOf(id)
+                    val failed = page(base, token)
+                    failed["status"] shouldBe JsonPrimitive("failed")
+                    failed["routeHistory"] shouldBe JsonPrimitive("available")
+                    page("$base/routes/hold_sales", token) shouldBe stored
+                    page("$base/batch", token).getValue("rows").jsonArray.size shouldBe 1
+                    checkDenied(base, realm, "hold_sales")
+
+                    f.base.now =
+                        f.base.now
+                            .plus(Duration.ofDays(f.config.retention.protocolDays))
+                            .plusSeconds(1)
+                    page(base, token)["routeHistory"] shouldBe JsonPrimitive("expired")
+                    unavailablePage("$base/routes/hold_sales", token)
+                    f.ledger.purgeExpiredRouteHistory()
+                    transaction { RunRouteRows.selectAll().count() } shouldBe 0L
                 }
             } finally {
                 runtime.shutdown()

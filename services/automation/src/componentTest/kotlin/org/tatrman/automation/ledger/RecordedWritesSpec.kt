@@ -200,26 +200,26 @@ class RecordedWritesSpec :
             idempotencyKey: String? = null,
             protocol: String? = null,
             routeRows: Long = 1,
+            claim: (RunOpen) -> Claim = ledger::claimRun,
         ): UUID {
             val id =
-                ledger
-                    .claimRun(
-                        RunOpen(
-                            "release_order",
-                            program = program,
-                            port = port,
-                            deployment = deployment,
-                            runAs = principal,
-                            dryRun = dryRun,
-                            callerSubject = subject,
-                            idempotencyKey = idempotencyKey,
-                            openingProtocol =
-                                buildJsonObject {
-                                    put("event", "opened")
-                                    protocol?.let { put("protocol", it) }
-                                },
-                        ),
-                    ).runId
+                claim(
+                    RunOpen(
+                        "release_order",
+                        program = program,
+                        port = port,
+                        deployment = deployment,
+                        runAs = principal,
+                        dryRun = dryRun,
+                        callerSubject = subject,
+                        idempotencyKey = idempotencyKey,
+                        openingProtocol =
+                            buildJsonObject {
+                                put("event", "opened")
+                                protocol?.let { put("protocol", it) }
+                            },
+                    ),
+                ).runId
             val p = build(id)
             val preview =
                 planner.plan(
@@ -1134,5 +1134,137 @@ class RecordedWritesSpec :
                 ledger.findRun(old)?.status shouldBe RunStatus.ABANDONED
                 sealedOnce(old)
             }
+        }
+
+        // ---- what an older version left behind, and nothing can decide any more ----
+
+        fun group(
+            order: String,
+            rows: List<ApplyRow>,
+        ) = rows.map { it.copy(group = key(order)) }
+
+        "a run waiting on held groups fails at the first sweep: its undecided rows are rejected" {
+            val t0 = clock.instant()
+            val plan = { _: UUID ->
+                planned(
+                    group("4711", hold("4711")) + group("4713", hold("4713")) + group("4714", hold("4714")) +
+                        release("4712") + release("4715"),
+                    listOf(listOf(0, 1), listOf(2, 3), listOf(4, 5)),
+                    keys = emptyList(),
+                )
+            }
+            val port = Watermark.port(Watermark.EPOCH, t0, listOf("day"), watermark = true)
+            val id = prepare(plan, program = "P", port = port)
+            // 4715 holds the watermark, so the waiting run holds the window.
+            closeRun(id) { if (order(it) == "4715") RowOutcome(it.seq, "failed", "door-transport") else null }
+            ledger.findRun(id)?.status shouldBe RunStatus.WAITING
+            Watermark.lastTo("P", listOf("day")) shouldBe Watermark.EPOCH
+            ledger.decideHeld(id, key("4713"), "reject", "olga")
+            // A commit of 4714 was interrupted: its first row may have been written, its second never left.
+            val batch = UUID.fromString(batchOf(id))
+            ledger.beginApply(batch, listOf(5))
+            val seals = seals(id)
+            val decided = ledger.readRunBatch(id, subject).statuses.filter { it.seq in 3..4 }
+
+            fun next(): UUID {
+                val port = Watermark.port(Watermark.EPOCH, clock.instant(), listOf("day"), watermark = true)
+                return prepare(plan, program = "P", port = port)
+            }
+            clock.now = t0.plus(Duration.ofSeconds(1))
+            shouldThrow<AutomationException> { next() }.code shouldBe ErrorCode.WINDOW_OPEN
+
+            // No clock of its own: the run is one second old.
+            ledger.failWaitingRuns() shouldBe listOf(id)
+            transaction {
+                val run = Runs.selectAll().where { Runs.id eq id }.single()
+                run[Runs.status] shouldBe "failed"
+                run[Runs.endedAt]!!.toInstant() shouldBe clock.now
+                run[Runs.error].toString() shouldBe """{"code":"held-undecided"}"""
+            }
+            val rejected = "skipped" to RowOutcome.REJECTED
+            val statuses = ledger.readRunBatch(id, subject).statuses
+            statuses.sortedBy { it.seq }.map { it.status to it.error } shouldBe
+                listOf(
+                    rejected,
+                    rejected,
+                    rejected,
+                    rejected,
+                    "staged" to RowOutcome.IN_FLIGHT,
+                    rejected,
+                    "applied" to null,
+                    "failed" to "door-transport",
+                )
+            statuses.filter { it.seq in 3..4 } shouldBe decided
+            section(id, "writes").takeLast(2).map { it.jsonObject } shouldBe
+                listOf("4711" to 0, "4714" to 1).map { (order, unknown) ->
+                    buildJsonObject {
+                        put("event", "held-reject")
+                        put("batch", "$batch")
+                        put("group", key(order))
+                        put("by", "automation")
+                        put("reason", "held-undecided")
+                        put("rows", 2)
+                        put("applied", 0)
+                        put("failed", 0)
+                        put("skipped", 2 - unknown)
+                        put("unknown", unknown)
+                        put("last", order == "4714")
+                        put("after_seal", true)
+                    }
+                }
+            seals(id) shouldBe seals
+            ledger.readRunProgress(id, subject).let {
+                it.status shouldBe "failed"
+                it.batch?.held shouldBe 0
+            }
+            log.failed().single { "run=$id " in it } shouldBe
+                "waiting run failed: run=$id recipe=release_order groups=2 started=$t0"
+
+            // Neither a watermark nor a second pass.
+            Watermark.lastTo("P", listOf("day")) shouldBe Watermark.EPOCH
+            ledger.failWaitingRuns() shouldBe emptyList()
+            ledger.findRun(next())?.status shouldBe RunStatus.EVALUATED
+        }
+
+        "an interrupted hold of a verified expiry is abandoned, and none of its rows counts as applied" {
+            val plan = { _: UUID -> planned(group("4711", hold("4711")), listOf(listOf(0, 1)), keys = emptyList()) }
+            val original = prepare(plan)
+            closeRun(original)
+
+            fun expiry(task: String) =
+                prepare(
+                    { planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList()) },
+                    claim = {
+                        ledger.claimExpiredHold(
+                            original,
+                            key("4711"),
+                            buildJsonObject { put("task", task) },
+                            active = true,
+                            taskStartedAt = clock.instant(),
+                            hold =
+                                it.copy(
+                                    kind = RUN_KIND_PERFORM,
+                                    engine = EngineColumns("instance", "4711", "deployment", task, null, null),
+                                ),
+                        )
+                    },
+                )
+            val id = expiry("task-1")
+            ledger.findRun(original)?.status shouldBe RunStatus.CLOSED
+            // The request left, its answer never came.
+            ledger.beginApply(UUID.fromString(batchOf(id)), listOf(1, 2))
+            ledger.abandonExpiredRuns() shouldBe emptyList()
+
+            expire()
+            ledger.abandonExpiredRuns() shouldBe listOf(id)
+            ledger.findRun(id)?.status shouldBe RunStatus.ABANDONED
+            sealedOnce(id)
+            writesEntry(id).let {
+                it["applied"] shouldBe JsonPrimitive(0)
+                it["unknown"] shouldBe JsonPrimitive(2)
+            }
+            outcomes(id).values.toSet() shouldBe setOf("staged" to RowOutcome.IN_FLIGHT)
+            logged(id) shouldBe lineOf(id, "deadline")
+            ledger.failWaitingRuns() shouldBe emptyList()
         }
     })

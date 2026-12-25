@@ -140,7 +140,14 @@ Since 0.12.0 these calls answer `404`. Before you install that version, switch e
 | `POST /automation/deployments/{d}/actions/{a}/perform` | apply one action to one key |
 | `POST /automation/dev/runs/{id}/held/{group}/commit`, `POST …/reject` | decide a held group (development only) |
 
-A run that an older version left open is marked abandoned at its deadline. Its records stay readable.
+**Runs that an older version left.** The service ends them by itself. Their records stay readable.
+
+| The run | What happens | Its rows |
+|---|---|---|
+| is open, also one that wrote the hold of an expired approval | `abandoned` at its deadline | A row that was sent without an answer stays unknown; it never counts as applied. |
+| is `waiting` for a decision on a held group | `failed` within a minute of the start, error code `held-undecided` | The undecided rows are recorded as rejected, decided by `automation`. Nothing is sent. |
+
+Decide the held groups before you install this version: afterwards no call can decide them.
 
 **Errors.** Every error is the envelope `{"error": {"code", "message", "detail?"}}`. The codes and their HTTP statuses
 are the `ErrorCode` enum in

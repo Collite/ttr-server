@@ -19,14 +19,15 @@ import org.jetbrains.exposed.v1.core.TextColumnType
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.isNotNull
-import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.notInList
+import org.jetbrains.exposed.v1.core.vendors.ForUpdateOption
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
@@ -229,31 +230,6 @@ class NoHeldGroup(
     val runId: UUID,
     val group: JsonObject,
 ) : RuntimeException("run `$runId` holds no group $group")
-
-/** S2.3: what a held-group decision reads (see [Ledger.heldGroup]). */
-data class HeldGroup(
-    val run: UUID,
-    val batch: UUID,
-    val status: RunStatus,
-    val batchState: String,
-    val names: RunNames,
-    val fingerprints: RunFingerprints,
-    val rows: List<ApplyRow>,
-    val statuses: List<BatchRowStatus>,
-    val actions: List<DryRunAction>,
-    val budget: Duration,
-    /** D-202 (F2), review-293 F8, D-206: what earlier wet runs of the program settled over this run's window. */
-    val settlement: Settlement = Settlement(),
-)
-
-/** S2.3: the names a run pinned at Open — what a deferred apply re-resolves and D-99 compares. */
-data class RunNames(
-    val recipe: String,
-    val program: String?,
-    val deployment: String?,
-    val bundle: String?,
-    val runAs: String?,
-)
 
 /** S2.3: one decision's answer (the dev routes' `{ batch, group, applied | discarded }`). */
 data class HeldDecision(
@@ -1360,57 +1336,6 @@ class Ledger(
             !(r[BatchRows.status] == "skipped" && r[BatchRows.error] == RowOutcome.SETTLED)
 
     /**
-     * S2.3: what a decision on one held group reads — the run (its pinned fps and names, for D-99), the batch, every
-     * row of the group with its recorded outcome, and the action evidence. The run is not owner-filtered: the decider
-     * is an operator (`role.ops`), not the run's caller. A group the batch does not hold is [NoHeldGroup].
-     */
-    fun heldGroup(
-        runId: UUID,
-        group: JsonObject,
-    ): HeldGroup {
-        outermost("heldGroup")
-        return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
-            val run = Runs.selectAll().where { Runs.id eq runId }.firstOrNull() ?: throw NoSuchRun(runId)
-            val batchId = run[Runs.batchId] ?: throw NoRunBatch(runId)
-            val plan = batchPlan(runId, batchId)
-            val seqs =
-                plan.rows
-                    .filter { it.group == group }
-                    .map { it.seq }
-                    .toSet()
-            if (seqs.isEmpty()) throw NoHeldGroup(runId, group)
-            val batch = Batches.selectAll().where { Batches.id eq batchId }.single()
-            HeldGroup(
-                runId,
-                batchId,
-                RunStatus.of(run[Runs.status]),
-                batch[Batches.state],
-                RunNames(
-                    run[Runs.recipe],
-                    run[Runs.program],
-                    run[Runs.deployment],
-                    run[Runs.bundle],
-                    run[Runs.runAs],
-                ),
-                RunFingerprints(
-                    run[Runs.fpText],
-                    run[Runs.fpValues],
-                    run[Runs.fpProgram],
-                    run[Runs.fpDeployment],
-                    run[Runs.modelFp],
-                ),
-                plan.rows.filter { it.seq in seqs },
-                plan.statuses.filter { it.seq in seqs },
-                previewActions(runId),
-                run[Runs.budgetBatch]?.let(Duration::ofMillis) ?: run[Runs.budgetSync]?.let(Duration::ofMillis)
-                    ?: defaultBudget,
-                // review-293 F8 (✅R293-B): a held group's commit settles like the close.
-                settled(run),
-            )
-        }
-    }
-
-    /**
      * D-202 (F2) + D-206 + review-303: what earlier wet runs of [run]'s program settled over a window that overlaps
      * [run]'s `[from, to)` — the re-read of a held range sends only the rest. Empty unless [run] is a wet watermark run.
      * Per program: another program's rows never settle this one's. Any run status (planner ~15:45, Found 4; review-293
@@ -1676,6 +1601,8 @@ class Ledger(
         mine: List<org.jetbrains.exposed.v1.core.ResultRow>,
         decision: String,
         attribution: JsonObject,
+        /** What the last group's decision makes of the run. */
+        end: RunStatus = RunStatus.CLOSED,
     ): RunTransition<HeldDecision> {
         val runId = run[Runs.id]
         val now = clock.instant().utc()
@@ -1728,7 +1655,7 @@ class Ledger(
                 }
                 Runs
                     .updateReturning(terminalColumns, { Runs.id eq runId }) {
-                        it[Runs.status] = RunStatus.CLOSED.wire
+                        it[Runs.status] = end.wire
                         it[endedAt] = now
                     }.single()
                     .toTerminalRun()
@@ -1742,7 +1669,7 @@ class Ledger(
                 decision,
                 counts["applied"] ?: 0,
                 counts["skipped"] ?: 0,
-                if (last) RunStatus.CLOSED.wire else RunStatus.of(run[Runs.status]).wire,
+                if (last) end.wire else RunStatus.of(run[Runs.status]).wire,
                 failed = counts["failed"] ?: 0,
                 unknown = counts["unknown"] ?: 0,
                 by = by,
@@ -1750,86 +1677,6 @@ class Ledger(
             terminal,
         )
     }
-
-    /**
-     * S3.5 (D-230 contract 1, ✅R354-A): the run an answer of engine instance [instanceId] for [key] decides — the newest
-     * run of [recipe] through [deployment] the engine opened in that instance (`engine_instance_id`, no task: an original
-     * engine Open names none), of kind `recipe`, `waiting` or `closed` (a run whose last key was decided), **whose batch
-     * holds the group [key]**. Its status is not asked: a decided group replays, an undecided one commits. Null when no
-     * run of the instance ever held the key. [key] is compared as jsonb (✅R354-C: the caller sends it verbatim).
-     */
-    fun originalRunHolding(
-        instanceId: String,
-        recipe: String,
-        deployment: String,
-        key: JsonObject,
-    ): UUID? =
-        transaction {
-            exec(
-                """
-                SELECT r.id FROM automation.runs r
-                WHERE r.engine_instance_id = ? AND r.engine_task_id IS NULL AND r.recipe = ? AND r.deployment = ?
-                  AND r.kind = '$RUN_KIND_RECIPE' AND r.status IN ('${RunStatus.WAITING.wire}', '${RunStatus.CLOSED.wire}')
-                  AND EXISTS (SELECT 1 FROM automation.batch_rows br
-                              WHERE br.batch = r.batch_id AND br.group_key IS NOT NULL AND br.group_key = ?::jsonb)
-                ORDER BY r.started_at DESC, r.id DESC LIMIT 1
-                """.trimIndent(),
-                listOf(
-                    TextColumnType() to instanceId,
-                    TextColumnType() to recipe,
-                    TextColumnType() to deployment,
-                    TextColumnType() to key.toString(),
-                ),
-                StatementType.SELECT,
-            ) { rs -> if (rs.next()) UUID.fromString(rs.getString(1)) else null }
-        }
-
-    /**
-     * S3.5 (contract 1): the newest `waiting` run of [recipe] through [deployment] the engine opened in [instanceId]
-     * without a task — the run an answer names when it holds no group of the answered key (`no-held-key`).
-     */
-    fun waitingRun(
-        instanceId: String,
-        recipe: String,
-        deployment: String,
-    ): UUID? =
-        transaction {
-            Runs
-                .select(Runs.id)
-                .where {
-                    (Runs.engineInstanceId eq instanceId) and Runs.engineTaskId.isNull() and
-                        (Runs.recipe eq recipe) and (Runs.deployment eq deployment) and
-                        (Runs.kind eq RUN_KIND_RECIPE) and (Runs.status eq RunStatus.WAITING.wire)
-                }.orderBy(Runs.startedAt to SortOrder.DESC, Runs.id to SortOrder.DESC)
-                .limit(1)
-                .firstOrNull()
-                ?.get(Runs.id)
-        }
-
-    /**
-     * S3.5 ✅R354-C: the undecided held keys of [runId]'s batch (distinct, in first-row order, at most [limit]) — the
-     * `detail.held` of `409 answer-unmatched · no-held-key`, so a key sent with another JSON type shows.
-     */
-    fun heldKeys(
-        runId: UUID,
-        limit: Int = 20,
-    ): List<JsonObject> =
-        transaction {
-            exec(
-                """
-                SELECT k.group_key::text FROM (
-                  SELECT br.group_key, min(br.seq) AS first FROM automation.runs r
-                  JOIN automation.batch_rows br ON br.batch = r.batch_id
-                  WHERE r.id = ?::uuid AND br.group_key IS NOT NULL AND br.row -> '$DECIDED' IS NULL
-                    AND NOT (br.status = 'skipped' AND br.error IS NOT DISTINCT FROM '${RowOutcome.SETTLED}')
-                  GROUP BY br.group_key) k
-                ORDER BY k.first LIMIT $limit
-                """.trimIndent(),
-                listOf(TextColumnType() to runId.toString()),
-                StatementType.SELECT,
-            ) { rs -> buildList { while (rs.next()) add(Json.parseToJsonElement(rs.getString(1)).jsonObject) } }
-                .orEmpty()
-        }
 
     /** review-354 F7: one held row as a status read needs it ([HELD_ROWS_SQL]). */
     private class HeldRow(
@@ -2053,7 +1900,7 @@ class Ledger(
 
     /**
      * D-46's clock sweep, including runs without an idempotency key. Only OPEN/RUNNING/EVALUATED can expire;
-     * WAITING belongs to its tasks (D-97). The strict boundary and [runBudget] (an `on_event` run by its sync
+     * WAITING has a sweep of its own ([failWaitingRuns]). The strict boundary and [runBudget] (an `on_event` run by its sync
      * budget, any other by its batch budget, D-192) match claimRun.
      *
      * Locks and updates commit together. Concurrent pods skip each other's locked rows, and a close/waiting
@@ -2072,8 +1919,6 @@ class Ledger(
                         """
                         SELECT id FROM automation.runs
                         WHERE status IN ('open', 'running', 'evaluated')
-                          -- A verified expiry is linked to its original approval and retries only this hold run.
-                          AND NOT (kind = '$RUN_KIND_PERFORM' AND engine_task_id IS NOT NULL)
                           -- A workflow run ends by its own deadline, in the workflow engine.
                           AND kind <> '$RUN_KIND_WORKFLOW'
                           AND EXTRACT(EPOCH FROM (?::timestamptz - started_at)) * 1000
@@ -2102,6 +1947,72 @@ class Ledger(
         expired.forEach { observeAbandoned(it, "deadline") }
         return expired.map { it.id }
     }
+
+    /**
+     * Ends every run that waits for a decision on a held group: nothing can decide one any more. Such a run was left by
+     * an older version, so it has no deadline here; the first sweep takes it. Its undecided rows are recorded like an
+     * operator's rejection and the run becomes `failed`. Nothing is sent, and its watermark does not move. A row that a
+     * commit had already sent keeps its outcome.
+     *
+     * One transaction for each run, under the run's lock. Concurrent pods skip each other's locked rows.
+     */
+    fun failWaitingRuns(): List<UUID> {
+        outermost("failWaitingRuns")
+        return generateSequence(::failWaitingRun).toList()
+    }
+
+    private fun failWaitingRun(): UUID? {
+        val failed =
+            transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
+                val run =
+                    Runs
+                        .selectAll()
+                        .where { (Runs.status eq RunStatus.WAITING.wire) and (Runs.kind neq RUN_KIND_WORKFLOW) }
+                        .orderBy(Runs.startedAt to SortOrder.ASC, Runs.id to SortOrder.ASC)
+                        .limit(1)
+                        .forUpdate(ForUpdateOption.PostgreSQL.ForUpdate(ForUpdateOption.PostgreSQL.MODE.SKIP_LOCKED))
+                        .firstOrNull() ?: return@transaction null
+                val id = run[Runs.id]
+                val groups = run[Runs.batchId]?.let(::undecidedGroups).orEmpty()
+                val attribution =
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("by", JsonPrimitive("automation"))
+                        put("reason", JsonPrimitive(HELD_UNDECIDED))
+                    }
+                for (group in groups) {
+                    val batch = checkNotNull(run[Runs.batchId])
+                    settleHeld(run, batch, group, groupRows(batch, group), "reject", attribution, RunStatus.FAILED)
+                }
+                val terminal =
+                    Runs
+                        .updateReturning(terminalColumns, { Runs.id eq id }) {
+                            it[status] = RunStatus.FAILED.wire
+                            it[endedAt] = clock.instant().utc()
+                            it[error] = JsonObject(mapOf("code" to JsonPrimitive(HELD_UNDECIDED)))
+                        }.single()
+                        .toTerminalRun()
+                Triple(id, terminal, groups.size)
+            } ?: return null
+        val (id, terminal, groups) = failed
+        log.info(
+            "waiting run failed: run={} recipe={} groups={} started={}",
+            id,
+            terminal.recipeLabel,
+            groups,
+            terminal.startedAt,
+        )
+        observeTerminal(terminal)
+        return id
+    }
+
+    private fun undecidedGroups(batch: UUID): List<JsonObject> =
+        BatchRows
+            .selectAll()
+            .where { BatchRows.batch eq batch }
+            .orderBy(BatchRows.seq to SortOrder.ASC)
+            .filter(::undecidedHeld)
+            .mapNotNull { it[BatchRows.groupKey] as? JsonObject }
+            .distinct()
 
     /** Marks [ids] abandoned and seals what they wrote. The caller holds every run row (READ COMMITTED). */
     private fun abandonLocked(
@@ -2272,7 +2183,7 @@ class Ledger(
         return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
             val run =
                 Runs
-                    .select(Runs.status, Runs.kind, Runs.routeHistory, Runs.endedAt)
+                    .select(Runs.id, Runs.status, Runs.kind, Runs.routeHistory, Runs.endedAt)
                     .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
                     .firstOrNull() ?: throw NoSuchRun(runId)
             if (!run.isSealedRecipeRun()) return@transaction null
@@ -2305,7 +2216,12 @@ class Ledger(
     /** Wet close seals and releases the executor before pending approval groups settle. */
     private fun ResultRow.isSealedRecipeRun(): Boolean =
         this[Runs.kind] == RUN_KIND_RECIPE &&
-            (this[Runs.status] == RunStatus.WAITING.wire || this[Runs.status] == RunStatus.CLOSED.wire)
+            when (RunStatus.of(this[Runs.status])) {
+                RunStatus.WAITING, RunStatus.CLOSED -> true
+                // A waiting run that [failWaitingRuns] ended was sealed by its close; any other failed run is not.
+                RunStatus.FAILED -> isSealed(this[Runs.id])
+                else -> false
+            }
 
     private fun routeHistory(run: ResultRow): RouteHistoryAvailability =
         when (run[Runs.routeHistory]) {
@@ -2688,6 +2604,9 @@ class Ledger(
 
         private val FREE_STATUSES = RunStatus.entries.filter { it.freesKey }.map { it.wire }
         private val SEALED = JsonObject(mapOf("sealed" to JsonPrimitive(true)))
+
+        /** The `runs.error` code of a waiting run that [failWaitingRuns] ended. */
+        private const val HELD_UNDECIDED = "held-undecided"
 
         /** The totals of a final `writes` entry that the log line of an abandoned run repeats. */
         private val LOGGED_WRITES = listOf("rows", "applied", "failed", "skipped", "unknown", "unsent", "held")
