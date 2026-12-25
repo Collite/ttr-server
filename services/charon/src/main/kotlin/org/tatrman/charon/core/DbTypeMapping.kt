@@ -204,6 +204,12 @@ class DbWritePreconditionException(
     val detail: String,
 ) : RuntimeException("$schemaName.$table: $detail")
 
+/** Thrown by a target before anything is sent, when the finished value has more
+ *  than the allowed bytes; mapped to [CharonError.ByteCapExceeded]. */
+class ValueTooLargeException(
+    val bytes: Long,
+) : RuntimeException("the finished value has at least $bytes bytes")
+
 /** Thrown by a target when the database, the store or the worker refused the
  *  write, so that nothing was written; mapped to [CharonError.WriteRefused]. */
 class WriteRefusedException(

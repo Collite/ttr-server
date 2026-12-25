@@ -61,6 +61,15 @@ outside this repo could notice is in.
   - A worker without a workspace answers `worker_op_unsupported` (`UNIMPLEMENTED`) for a move into it.
   - The texts of `WriteRefused` and `CommitOutcomeUnknown` no longer speak of a database, nor of an answer that did not come.
 
+- **`charon`, `transfer-core`: `max_bytes` can no longer raise the server's size cap.** The contract always said that it can only
+  lower it, but charon took the request's number as it was. The smaller of the two now applies; a larger `max_bytes` is no
+  error, and `byte_cap_exceeded` says when it was the server's cap that stopped the move.
+  - The finished value for object storage and Redis is held to the cap too, before it is sent. Rows of a database were counted
+    without the header of each batch: with `chunk_rows` 1 a counted 9 kB became a value of 160 kB. A move just below the
+    cap may be refused now.
+  - `charon.move.max-bytes-default` is read now. It was in the configuration without effect, and the cap was always 128 MiB.
+  - In Kotlin, `CharonError.ByteCapExceeded` has a third value, `serverCap`, by default `false`.
+
 - **`charon`: a move with the write mode `CREATE` works on PostgreSQL.** When the table did not exist, the move failed with
   `endpoint_unavailable` and "current transaction is aborted": the look for the table had failed inside the transaction, and
   PostgreSQL refused the `CREATE TABLE` after it. The table is now made and filled. A `CREATE` into an existing table is
