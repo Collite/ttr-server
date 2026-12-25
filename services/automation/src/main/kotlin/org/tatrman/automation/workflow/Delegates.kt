@@ -41,10 +41,11 @@ internal class TtrStep(
     override fun execute(execution: DelegateExecution) {
         val name = execution.currentActivityId
         val process = processOf(execution)
-        val step = checkNotNull(workflows.step(process, name)) { "process $process has no step $name" }
+        val run = runOf(execution)
+        val step = checkNotNull(workflows.step(run, process, name)) { "process $process has no step $name" }
         val outcome =
             internals.hold(Context.getCommandContext().currentJob?.id) {
-                perform(runOf(execution), pathOf(execution, name), step, execution.processInstanceId)
+                perform(run, pathOf(execution, name), step, execution.processInstanceId)
             }
         execution.setVariable("ttr_${name}_outcome", outcome)
     }
@@ -113,9 +114,17 @@ internal class TtrRound(
     override fun mapOutputVariables(
         execution: DelegateExecution,
         called: VariableScope,
-    ) = Unit
+    ) {
+        // A round of a loop has no outcome of its own here: the task after the loop takes them all from the journal.
+        if (execution.hasVariable(ROUND)) return
+        // Whatever ends the called workflow in another way than its normal end has ended the run as well.
+        execution.setVariable("ttr_${execution.currentActivityId}_outcome", "ok")
+    }
 
     private companion object {
         val MARGIN: Duration = Duration.ofSeconds(60)
+
+        /** The engine's own variable, on every round and on nothing the round calls. */
+        const val ROUND = "loopCounter"
     }
 }

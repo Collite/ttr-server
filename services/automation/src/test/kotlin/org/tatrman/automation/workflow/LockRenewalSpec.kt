@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import org.cibseven.bpm.engine.OptimisticLockingException
 import org.tatrman.automation.Logged
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -46,6 +48,16 @@ class LockRenewalSpec :
                 val after = renewals.get()
                 Thread.sleep(200)
                 renewals.get() shouldBe after
+            }
+        }
+
+        "a step whose job was taken before the stop and that has not begun does not begin after it" {
+            ours = 1
+            internals {
+                it.handBack()
+                var begun = false
+                shouldThrow<OptimisticLockingException> { it.hold("job") { begun = true } }
+                begun shouldBe false
             }
         }
 

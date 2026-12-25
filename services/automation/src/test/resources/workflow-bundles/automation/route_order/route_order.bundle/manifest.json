@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:1.0.0",
+  "world": {
+    "qname": "demo.worlds.demo",
+    "fingerprint": "sha256:486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7"
+  },
+  "name": "route_order",
+  "fingerprints": {
+    "text": "sha256:c76a39c8be398102f42000ee206005a635b34c4ecf721c72ea1442630e47e180",
+    "values": "sha256:1aad59f089ea9be0dc1173f21c3318b2771d195707d2ce347e367e04b9a0f239",
+    "labels": "sha256:1ae3f02d84dc6efae0855d3f8f3e6a9cc3d9fbf270674fe25f0fd1561653946b"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_order",
+      "fingerprint": "sha256:b40046e19b9a09ebd764c56218ddff9b70ab73e2275ba1ec3194376576ca89ad"
+    },
+    {
+      "kind": "operation",
+      "name": "release_order",
+      "fingerprint": "sha256:daaa2850fd6c4451781563d2581e01c3e3d9abbf88ed15a2a8b5d8671b2c5137"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/route_order.bpmn",
+      "sha256": "sha256:0bf9c2eaa06056059db37bb84be8380e233a532860257810146d2ddc1a4234d6"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/route_order.bpmn",
+      "sha256": "sha256:0bf9c2eaa06056059db37bb84be8380e233a532860257810146d2ddc1a4234d6",
+      "binding": 1,
+      "processKey": "wf_route_order_1a1b2c3d4e5f"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "read_type",
+        "path": "read_type",
+        "operation": "read_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "order_type"
+            ],
+            "properties": {
+              "order_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "if",
+        "name": "if_1",
+        "path": "if_1",
+        "expr": "CAST((:read_type_order_type = 'plain') AS BOOLEAN)",
+        "in": {
+          "read_type_order_type": {
+            "ref": "read_type.order_type",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": true,
+            "branch": "then",
+            "steps": [
+              {
+                "kind": "call",
+                "name": "release",
+                "path": "release",
+                "operation": "release_order",
+                "write": true,
+                "retryable": false,
+                "in": {
+                  "order": {
+                    "ref": "request.order",
+                    "set": false
+                  }
+                },
+                "out": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "result_code"
+                    ],
+                    "properties": {
+                      "result_code": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "set": false
+                },
+                "timeout": {
+                  "amount": 2,
+                  "unit": "minutes"
+                },
+                "approval": "none",
+                "taint": "none",
+                "mode": "sync"
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": []
+          }
+        ]
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "outcome": "request.order"
+        }
+      }
+    ]
+  }
+}

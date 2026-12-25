@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:1.0.0",
+  "world": {
+    "qname": "demo.worlds.demo",
+    "fingerprint": "sha256:486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7"
+  },
+  "name": "settle_order",
+  "fingerprints": {
+    "text": "sha256:a3670cc7e6a5b42e7965f375000ece6698832a13239e369f74dc8fdb16fc787c",
+    "values": "sha256:249f05ba88e132244e9f66f8c15371d9f4281d3be8ac469108b6e8da81119597",
+    "labels": "sha256:0041a2a82a4e05f152b9605b6f79c620b21fcbf7fc6e7bbd4a3357b2e063c143"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_order",
+      "fingerprint": "sha256:b40046e19b9a09ebd764c56218ddff9b70ab73e2275ba1ec3194376576ca89ad"
+    },
+    {
+      "kind": "workflow",
+      "name": "format_answer",
+      "fingerprint": "sha256:13a7634f88c633f104b8dbb9da4451f65d9fcc445f89da4f58672c41c530efdd"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/settle_order.bpmn",
+      "sha256": "sha256:963f5373568f3f4aff51e128f7e5f02e9caa901782463a21f99233593dac1ad1"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/settle_order.bpmn",
+      "sha256": "sha256:963f5373568f3f4aff51e128f7e5f02e9caa901782463a21f99233593dac1ad1",
+      "binding": 1,
+      "processKey": "wf_settle_order_3a1b2c3d4e5f"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "read_type",
+        "path": "read_type",
+        "operation": "read_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "order_type"
+            ],
+            "properties": {
+              "order_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "do",
+        "name": "answer",
+        "path": "answer",
+        "workflow": {
+          "name": "format_answer",
+          "fingerprint": "sha256:13a7634f88c633f104b8dbb9da4451f65d9fcc445f89da4f58672c41c530efdd",
+          "processKey": "wf_format_answer_111111111111"
+        },
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outcome"
+          ],
+          "properties": {
+            "outcome": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "outcome": "request.order"
+        }
+      }
+    ]
+  }
+}

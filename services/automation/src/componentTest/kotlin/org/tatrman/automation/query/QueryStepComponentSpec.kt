@@ -55,7 +55,7 @@ import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.queryRoutes
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleKind
-import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.RecipeLoader
 import org.tatrman.automation.bundle.Checkout
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.identity.AUTOMATION_AUTH
@@ -107,7 +107,7 @@ class QueryStepComponentSpec :
         afterSpec { attempts.close() }
 
         val loaded =
-            BundleLoader(AuthorMap(emptyMap())).load(
+            RecipeLoader(AuthorMap(emptyMap())).load(
                 Checkout(
                     Path.of("src/test/resources/bundles/hartland"),
                     "master",

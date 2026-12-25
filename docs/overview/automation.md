@@ -48,6 +48,7 @@ flowchart LR
 - **Bundles.** The service serves one bundle: the compiled automation objects (recipes, programs, deployments,
   grants, identities) of a model repository's branch, read from git by a refresh
   (`POST /automation/refresh` or a poll) and kept in the ledger, from which every replica and every start loads it. Preview branches can be loaded beside it to look at them.
+  A bundle of a version the service does not read is passed over and named; a wrong one refuses the whole commit.
 - **Deployments** bind a program (a recipe with its parameters and budgets) to a world and say who it runs as: the
   caller, the deployment's author, or a named service identity. Anything other than "as caller" needs a grant in the
   model.
@@ -73,7 +74,7 @@ The service runs a **workflow** by itself: the caller asks once (`POST /automati
 reads one result. An engine inside the service keeps the order of the steps and the run's deadline; the ledger's journal records each step before it runs and
 decides what may be repeated after a crash. Threads of the service's own keep the deadline, so a run is sealed on time also
 while every step is waiting for an answer. A write whose answer was lost is never sent twice unless the step says that a
-repeat does no harm; the result then says `done_not_confirmed`. No workflow is served yet. Rules and routes:
+repeat does no harm; the result then says `done_not_confirmed`. The service loads the workflows of its bundle and cannot perform their steps yet, so no run can be asked for. Rules and routes:
 [unit page](../reference/units/automation.md#workflow-runs).
 
 ## Design rules

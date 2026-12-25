@@ -25,14 +25,18 @@ class FollowSpec :
             branch: String = "master",
             clock: Clock = BundleFixture.clock,
             prepare: (Bundle) -> Unit = {},
+            refreshed: (String) -> Unit = {},
+            deploy: (Bundle) -> Unit = {},
         ) = Bundles(
             branch,
             PreviewsConfig(emptyList(), 24),
             source,
-            BundleLoader(BundleFixture.authorMap, clock),
+            RecipeLoader(BundleFixture.authorMap, clock),
             book,
             clock,
             prepare = prepare,
+            refreshed = refreshed,
+            deploy = deploy,
         )
 
         /** A repository whose branch stands at [commit]. */
@@ -114,6 +118,30 @@ class FollowSpec :
             b.refresh().changed shouldBe true
             b.served.shouldNotBeNull().id shouldBe second.id
             b.refreshFailed shouldBe false
+        }
+
+        "every replica gives the engine a bundle before it serves it; one that cannot counts it and says so" {
+            val book = MemoryBook()
+            val deployed = mutableListOf<String>()
+            val outcomes = mutableListOf<String>()
+            val repository = Repository()
+            val a = replica(book, repository, deploy = { deployed += "a ${it.commit.first()}" })
+            var broken = false
+            val b =
+                replica(book, refreshed = outcomes::add, deploy = {
+                    check(!broken) { "the engine's database is gone" }
+                    deployed += "b ${it.commit.first()}"
+                })
+            val first = a.refresh().bundle
+            b.follow()
+            repository.commit = "b".repeat(40)
+            a.refresh()
+            deployed shouldBe listOf("a a", "b a", "a b")
+            broken = true
+            b.follow()
+            b.served?.id shouldBe first.id
+            b.refreshFailed shouldBe true
+            outcomes shouldBe listOf(Bundles.NOT_FOLLOWED)
         }
 
         "a stored path that leaves the bundle's directory is refused" {

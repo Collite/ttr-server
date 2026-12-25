@@ -42,7 +42,7 @@ class DdlSpec :
         val root = ApprovalFixture.copyTo(tempdir().toPath().resolve("bundle"))
         completeWriterCatalogs(root)
         val loaded =
-            BundleLoader(
+            RecipeLoader(
                 org.tatrman.automation.identity
                     .AuthorMap(emptyMap()),
             ).load(Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"), BundleKind.SERVED)
@@ -90,7 +90,7 @@ class DdlSpec :
                     org.tatrman.automation.config
                         .PreviewsConfig(emptyList(), 24),
                     BundleSource { Checkout(root, "master", "0123456789abcdef", "po", "po@example.org") },
-                    BundleLoader(
+                    RecipeLoader(
                         org.tatrman.automation.identity
                             .AuthorMap(emptyMap()),
                     ),
@@ -309,7 +309,7 @@ class DdlSpec :
             )
             completeWriterCatalogs(full)
             val loaded =
-                BundleLoader(
+                RecipeLoader(
                     org.tatrman.automation.identity
                         .AuthorMap(emptyMap()),
                 ).load(

@@ -88,7 +88,7 @@ class WorkflowEngineSpec :
                 WorkflowEngine(
                     LedgerTestDb.config,
                     LedgerTestDb.ready().getDataSource(),
-                    NoWorkflows,
+                    Served(),
                     WorkflowConfig("replica-0"),
                     sessionSql = "SET no_such_setting = 0",
                 )

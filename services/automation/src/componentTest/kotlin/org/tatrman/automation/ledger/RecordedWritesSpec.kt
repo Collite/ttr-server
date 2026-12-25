@@ -1226,6 +1226,38 @@ class RecordedWritesSpec :
             ledger.findRun(next())?.status shouldBe RunStatus.EVALUATED
         }
 
+        "a waiting run that cannot be failed is passed over, and the ones after it are failed" {
+            fun waiting(order: String): UUID =
+                prepare({ planned(group(order, hold(order)), listOf(listOf(0, 1)), keys = emptyList()) }).also {
+                    closeRun(it)
+                    ledger.findRun(it)?.status shouldBe RunStatus.WAITING
+                    clock.now = clock.now.plus(Duration.ofSeconds(1))
+                }
+
+            fun sql(text: String) =
+                ds.connection.use { c ->
+                    c.autoCommit = true
+                    c.createStatement().use { it.execute(text) }
+                }
+            val stuck = waiting("4711")
+            val next = waiting("4713")
+            sql(
+                "CREATE FUNCTION automation.refuse_update() RETURNS trigger LANGUAGE plpgsql AS " +
+                    "'BEGIN RAISE EXCEPTION ''not this one''; END'",
+            )
+            try {
+                sql(
+                    "CREATE TRIGGER refuse_update BEFORE UPDATE ON automation.runs FOR EACH ROW " +
+                        "WHEN (OLD.id = '$stuck') EXECUTE FUNCTION automation.refuse_update()",
+                )
+                ledger.failWaitingRuns() shouldBe listOf(next)
+                ledger.findRun(stuck)?.status shouldBe RunStatus.WAITING
+            } finally {
+                sql("DROP FUNCTION automation.refuse_update() CASCADE")
+            }
+            ledger.failWaitingRuns() shouldBe listOf(stuck)
+        }
+
         "an interrupted hold of a verified expiry is abandoned, and none of its rows counts as applied" {
             val plan = { _: UUID -> planned(group("4711", hold("4711")), listOf(listOf(0, 1)), keys = emptyList()) }
             val original = prepare(plan)

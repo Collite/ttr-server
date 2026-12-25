@@ -37,6 +37,7 @@ class StandIns(
     override fun all() = listOf(workflow)
 
     override fun step(
+        run: UUID,
         processKey: String,
         activity: String,
     ) = steps[activity].takeIf { processKey == key }
@@ -65,9 +66,10 @@ class Served(
     override fun all() = files.map { it.workflow }
 
     override fun step(
+        run: UUID,
         processKey: String,
         activity: String,
-    ) = files.firstNotNullOfOrNull { it.step(processKey, activity) }
+    ) = files.firstNotNullOfOrNull { it.step(run, processKey, activity) }
 
     override fun called(
         run: UUID,

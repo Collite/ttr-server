@@ -97,27 +97,11 @@ object JdbcTables {
 }
 
 /** One in-memory database per run. It contains only governed door results. */
-class DuckDbCombiner(
-    localOnly: Boolean = false,
-) : AutoCloseable {
+class DuckDbCombiner : AutoCloseable {
     private val connection =
         java.sql.DriverManager
-            .getConnection(
-                "jdbc:duckdb:",
-                java.util.Properties().apply {
-                    if (localOnly) {
-                        setProperty("enable_external_access", "false")
-                        setProperty("autoload_known_extensions", "false")
-                        setProperty("autoinstall_known_extensions", "false")
-                        setProperty("temp_directory", "")
-                    }
-                },
-            ).also { db ->
-                db.createStatement().use {
-                    it.execute("SET TimeZone = 'UTC'")
-                    if (localOnly) it.execute("SET lock_configuration = true")
-                }
-            }
+            .getConnection("jdbc:duckdb:")
+            .also { db -> db.createStatement().use { it.execute("SET TimeZone = 'UTC'") } }
 
     @Synchronized fun load(
         name: String,

@@ -152,15 +152,13 @@ class BundleLoaderSpec :
             return shouldThrow<BundleInvalidException> { BundleFixture.load(dir) }.diagnostics
         }
 
-        "a manifest that is not schemaVersion 3 refuses the commit" {
+        "a deployment whose program's recipe has no bundle refuses the commit" {
             refusal {
-                edit(
-                    "automation/settle/settle.bundle/manifest.json",
-                ) { it.replace("\"schemaVersion\": 3", "\"schemaVersion\": 2") }
+                resolve(
+                    "automation/settle/settle.bundle",
+                ).toFile().deleteRecursively()
             } shouldContainExactlyInAnyOrder
                 listOf(
-                    "bundle settle: manifest schemaVersion 2, this Server reads 3",
-                    // The recipe is gone, so its program deployments cannot run.
                     "deployment settle_native_event: program settle_on_document's recipe settle has no bundle",
                     "deployment settle_native_batch: program settle_daily's recipe settle has no bundle",
                 )
@@ -203,13 +201,12 @@ class BundleLoaderSpec :
 
         "every finding is named at once" {
             refusal {
-                edit(
-                    "automation/settle/settle.bundle/manifest.json",
-                ) { it.replace("\"schemaVersion\": 3", "\"schemaVersion\": 2") }
+                resolve("automation/settle/settle.bundle").toFile().deleteRecursively()
+                edit("automation/release_order/release_order.bundle/islands/overdue.rows.sql") { "$it-- edited\n" }
                 edit("model/worlds/demo.ttrm") { it.replace("program: inbound_daily,", "program: inbound_hourly,") }
             }.filterNot { it.startsWith("model/") } shouldContainExactlyInAnyOrder
                 listOf(
-                    "bundle settle: manifest schemaVersion 2, this Server reads 3",
+                    "bundle release_order: island overdue — islands/overdue.rows.sql does not match its sha256",
                     "deployment inbound_native_batch: program inbound_hourly is not declared",
                     "deployment settle_native_event: program settle_on_document's recipe settle has no bundle",
                     "deployment settle_native_batch: program settle_daily's recipe settle has no bundle",

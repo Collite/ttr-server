@@ -12,6 +12,8 @@ data class Workflow(
     val bpmn: String,
     /** How long a run may take; null takes the service's default. */
     val deadline: Duration? = null,
+    /** The bundle it is from. Every run is pinned to its own: its steps are looked up there until it ends. */
+    val bundle: String? = null,
 )
 
 /** One entry of a step: which run, where in it, and how often it was sent. */
@@ -53,8 +55,15 @@ interface Workflows {
     /** Every workflow the engine must know, deployed at start. */
     fun all(): List<Workflow>
 
-    /** The step behind an activity of a process; null when there is none. */
+    /** The workflow a new run may be asked for by [name]; null when there is none. */
+    fun named(name: String): Workflow? = all().firstOrNull { it.name == name }
+
+    /**
+     * The step behind an activity of a process, for this run; null when there is none. Called in a transaction of the
+     * engine, as [called] is.
+     */
     fun step(
+        run: UUID,
         processKey: String,
         activity: String,
     ): Step?
@@ -68,20 +77,4 @@ interface Workflows {
         processKey: String,
         activity: String,
     ): String?
-}
-
-/** The service serves no workflow yet: every request is answered `workflow_unknown`. */
-object NoWorkflows : Workflows {
-    override fun all(): List<Workflow> = emptyList()
-
-    override fun step(
-        processKey: String,
-        activity: String,
-    ): Step? = null
-
-    override fun called(
-        run: UUID,
-        processKey: String,
-        activity: String,
-    ): String? = null
 }

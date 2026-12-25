@@ -57,7 +57,7 @@ class WorkflowRuns(
         val client = clientOf(caller)
         request.check()
         val workflow =
-            workflows.all().firstOrNull { it.name == request.workflow }
+            request.workflow?.let(workflows::named)
                 ?: throw RequestRefused(RequestErrorCode.WORKFLOW_UNKNOWN, "no such workflow is served")
         val hash = request.contentHash()
         val id = UUID.randomUUID()
@@ -137,15 +137,16 @@ class WorkflowRuns(
     ): Boolean {
         val inserted =
             c.exec(
-                "INSERT INTO automation.runs (id, kind, recipe, workflow, status, client, request_id, content_hash, " +
-                    "key, deployment, origin, callback_address, callback_correlation, caller_principal, " +
-                    "caller_roles, started_at, deadline) " +
-                    "SELECT ?, 'workflow', ?, ?, 'running', ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, " +
+                "INSERT INTO automation.runs (id, kind, recipe, workflow, bundle_id, status, client, request_id, " +
+                    "content_hash, key, deployment, origin, callback_address, callback_correlation, " +
+                    "caller_principal, caller_roles, started_at, deadline) " +
+                    "SELECT ?, 'workflow', ?, ?, ?, 'running', ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, " +
                     "t.at, t.at + ? * interval '1 millisecond' FROM (SELECT clock_timestamp() AS at) t " +
                     "ON CONFLICT (client, request_id) DO NOTHING",
                 id,
                 workflow.name,
                 workflow.name,
+                workflow.bundle,
                 client,
                 request.requestId,
                 hash,

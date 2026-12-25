@@ -31,12 +31,23 @@ object BundleFiles {
     /** The directories [BundleLoader] reads. */
     private val roots = listOf(BundleLoader.MODEL_DIR, BundleLoader.AUTOMATION_DIR, DeployedProcesses.DIR)
 
-    fun read(root: Path): List<BundleFile> =
+    /** Of a bundle in [passedOver] only the manifest, by which every replica passes it over too. */
+    fun read(
+        root: Path,
+        passedOver: Set<String> = emptySet(),
+    ): List<BundleFile> =
         roots
             .map(root::resolve)
             .filter { it.isDirectory() }
             .flatMap { dir -> Files.walk(dir).use { files -> files.filter { it.isRegularFile() }.sorted().toList() } }
-            .map { file ->
+            .filter { file ->
+                val at = file.relativeTo(root).map { it.toString() }
+                at.size < 4 ||
+                    at[0] != BundleLoader.AUTOMATION_DIR ||
+                    at[1] !in passedOver ||
+                    at[2] != "${at[1]}.bundle" ||
+                    at.drop(3) == listOf("manifest.json")
+            }.map { file ->
                 val content = file.readBytes()
                 BundleFile(file.relativeTo(root).joinToString("/"), Fingerprints.sha256(content), content)
             }

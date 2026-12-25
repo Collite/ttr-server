@@ -54,7 +54,7 @@ directory names for several services. Use the key in the left column in your val
 | `money` | `money` | `services/money` | grounding — money |
 | `grounding-mcp` | `grounding-mcp` | `services/grounding-mcp` | grounding MCP door |
 | `resolver` | `resolver` | `services/resolver` | resolve core + `resolve.bind:v1` door + the cn doors (CN-P5) |
-| `automation` | `automation` | `services/automation` | the automation service — queries, past runs, ledger, protocol (AU; opt-in) |
+| `automation` | `automation` | `services/automation` | the automation service — queries, workflow runs (`POST /automation/requests`), past runs, ledger, protocol (AU; opt-in) |
 | `docwh-store` | `docwh-store` | `services/docwh-store` | document warehouse — corpus store (opt-in, §5.6) |
 | `docwh-pipeline` | `docwh-pipeline` | `services/docwh-pipeline` | document warehouse — pipeline (opt-in, §5.6) |
 | `docwh-mcp` | `docwh-mcp` | `tools/docwh-mcp` | document warehouse — MCP adapter over the store (opt-in, §5.6) |
@@ -231,7 +231,7 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | `automation.auth.authorMap` | string | `""` | `author=principal` pairs, comma-separated: a commit author (e-mail, else name) → the deployment's `author` principal. |
 | `automation.credentials` | list | `[]` | Credentials by **Secret ref**, each rendered as `TTR_CONN_<name>` — e.g. `{ name: AUTOMATION, secretName: automation-identities, secretKey: automation }`. A named identity's value is `<client id>:<client secret>`. |
 | `automation.door.{queryUrl,metadataUrl}` | string | `query:7306` / `metadata:7261` | The door and the model, in-namespace gRPC. |
-| `automation.bundle.git.{url,branch,path}` · `.tokenSecret.{name,key}` | | `""` / `master` / `""` | The repository the recipe bundles are read from; its token by Secret ref. |
+| `automation.bundle.git.{url,branch,path}` · `.tokenSecret.{name,key}` | | `""` / `master` / `""` | The repository the bundles are read from; its token by Secret ref. |
 | `automation.policies.fragment` | string | `""` | The `automation.ops` policy fragment, rendered as ConfigMap `<fullname>-policies` for validate to include. Empty → none. |
 | `automation.configFragment.content` | string | `""` | A HOCON delta over the service's `application.conf` (the library's config fragment). |
 

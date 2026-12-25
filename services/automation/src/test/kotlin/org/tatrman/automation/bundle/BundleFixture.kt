@@ -43,7 +43,7 @@ object BundleFixture {
         branch: String = "master",
     ) = Checkout(dir, branch, commit, AUTHOR.name, AUTHOR.emailAddress)
 
-    fun loader() = BundleLoader(authorMap, clock)
+    fun loader() = RecipeLoader(authorMap, clock)
 
     fun load(dir: Path = root): Bundle = loader().load(checkout(dir), BundleKind.SERVED)
 
@@ -110,7 +110,7 @@ object BundleFixture {
         "master",
         PreviewsConfig(allowed, 24, max = maxPreviews),
         source,
-        BundleLoader(authorMap, clock),
+        RecipeLoader(authorMap, clock),
         book,
         clock,
         previewAuthority = authority,

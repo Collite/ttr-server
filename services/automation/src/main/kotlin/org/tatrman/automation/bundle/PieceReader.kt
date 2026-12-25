@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.bundle
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
+import org.w3c.dom.Element
+import org.xml.sax.helpers.DefaultHandler
+import java.math.BigDecimal
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.time.Duration
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.io.path.isDirectory
+import kotlin.io.path.name
+import kotlin.io.path.readBytes
+
+/** What the bundles of a commit hold: the [pieces], and why each of the others, by name, is [passedOver]. */
+internal class PiecesRead(
+    val pieces: Map<String, LoadedPiece>,
+    val passedOver: Map<String, String>,
+) {
+    /** What a program can name as its recipe. */
+    val recipeNames: Set<String> =
+        pieces.filterValues { it.manifest.kind == PieceManifest.RECIPE }.keys + passedOver.keys
+}
+
+/**
+ * Reads every `automation/<p>/<p>.bundle/` of a commit.
+ *
+ * A bundle of another version than [PieceManifest.SCHEMA_VERSION] is named in the warnings and left out: the others of
+ * the commit load. Everything else that is wrong is a finding, which refuses the commit: a run could otherwise reach a
+ * step that nothing can perform.
+ */
+internal class PieceReader(
+    private val longestStep: Duration,
+) {
+    /** The bundles of [skip] are read elsewhere. */
+    fun read(
+        automationRoot: Path,
+        skip: Set<String>,
+        findings: MutableList<String>,
+        warnings: MutableList<String>,
+    ): PiecesRead {
+        if (!automationRoot.isDirectory()) return PiecesRead(emptyMap(), emptyMap())
+        val passedOver = sortedMapOf<String, String>()
+        val pieces = sortedMapOf<String, LoadedPiece>()
+        val broken = mutableSetOf<String>()
+        if (Files.isSymbolicLink(automationRoot)) {
+            findings += "`${automationRoot.name}/` is a link"
+            return PiecesRead(emptyMap(), emptyMap())
+        }
+        val dirs = Files.list(automationRoot).use { it.sorted().toList() }
+        for (dir in dirs) {
+            val bundle = dir.resolve("${dir.name}.bundle")
+            if (!dir.isDirectory() || !bundle.isDirectory() || dir.name in skip) continue
+            try {
+                // The stored files do not follow a link: the other replicas would not have what this one loads.
+                for (folder in listOf(dir, bundle)) {
+                    if (Files.isSymbolicLink(folder)) refuse("${automationRoot.relativize(folder)} is a link")
+                }
+                val piece = piece(dir.name, bundle)
+                if (piece.manifest.kind in PieceManifest.KINDS) {
+                    pieces[dir.name] = piece
+                } else {
+                    warnings += "bundle ${dir.name}: kind ${piece.manifest.kind} is not known; it is not loaded"
+                }
+            } catch (e: OtherVersion) {
+                passedOver[dir.name] = "bundle ${dir.name}: ${e.message}"
+            } catch (e: BundleInvalidException) {
+                broken += dir.name
+                findings += e.diagnostics.map { "bundle ${dir.name}: $it" }
+            }
+        }
+        warnings += passedOver.values
+        findings += callsWithoutProcess(pieces, broken) + sharedKeys(pieces)
+        return PiecesRead(pieces, passedOver)
+    }
+
+    private class OtherVersion(
+        message: String,
+    ) : Exception(message)
+
+    private fun piece(
+        name: String,
+        dir: Path,
+    ): LoadedPiece {
+        val manifest = manifest(dir)
+        val problems = mutableListOf<String>()
+        if (manifest.name != name) problems += "the manifest's name is ${manifest.name}"
+        val sums =
+            manifest.files.map { it.path to it.sha256 } + listOfNotNull(manifest.workflow?.bpmn?.run { file to sha256 })
+        problems += sums.mapNotNull { (path, sum) -> fileProblem(dir, path, sum) }.distinct()
+        val bpmn = manifest.workflow?.bpmn?.file
+        if (problems.isEmpty() && bpmn != null) {
+            val piece = LoadedPiece(manifest, dir.resolve(bpmn).readBytes().decodeToString())
+            problems +=
+                processProblems(piece, bpmn) + piece.steps.mapNotNull(::callProblem) +
+                piece.steps.mapNotNull(::timeoutProblem)
+            if (problems.isEmpty()) return piece
+        }
+        if (problems.isNotEmpty()) throw BundleInvalidException(problems)
+        return LoadedPiece(manifest)
+    }
+
+    /** The version first, then the binding: what follows them may have another shape in another version. */
+    private fun manifest(dir: Path): PieceManifest {
+        val file = dir.resolve("manifest.json")
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) refuse("no manifest.json")
+        try {
+            val json =
+                Json.parseToJsonElement(file.readBytes().decodeToString()) as? JsonObject
+                    ?: refuse("manifest.json is not a manifest")
+            val version =
+                (json["schemaVersion"] as? JsonPrimitive)?.intOrNull ?: refuse("manifest.json has no schemaVersion")
+            if (version != PieceManifest.SCHEMA_VERSION) {
+                throw OtherVersion(
+                    "manifest schemaVersion $version, this Server reads ${PieceManifest.SCHEMA_VERSION}; it is not loaded",
+                )
+            }
+            val workflow = json["workflow"] as? JsonObject
+            if ((json["kind"] as? JsonPrimitive)?.contentOrNull == PieceManifest.WORKFLOW) {
+                if (workflow == null) refuse("the manifest has no `workflow`")
+                val binding = ((workflow["bpmn"] as? JsonObject)?.get("binding") as? JsonPrimitive)?.contentOrNull
+                if (binding != null && binding != "${WorkflowFile.BINDING}") {
+                    refuse("binding $binding, this Server reads ${WorkflowFile.BINDING}")
+                }
+                return LENIENT.decodeFromJsonElement(json)
+            }
+            return LENIENT.decodeFromJsonElement<PieceManifest>(JsonObject(json - "workflow"))
+        } catch (e: IllegalArgumentException) {
+            refuse("manifest.json is not a manifest (${e.message?.lineSequence()?.first()})")
+        }
+    }
+
+    private fun fileProblem(
+        dir: Path,
+        path: String,
+        sum: String,
+    ): String? {
+        val file = dir.resolve(path)
+        // No link on the way and no `..` out of the bundle: the stored files have it at the same place.
+        val inside =
+            Files.isRegularFile(file) &&
+                file.toRealPath().startsWith(dir.toRealPath()) &&
+                file.toRealPath() == dir.toRealPath().resolve(path).normalize()
+        return when {
+            !inside -> "$path is missing"
+            Fingerprints.sha256(file.readBytes()) != sum -> "$path does not match its sha256"
+            else -> null
+        }
+    }
+
+    /** What a process of the file has that a step can be. */
+    private class FileProcess(
+        val activities: Set<String>,
+        val ends: Set<String>,
+    )
+
+    private fun processProblems(
+        piece: LoadedPiece,
+        file: String,
+    ): List<String> {
+        val inFile = processes(checkNotNull(piece.bpmn)) ?: return listOf("$file is not BPMN")
+        val problems =
+            (inFile.keys - piece.stepsOf.keys).map { "$file has the process $it, which the manifest does not name" } +
+                (piece.stepsOf.keys - inFile.keys).map { "$file has no process $it" } +
+                stepProblems(piece.steps)
+        return problems.ifEmpty { inFile.flatMap { (key, process) -> disagreements(piece, key, process) } }
+    }
+
+    private fun stepProblems(steps: List<WorkflowStep>): List<String> {
+        val (ends, others) = steps.partition { it.kind in WorkflowStep.ENDS }
+        return ends.filter { it.id.isNullOrBlank() }.map { "a ${it.kind} has no id" } +
+            others.filter { it.name.isNullOrBlank() }.map { "the ${it.kind} at ${it.path} has no name" } +
+            others.filter { it.kind !in WorkflowStep.ACTIVITIES }.map {
+                "step ${it.name ?: it.path} is of the kind ${it.kind}, which is not known"
+            } +
+            others
+                .mapNotNull { it.name?.ifBlank { null } }
+                .groupBy { it }
+                .filterValues { it.size > 1 }
+                .keys
+                .map { "step $it is there twice" }
+    }
+
+    /** A run would come to an activity without a step, or never to a step without an activity. */
+    private fun disagreements(
+        piece: LoadedPiece,
+        key: String,
+        process: FileProcess,
+    ): List<String> =
+        piece.stepsOf.getValue(key).mapNotNull {
+            when {
+                it.kind in WorkflowStep.ENDS && it.id !in process.ends ->
+                    "the ${it.kind} ${it.id} has no end event in the process $key"
+                it.kind in WorkflowStep.ACTIVITIES && it.name !in process.activities ->
+                    "step ${it.name} has no activity in the process $key"
+                else -> null
+            }
+        } +
+            process.activities.filter { piece.stepAt(key, it) == null }.map {
+                "the process $key has the activity $it, which is no step of the manifest"
+            }
+
+    private fun processes(bpmn: String): Map<String, FileProcess>? =
+        try {
+            val root =
+                DocumentBuilderFactory
+                    .newDefaultNSInstance()
+                    .apply {
+                        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                        setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
+                        setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+                    }.newDocumentBuilder()
+                    .apply { setErrorHandler(DefaultHandler()) }
+                    .parse(bpmn.byteInputStream())
+                    .documentElement
+            root.all("process").associate {
+                it.getAttribute("id") to
+                    FileProcess(it.ids("serviceTask") + it.ids("callActivity"), it.ids("endEvent"))
+            }
+        } catch (_: org.xml.sax.SAXException) {
+            null
+        }
+
+    private fun Element.all(element: String): List<Element> =
+        getElementsByTagNameNS(BPMN, element).let { found -> (0 until found.length).map { found.item(it) as Element } }
+
+    private fun Element.ids(element: String): Set<String> = all(element).map { it.getAttribute("id") }.toSet()
+
+    /** A write taken for a read would be sent again after an attempt whose outcome is not known. */
+    private fun callProblem(step: WorkflowStep): String? =
+        when {
+            step.kind != WorkflowStep.CALL -> null
+            step.writes == null -> "step ${step.path} does not say whether it writes"
+            step.operation.isNullOrBlank() -> "step ${step.path} names no operation"
+            else -> null
+        }
+
+    private fun timeoutProblem(step: WorkflowStep): String? {
+        val timeout = step.timeout ?: return null
+        val written = "${timeout.amount.content} ${timeout.unit}"
+        val unit = SECONDS[timeout.unit]
+        val amount = timeout.amount.content.toBigDecimalOrNull()
+        return when {
+            unit == null || amount == null -> "step ${step.path} has a time-out this Server cannot read: $written"
+            amount * unit > BigDecimal(longestStep.toMillis()).movePointLeft(3) ->
+                "step ${step.path} may take $written, and the longest step this Server allows is ${longestStep.seconds} s"
+            else -> null
+        }
+    }
+
+    /** A `do` whose process is not there would leave its run entering the step before it until the deadline. */
+    private fun callsWithoutProcess(
+        pieces: Map<String, LoadedPiece>,
+        broken: Set<String>,
+    ): List<String> =
+        pieces.values.flatMap { piece ->
+            piece.steps.filter { it.kind == WorkflowStep.DO }.mapNotNull { step ->
+                val called = step.workflow
+                val key =
+                    called?.let {
+                        pieces[it.name]
+                            ?.manifest
+                            ?.workflow
+                            ?.bpmn
+                            ?.processKey
+                    }
+                if (called?.name in broken || (key != null && key == called?.processKey)) {
+                    null
+                } else {
+                    "bundle ${piece.name}: step ${step.path} runs the workflow ${called?.name}, and the commit has " +
+                        "none with the process ${called?.processKey}"
+                }
+            }
+        }
+
+    private fun sharedKeys(pieces: Map<String, LoadedPiece>): List<String> =
+        pieces.values
+            .flatMap { piece -> piece.processes.keys.map { it to piece.name } }
+            .groupBy({ it.first }, { it.second })
+            .filterValues { it.size > 1 }
+            .map { (key, names) -> "the process $key is in the bundles ${names.joinToString(" and ")}" }
+
+    private fun refuse(message: String): Nothing = throw BundleInvalidException(listOf(message))
+
+    private companion object {
+        const val BPMN = "http://www.omg.org/spec/BPMN/20100524/MODEL"
+        val LENIENT =
+            Json {
+                ignoreUnknownKeys = true
+                explicitNulls = false
+            }
+
+        /** The units a time-out may have, in seconds. */
+        val SECONDS =
+            mapOf(
+                "milliseconds" to BigDecimal("0.001"),
+                "seconds" to BigDecimal.ONE,
+                "minutes" to BigDecimal(60),
+                "hours" to BigDecimal(3600),
+            )
+    }
+}

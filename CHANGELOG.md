@@ -16,6 +16,14 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: only bundles of version 5 are loaded.** A bundle whose `manifest.json` has `schemaVersion` 3 or 4 is passed
+  over and named in the warnings of `POST /automation/refresh` (a new field of its answer), the descriptor and the log; the
+  rest of the commit loads. A deployment whose program runs such a recipe is no longer served. A bundle of version 5 that is
+  wrong refuses the whole commit, as before.
+- **`automation`: a restart alone does not bring a commit compiled anew.** The service starts with the bundle it has stored.
+  After the update, compile the repository to version 5, then call `POST /automation/refresh`, or let the poll do it.
+- **`automation`: the stored files of a bundle are deleted** a day after it was last served, unless an unfinished run needs
+  them. `automation_refresh_total` has a new `outcome`, `not-followed`: a replica could not load what the others serve.
 - **`charon`, `transfer-core`: contract change, a failed write into a table says what became of the rows.** Every such
   failure was answered `endpoint_unavailable` (`UNAVAILABLE`) with "move not started", also when the commit had been carried
   out and only its answer was lost. A caller that repeated the append could store the rows twice. Two codes are new:

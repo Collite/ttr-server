@@ -29,7 +29,7 @@ import org.tatrman.automation.bundle.ApprovalFixture
 import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleKind
-import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.RecipeLoader
 import org.tatrman.automation.bundle.Checkout
 import org.tatrman.automation.bundle.ManifestParameter
 import org.tatrman.automation.identity.AuthorMap
@@ -91,7 +91,7 @@ class EngineSeamOpenSpec :
             val root = ApprovalFixture.copyTo(tempdir().toPath().resolve("engine-seam"))
             val loaded =
                 ApprovalDependencies.prepare(
-                    BundleLoader(AuthorMap(emptyMap())).load(
+                    RecipeLoader(AuthorMap(emptyMap())).load(
                         Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"),
                         BundleKind.SERVED,
                     ),

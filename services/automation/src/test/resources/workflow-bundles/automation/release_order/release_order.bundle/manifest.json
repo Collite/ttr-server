@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:1.0.0",
+  "world": {
+    "qname": "demo.worlds.demo",
+    "fingerprint": "sha256:486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7"
+  },
+  "name": "release_order",
+  "fingerprints": {
+    "text": "sha256:2206479d032c4ae8626638907c63c17649a9e54e7092671dcaf3fe83e587f322",
+    "values": "sha256:7c861ca0ed1639293ca4c5c7031acd2029fd74ce2b19c6f66e7fba33bc15b8a1",
+    "labels": "sha256:971758f987ea2a6aff1870ea541796a9087e70d9423609874f921e575b69cb38"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_order",
+      "fingerprint": "sha256:b40046e19b9a09ebd764c56218ddff9b70ab73e2275ba1ec3194376576ca89ad"
+    },
+    {
+      "kind": "operation",
+      "name": "release_order",
+      "fingerprint": "sha256:daaa2850fd6c4451781563d2581e01c3e3d9abbf88ed15a2a8b5d8671b2c5137"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/release_order.bpmn",
+      "sha256": "sha256:e125b9af95d6703a95fe88f23b9bff3069c339aaa1d3393d390c82d6f3f3a8c6"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/release_order.bpmn",
+      "sha256": "sha256:e125b9af95d6703a95fe88f23b9bff3069c339aaa1d3393d390c82d6f3f3a8c6",
+      "binding": 1,
+      "processKey": "wf_release_order_0a1b2c3d4e5f"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "read_type",
+        "path": "read_type",
+        "operation": "read_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "order_type"
+            ],
+            "properties": {
+              "order_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "call",
+        "name": "release",
+        "path": "release",
+        "operation": "release_order",
+        "write": true,
+        "retryable": false,
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "result_code"
+            ],
+            "properties": {
+              "result_code": {
+                "type": "integer"
+              }
+            }
+          },
+          "set": false
+        },
+        "timeout": {
+          "amount": 2,
+          "unit": "minutes"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "call",
+        "name": "read_tail",
+        "path": "read_tail",
+        "operation": "read_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "order_type"
+            ],
+            "properties": {
+              "order_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "outcome": "request.order"
+        }
+      }
+    ]
+  }
+}

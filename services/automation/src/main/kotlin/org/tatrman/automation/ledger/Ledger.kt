@@ -1954,25 +1954,42 @@ class Ledger(
      * operator's rejection and the run becomes `failed`. Nothing is sent, and its watermark does not move. A row that a
      * commit had already sent keeps its outcome.
      *
-     * One transaction for each run, under the run's lock. Concurrent pods skip each other's locked rows.
+     * One transaction for each run, under the run's lock. Concurrent pods skip each other's locked rows. A run that cannot
+     * be ended stays as it is until the next pass and does not keep this one from the others.
      */
     fun failWaitingRuns(): List<UUID> {
         outermost("failWaitingRuns")
-        return generateSequence(::failWaitingRun).toList()
+        val ended = mutableListOf<UUID>()
+        val passedOver = mutableSetOf<UUID>()
+        while (true) {
+            var taken: UUID? = null
+            try {
+                ended += failWaitingRun(passedOver) { taken = it } ?: return ended
+            } catch (e: Exception) {
+                passedOver += taken ?: throw e
+                log.error("waiting run {} could not be failed; the next pass tries again", taken, e)
+            }
+        }
     }
 
-    private fun failWaitingRun(): UUID? {
+    private fun failWaitingRun(
+        except: Set<UUID>,
+        taken: (UUID) -> Unit,
+    ): UUID? {
         val failed =
             transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
                 val run =
                     Runs
                         .selectAll()
-                        .where { (Runs.status eq RunStatus.WAITING.wire) and (Runs.kind neq RUN_KIND_WORKFLOW) }
-                        .orderBy(Runs.startedAt to SortOrder.ASC, Runs.id to SortOrder.ASC)
+                        .where {
+                            (Runs.status eq RunStatus.WAITING.wire) and (Runs.kind neq RUN_KIND_WORKFLOW) and
+                                (Runs.id notInList except)
+                        }.orderBy(Runs.startedAt to SortOrder.ASC, Runs.id to SortOrder.ASC)
                         .limit(1)
                         .forUpdate(ForUpdateOption.PostgreSQL.ForUpdate(ForUpdateOption.PostgreSQL.MODE.SKIP_LOCKED))
                         .firstOrNull() ?: return@transaction null
                 val id = run[Runs.id]
+                taken(id)
                 val groups = run[Runs.batchId]?.let(::undecidedGroups).orEmpty()
                 val attribution =
                     kotlinx.serialization.json.buildJsonObject {
