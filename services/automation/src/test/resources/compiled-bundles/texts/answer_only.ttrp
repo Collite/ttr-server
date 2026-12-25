@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// No step at all: the run ends in the transaction that starts it.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+def schema kept_answer { outcome: text, message: text }
+
+workflow answer_only {
+    request: kept_answer
+    result:  release_answer
+
+    return { outcome: request.outcome, message: request.message }
+}

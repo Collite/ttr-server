@@ -128,17 +128,18 @@ class BundleLoaderSpec :
 
             val moved = BundleFixture.copy()
             moved.edit("model/worlds/demo.ttrm") {
-                it.replace("    def deployment release_n8n", "\n\n    def deployment release_n8n")
+                it.replace("    def executor n8n", "\n\n    def executor n8n")
             }
             val m = BundleFixture.load(moved)
             m.deploymentFps shouldBe a.deploymentFps
             m.modelFp shouldNotBe a.modelFp // the model's text did change
 
             val changed = BundleFixture.copy()
-            changed.edit("model/worlds/demo.ttrm") { it.replace("granularity: parts", "granularity: islands") }
-            changed.edit(
-                "automation/programs.ttrm",
-            ) { it.replace("mode: batch,    as_of: run", "mode: batch,    as_of: event") }
+            changed.edit("automation/programs.json") {
+                it
+                    .replace("\"granularity\": \"parts\"", "\"granularity\": \"islands\"")
+                    .replace("\"mode\": \"batch\", \"as_of\": \"run\"", "\"mode\": \"batch\", \"as_of\": \"event\"")
+            }
             val c = BundleFixture.load(changed)
             c.deploymentFps.getValue("release_n8n") shouldNotBe a.deploymentFps.getValue("release_n8n")
             c.deploymentFps.getValue("release_py") shouldBe a.deploymentFps.getValue("release_py")
@@ -166,14 +167,10 @@ class BundleLoaderSpec :
 
         "a deployment naming an unknown program refuses the commit" {
             refusal {
-                edit("model/worlds/demo.ttrm") { it.replace("program: settle_daily,", "program: settle_weekly,") }
-            } shouldContainExactlyInAnyOrder
-                listOf(
-                    // the automation validator's finding (on the load path) and the loader's own
-                    "model/worlds/demo.ttrm:37: ttr/automation-unknown-reference: deployment 'settle_native_batch': " +
-                        "program names no program 'settle_weekly'",
-                    "deployment settle_native_batch: program settle_weekly is not declared",
-                )
+                edit("automation/programs.json") {
+                    it.replace("\"program\": \"settle_daily\"", "\"program\": \"settle_weekly\"")
+                }
+            } shouldBe listOf("deployment settle_native_batch: program settle_weekly is not declared")
         }
 
         "an island whose statement changed after the build refuses the commit" {
@@ -188,14 +185,20 @@ class BundleLoaderSpec :
                 refusal {
                     edit(
                         "model/worlds/demo.ttrm",
-                    ) { it.replace("granularity: parts", "granularity: parts, dry_run: \"false\"") }
+                    ) {
+                        it.replaceFirst(
+                            "    def executor native",
+                            "    def deployment settle { workflow: settle, run_as: identity.automation_decider, " +
+                                "dry_run: \"false\" }\n    def executor native",
+                        )
+                    }
                 }
-            d.any { it.contains("ttr/automation-deployment-dropped") && it.contains("release_n8n") } shouldBe true
+            d.any { it.contains("ttr/automation-deployment-dropped") && it.contains("'settle'") } shouldBe true
         }
 
         "a deployment on a target that is no executor of its world refuses the commit" {
             refusal {
-                edit("model/worlds/demo.ttrm") { it.replace("target: bpmn,", "target: camunda,") }
+                edit("automation/programs.json") { it.replace("\"target\": \"bpmn\"", "\"target\": \"camunda\"") }
             } shouldContain "deployment release_bpmn: target camunda is not an executor of world demo"
         }
 
@@ -203,8 +206,10 @@ class BundleLoaderSpec :
             refusal {
                 resolve("automation/settle/settle.bundle").toFile().deleteRecursively()
                 edit("automation/release_order/release_order.bundle/islands/overdue.rows.sql") { "$it-- edited\n" }
-                edit("model/worlds/demo.ttrm") { it.replace("program: inbound_daily,", "program: inbound_hourly,") }
-            }.filterNot { it.startsWith("model/") } shouldContainExactlyInAnyOrder
+                edit("automation/programs.json") {
+                    it.replace("\"program\": \"inbound_daily\"", "\"program\": \"inbound_hourly\"")
+                }
+            } shouldContainExactlyInAnyOrder
                 listOf(
                     "bundle release_order: island overdue — islands/overdue.rows.sql does not match its sha256",
                     "deployment inbound_native_batch: program inbound_hourly is not declared",
@@ -223,16 +228,25 @@ class BundleLoaderSpec :
                     .replace("\"svc-hartland-automation\"", "\"svc-other-automation\"")
                     .replace("TTR_CONN_AUTOMATION_DECIDER", "TTR_CONN_OTHER_DECIDER")
                     .replace("extends: camunda_8", "extends: n8n_l1")
-                    .replace("who: role.sales_manager", "who: user.olga")
-                    .lines()
-                    .filterNot { it.trimStart().startsWith("def deployment") }
-                    .joinToString("\n")
-                    .replaceFirst(
-                        "\n}",
-                        "\n    def deployment other_bpmn { program: release_on_placement, target: bpmn, " +
-                            "run_as: identity.automation_decider }\n}",
-                    )
             dir.resolve("model/worlds/other.ttrm").writeText(other)
+            dir.edit("automation/programs.json") {
+                it.replace(
+                    "\"worlds\": {",
+                    """
+                    "worlds": {
+                        "other": {
+                            "grants": [{ "who": "user.olga", "program": "*", "as": "identity.automation_decider" }],
+                            "deployments": {
+                                "other_bpmn": {
+                                    "program": "release_on_placement",
+                                    "target": "bpmn",
+                                    "run_as": "identity.automation_decider"
+                                }
+                            }
+                        },
+                    """.trimIndent(),
+                )
+            }
             val b = BundleFixture.load(dir)
             b.worlds.keys shouldBe setOf("demo", "other")
             b.deploymentWorlds.getValue("other_bpmn") shouldBe "other"

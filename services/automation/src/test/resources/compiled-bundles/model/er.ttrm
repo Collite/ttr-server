@@ -1,0 +1,75 @@
+package hartland.model
+model er
+
+def entity order_block {
+    description: "Order blocks: what holds an order, one row per block.",
+    attributes: [
+        def attribute block_id { type: int, isKey: true },
+        def attribute order_number { type: int },
+        def attribute block_type { type: text },
+        def attribute state { type: text }
+    ]
+}
+
+def entity order_remark {
+    description: "Remarks a customer wrote on an order, one row per remark.",
+    attributes: [
+        def attribute remark_id { type: int, isKey: true },
+        def attribute order_number { type: int },
+        def attribute remark { type: text }
+    ]
+}
+
+def entity customer_order {
+    description: "Orders: the customer, and whether they agreed to a substitute.",
+    attributes: [
+        def attribute order_number { type: int, isKey: true },
+        def attribute customer { type: int },
+        def attribute substitute_agreed { type: bool }
+    ]
+}
+
+def entity order_line {
+    description: "Lines of the orders.",
+    attributes: [
+        def attribute line_id { type: int, isKey: true },
+        def attribute order_number { type: int },
+        def attribute item { type: int },
+        def attribute quantity { type: int }
+    ]
+}
+
+def entity stock {
+    description: "Pieces in stock per item.",
+    attributes: [
+        def attribute item { type: int, isKey: true },
+        def attribute quantity { type: int }
+    ]
+}
+
+def entity invoice {
+    description: "Invoices with what was paid.",
+    attributes: [
+        def attribute invoice_id { type: int, isKey: true },
+        def attribute customer { type: int },
+        def attribute amount { type: { type: decimal, length: 12, precision: 2 } },
+        def attribute paid { type: { type: decimal, length: 12, precision: 2 } },
+        def attribute status { type: text }
+    ]
+}
+
+// The open invoices of every customer. A recipe that reads them says which customers.
+def query open_invoices { description: "Open invoices, several per customer.", sourceText: """sql
+SELECT i.customer, i.invoice_id, i.amount - i.paid AS open_amount
+FROM er.entity.invoice i
+WHERE i.status = 'open'
+""" }
+def entity open_invoice {
+    description: "What a customer owes: one row per open invoice.",
+    binding: { target: { query: er.query.open_invoices } },
+    attributes: [
+        def attribute customer { type: int, isKey: true },
+        def attribute invoice_id { type: int },
+        def attribute open_amount { type: { type: decimal, length: 12, precision: 2 } }
+    ]
+}

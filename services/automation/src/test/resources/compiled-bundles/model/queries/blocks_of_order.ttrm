@@ -1,0 +1,8 @@
+package hartland.queries
+model query
+
+def query active_order_blocks {
+    description: "The blocks that hold an order now",
+    language: SQL,
+    sourceText: "select block_id, block_type from erp.order_block where order_number = {order_number} and state = 'active'"
+}

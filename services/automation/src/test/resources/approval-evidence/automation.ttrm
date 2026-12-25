@@ -95,7 +95,7 @@ def role ops            { resolve: keycloak_group "hartland-ops" }
 
 def approval recipe     { by: role.process_owner, quorum: 1 }
 def approval values     { by: role.process_owner, quorum: 1 }
-def approval program    { by: role.process_owner, quorum: 1 }
+def approval workflow   { by: role.process_owner, quorum: 1 }
 def approval deployment { by: role.ops,           quorum: 1 }
 
 def action review {                                               // was: task { who, about, detail } — a user task with no transition

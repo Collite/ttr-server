@@ -40,12 +40,13 @@ internal class PiecesRead(
 internal class PieceReader(
     private val longestStep: Duration,
 ) {
-    /** The bundles of [skip] are read elsewhere. */
+    /** The bundles of [skip] are read elsewhere. Only when [limited] is a step judged by the longest one allowed. */
     fun read(
         automationRoot: Path,
         skip: Set<String>,
         findings: MutableList<String>,
         warnings: MutableList<String>,
+        limited: Boolean = true,
     ): PiecesRead {
         if (!automationRoot.isDirectory()) return PiecesRead(emptyMap(), emptyMap())
         val passedOver = sortedMapOf<String, String>()
@@ -64,7 +65,7 @@ internal class PieceReader(
                 for (folder in listOf(dir, bundle)) {
                     if (Files.isSymbolicLink(folder)) refuse("${automationRoot.relativize(folder)} is a link")
                 }
-                val piece = piece(dir.name, bundle)
+                val piece = piece(dir.name, bundle, limited)
                 if (piece.manifest.kind in PieceManifest.KINDS) {
                     pieces[dir.name] = piece
                 } else {
@@ -89,6 +90,7 @@ internal class PieceReader(
     private fun piece(
         name: String,
         dir: Path,
+        limited: Boolean,
     ): LoadedPiece {
         val manifest = manifest(dir)
         val problems = mutableListOf<String>()
@@ -101,7 +103,7 @@ internal class PieceReader(
             val piece = LoadedPiece(manifest, dir.resolve(bpmn).readBytes().decodeToString())
             problems +=
                 processProblems(piece, bpmn) + piece.steps.mapNotNull(::callProblem) +
-                piece.steps.mapNotNull(::timeoutProblem)
+                piece.steps.mapNotNull { timeoutProblem(it, limited) }
             if (problems.isEmpty()) return piece
         }
         if (problems.isNotEmpty()) throw BundleInvalidException(problems)
@@ -243,14 +245,17 @@ internal class PieceReader(
             else -> null
         }
 
-    private fun timeoutProblem(step: WorkflowStep): String? {
+    private fun timeoutProblem(
+        step: WorkflowStep,
+        limited: Boolean,
+    ): String? {
         val timeout = step.timeout ?: return null
         val written = "${timeout.amount.content} ${timeout.unit}"
         val unit = SECONDS[timeout.unit]
         val amount = timeout.amount.content.toBigDecimalOrNull()
         return when {
             unit == null || amount == null -> "step ${step.path} has a time-out this Server cannot read: $written"
-            amount * unit > BigDecimal(longestStep.toMillis()).movePointLeft(3) ->
+            limited && amount * unit > BigDecimal(longestStep.toMillis()).movePointLeft(3) ->
                 "step ${step.path} may take $written, and the longest step this Server allows is ${longestStep.seconds} s"
             else -> null
         }

@@ -909,26 +909,36 @@ private class ApplicationRuntimeFixture(
 
     init {
         val world = source.resolve("model/worlds/demo.ttrm")
+        val programs = source.resolve("automation/programs.json")
         if (!namedIdentity) {
-            world.writeText(world.readText().replace("run_as: identity.automation_decider", "run_as: caller"))
+            programs.writeText(
+                programs.readText().replace(
+                    "\"run_as\": \"identity.automation_decider\"",
+                    "\"run_as\": \"caller\"",
+                ),
+            )
         }
         if (offlineDeployment) {
             world.writeText(
                 world.readText().replace(
                     "def executor native",
-                    "def executor offline { extends: python_offline }\n" +
-                        "    def deployment release_offline { program: release_on_placement, target: offline, " +
-                        "run_as: caller, ungoverned: true }\n    def executor native",
+                    "def executor offline { extends: python_offline }\n    def executor native",
+                ),
+            )
+            programs.writeText(
+                programs.readText().replace(
+                    "\"deployments\": {",
+                    "\"deployments\": {\n                \"release_offline\": { " +
+                        "\"program\": \"release_on_placement\", \"target\": \"offline\", \"run_as\": \"caller\", \"ungoverned\": true },",
                 ),
             )
         }
         // ⚑AU-S31-4: an on-event run lives by its sync budget. These specs drive the async (202) path with a 50 ms
         // sync wait and a batch deadline, so their keyed program runs in batch mode.
-        val programs = source.resolve("automation/programs.ttrm")
         programs.writeText(
             programs.readText().replace(
-                "release_on_placement   { recipe: release_order,   port: key,  mode: on_event",
-                "release_on_placement   { recipe: release_order,   port: key,  mode: batch",
+                "\"release_on_placement\": { \"recipe\": \"release_order\", \"port\": \"key\", \"mode\": \"on_event\"",
+                "\"release_on_placement\": { \"recipe\": \"release_order\", \"port\": \"key\", \"mode\": \"batch\"",
             ),
         )
         commit =

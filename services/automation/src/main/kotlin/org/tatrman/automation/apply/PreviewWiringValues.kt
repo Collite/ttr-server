@@ -19,7 +19,6 @@ import org.tatrman.ttrp.expr.DurationParam
 import org.tatrman.ttrp.expr.DurationUnit
 import org.tatrman.ttrp.expr.Literal
 import org.tatrman.ttrp.expr.LiteralValue
-import org.tatrman.ttrp.graph.recipe.RecipeChecker
 import org.tatrman.ttrp.parser.TtrpParser
 import java.time.Instant
 import java.time.LocalDate
@@ -32,12 +31,15 @@ import java.time.ZoneOffset
 internal object PreviewWiringValues {
     private val PARSED_PROPERTIES = setOf("due", "on_due")
 
+    /** Properties of a wiring that are no columns of its action. */
+    val PROPERTIES = setOf("due", "group_by")
+
     private fun wiringProperty(
         action: AutomationAction,
         name: String,
     ): String? =
         name.takeIf {
-            it in RecipeChecker.WIRING_PROPERTIES &&
+            it in PROPERTIES &&
                 action.columns.none { column -> column.name == name }
         }
 
@@ -397,7 +399,7 @@ internal object PreviewWiringValues {
                 validateKinds(
                     it.value,
                     it.name.takeIf { name ->
-                        name in RecipeChecker.WIRING_PROPERTIES
+                        name in PROPERTIES
                     },
                 )
             }

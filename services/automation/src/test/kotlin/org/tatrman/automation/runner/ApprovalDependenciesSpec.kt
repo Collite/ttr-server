@@ -253,7 +253,7 @@ class ApprovalDependenciesSpec :
                                     ),
                             )
                         },
-                    "resolves to no loader package" to
+                    "unresolved wired action" to
                         { JsonObject(it + ("imports" to JsonArray(listOf(JsonPrimitive("unknown"))))) },
                 )
             for ((reason, edit) in edits) {
@@ -265,7 +265,7 @@ class ApprovalDependenciesSpec :
                     kind =
                         when (reason) {
                             "unsupported approval evidence version 99" -> CoverageKind.UNSUPPORTED
-                            "resolves to no loader package" -> CoverageKind.UNRESOLVED
+                            "unresolved wired action" -> CoverageKind.UNRESOLVED
                             else -> CoverageKind.MALFORMED
                         },
                 )

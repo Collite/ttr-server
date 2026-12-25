@@ -207,7 +207,6 @@ internal object PreviewCalendarGraph {
                 emptyList(),
                 null,
                 emptyList(),
-                emptyList(),
                 RecipeMode.PER_CANDIDATE,
                 emptyList(),
                 parameterDecls =

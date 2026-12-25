@@ -31,11 +31,18 @@ data class Failure(
 /**
  * Writes a run's one result. Both ends of a workflow call it; the first call wins, a later one changes nothing. It is a
  * transaction of its own on the service's pool, so an end that the engine rolls back and enters again finds the run
- * sealed.
+ * sealed. Only a run that ends while it is [starting] is sealed on that transaction's connection: nobody else can see its
+ * row yet, and when the start is rolled back there is no run.
  */
 class Sealing(
     private val db: DataSource,
+    private val starting: () -> Connection? = { null },
 ) {
+    private fun <T> onRun(block: (Connection) -> T): T {
+        val own = starting()
+        return if (own == null) db.readCommitted(block) else block(own)
+    }
+
     fun sealed(run: UUID): Boolean =
         db.readCommitted { c ->
             c.query("SELECT sealed_at IS NOT NULL FROM automation.runs WHERE id = ?", run) { it.getBoolean(1) }.single()
@@ -43,7 +50,7 @@ class Sealing(
 
     /** What is left of the run's time, in whole seconds and never negative. */
     fun rest(run: UUID): Duration =
-        db.readCommitted { c ->
+        onRun { c ->
             c
                 .query(
                     "SELECT greatest(0, ceil(extract(epoch FROM deadline - clock_timestamp())))::bigint " +
@@ -59,9 +66,9 @@ class Sealing(
         kind: String?,
         step: String?,
     ) {
-        db.readCommitted { c ->
+        onRun { c ->
             val state = lockRun(c, run)
-            if (state.sealed) return@readCommitted
+            if (state.sealed) return@onRun
             val failure = failure(steps(c, run), kind, step, state.late)
             // A write still in flight: its answer comes too late for this result.
             c.exec(

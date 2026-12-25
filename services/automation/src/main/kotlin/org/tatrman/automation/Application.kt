@@ -140,8 +140,7 @@ val Draining = EventDefinition<Application>()
 
 /**
  * The bootstrap (AU-server S0.1): config (fails at load on a missing required key) → OTel → the ledger's
- * database + Flyway (V1–V12: the ledger, its dispatch journal, subjects, release fences; V12 removes D-142's
- * queues, tasks and windows) → bearer
+ * database + Flyway ([migrateLedger]) → bearer
  * check (S0.3: every route under `/automation` but `/automation/health` answers 401 without a verified token) →
  * Ktor with the preview runtime and durable readers → the served bundle loaded in the background (S0.2), then
  * polled. Several replicas may serve one ledger.
@@ -366,7 +365,14 @@ private fun bundleLoader(
     clock: Clock,
 ) = BundleLoader(AuthorMap(automation.auth.authorMap), clock, automation.workflow.longestStep)
 
-/** Flyway over schema `automation` (its history table lives there too); answers how many migrations ran. */
+/**
+ * Flyway over schema `automation` (its history table lives there too); answers how many migrations ran.
+ *
+ * Replicas start together, and Flyway lets one of them migrate at a time. Its lock belongs to the session here, not to
+ * a transaction as by default. In one long transaction under the pool's REPEATABLE READ, the replica that waits would go
+ * on seeing the database as it was at its first try, and would run the other's migrations once more. With this lock
+ * Flyway also needs only one connection, and commits a migration together with its row in the history.
+ */
 fun migrateLedger(db: DatabaseConnection): Int = migrateLedger(db.getDataSource())
 
 fun migrateLedger(dataSource: DataSource): Int =
@@ -374,6 +380,7 @@ fun migrateLedger(dataSource: DataSource): Int =
         .configure()
         .dataSource(dataSource)
         .schemas("automation")
+        .configuration(mapOf("flyway.postgresql.transactional.lock" to "false"))
         .load()
         .migrate()
         .migrationsExecuted

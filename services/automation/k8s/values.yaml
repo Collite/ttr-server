@@ -16,8 +16,9 @@ strategy:
 terminationGracePeriodSeconds: 150
 
 # Where run outputs are kept until they are released. `local` is the pod's own disk: one replica only. `redis` needs the
-# address (`redis[s]://…`); `seaweed` (S3) needs the endpoint and the bucket, and takes its credentials from the AWS
-# provider chain (`extraEnv`). An address that holds a password comes from a Secret: `urlSecret`, instead of `url`.
+# address (`redis[s]://…`) of a Redis that no other service uses, with `maxmemory` and the policy `noeviction`: the ledger
+# names every output, so none may be dropped to make room. `seaweed` (S3) needs the endpoint and the bucket, and takes its
+# credentials from the AWS provider chain (`extraEnv`). An address that holds a password comes from a Secret: `urlSecret`, instead of `url`.
 staging:
   kind: local
   url: ""
