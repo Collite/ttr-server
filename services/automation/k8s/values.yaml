@@ -4,14 +4,10 @@
 # is missing (AU contracts §8: a misconfigured pod should not get as far as a crash loop).
 
 # More than one replica, and the strategy RollingUpdate, need a staging store the replicas share (`staging.kind` below);
-# the render fails otherwise. ⚠ With more than one, the service refuses with `501 one-replica-only` to open a run that its
-# caller drives (POST /automation/recipes/{name}/runs), to decide a waiting run (an answer, a commit or reject, an expired
-# approval) and to revert one: the run and the locks of its decisions live in one process. So a run that waits when you
-# scale up is answered only after you go back to one replica. Change the count here, never with `kubectl scale` or an
-# autoscaler: the service learns it from this value.
+# the render fails otherwise. Change the count here, never with `kubectl scale` or an autoscaler: the service learns it
+# from this value.
 #
-# RollingUpdate needs two replicas or more: with one, an update would run two processes that each believe they are alone.
-# The price: with one replica the service is away for a short time at every update.
+# With `Recreate` and one replica the service is away for a short time at every update.
 replicaCount: 1
 strategy:
   type: Recreate
@@ -38,7 +34,7 @@ image:
 
 imagePullSecrets: []
 
-# HTTP only: the run API, the probes and /automation/health.
+# HTTP only: the API, the probes and /automation/health.
 ports:
   http: 7131
 
@@ -118,8 +114,8 @@ previewAuthorityCa:
 # and reads `.Values.connections.configMapName` in every chart of an umbrella render.
 credentials: []
 
-# S3.2 (D-159, D-150): the process engine's REST base (`…/engine-rest`) for the answer-run check, a PEM CA path
-# for its TLS (mount it yourself), and the Keycloak client the engine calls as. Unset url = answer opens refuse.
+# The process engine's REST base (`…/engine-rest`), which the descriptor reads the deployed definitions from, and a PEM CA
+# path for its TLS (mount it yourself).
 engine:
   url: ""
   ca: ""
@@ -127,7 +123,7 @@ engine:
   # The embedded workflow engine: the longest a step's call may take.
   longestStepSeconds: 120
 
-# `true` answers new runs, queries and performs `503 paused` (D-142: there is no scheduler to hold).
+# `true` answers queries `503 paused`; there is no scheduler to hold.
 paused: false
 
 # The `automation.ops` policies fragment (D-95, S4.2): rendered as the ConfigMap `<fullname>-policies`

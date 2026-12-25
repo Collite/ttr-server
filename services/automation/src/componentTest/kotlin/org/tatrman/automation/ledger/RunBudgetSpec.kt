@@ -27,8 +27,6 @@ class RunBudgetSpec :
         val clock = MutableClock(t0)
         val budget = Duration.ofSeconds(10)
         val ledger = Ledger(budget, clock)
-        val queue = RunQueue(clock, budget)
-        val owner = UUID.randomUUID()
         val result = EvaluationResult(VerdictSummary(emptyMap(), 0), emptyList())
         beforeEach {
             LedgerTestDb.reset()
@@ -110,30 +108,10 @@ class RunBudgetSpec :
             status(huge) shouldBe RunStatus.EVALUATED
         }
 
-        "expired dispatch cannot enqueue or acquire execution authority and forged handles reveal no budget" {
-            val queued = open()
-            val notQueued = open()
-            queue.enqueue(queued, owner)
-            val delivery = queue.read(owner, 30)!!
-            clock.now = t0 + budget
-            queue.claim(delivery.copy(owner = UUID.randomUUID())) shouldBe false
-            queue.claim(delivery.copy(run = notQueued)) shouldBe false
-            budgetRefusal { queue.claim(delivery) }
-            budgetRefusal { queue.enqueue(queued, owner) }
-            shouldThrow<AutomationException> { queue.enqueue(queued, UUID.randomUUID()) }.code shouldBe
-                ErrorCode.RUN_ABANDONED
-            budgetRefusal { queue.enqueue(notQueued, owner) }
-            transaction { RunEvaluations.selectAll().single()[RunEvaluations.claimedAt] } shouldBe null
-            status(queued) shouldBe RunStatus.OPEN
-            transaction { RunEvaluations.selectAll().count() } shouldBe 1L
-        }
-
-        "a blocked publication or dispatch claim checks the clock after acquiring its run lock" {
-            for (operation in listOf("begin", "output", "decision", "claim")) {
+        "a blocked publication checks the clock after acquiring its run lock" {
+            for (operation in listOf("begin", "output", "decision")) {
                 clock.now = t0
                 val id = open()
-                queue.enqueue(id, owner)
-                val delivery = queue.read(owner, 30)!!
                 val locked = CountDownLatch(1)
                 val finish = CountDownLatch(1)
                 val pool = Executors.newFixedThreadPool(2)
@@ -158,7 +136,6 @@ class RunBudgetSpec :
                                     "begin" -> ledger.startEvaluation(id)
                                     "output" -> ledger.putOutput(output(id))
                                     "decision" -> ledger.completeEvaluation(id, result)
-                                    "claim" -> queue.claim(delivery)
                                 }
                             }.code
                         }
@@ -211,7 +188,6 @@ class RunBudgetSpec :
         "lost-owner recovery waits for budget plus grace without reassigning execution" {
             val original = RunOpen("release_order", idempotencyKey = "lost-owner")
             val id = ledger.claimRun(original).runId
-            queue.enqueue(id, owner)
             clock.now = t0 + budget
             budgetRefusal { ledger.completeEvaluation(id, result) }
             ledger.claimRun(original) shouldBe Claim.Running(id, RunStatus.OPEN, dryRun = false)
@@ -220,6 +196,5 @@ class RunBudgetSpec :
             val successor = ledger.claimRun(original) as Claim.Claimed
             successor.abandoned shouldBe id
             status(id) shouldBe RunStatus.ABANDONED
-            queue.archiveFinished() shouldBe 1
         }
     })

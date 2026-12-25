@@ -1,6 +1,6 @@
 {
   "name": "@collite/n8n-nodes-tatrman",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tatrman Automation nodes for n8n",
   "license": "Apache-2.0",
   "author": {
@@ -58,7 +58,6 @@
       "dist/credentials/TatrmanAutomationApi.credentials.js"
     ],
     "nodes": [
-      "dist/nodes/Tatrman/TatrmanRun.node.js",
       "dist/nodes/Tatrman/TatrmanTrigger.node.js"
     ]
   }

@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.runner
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.slf4j.LoggerFactory
+import java.time.Duration
+
+/**
+ * The service's periodic work, each [tasks] entry by its name: runs left open are marked abandoned, runs that wait
+ * for a decision nobody can make fail, staged outputs are swept and old history is purged. A task that fails is reported and holds up no other; the next pass tries it again.
+ * Every replica runs it: each task takes its rows under the run's lock.
+ */
+class Upkeep(
+    private val every: Duration,
+    private val tasks: Map<String, suspend () -> Unit>,
+) {
+    init {
+        require(every > Duration.ZERO) { "the upkeep needs a positive interval" }
+    }
+
+    fun start(scope: CoroutineScope): Job =
+        scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                pass()
+                delay(every.toMillis())
+            }
+        }
+
+    suspend fun pass() {
+        for ((name, task) in tasks) {
+            try {
+                task()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.warn("automation: upkeep failed: {}; the next pass tries again", name, e)
+            }
+        }
+    }
+
+    companion object {
+        private val log = LoggerFactory.getLogger(Upkeep::class.java)
+    }
+}

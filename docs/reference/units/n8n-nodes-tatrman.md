@@ -1,10 +1,14 @@
 # n8n-nodes-tatrman
 
-n8n community nodes that drive the `automation` service from an n8n workflow: **Tatrman Run** (open, evaluate, read,
-perform and close runs), **Tatrman Trigger** (poll for closed runs) and the **Tatrman Automation API** credential. Every
-call carries the credential's bearer, so the door's grants, approvals, dry-run rules and row-level security apply to
-that identity. What the service does: [automation overview](../../overview/automation.md). Install and use:
+n8n community nodes for the `automation` service: **Tatrman Trigger** (poll for closed runs) and the **Tatrman Automation
+API** credential. Every call carries the credential's bearer, so the trigger lists only the runs of that identity. What the
+service does: [automation overview](../../overview/automation.md). Install and use:
 [use the n8n nodes](../../how-to/use-the-n8n-nodes.md).
+
+**Since 0.3.0 the package has no Tatrman Run node.** It opened, evaluated and closed runs through calls that the service
+[no longer serves](automation.md#no-longer-served) since its version 0.12.0. A workflow that still holds the node cannot
+run with this package; take the node out first. With an older package the node answers `404` from a service of that
+version.
 
 ## Interfaces
 
@@ -13,7 +17,7 @@ that identity. What the service does: [automation overview](../../overview/autom
 | npm package | `@collite/n8n-nodes-tatrman` (GitHub Packages, restricted), Apache-2.0; n8n nodes API version 1 |
 | Image | `ghcr.io/collite/n8n-tatrman:<n8n version>-<package version>`: the pinned n8n image (`ghcr.io/collite/n8n`, a mirror of upstream n8n) with the package installed. Linux/amd64. |
 | Runtime | n8n 2.44.6 with its `n8n-workflow` 2.44.2 SDK and Luxon 3.7.2 (exact peer pins); Node.js ≥ 22.16 |
-| Consumed | the `automation` run API (`/automation/...`), HTTP with a bearer |
+| Consumed | `GET /automation/` and `GET /automation/runs` of the `automation` service, HTTP with a bearer |
 | Helm value key | none: the nodes are not part of the umbrella chart |
 
 The Dockerfile's `FROM` line is the single source of the n8n version. In the image the package lives under
@@ -29,42 +33,11 @@ variables. The image sets `NODE_PATH=/usr/local/lib/node_modules/n8n/node_module
 | Credential field | Meaning |
 |---|---|
 | Base URL | The automation service origin and any gateway prefix, without `/automation` and without a trailing slash. |
-| Token | A deployment or service bearer, or a person's bearer for answers and personal queries. |
+| Token | A service or a person's bearer. |
 | Iris BFF URL | Reserved for a future question operation; unused. |
 
-The credential test calls `GET /automation/`. Server `Location` headers are followed only beneath the Base URL.
-
-## Tatrman Run
-
-All fields accept n8n expressions except Operation.
-
-| Operation | Fields | Server route | Output |
-|---|---|---|---|
-| Open | Recipe, Deployment, Port (JSON object); optional As Of, Bundle, Dry Run, Idempotency Key | `POST /automation/recipes/{r}/runs` | Run id, status, Location; `replayed` marks an earlier closed run |
-| Part | Run ID, Part (`candidates`, a context name or `decision`), Request Timeout | `POST …/runs/{id}/parts/{name}` | Part preview and reference |
-| Islands | Run ID, Island, Request Timeout | `POST …/runs/{id}/islands/{name}` | Island preview and reference |
-| Evaluate | Run ID, Wait Up To, Request Timeout | `POST …/runs/{id}/evaluate`, then polls `GET …/runs/{id}` | Verdict and guards, or the completed run |
-| Routes | Run ID, Recipe, Route, Request Timeout | `GET …/runs/{id}/routes/{route}` | One item per row; follows pages |
-| Perform | Run ID, Recipe, Action; optional Keys (JSON array), Group (JSON), Callback URL | `POST …/runs/{id}/actions/{a}/perform` | Performed and skipped records |
-| Outcome | Run ID, Recipe, Action, Outcomes (JSON array of `{key, status, at, detail?}`, status `delivered`, `failed` or `skipped`) | `POST …/runs/{id}/actions/{a}/outcome` | Acknowledgement |
-| Digests | Run ID | `GET …/runs/{id}/digests` (not served: the service serves `…/digest`) | Digest groups |
-| Close | Run ID | `POST …/runs/{id}/close` | Final status, batch and protocol reference |
-| Answer | Task ID, Answer; optional Note, Rows (JSON array) | `POST /automation/tasks/{id}/answer` (not served by the current service) | Commit or supersession result |
-| Task | Task ID | `GET /automation/tasks/{id}` (not served by the current service) | Task snapshot |
-
-Defaults and rules:
-
-- Evaluate's **Wait Up To** defaults to 600 seconds after a `202`; **Request Timeout** defaults to 90 seconds per HTTP
-  attempt (also on Part, Islands and Routes). Polling waits at least 15 seconds. A gateway route timeout on this path
-  must be longer than Request Timeout.
-- Only a literally blank optional field counts as omitted. Keys, Group, Rows or Idempotency Key expressions that resolve
-  to undefined, null or an empty string refuse the item before any call. Keys, Rows and Outcomes must be arrays and
-  Port an object.
-- Omitted Keys on Perform means every candidate; an explicit `[]` performs nothing and emits
-  `{performed: [], skipped: []}` without calling the service.
-- Routes sends no `limit`, so the service's page size applies.
-- Items keep their n8n input pairing. With Continue On Fail an item emits `{error, code?, detail?, runId?, location?,
-  description?}`; credentials and raw helper errors are never included.
+The credential test calls `GET /automation/`. The nodes send only `GET` requests, wait at most 90 seconds for each and
+follow no redirect.
 
 ## Tatrman Trigger
 

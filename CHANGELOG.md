@@ -71,8 +71,7 @@ outside this repo could notice is in.
   service opens up to 19 more database connections at the default `automation.engine.threads` = 10 and does not start on
   a database that refuses `idle_in_transaction_session_timeout` = 0. Two threads of the service's own seal a run at its
   deadline (`automation.engine.deadlineThreads`, `deadlineEveryMs`). A database statement that gets no answer for
-  `automation.engine.longestStepSeconds` (120) and 30 seconds more now fails instead of waiting for good. Recipe runs
-  behave as before.
+  `automation.engine.longestStepSeconds` (120) and 30 seconds more now fails instead of waiting for good.
 
 - **`automation`: a bundle is kept in the ledger and shared.** A refresh stores the files it loaded and serves them on every
   replica. What an operator can notice:
@@ -84,13 +83,33 @@ outside this repo could notice is in.
     to `automation.engine.longestStepSeconds` (120). Give the pod a grace period of 30 seconds more.
   - `automation.replicas` (`AUTOMATION_REPLICAS`) above 1 needs a shared staging store.
 
+- **`automation`: a caller no longer opens, evaluates or closes a run. Breaking.** These calls answer `404` now:
+  `POST /automation/recipes/{r}/runs`; under `/automation/runs/{id}/` the calls `evaluate`, `parts/{name}`,
+  `islands/{name}`, `outputs/{output}`, `routes/{route}/details/{context}`, `actions/{a}/perform`, `actions/{a}/outcome`,
+  `close`, `revert` and `digest`; `POST /automation/deployments/{d}/actions/{a}/perform`; and
+  `POST /automation/dev/runs/{id}/held/{group}/commit` and `reject`.
+  - **Before this version is rolled, every caller of the removed routes is switched.** No workflow is served yet, so no
+    recipe runs on this version.
+  - Past runs stay readable: status, protocol, batch, stored route rows and the list. `POST /automation/query` and
+    `POST /automation/dev/approvals` stay too. A route without stored rows now always answers `409 run-closed`, also for a run
+    that is still open; before, it could be `503 run-abandoned`, `410 staging-released` or `409 close-not-ready`.
+  - **Decide the held groups before this version is rolled.** No call can decide one afterwards. A run that an older version
+    left waiting for such a decision becomes `failed` at the first upkeep pass: its undecided rows are recorded as rejected,
+    and nothing is sent.
+  - A run that an older version left open is marked abandoned at its deadline. That now includes a run that was interrupted
+    while it wrote the hold of an expired approval; its unanswered rows stay unknown and never count as applied.
+  - Update from an older version with the strategy `Recreate`, the default. A rolling update runs both versions side by side
+    for a short time.
+  - The setting `automation.runner.workers` (`AUTOMATION_RUNNER_WORKERS`) is gone and ignored if set. No migration; no table
+    is dropped.
+  - The spans and logs of a recipe's evaluation and of its writes (`automation.write`) are gone with the calls.
+
+- **`n8n-nodes-tatrman` 0.3.0: the Tatrman Run node is removed**, since the service no longer serves its calls. The Tatrman
+  Trigger node stays. `scripts/debug-run.sh` is removed for the same reason.
+
 - **`automation`: the chart runs several replicas.** `automation.replicaCount` above 1 and the strategy `RollingUpdate` render
   when the new `automation.staging.kind` is `redis` or `seaweed`. The defaults stay one replica, `Recreate` and `local`.
-  - While more than one replica serves, `POST /automation/recipes/{name}/runs` answers `501 one-replica-only`: such a run
-    lives in the process that opened it. So do an answer to a waiting run, a held commit or reject, an expired approval and
-    a revert. **A run that waits when you scale up is answered only after you go back to one replica.**
-  - `RollingUpdate` also needs `replicaCount` 2 or more. With one replica the service is away for a short time at every
-    update, as before.
+  - With `Recreate` the service is away for a short time at every update, as before.
   - The pod's grace period is now 150 seconds (`automation.terminationGracePeriodSeconds`), so an update can take that long
     while a workflow step is in flight.
   - A staging store set through `extraEnv` or `configFragment` keeps working with one replica.

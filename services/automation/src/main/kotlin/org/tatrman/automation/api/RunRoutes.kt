@@ -2,31 +2,17 @@
 package org.tatrman.automation.api
 
 import io.ktor.server.routing.Route
-import org.tatrman.automation.runner.RunRuntime
-import org.tatrman.automation.runner.RunStatusReader
 import org.tatrman.automation.protocol.ProtocolRecorder
+import org.tatrman.automation.runner.RunStatusReader
 
-/** Install INSIDE authenticate(AUTOMATION_AUTH), after bearer verification and error/JSON plugins. */
-fun Route.runRoutes(runtime: RunRuntime) {
-    openRoutes(runtime.sessions)
-    evaluateRoutes(runtime.sessions)
-    runReadRoutes(runtime.sessions, runtime.displayRows)
-    routeRows(runtime.sessions, runtime.displayRows, runtime.status)
-    outputRoutes(runtime.sessions, runtime.displayRows)
-    durableRunRoutes(runtime.status, runtime.protocol)
-    closeRoutes(runtime.closer)
-    actionRoutes(runtime.perform, runtime.revert)
-    devRoutes(runtime.devRoutes, runtime.held, runtime.approver, runtime.served)
-    queryRoutes(runtime.query, runtime.served, runtime.ledger)
-    engineSeamRoutes(runtime.digests, runtime.typedPerform)
-}
-
-/** Install inside bearer authentication. These readers remain usable without any execution runtime. */
+/** Everything that still answers for the runs of the ledger: they are read, never opened or driven, by these calls. */
 fun Route.durableRunRoutes(
     status: RunStatusReader,
     protocol: ProtocolRecorder,
+    displayRows: Int,
 ) {
     runStatusRoutes(status::read)
+    routeRows(status, displayRows)
     protocolRoutes(protocol)
     batchRoutes(status)
 }
