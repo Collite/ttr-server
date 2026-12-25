@@ -56,8 +56,8 @@ outside this repo could notice is in.
   write that fails leaves both older ones. **The Redis user now needs the right to run `EVAL`** (the default user has it); without it a move into Redis
   answers `write_refused`. The [reference](docs/reference/units/charon.md) lists the commands for an ACL.
   **Redis 7.0 or later is needed**; an older one refuses every such write, and the move answers `write_refused`.
-  **Redis needs more memory for a write than before:** without `maxmemory` allow eight times the largest value (measured up to
-  7.2 times, before 5.0), with it give the container `maxmemory` plus four times the largest value. A Redis in cluster mode refuses the script unless the key has a
+  **Redis needs more memory for a write than before:** without `maxmemory` allow seven times the largest value (measured up to
+  6.0 times, before 5.2), with it give the container `maxmemory` plus three times the largest value. A Redis in cluster mode refuses the script unless the key has a
   hash tag.
 - **`charon`, `transfer-core`: contract change, late failures on object storage, Redis and workers are answered truly.** They
   could answer `endpoint_unavailable`, "move not started", although the data was stored. They now use the codes of the entry
