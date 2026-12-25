@@ -129,13 +129,10 @@ internal class PieceReader(
         sum: String,
     ): String? {
         val file = dir.resolve(path)
+        // Links and `..` followed, it must still be in the bundle.
+        val inside = Files.isRegularFile(file, NOFOLLOW_LINKS) && file.toRealPath().startsWith(dir.toRealPath())
         return when {
-            // Links and `..` followed, it must still be in the bundle.
-            !Files.isRegularFile(
-                file,
-                NOFOLLOW_LINKS,
-            ) ||
-                !file.toRealPath().startsWith(dir.toRealPath()) -> "$path is missing"
+            !inside -> "$path is missing"
             Fingerprints.sha256(file.readBytes()) != sum -> "$path does not match its sha256"
             else -> null
         }
