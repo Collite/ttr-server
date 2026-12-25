@@ -91,6 +91,34 @@ class DrainSpec :
             }
         }
 
+        "a job locked after the first hand-back is free again when the stop has ended" {
+            val gate = CountDownLatch(1)
+            WorkflowRig.reset()
+            WorkflowRig(held(gate), WorkflowConfig("replica-0", threads = 1)).use { rig ->
+                rig.engine.start()
+                repeat(3) { rig.request("r$it") }
+                await("one call is in flight and other jobs are held") {
+                    (calls.size == 1 && rig.locked("replica-0") > 1).takeIf { it }
+                }
+                val stopping = Executors.newSingleThreadExecutor()
+                try {
+                    val drained = stopping.submit<Boolean> { rig.engine.drain() }
+                    await("the other jobs are handed back") { rig.locked("replica-0").takeIf { it == 1 } }
+                    // As a thread does that had taken a job from the queue just before, and then does not begin it.
+                    rig.execute(
+                        "UPDATE engine.act_ru_job SET lock_owner_ = 'replica-0', lock_exp_time_ = now() + interval '1 hour' " +
+                            "WHERE lock_owner_ IS NULL AND type_ = 'message'",
+                    ) shouldBe 2
+                    gate.countDown()
+                    drained.get(10, TimeUnit.SECONDS) shouldBe true
+                    rig.locked("replica-0") shouldBe 0
+                } finally {
+                    gate.countDown()
+                    stopping.shutdown()
+                }
+            }
+        }
+
         "a deadline that passes while the last step is in flight is kept by the replica that is stopping" {
             val gate = CountDownLatch(1)
             WorkflowRig.rig(held(gate)) { rig ->

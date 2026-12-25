@@ -44,10 +44,11 @@ import org.tatrman.automation.api.followingBundle
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.refusingWhile
 import org.tatrman.automation.api.requestRoutes
-import org.tatrman.automation.workflow.NoWorkflows
+import org.tatrman.automation.workflow.ServedWorkflows
 import org.tatrman.automation.workflow.Workflows
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.WorkflowRuns
+import org.tatrman.automation.workflow.workflows
 import org.tatrman.automation.runner.GrpcQueryRun
 import org.tatrman.automation.api.devRoutes
 import org.tatrman.automation.api.durableRunRoutes
@@ -96,6 +97,9 @@ private const val DEFAULT_PORT = 7131
 /** How often runs left open, staged outputs and old history are looked at. */
 private val UPKEEP_EVERY = Duration.ofSeconds(15)
 
+/** How long the files of a bundle stay after it was last served or used. */
+private val BUNDLE_FILES_KEPT = Duration.ofDays(1)
+
 /** For the answers being written when the port closes; the runs have ended by then. */
 private const val STOP_GRACE_MILLIS = 1_000L
 private const val STOP_TIMEOUT_MILLIS = 5_000L
@@ -104,7 +108,7 @@ fun main() = serve(ConfigFactory.load())
 
 fun serve(
     config: Config,
-    workflows: Workflows = NoWorkflows,
+    workflowsOf: (Bundles) -> Workflows = ::ServedWorkflows,
 ) {
     // Ktor's own hook closes the port first. Here it stays open until the steps in flight have ended: a client that still
     // comes is told to go to another replica, and one that waits can read its run.
@@ -113,7 +117,7 @@ fun serve(
     var running: Application? = null
     val server =
         KtorServerBootstrap.createServer(serverConfig) {
-            module(config, workflows)
+            module(config, workflowsOf)
             running = this
         }
     Runtime.getRuntime().addShutdownHook(
@@ -145,7 +149,7 @@ val Draining = EventDefinition<Application>()
  */
 fun Application.module(
     config: Config,
-    workflows: Workflows = NoWorkflows,
+    workflowsOf: (Bundles) -> Workflows = ::ServedWorkflows,
 ) {
     val automation = AutomationConfig.load(config)
     val previewAuthority =
@@ -202,6 +206,7 @@ fun Application.module(
             automation.pgSchemas,
             automation.pgDoorRole,
         )
+    lateinit var workflowEngine: WorkflowEngine
     val bundles =
         Bundles(
             servedBranch = automation.bundleGit.branch,
@@ -213,6 +218,7 @@ fun Application.module(
             clock = clock,
             refreshed = telemetry::refreshed,
             prepare = writerDdl::refresh,
+            deploy = { bundle -> bundle.workflows().forEach(workflowEngine::deploy) },
             previewAuthority = previewAuthority,
             refreshRoles = automation.auth.refreshRoles,
         )
@@ -236,8 +242,9 @@ fun Application.module(
     val metadataStatus = GrpcMetadataStatus(automation.door.metadataUrl)
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
     val query = GrpcQueryRun(automation.door.queryUrl)
-    // No workflow is served yet; the engine runs, and stops the start when the database does not suit it.
-    val workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow)
+    val workflows = workflowsOf(bundles)
+    // It stops the start when the database does not suit it.
+    workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow)
     val draining = AtomicBoolean()
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
@@ -296,6 +303,7 @@ fun Application.module(
                 "staged outputs" to { sweeper.sweep() },
                 "refusal locations" to { ledger.purgeExpiredRefusalLocations() },
                 "route history" to { ledger.purgeExpiredRouteHistory() },
+                "bundle files" to { ledgerBundles.deleteUnusedFiles(clock.instant().minus(BUNDLE_FILES_KEPT)) },
             ),
         ).start(this)
     // Before the database closes; a pass in hand ends first.

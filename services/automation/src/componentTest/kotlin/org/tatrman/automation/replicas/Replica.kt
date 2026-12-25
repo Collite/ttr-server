@@ -161,10 +161,11 @@ object ReplicaProcess {
                 .parseFile(File(config))
                 .withFallback(ConfigFactory.parseResources("application.conf"))
                 .resolve(),
+        ) {
             StandIns(
                 linkedMapOf("read_type" to read(), "release" to release, "read_tail" to read()),
                 Duration.ofMinutes(5),
-            ),
-        )
+            )
+        }
     }
 }

@@ -5,6 +5,8 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.TextColumnType
+import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
@@ -82,6 +84,10 @@ class LedgerBundles :
                     ?.get(ServedBundles.bundleId)
             // Two replicas that refresh to the same commit agree.
             if (current != expected && current != bundle.id) return@transaction false
+            // From here on nothing asks for the earlier one but the runs pinned to it.
+            if (current != null && current != bundle.id) {
+                Bundles.update({ Bundles.id eq current }) { it[lastUsedAt] = bundle.loadedAt.atOffset(ZoneOffset.UTC) }
+            }
             store(bundle, files)
             point(MAIN, bundle, null)
             true
@@ -153,6 +159,32 @@ class LedgerBundles :
                 row[Bundles.author],
                 files,
             )
+        }
+
+    /**
+     * Deletes the stored files of every bundle that has not been served or used since [until], that no slot points to and no
+     * unfinished run is pinned to; answers which. The bundle's row stays: finished runs name it.
+     */
+    fun deleteUnusedFiles(until: Instant): List<String> =
+        transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
+            exec(
+                """
+                WITH unused AS (
+                    SELECT b.id FROM automation.bundles b
+                    WHERE coalesce(b.last_used_at, b.loaded_at) <= ?::timestamptz
+                      AND EXISTS (SELECT 1 FROM automation.bundle_files f WHERE f.bundle_id = b.id)
+                      AND NOT EXISTS (SELECT 1 FROM automation.served_bundles s WHERE s.bundle_id = b.id)
+                      AND NOT EXISTS (SELECT 1 FROM automation.runs r WHERE r.bundle_id = b.id AND r.sealed_at IS NULL)
+                      AND NOT EXISTS (SELECT 1 FROM automation.runs r WHERE r.bundle = b.id AND r.ended_at IS NULL)
+                    FOR UPDATE OF b SKIP LOCKED
+                ), gone AS (
+                    DELETE FROM automation.bundle_files f USING unused u WHERE f.bundle_id = u.id RETURNING f.bundle_id
+                )
+                SELECT DISTINCT bundle_id FROM gone
+                """.trimIndent(),
+                listOf(TextColumnType() to until.toString()),
+                StatementType.SELECT,
+            ) { rows -> buildList { while (rows.next()) add(rows.getString(1)) } }.orEmpty()
         }
 
     override fun evictPreviews(until: Instant) {

@@ -4,11 +4,13 @@ package org.tatrman.automation.workflow
 import com.typesafe.config.Config
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
+import org.cibseven.bpm.engine.ParseException
 import org.cibseven.bpm.engine.ProcessEngine
 import org.cibseven.bpm.engine.ProcessEngineConfiguration
 import org.cibseven.bpm.engine.impl.interceptor.Command
 import org.cibseven.bpm.engine.impl.persistence.StrongUuidGenerator
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.Journal
@@ -110,12 +112,16 @@ class WorkflowEngine(
      * another replica, makes no second version.
      */
     fun deploy(workflow: Workflow) {
-        engine.repositoryService
-            .createDeployment()
-            .name(workflow.processKey)
-            .enableDuplicateFiltering(true)
-            .addString("${workflow.processKey}.bpmn", workflow.bpmn)
-            .deploy()
+        try {
+            engine.repositoryService
+                .createDeployment()
+                .name(workflow.processKey)
+                .enableDuplicateFiltering(true)
+                .addString("${workflow.processKey}.bpmn", workflow.bpmn)
+                .deploy()
+        } catch (e: ParseException) {
+            throw BundleInvalidException(listOf("bundle ${workflow.name}: the engine refuses its BPMN: ${e.message}"))
+        }
     }
 
     /**

@@ -172,6 +172,10 @@ class LoadedPiece(
         }
 
         fun withBranches(step: WorkflowStep): List<WorkflowStep> =
-            listOf(step) + step.branches.orEmpty().flatMap { it.steps }.flatMap(::withBranches)
+            listOf(step) +
+                step.branches
+                    .orEmpty()
+                    .flatMap { it.steps }
+                    .flatMap(::withBranches)
     }
 }

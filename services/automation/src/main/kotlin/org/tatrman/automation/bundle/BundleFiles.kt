@@ -42,8 +42,11 @@ object BundleFiles {
             .flatMap { dir -> Files.walk(dir).use { files -> files.filter { it.isRegularFile() }.sorted().toList() } }
             .filter { file ->
                 val at = file.relativeTo(root).map { it.toString() }
-                at.size < 4 || at[0] != BundleLoader.AUTOMATION_DIR || at[1] !in passedOver ||
-                    at[2] != "${at[1]}.bundle" || at.drop(3) == listOf("manifest.json")
+                at.size < 4 ||
+                    at[0] != BundleLoader.AUTOMATION_DIR ||
+                    at[1] !in passedOver ||
+                    at[2] != "${at[1]}.bundle" ||
+                    at.drop(3) == listOf("manifest.json")
             }.map { file ->
                 val content = file.readBytes()
                 BundleFile(file.relativeTo(root).joinToString("/"), Fingerprints.sha256(content), content)

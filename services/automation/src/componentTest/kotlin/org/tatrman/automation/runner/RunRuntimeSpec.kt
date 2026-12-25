@@ -1716,26 +1716,25 @@ internal class DurableRuntimeFixture(
             }
         }
 
-    fun start(
-        previewBundle: ((String, Caller) -> PreviewAccess)? = null,
-    ) = RecipeRuns(
-        config,
-        { refreshed ?: bundle },
-        approvalReader ?: ApprovalReader {
-            _,
-            _,
-            _,
-            ->
-            true
-        },
-        tokens,
-        ledger,
-        scope,
-        clock,
-        query,
-        LocalStagingStore(stagingRoot),
-        previewBundle = previewBundle,
-    )
+    fun start(previewBundle: ((String, Caller) -> PreviewAccess)? = null) =
+        RecipeRuns(
+            config,
+            { refreshed ?: bundle },
+            approvalReader ?: ApprovalReader {
+                _,
+                _,
+                _,
+                ->
+                true
+            },
+            tokens,
+            ledger,
+            scope,
+            clock,
+            query,
+            LocalStagingStore(stagingRoot),
+            previewBundle = previewBundle,
+        )
 
     fun close() {
         scope.cancel()

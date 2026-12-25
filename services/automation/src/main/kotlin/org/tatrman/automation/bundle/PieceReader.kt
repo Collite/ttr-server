@@ -80,7 +80,8 @@ internal class PieceReader(
         val manifest = manifest(dir)
         val problems = mutableListOf<String>()
         if (manifest.name != name) problems += "the manifest's name is ${manifest.name}"
-        val sums = manifest.files.map { it.path to it.sha256 } + listOfNotNull(manifest.workflow?.bpmn?.run { file to sha256 })
+        val sums =
+            manifest.files.map { it.path to it.sha256 } + listOfNotNull(manifest.workflow?.bpmn?.run { file to sha256 })
         problems += sums.mapNotNull { (path, sum) -> fileProblem(dir, path, sum) }.distinct()
         val bpmn = manifest.workflow?.bpmn?.file
         if (problems.isEmpty() && bpmn != null) {
@@ -184,7 +185,14 @@ internal class PieceReader(
         pieces.values.flatMap { piece ->
             piece.steps().filter { it.kind == WorkflowStep.DO }.mapNotNull { step ->
                 val called = step.workflow
-                val key = called?.let { pieces[it.name]?.manifest?.workflow?.bpmn?.processKey }
+                val key =
+                    called?.let {
+                        pieces[it.name]
+                            ?.manifest
+                            ?.workflow
+                            ?.bpmn
+                            ?.processKey
+                    }
                 if (called?.name in broken || (key != null && key == called?.processKey)) {
                     null
                 } else {

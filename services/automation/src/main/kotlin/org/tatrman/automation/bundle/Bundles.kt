@@ -108,7 +108,7 @@ data class RefreshOutcome(
  *
  * Several replicas serve one bundle: a refresh stores the files it loaded and moves the shared slot in [book], and every
  * replica calls [follow] before it admits a request. Only the replica a refresh reaches reads git.
- * [refreshed] counts every outcome (`automation_refresh_total`, §10): `loaded`, `unchanged`, or the error code.
+ * [refreshed] counts every outcome (`automation_refresh_total`, §10): `loaded`, `unchanged`, `not-followed`, or the error code.
  */
 class Bundles(
     private val servedBranch: String,
@@ -120,6 +120,8 @@ class Bundles(
     private val refreshed: (outcome: String) -> Unit = {},
     /** Validated served-bundle DDL runs before publication; preview bundles get no tables (P4). */
     private val prepare: (Bundle) -> Unit = {},
+    /** Gives the engine the workflows of a bundle before this replica serves it. */
+    private val deploy: (Bundle) -> Unit = {},
     private val previewAuthority: ChangePreviewAuthority? = null,
     private val previewSource: PreviewBundleSource? = source as? PreviewBundleSource,
     private val refreshRoles: Set<String> = emptySet(),
@@ -172,6 +174,7 @@ class Bundles(
                 val bundle = checkNotNull(fromFiles(slot.bundleId)) { "it has no stored files" }
                 // The replica that refreshed has prepared the tables; after a start, this version of the service must.
                 if (served == null) prepare(bundle)
+                deploy(bundle)
                 served = bundle
                 latestCommit = bundle.commit
                 refreshFailed = false
@@ -180,6 +183,7 @@ class Bundles(
             } catch (e: Exception) {
                 refreshFailed = true
                 refused = slot.bundleId to clock.instant().plus(TRY_AGAIN)
+                refreshed(NOT_FOLLOWED)
                 log.error("automation: {} is served by the other replicas and does not load here", slot.bundleId, e)
             }
         }
@@ -409,9 +413,12 @@ class Bundles(
         val bundle = load(checkout, BundleKind.SERVED)
         try {
             prepare(bundle)
+            deploy(bundle)
         } catch (e: AutomationException) {
             refreshFailed = true
             throw e
+        } catch (e: BundleInvalidException) {
+            refuse(checkout, BundleKind.SERVED, e)
         }
         synchronized(following) {
             if (!book.publish(bundle, BundleFiles.read(checkout.root, bundle.passedOver), expected)) {
@@ -488,14 +495,22 @@ class Bundles(
         try {
             loader.load(checkout, kind)
         } catch (e: BundleInvalidException) {
-            if (kind == BundleKind.SERVED) refreshFailed = true
-            log.warn("automation: {} at {} refused: {}", checkout.branch, checkout.commit.take(12), e.diagnostics)
-            throw AutomationException(
-                ErrorCode.BUNDLE_INVALID,
-                "the bundle at ${checkout.commit.take(12)} is invalid (${e.diagnostics.size} finding(s))",
-                buildJsonObject { put("diagnostics", JsonArray(e.diagnostics.map { JsonPrimitive(it) })) },
-            )
+            refuse(checkout, kind, e)
         }
+
+    private fun refuse(
+        checkout: Checkout,
+        kind: BundleKind,
+        e: BundleInvalidException,
+    ): Nothing {
+        if (kind == BundleKind.SERVED) refreshFailed = true
+        log.warn("automation: {} at {} refused: {}", checkout.branch, checkout.commit.take(12), e.diagnostics)
+        throw AutomationException(
+            ErrorCode.BUNDLE_INVALID,
+            "the bundle at ${checkout.commit.take(12)} is invalid (${e.diagnostics.size} finding(s))",
+            buildJsonObject { put("diagnostics", JsonArray(e.diagnostics.map { JsonPrimitive(it) })) },
+        )
+    }
 
     private fun allowed(branch: String): Boolean =
         previewsConfig.allowedBranches.any { p ->
@@ -506,6 +521,9 @@ class Bundles(
         /** The `outcome` of `automation_refresh_total` besides an error code. */
         const val LOADED = "loaded"
         const val UNCHANGED = "unchanged"
+
+        /** Another replica's bundle that this one could not load, at every try. */
+        const val NOT_FOLLOWED = "not-followed"
 
         /** A loaded bundle holds a whole model, so only a few are kept. */
         private const val EARLIER_BUNDLES = 4

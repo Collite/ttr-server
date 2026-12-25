@@ -176,7 +176,7 @@ class RequestRoutesSpec :
         }
 
         "an unknown workflow is refused and creates nothing" {
-            for (workflows in listOf(steps(CountDownLatch(0)), NoWorkflows)) {
+            for (workflows in listOf(steps(CountDownLatch(0)), Served())) {
                 api(workflows) { rig ->
                     for (name in listOf("\"workflow\": \"demo.orders.other\"", "\"recipe\": \"$WORKFLOW\"")) {
                         val refused = request("""{$name, "key": {}, "requestId": "r-1"}""")

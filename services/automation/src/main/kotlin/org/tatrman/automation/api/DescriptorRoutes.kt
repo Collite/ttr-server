@@ -259,7 +259,9 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
                 .orEmpty()
         if (branches.size > 1) throw AutomationException(ErrorCode.BRANCH_NOT_ALLOWED, "supply one Change branch")
         val outcome = sources.bundles.refresh(branches.singleOrNull(), caller)
-        call.respond(RefreshResponse(outcome.bundle.id, outcome.bundle.commit, outcome.changed, outcome.bundle.warnings))
+        call.respond(
+            RefreshResponse(outcome.bundle.id, outcome.bundle.commit, outcome.changed, outcome.bundle.warnings),
+        )
     }
 }
 
