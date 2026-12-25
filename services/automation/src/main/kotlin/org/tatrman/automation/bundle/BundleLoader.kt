@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
-import kotlinx.serialization.SerializationException
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.automation.identity.GrantDecl
@@ -21,10 +20,13 @@ import org.tatrman.ttr.metadata.source.BuiltinStockSource
 import org.tatrman.ttr.metadata.source.FileBasedSource
 import org.tatrman.ttr.metadata.source.LoadWarning
 import org.tatrman.ttr.metadata.source.LocalFsStorage
+import org.tatrman.ttr.metadata.source.ModelStorage
+import org.tatrman.ttr.metadata.source.StorageFile
 import org.tatrman.ttr.semantics.RemovedConstructs
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
+import java.time.Duration
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
 import kotlin.io.path.readText
@@ -34,13 +36,12 @@ import org.tatrman.automation.identity.RunAsRef as GrantRunAs
 /**
  * `/refresh`'s load (AU-server S0.2 T2; contracts §1.1, D-47, D-62): a checked-out commit → the `ttr-metadata`
  * snapshot of `model/` + `automation/` (the generated `catalog/<recipe>.ttrm` of every recipe bundle rides the
- * automation root's walk) → one [LoadedRecipe] per `automation/<r>/<r>.bundle/manifest.json`, its islands read
- * into memory and checked against the manifest's sha256 → the [Bundle] value. Any refusal collects every finding
+ * automation root's walk) → one [LoadedPiece] per `automation/<p>/<p>.bundle/manifest.json` ([PieceReader]) → the
+ * [Bundle] value. Any refusal collects every finding
  * before it throws [BundleInvalidException] (`422 bundle-invalid { diagnostics }`), so one refresh names them all.
  *
- * **What refuses a commit:** an unsupported schema version (3 by default), a missing `recipe`, another recipe name
- * than its directory, or lists an island whose file is missing or whose sha256 differs; a deployment naming an
- * unknown program, a program
+ * **What refuses a commit:** what [PieceReader] finds in a bundle of the version this service reads (one of another
+ * version is a warning; nothing of it is loaded, nor a deployment that runs it); a deployment naming an unknown program, a program
  * without a recipe bundle, or a target that is not a declared executor of its world; two worlds
  * declaring one deployment name; a commit without an author (no deployer, D-90); and every load error of the
  * automation half —
@@ -50,12 +51,15 @@ import org.tatrman.automation.identity.RunAsRef as GrantRunAs
  * owns its diagnostics. The package-layout codes are never findings — the hartland convention (one flat package
  * per area, `layout = "off"`) declares packages that differ from the directory by design.
  */
-class BundleLoader(
+open class BundleLoader(
     private val authorMap: AuthorMap,
-    private val clock: Clock = Clock.systemUTC(),
-    private val foreignDryEnabled: Boolean = false,
+    private val clock: Clock,
+    /** The longest a step's call may take; a bundle with a step that may take longer is refused. */
+    longestStep: Duration,
 ) {
-    fun load(
+    private val reader = PieceReader(longestStep)
+
+    open fun load(
         checkout: Checkout,
         kind: BundleKind,
     ): Bundle {
@@ -65,10 +69,12 @@ class BundleLoader(
         val warnings = mutableListOf<String>()
         if (!automationRoot.isDirectory()) findings += "no `$AUTOMATION_DIR/` directory at ${checkout.commit.take(12)}"
 
+        val recipes = recipes(automationRoot, findings)
+        val read = reader.read(automationRoot, recipes.keys, findings, warnings)
         val snapshots =
             listOf(MODEL_DIR to modelRoot, AUTOMATION_DIR to automationRoot)
                 .filter { (_, root) -> root.isDirectory() }
-                .map { (id, root) -> FileBasedSource(id, 100, LocalFsStorage(id, root)).load() }
+                .map { (id, root) -> FileBasedSource(id, 100, without(read.passedOver.keys, id, root)).load() }
         val result =
             ModelReconciler(ModelDescriptor(id = "automation", name = "automation"))
                 .reconcile(listOf(BuiltinStockSource().load()) + snapshots)
@@ -93,8 +99,8 @@ class BundleLoader(
         val automation = model.schemas["automation"] as? AutomationSchema ?: AutomationSchema()
         val worlds = (model.schemas["world"] as? WorldSchema)?.worlds?.values.orEmpty()
         val programs = automation.programs.associateBy { it.qname.name }
-        val recipes = loadRecipes(automationRoot, findings, foreignDryEnabled && kind == BundleKind.SERVED)
 
+        val declared = mutableSetOf<String>()
         val deployments = linkedMapOf<String, org.tatrman.ttr.metadata.model.WorldDeployment>()
         val deploymentWorlds = linkedMapOf<String, String>()
         val scopes = linkedMapOf<String, WorldScope>()
@@ -110,16 +116,20 @@ class BundleLoader(
             scopes[scope.name] = scope
             for (d in w.deployments) {
                 val name = d.qname.name
-                if (deployments.put(name, d) != null) findings += "deployment $name: declared by two worlds"
+                if (!declared.add(name)) findings += "deployment $name: declared by two worlds"
+                checkDeployment(d, w, recipes.keys + read.recipeNames, programs, findings)
+                val passedOver = programs[d.program]?.recipe?.takeIf { it in read.passedOver }
+                if (passedOver != null) {
+                    warnings += "deployment $name: program ${d.program}'s recipe $passedOver is not loaded; nor is it"
+                    continue
+                }
+                deployments[name] = d
                 deploymentWorlds[name] = scope.name
-                checkDeployment(d, w, recipes.keys, programs, findings)
             }
         }
         for (p in programs.values) {
             val recipe = p.recipe
-            if (recipe != null &&
-                recipe !in recipes
-            ) {
+            if (recipe != null && recipe !in recipes && recipe !in read.recipeNames) {
                 warnings += "program ${p.qname.name}: recipe $recipe has no bundle yet"
             }
         }
@@ -144,6 +154,8 @@ class BundleLoader(
                     loadedAt = clock.instant(),
                     model = model,
                     recipes = recipes,
+                    pieces = read.pieces,
+                    passedOver = read.passedOver.keys,
                     programs = programs,
                     deployments = deployments,
                     deploymentWorlds = deploymentWorlds,
@@ -155,7 +167,7 @@ class BundleLoader(
                         if (kind ==
                             BundleKind.SERVED
                         ) {
-                            DeployedProcesses.read(checkout.root, worlds)
+                            DeployedProcesses.read(checkout.root, worlds).filterKeys(deployments::containsKey)
                         } else {
                             emptyMap()
                         },
@@ -167,14 +179,41 @@ class BundleLoader(
                 ),
             ).also {
                 log.info(
-                    "automation: loaded {} — {} recipe(s), {} program(s), {} deployment(s), {} warning(s)",
+                    "automation: loaded {} — {} piece(s), {} program(s), {} deployment(s), {} warning(s)",
                     it.id,
-                    it.recipes.size,
+                    it.pieces.size,
                     it.programs.size,
                     it.deployments.size,
                     warnings.size,
                 )
+                read.passedOver.values.forEach { why -> log.warn("automation: {}", why) }
             }
+    }
+
+    /** The recipes of the commit that can be evaluated. This service reads none yet. */
+    protected open fun recipes(
+        automationRoot: Path,
+        findings: MutableList<String>,
+    ): Map<String, LoadedRecipe> = emptyMap()
+
+    /** The definitions under [root], less those in the bundles of [names]. */
+    private fun without(
+        names: Set<String>,
+        id: String,
+        root: Path,
+    ): ModelStorage {
+        val all = LocalFsStorage(id, root)
+        if (id != AUTOMATION_DIR || names.isEmpty()) return all
+        val left = names.map { root.resolve(it).resolve("$it.bundle") }
+        return object : ModelStorage by all {
+            override fun listFiles(
+                includePatterns: List<String>,
+                excludePatterns: List<String>,
+            ): List<StorageFile> =
+                all.listFiles(includePatterns, excludePatterns).filter { file ->
+                    left.none { root.resolve(file.path).startsWith(it) }
+                }
+        }
     }
 
     private fun checkDeployment(
@@ -205,134 +244,6 @@ class BundleLoader(
             findings +=
                 "deployment $name: target ${d.target} is not an executor of world ${world.qname.name}"
         }
-    }
-
-    /** Every `automation/<r>/<r>.bundle/manifest.json`, checked and read. */
-    private fun loadRecipes(
-        automationRoot: Path,
-        findings: MutableList<String>,
-        allowForeign: Boolean,
-    ): Map<String, LoadedRecipe> {
-        if (!automationRoot.isDirectory()) return emptyMap()
-        val out = sortedMapOf<String, LoadedRecipe>()
-        Files.list(automationRoot).use { dirs ->
-            for (dir in dirs.sorted().toList()) {
-                val bundleDir = dir.resolve("${dir.name}.bundle")
-                if (!dir.isDirectory() || !bundleDir.isDirectory()) continue
-                loadRecipe(dir.name, bundleDir, findings, allowForeign)?.let { out[it.name] = it }
-            }
-        }
-        return out
-    }
-
-    private fun loadRecipe(
-        name: String,
-        bundleDir: Path,
-        findings: MutableList<String>,
-        allowForeign: Boolean,
-    ): LoadedRecipe? {
-        val where = "bundle $name"
-        val manifestFile = bundleDir.resolve("manifest.json")
-        if (!Files.isRegularFile(manifestFile)) {
-            findings += "$where: no manifest.json"
-            return null
-        }
-        val manifestBytes = Files.readAllBytes(manifestFile)
-        val manifestText = manifestBytes.decodeToString()
-        val manifest =
-            try {
-                RecipeManifest.parse(manifestText)
-            } catch (e: SerializationException) {
-                findings += "$where: manifest.json is not a manifest (${e.message?.lineSequence()?.first()})"
-                return null
-            } catch (e: IllegalArgumentException) {
-                findings += "$where: manifest.json is not a manifest (${e.message?.lineSequence()?.first()})"
-                return null
-            }
-        val foreign = allowForeign && manifest.schemaVersion == ForeignDryBundle.VERSION
-        if (manifest.schemaVersion != RecipeManifest.SCHEMA_VERSION && !foreign) {
-            findings +=
-                "$where: manifest schemaVersion ${manifest.schemaVersion}, this Server reads ${RecipeManifest.SCHEMA_VERSION}"
-            return null
-        }
-        val recipe = manifest.recipe
-        if (recipe == null) {
-            findings += "$where: the manifest carries no `recipe` block"
-            return null
-        }
-        if (recipe.name != name) findings += "$where: the manifest's recipe is ${recipe.name}"
-        if (foreign) {
-            return try {
-                require(!Files.isSymbolicLink(manifestFile))
-                val plan =
-                    ForeignDryBundle.load(
-                        bundleDir,
-                        manifestBytes.decodeToString(throwOnInvalidSequence = true),
-                        manifest,
-                    )
-                val islands =
-                    manifest.islands.map {
-                        if (it.name ==
-                            plan.island
-                        ) {
-                            it.copy(outputs = listOf(plan.output))
-                        } else {
-                            it
-                        }
-                    }
-                val statements = islands.flatMap { it.outputs }.associate { it.file to plan.artifact(it.file) }
-                LoadedRecipe(
-                    name,
-                    manifest.copy(islands = islands),
-                    recipe,
-                    statements,
-                    manifestFile = ManifestFile(manifestBytes),
-                    foreignDry = plan,
-                )
-            } catch (_: Exception) {
-                findings += "$where: invalid or unsupported v4 dry execution"
-                null
-            }
-        }
-        val statements = linkedMapOf<String, String>()
-        val files = mutableListOf<Triple<String, String, String>>()
-        for (island in manifest.islands) {
-            if (island.outputs.isEmpty()) files += Triple(island.name, island.file, island.sha256)
-            for (o in island.outputs) {
-                files += Triple(island.name, o.file, o.sha256)
-                o.combine?.let { c ->
-                    files += Triple(island.name + " combine", c.file, c.sha256)
-                    for (part in c.parts) {
-                        if (recipe.parts.none { it.name == part }) {
-                            findings += "$where: island ${island.name} — combine names unknown part $part"
-                        }
-                    }
-                }
-            }
-        }
-        for (p in recipe.parts) files += Triple("part ${p.name}", p.file, p.sha256)
-        if (recipe.parts
-                .map { it.name }
-                .distinct()
-                .size !=
-            recipe.parts.size
-        ) {
-            findings += "$where: duplicate part names"
-        }
-        for ((owner, relative, hash) in files.distinct()) {
-            val file = bundleDir.resolve(relative).normalize()
-            if (!file.startsWith(bundleDir) || !Files.isRegularFile(file)) {
-                findings += "$where: island $owner — $relative is missing"
-                continue
-            }
-            val text = file.readText()
-            if (hash.isNotEmpty() && Fingerprints.sha256(text) != hash) {
-                findings += "$where: island $owner — $relative does not match its sha256"
-                continue
-            }
-            statements[relative] = text
-        }
-        return LoadedRecipe(name, manifest, recipe, statements, manifestFile = ManifestFile(manifestBytes))
     }
 
     private fun isAutomationFinding(

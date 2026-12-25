@@ -87,9 +87,7 @@ class RefreshSpec :
             val served = bundles.refresh().bundle
             val bad =
                 BundleFixture.commit(repo) {
-                    edit(
-                        "automation/settle/settle.bundle/manifest.json",
-                    ) { it.replace("\"schemaVersion\": 3", "\"schemaVersion\": 2") }
+                    edit("automation/release_order/release_order.bundle/islands/overdue.rows.sql") { "$it-- edited\n" }
                 }
             val e = bundles.refusal()
             e.code shouldBe ErrorCode.BUNDLE_INVALID
@@ -97,7 +95,7 @@ class RefreshSpec :
                 .jsonObject["diagnostics"]!!
                 .jsonArray
                 .map { it.jsonPrimitive.content } shouldContain
-                "bundle settle: manifest schemaVersion 2, this Server reads 3"
+                "bundle release_order: island overdue — islands/overdue.rows.sql does not match its sha256"
             bundles.served shouldBe served
             bundles.latestCommit shouldBe bad
             bundles.refreshFailed shouldBe true

@@ -893,7 +893,7 @@ private class ApplicationRuntimeFixture(
                     .name
             }
         bundle =
-            BundleLoader(
+            RecipeLoader(
                 AuthorMap(emptyMap()),
             ).load(Checkout(source, "master", commit, author.name, author.emailAddress), BundleKind.SERVED)
         val recipe = bundle.recipes.getValue("release_order").recipe

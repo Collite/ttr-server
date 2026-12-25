@@ -16,7 +16,7 @@ import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.bundle.BundleFiles as CheckoutFiles
 import org.tatrman.automation.bundle.Bundles as Registry
 import java.nio.file.Files
-import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.RecipeLoader
 import org.tatrman.automation.bundle.Checkout
 import org.tatrman.automation.identity.AuthorMap
 import java.nio.file.Path
@@ -37,7 +37,7 @@ class LedgerBundlesSpec :
         beforeTest { LedgerTestDb.reset() }
 
         val book = LedgerBundles()
-        val loader = BundleLoader(AuthorMap(emptyMap()))
+        val loader = RecipeLoader(AuthorMap(emptyMap()))
         val bundle =
             loader.load(
                 Checkout(

@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:1.0.0",
+  "world": {
+    "qname": "demo.worlds.demo",
+    "fingerprint": "sha256:486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7"
+  },
+  "name": "release_all",
+  "fingerprints": {
+    "text": "sha256:9b4ee210976e40dea186191eedf7a5f34a523302e93d3692c8dccc96f0646de2",
+    "values": "sha256:309e92dc95c25e29799c4979b78a4f70af1297fc7933c1cd7e5f6e30c1e0b109",
+    "labels": "sha256:ee29cfcf4b879edfa6ab2c30f8529f313bbb113423eead332a4df89425ada241"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_orders",
+      "fingerprint": "sha256:fc45bced50de293040c97524919fb0dd3213bcbab496ed9966497ff6ba2bf98a"
+    },
+    {
+      "kind": "workflow",
+      "name": "release_order",
+      "fingerprint": "sha256:2206479d032c4ae8626638907c63c17649a9e54e7092671dcaf3fe83e587f322"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/release_all.bpmn",
+      "sha256": "sha256:eaceae6ab11623422b27c961330f5bb6f2f150f99267d13d7668435d66a12f70"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/release_all.bpmn",
+      "sha256": "sha256:eaceae6ab11623422b27c961330f5bb6f2f150f99267d13d7668435d66a12f70",
+      "binding": 1,
+      "processKey": "wf_release_all_2a1b2c3d4e5f"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "orders",
+        "path": "orders",
+        "operation": "read_orders",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "order_type"
+            ],
+            "properties": {
+              "order_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "for_each",
+        "name": "per_order",
+        "path": "per_order",
+        "over": "orders",
+        "item": "order",
+        "bodyProcessKey": "wf_release_all_2a1b2c3d4e5f__per_order",
+        "steps": [
+          {
+            "kind": "do",
+            "name": "released",
+            "path": "per_order/released",
+            "workflow": {
+              "name": "release_order",
+              "fingerprint": "sha256:2206479d032c4ae8626638907c63c17649a9e54e7092671dcaf3fe83e587f322",
+              "processKey": "wf_release_order_0a1b2c3d4e5f"
+            },
+            "in": {
+              "order": {
+                "ref": "request.order",
+                "set": false
+              }
+            },
+            "out": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "outcome"
+              ],
+              "properties": {
+                "outcome": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "outcome": "request.order"
+        }
+      }
+    ]
+  }
+}

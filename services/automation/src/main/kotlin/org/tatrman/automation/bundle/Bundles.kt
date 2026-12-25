@@ -414,7 +414,7 @@ class Bundles(
             throw e
         }
         synchronized(following) {
-            if (!book.publish(bundle, BundleFiles.read(checkout.root), expected)) {
+            if (!book.publish(bundle, BundleFiles.read(checkout.root, bundle.passedOver), expected)) {
                 throw AutomationException(
                     ErrorCode.REFRESH_IN_PROGRESS,
                     "another replica has refreshed in the meantime; retry",
@@ -458,7 +458,7 @@ class Bundles(
             try {
                 source.load(branch, proof.head) { checkout ->
                     if (checkout.branch != branch || checkout.commit != proof.head) previewChanged()
-                    load(checkout, BundleKind.PREVIEW).also { files = BundleFiles.read(checkout.root) }
+                    load(checkout, BundleKind.PREVIEW).also { files = BundleFiles.read(checkout.root, it.passedOver) }
                 }
             } catch (_: CheckoutFailedException) {
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, "could not check out the authorized Change")

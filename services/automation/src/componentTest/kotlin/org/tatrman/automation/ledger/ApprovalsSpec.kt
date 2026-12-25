@@ -21,7 +21,7 @@ import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleKind
-import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.RecipeLoader
 import org.tatrman.automation.bundle.Checkout
 import org.tatrman.automation.bundle.Staleness
 import org.tatrman.automation.bundle.completeWriterCatalogs
@@ -73,7 +73,7 @@ class ApprovalsSpec :
             completeWriterCatalogs(root)
             val loaded =
                 ApprovalDependencies.prepare(
-                    BundleLoader(AuthorMap(emptyMap())).load(
+                    RecipeLoader(AuthorMap(emptyMap())).load(
                         Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"),
                         BundleKind.SERVED,
                     ),

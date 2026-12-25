@@ -29,7 +29,7 @@ class FollowSpec :
             branch,
             PreviewsConfig(emptyList(), 24),
             source,
-            BundleLoader(BundleFixture.authorMap, clock),
+            RecipeLoader(BundleFixture.authorMap, clock),
             book,
             clock,
             prepare = prepare,

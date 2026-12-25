@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:1.0.0",
+  "world": {
+    "qname": "demo.worlds.demo",
+    "fingerprint": "sha256:486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7"
+  },
+  "name": "format_answer",
+  "fingerprints": {
+    "text": "sha256:e0fcf1f06a05fb6209b7823f030ec4cfa7f52613ba918143ade65aa6c5cd9338",
+    "values": "sha256:38800f51ad98fca3a24e054bbd6a9239d4a796f613c589c3f01d875132e34c88",
+    "labels": "sha256:75bcd18bbe3cdbf0884a3340532b1792ed96d8169fb830bf24e7c63dd5c878fd"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_order",
+      "fingerprint": "sha256:b40046e19b9a09ebd764c56218ddff9b70ab73e2275ba1ec3194376576ca89ad"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/format_answer.bpmn",
+      "sha256": "sha256:dca84986df0ac2046312fafe0f21e4dd5e1ecda323de209171bb78d52c0b3511"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/format_answer.bpmn",
+      "sha256": "sha256:dca84986df0ac2046312fafe0f21e4dd5e1ecda323de209171bb78d52c0b3511",
+      "binding": 1,
+      "processKey": "wf_format_answer_222222222222"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "read_a",
+        "path": "read_a",
+        "operation": "read_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "order_type"
+            ],
+            "properties": {
+              "order_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "call",
+        "name": "read_b",
+        "path": "read_b",
+        "operation": "read_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "order_type"
+            ],
+            "properties": {
+              "order_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "outcome": "request.order"
+        }
+      }
+    ]
+  }
+}

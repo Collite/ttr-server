@@ -207,7 +207,8 @@ fun Application.module(
             servedBranch = automation.bundleGit.branch,
             previewsConfig = automation.previews,
             source = GitBundleSource(automation.bundleGit, Path.of(automation.bundleGit.checkoutDir)),
-            loader = BundleLoader(AuthorMap(automation.auth.authorMap), clock),
+            loader =
+                BundleLoader(AuthorMap(automation.auth.authorMap), clock, automation.workflow.longestStep),
             book = ledgerBundles,
             clock = clock,
             refreshed = telemetry::refreshed,

@@ -65,22 +65,7 @@ object ApprovalDependencies {
                         .toList(),
                 recipes =
                     bundle.recipes.mapValues { (_, recipe) ->
-                        val coverage =
-                            recipe.foreignDry?.let { plan ->
-                                try {
-                                    plan.verify(
-                                        bundle,
-                                        recipe.recipe,
-                                    ) { writer -> resolver.check(recipe.recipe, writer) }
-                                } catch (_: Exception) {
-                                    throw BundleInvalidException(
-                                        listOf(
-                                            "bundle ${recipe.name}: v4 dry execution integrity could not be verified",
-                                        ),
-                                    )
-                                }
-                            } ?: resolver.check(recipe.recipe)
-                        recipe.copy(coverage = coverage)
+                        recipe.copy(coverage = resolver.check(recipe.recipe))
                     },
             ).also { prepared ->
                 if (prepared.recipes.values.any { recipe ->
@@ -120,23 +105,20 @@ object ApprovalDependencies {
             (bundle.model.schemas["automation"] as? AutomationSchema)?.actions.orEmpty().groupBy { it.qname.name }
         }
 
-        fun check(
-            recipe: ManifestRecipe,
-            foreignWriter: JsonObject? = null,
-        ): Checked {
+        fun check(recipe: ManifestRecipe): Checked {
             fun refuse(
                 kind: CoverageKind,
                 reason: String,
             ) = Checked(refusal = reason, coverage = kind)
             val raw =
-                when (val value = foreignWriter ?: recipe.approvalDependencies) {
+                when (val value = recipe.approvalDependencies) {
                     null, JsonNull -> null
                     is JsonObject -> value
                     else -> return refuse(CoverageKind.UNSUPPORTED, "approval evidence is not an object")
                 }
             var evidence: RecipeApprovalDependencies? = null
             if (raw != null) {
-                val expectedVersion = if (foreignWriter == null) 1 else 2
+                val expectedVersion = 1
                 val version = raw["version"] as? JsonPrimitive
                 if (version == null || version.isString || version.intOrNull == null) {
                     return refuse(
@@ -225,16 +207,8 @@ object ApprovalDependencies {
                 }
             }
             val resolved = linkedMapOf<String, TargetResolution>()
-            val metadataText =
-                if (foreignWriter ==
-                    null
-                ) {
-                    recipe.fingerprints.text
-                } else {
-                    RecipeActionDependencies.text(evidence)
-                }
             val result =
-                RecipeActionDependencies.verify(evidence, metadataText, actions) { ref ->
+                RecipeActionDependencies.verify(evidence, recipe.fingerprints.text, actions) { ref ->
                     resolved.getOrPut(ref) { requireNotNull(scope).target(ref) }
                 }
             val refusal =

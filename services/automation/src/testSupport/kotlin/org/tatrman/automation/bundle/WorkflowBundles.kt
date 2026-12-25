@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.bundle
+
+import org.tatrman.automation.identity.AuthorMap
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Clock
+import java.time.Duration
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/** `src/test/resources/workflow-bundles`: bundles of workflows, written by hand (README there). Specs copy them. */
+object WorkflowBundles {
+    private val root: Path = Path.of("src/test/resources/workflow-bundles").toAbsolutePath()
+    private const val PREFIX = "wf"
+    const val RELEASE_ORDER = "${PREFIX}_release_order_0a1b2c3d4e5f"
+    const val ROUTE_ORDER = "${PREFIX}_route_order_1a1b2c3d4e5f"
+    const val RELEASE_ALL = "${PREFIX}_release_all_2a1b2c3d4e5f"
+    const val SETTLE_ORDER = "${PREFIX}_settle_order_3a1b2c3d4e5f"
+    const val FORMAT_ANSWER = "${PREFIX}_format_answer_111111111111"
+    const val NEXT_FORMAT_ANSWER = "${PREFIX}_format_answer_222222222222"
+
+    /** The bundles as a commit has them, laid over [target]. */
+    fun copy(target: Path = Files.createTempDirectory("workflow-bundles")): Path {
+        copyFixtureTree(root.resolve("automation"), target.resolve("automation"))
+        return target
+    }
+
+    fun manifest(name: String) = "automation/$name/$name.bundle/manifest.json"
+
+    fun bpmn(name: String) = "automation/$name/$name.bundle/bpmn/$name.bpmn"
+
+    /** The later version of `format_answer`; its caller names it, and the caller's own file and key stay. */
+    fun Path.withNextAnswer() {
+        val bundle = resolve("automation/format_answer/format_answer.bundle")
+        bundle.toFile().deleteRecursively()
+        copyFixtureTree(root.resolve("next/format_answer.bundle"), bundle)
+        edit(manifest("settle_order")) { it.replace(FORMAT_ANSWER, NEXT_FORMAT_ANSWER) }
+    }
+
+    /** Changes a workflow's file and names the changed file in its manifest. */
+    fun Path.editBpmn(
+        name: String,
+        change: (String) -> String,
+    ) {
+        val before = Fingerprints.sha256(resolve(bpmn(name)).readText())
+        edit(bpmn(name), change)
+        edit(manifest(name)) { it.replace(before, Fingerprints.sha256(resolve(bpmn(name)).readText())) }
+    }
+
+    fun checkout(
+        dir: Path,
+        commit: String = "0123456789abcdef0123456789abcdef01234567",
+        branch: String = "master",
+    ) = Checkout(dir, branch, commit, "Process Owner", "owner@example.org")
+
+    fun loader(longestStep: Duration = Duration.ofSeconds(120)) =
+        BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), longestStep)
+
+    fun load(
+        dir: Path,
+        longestStep: Duration = Duration.ofSeconds(120),
+    ): Bundle = loader(longestStep).load(checkout(dir), BundleKind.SERVED)
+
+    private fun Path.edit(
+        file: String,
+        change: (String) -> String,
+    ) = resolve(file).let { it.writeText(change(it.readText())) }
+}

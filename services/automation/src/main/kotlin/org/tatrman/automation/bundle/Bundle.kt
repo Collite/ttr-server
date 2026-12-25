@@ -46,7 +46,6 @@ data class LoadedRecipe(
     val statements: Map<String, String>,
     val coverage: ApprovalDependencies.Checked = ApprovalDependencies.unprepared(),
     val manifestFile: ManifestFile? = null,
-    val foreignDry: ForeignDryBundle? = null,
 )
 
 /**
@@ -110,6 +109,10 @@ data class Bundle(
     /** Entity list pinned once alongside the loaded coverage results. */
     val entities: List<org.tatrman.ttr.metadata.model.Entity> = emptyList(),
     val deployedProcesses: Map<String, DeployedProcess> = emptyMap(),
+    /** The pieces of the bundle, by name; [recipes] is not filled from them. */
+    val pieces: Map<String, LoadedPiece> = emptyMap(),
+    /** The bundles of the commit that are of a version this service does not read; nothing of them is in here. */
+    val passedOver: Set<String> = emptySet(),
     private val preparation: BundlePreparation = BundlePreparation(model, packages, loadedAt),
 ) {
     // Data-class copies may replace the model/package map. Never carry their old cached outcomes forward.

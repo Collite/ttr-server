@@ -11,7 +11,7 @@ import org.tatrman.automation.apply.ApplyPlanner
 import org.tatrman.automation.apply.PreviewMetadata
 import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.bundle.BundleKind
-import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.RecipeLoader
 import org.tatrman.automation.bundle.Checkout
 import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.automation.staging.LocalStagingStore
@@ -30,7 +30,7 @@ class HartlandH3PreviewSpec :
     StringSpec({
         val root = Path.of(requireNotNull(HartlandH3PreviewSpec::class.java.getResource("/hartland-h3")).toURI())
         val bundle by lazy {
-            BundleLoader(AuthorMap(emptyMap())).load(
+            RecipeLoader(AuthorMap(emptyMap())).load(
                 Checkout(
                     root,
                     "fixture",

@@ -49,7 +49,7 @@ internal fun wetRuntimeFixture(
 ): Triple<DurableRuntimeFixture, org.tatrman.automation.writer.RowWritesQueryFake, Unit> {
     val root = ApprovalFixture.copyTo(temp.resolve("branch"))
     val catalog =
-        BundleLoader(AuthorMap(emptyMap())).load(
+        RecipeLoader(AuthorMap(emptyMap())).load(
             Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"),
             BundleKind.SERVED,
         )

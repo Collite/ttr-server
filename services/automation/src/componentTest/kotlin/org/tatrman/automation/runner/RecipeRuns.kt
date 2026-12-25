@@ -49,7 +49,6 @@ internal class RecipeRuns(
     query: QueryRun,
     store: StagingStore,
     previewBundle: ((String, Caller) -> PreviewAccess)? = null,
-    foreignWorker: ForeignDryWorker? = null,
     nativeTelemetry: NativeStepTelemetry? = null,
 ) {
     private val runners = ConcurrentHashMap<UUID, PartRunner>()
@@ -79,7 +78,6 @@ internal class RecipeRuns(
             Watermark::lastTo,
             config.engine.clientId,
             previewBundle,
-            foreignWorkerAvailable = foreignWorker != null,
         )
     private val runner = { context: RunContext ->
         PartRunner(
@@ -91,7 +89,6 @@ internal class RecipeRuns(
             recordRead = protocol::part,
             preview = { planner.plan(planner.preview(it)) },
             recordPreview = ledger::completeEvaluation,
-            foreignWorker = foreignWorker,
             clock = clock,
             nativeTelemetry = nativeTelemetry,
         )

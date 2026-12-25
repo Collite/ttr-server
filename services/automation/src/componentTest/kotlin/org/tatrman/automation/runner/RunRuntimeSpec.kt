@@ -62,7 +62,7 @@ class RunRuntimeComponentSpec :
         "dry H-1 journals exactly plan() in one preview batch stable across repeated close" {
             val root = ApprovalFixture.copyTo(tempdir().toPath().resolve("ddl-catalog"))
             val loaded =
-                BundleLoader(AuthorMap(emptyMap())).load(
+                RecipeLoader(AuthorMap(emptyMap())).load(
                     Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"),
                     BundleKind.SERVED,
                 )
@@ -155,7 +155,7 @@ class RunRuntimeComponentSpec :
                     difference = difference,
                 )
             val loaded =
-                BundleLoader(
+                RecipeLoader(
                     AuthorMap(emptyMap()),
                 ).load(Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"), BundleKind.SERVED)
             return DurableRuntimeFixture(
@@ -367,7 +367,7 @@ class RunRuntimeComponentSpec :
                         unqualified,
                     )
                 val source =
-                    BundleLoader(AuthorMap(emptyMap())).load(
+                    RecipeLoader(AuthorMap(emptyMap())).load(
                         Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"),
                         BundleKind.SERVED,
                     )
@@ -430,7 +430,7 @@ class RunRuntimeComponentSpec :
                 val actions = root.resolve("automation/automation.ttrm")
                 actions.writeText(actions.readText().replace("'released'", "'held'"))
                 val changed =
-                    BundleLoader(AuthorMap(emptyMap())).load(
+                    RecipeLoader(AuthorMap(emptyMap())).load(
                         Checkout(root, "master", "fedcba9876543210", "po", "po@example.org"),
                         BundleKind.SERVED,
                     )
@@ -469,7 +469,7 @@ class RunRuntimeComponentSpec :
                 )
             if (workingDue) CalendarFixture.add(root)
             val loaded =
-                BundleLoader(AuthorMap(emptyMap())).load(
+                RecipeLoader(AuthorMap(emptyMap())).load(
                     Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"),
                     BundleKind.SERVED,
                 )
@@ -555,7 +555,7 @@ class RunRuntimeComponentSpec :
                 )
             val source =
                 transform(
-                    BundleLoader(
+                    RecipeLoader(
                         AuthorMap(emptyMap()),
                     ).load(Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"), BundleKind.SERVED),
                 )
@@ -1082,7 +1082,7 @@ class RunRuntimeComponentSpec :
                 )
 
             fun load() =
-                BundleLoader(AuthorMap(emptyMap())).load(
+                RecipeLoader(AuthorMap(emptyMap())).load(
                     Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"),
                     BundleKind.SERVED,
                 )
@@ -1274,7 +1274,7 @@ class RunRuntimeComponentSpec :
                     generatedIds = true,
                 )
             val source =
-                BundleLoader(AuthorMap(emptyMap())).load(
+                RecipeLoader(AuthorMap(emptyMap())).load(
                     Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"),
                     BundleKind.SERVED,
                 )
@@ -1571,7 +1571,7 @@ internal class DurableRuntimeFixture(
     val reads = AtomicInteger()
     private val columns = listOf(ManifestColumn("order_number", "text"), ManifestColumn("verdict_reason", "text"))
     private val source =
-        BundleLoader(AuthorMap(emptyMap()), clock).load(
+        RecipeLoader(AuthorMap(emptyMap()), clock).load(
             Checkout(
                 Path.of("src/test/resources/bundles/hartland"),
                 "master",
@@ -1718,7 +1718,6 @@ internal class DurableRuntimeFixture(
 
     fun start(
         previewBundle: ((String, Caller) -> PreviewAccess)? = null,
-        foreignWorker: ForeignDryWorker? = null,
     ) = RecipeRuns(
         config,
         { refreshed ?: bundle },
@@ -1736,7 +1735,6 @@ internal class DurableRuntimeFixture(
         query,
         LocalStagingStore(stagingRoot),
         previewBundle = previewBundle,
-        foreignWorker = foreignWorker,
     )
 
     fun close() {

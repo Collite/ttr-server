@@ -168,7 +168,7 @@ class DraftValuesPreviewSpec :
                         check(branch == "master")
                         Checkout(baseline, branch, "a".repeat(40), "maya", "maya@example.org")
                     },
-                    BundleLoader(AuthorMap(mapOf("maya@example.org" to "maya"))),
+                    RecipeLoader(AuthorMap(mapOf("maya@example.org" to "maya"))),
                     object : BundleBook by book {
                         override fun publish(
                             bundle: Bundle,
