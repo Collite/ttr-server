@@ -10,6 +10,7 @@ import org.apache.arrow.vector.types.pojo.FieldType
 import org.apache.arrow.vector.types.pojo.Schema
 import java.sql.JDBCType
 import java.sql.ResultSetMetaData
+import java.sql.SQLException
 import java.sql.Types
 
 /** The two SQL dialects Charon's DB edges support at v1 (contracts §4 `kind`). */
@@ -203,6 +204,20 @@ class DbWritePreconditionException(
     val table: String,
     val detail: String,
 ) : RuntimeException("$schemaName.$table: $detail")
+
+/** Thrown by the DB writer when the database refused the rows or the commit, so
+ *  that nothing was written; mapped to [CharonError.WriteRefused]. */
+class DbWriteRefusedException(
+    val target: String,
+    cause: SQLException,
+) : RuntimeException(cause.message, cause)
+
+/** Thrown by the DB writer when nobody can tell whether the commit was carried
+ *  out; mapped to [CharonError.CommitOutcomeUnknown]. */
+class DbCommitUnknownException(
+    val target: String,
+    cause: SQLException,
+) : RuntimeException(cause.message, cause)
 
 /** Thrown by [DbTypeMapping.quoteIdent] for a structurally invalid SQL
  *  identifier (blank, control characters); the executor maps it to

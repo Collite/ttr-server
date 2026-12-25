@@ -392,7 +392,7 @@ published so a consumer can embed the transfer in-process:
 - `MoveExecutor`: `materialize`, `stage`, `copy`, `evict`, `describe`, each taking a validated
   `Plan` and returning `Either<CharonError, …>` with the `transfer.v1` result types.
 - `CharonError`: the sealed failure set; `toStatus()` maps each to a gRPC status and each carries
-  a `ResponseMessage` for the caller.
+  a `ResponseMessage` for the caller. Never retry on `commit_outcome_unknown`: the rows may be stored.
 - `MoveRpc` and `LocationKind` (`SEAWEED`, `REDIS`, `WORKER_DF`, `DB_TABLE`).
 - `ConnectionSecretResolver`: resolves the `${VAR}` credential tokens of a connection. The default
   reads environment variables; a deployment can register another resolver through `ServiceLoader`,

@@ -33,7 +33,14 @@ or describe result) with the schema fingerprint it computed. Locations (`transfe
 - An illegal pair is refused with `INVALID_ARGUMENT` naming the pair. A move to a `db_table` needs a write mode.
 
 A move into a `db_table` is one transaction, and a `MoveResult` comes only after a commit that charon has seen succeed. A
-commit that the database refuses is an error, and none of the move's rows stay.
+commit that the database refuses is an error, and none of the move's rows stay. A failed write into a table answers one of
+these codes, in the response message and as the gRPC status:
+
+| Code | gRPC status | What happened | Repeat the move? |
+|---|---|---|---|
+| `write_refused` | `FAILED_PRECONDITION` | the database refused the rows or the commit; nothing was written | not unchanged |
+| `commit_outcome_unknown` | `UNKNOWN` | the commit got no answer; the rows may be stored | only after a look at the table: a repeated append can store the rows twice |
+| `endpoint_unavailable` | `UNAVAILABLE` | the database could not be reached, or the connection was lost before the commit; nothing was written | yes |
 
 When the request carries an expected schema fingerprint it is verified end to end; the fingerprint is the same
 cross-engine algorithm the workers stamp on their first batch. Charon consumes `transfer-core` (shared move types,

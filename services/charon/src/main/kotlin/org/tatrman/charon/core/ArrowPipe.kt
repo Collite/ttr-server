@@ -152,6 +152,13 @@ object ArrowPipe {
             } catch (e: io.grpc.StatusRuntimeException) {
                 target.discard(writeReceipt)
                 throw e
+            } catch (e: DbWriteRefusedException) {
+                target.discard(writeReceipt)
+                return Either.Left(CharonError.WriteRefused(e.target, e.message.orEmpty()))
+            } catch (e: DbCommitUnknownException) {
+                // Nothing is left to unwind; this only gives the connection back.
+                target.discard(writeReceipt)
+                return Either.Left(CharonError.CommitOutcomeUnknown(e.target, e.message.orEmpty()))
             } catch (e: Exception) {
                 // 5. Mid-stream / commit failure — unwind the target (no visible
                 //    partial object). The source stream is closed by

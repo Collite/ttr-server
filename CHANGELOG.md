@@ -16,6 +16,17 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`charon`, `transfer-core`: contract change, a failed write into a table says what became of the rows.** Every such
+  failure was answered `endpoint_unavailable` (`UNAVAILABLE`) with "move not started", also when the commit had been carried
+  out and only its answer was lost. A caller that repeated the append could store the rows twice. Two codes are new:
+  - `write_refused` (`FAILED_PRECONDITION`): the database refused the rows or the commit, nothing was written.
+  - `commit_outcome_unknown` (`UNKNOWN`): the commit got no answer, the rows may be stored. **Do not retry on it**; look at
+    the table first.
+
+  `endpoint_unavailable` stays for a database that cannot be reached or is lost before the commit. A refused commit, which
+  was answered with it, now answers `write_refused`. `transfer.proto` is unchanged: only the library and the answers change. In Kotlin, `CharonError` has the variants
+  `WriteRefused` and `CommitOutcomeUnknown`, so an exhaustive `when` over it needs two more branches.
+
 - **gRPC header values no longer appear in the logs.** At DEBUG, gRPC's shaded Netty transport logs every HTTP/2 frame with
   its headers, a caller's `authorization` included. `metadata`, `lex-matcher`, `grounding-mcp`, `worker-postgres`,
   `worker-mssql`, `lex-matcher-mcp`, `meta-mcp` and `nlp-mcp` now keep that logger at INFO, as the other services do.

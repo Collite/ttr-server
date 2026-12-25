@@ -5,7 +5,9 @@ import org.tatrman.charon.core.AdbcWriter
 import org.tatrman.charon.core.ConnectionHandle
 import org.tatrman.charon.core.DbConnectionProvider
 import org.tatrman.charon.core.DbTypeMapping
+import org.tatrman.charon.core.DbCommitUnknownException
 import org.tatrman.charon.core.DbWritePreconditionException
+import org.tatrman.charon.core.DbWriteRefusedException
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Target
 import org.apache.arrow.vector.BigIntVector
@@ -24,6 +26,7 @@ import org.apache.arrow.vector.VarBinaryVector
 import org.apache.arrow.vector.VarCharVector
 import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.types.pojo.Schema
+import org.postgresql.util.PSQLException
 import org.slf4j.LoggerFactory
 import org.tatrman.transfer.v1.DbWriteMode
 import java.math.BigDecimal
@@ -111,8 +114,7 @@ class JdbcAdbcWriter(
                     ps.addBatch()
                     r.pending++
                     if (r.pending >= insertBatchRows) {
-                        ps.executeBatch()
-                        r.pending = 0
+                        insertPending(r, ref())
                     }
                 }
             }
@@ -120,8 +122,8 @@ class JdbcAdbcWriter(
             override fun commit(receipt: Any): Any {
                 val r = receipt as DbWriteReceipt
                 try {
-                    if (r.pending > 0) r.insert.executeBatch()
-                    commitSeen(r.conn)
+                    if (r.pending > 0) insertPending(r, ref())
+                    commitSeen(r.conn, ref())
                 } finally {
                     r.close()
                 }
@@ -144,15 +146,43 @@ class JdbcAdbcWriter(
             override fun ref(): String = "${handle.id}:$schema.$table"
         }
 
+    /** Sends the waiting rows. Before the commit a lost connection leaves nothing behind and stays a plain failure. */
+    private fun insertPending(
+        r: DbWriteReceipt,
+        target: String,
+    ) {
+        try {
+            r.insert.executeBatch()
+        } catch (e: SQLException) {
+            throw if (e.sqlState == null || SESSION_LOST.any(e.sqlState::startsWith)) {
+                e
+            } else {
+                DbWriteRefusedException(target, e)
+            }
+        }
+        r.pending = 0
+    }
+
     /**
+     * Commits, and returns only when the transaction was committed. A commit counts as refused only when the database
+     * says so with a plain ERROR. After anything else, a lost connection above all, it may have been carried out.
+     *
      * After a COMMIT refused with SQLSTATE 26000, or because a cached plan has changed, the PostgreSQL driver sends it
      * again by itself. That one finds no transaction, and the database answers with this warning and success.
      */
-    private fun commitSeen(conn: Connection) {
-        conn.clearWarnings()
-        conn.commit()
+    private fun commitSeen(
+        conn: Connection,
+        target: String,
+    ) {
+        try {
+            conn.clearWarnings()
+            conn.commit()
+        } catch (e: SQLException) {
+            val refused = (e as? PSQLException)?.serverErrorMessage?.severity == "ERROR"
+            throw if (refused) DbWriteRefusedException(target, e) else DbCommitUnknownException(target, e)
+        }
         if (generateSequence(conn.warnings) { it.nextWarning }.any { it.sqlState == NO_TRANSACTION }) {
-            throw SQLException("the database refused the commit, nothing was written", NO_TRANSACTION)
+            throw DbWriteRefusedException(target, SQLException("the database refused the commit", NO_TRANSACTION))
         }
     }
 
@@ -307,6 +337,9 @@ private data class DbCommitReceipt(
  *  timeout, connection drop) is a real fault and is rethrown rather than read
  *  as "absent". */
 private val TABLE_NOT_FOUND_SQL_STATES = setOf("42P01", "42S02", "S0002", "42S04", "90079")
+
+/** SQLSTATEs of a session that has ended: a lost connection, and a shutdown by the server. */
+private val SESSION_LOST = setOf("08", "57P0")
 
 /** PostgreSQL: no transaction is active. */
 private const val NO_TRANSACTION = "25P01"
