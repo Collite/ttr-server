@@ -42,7 +42,9 @@ outside this repo could notice is in.
 
 - **`charon`: a failed move no longer deletes a value that was in Redis before.** When a move to a `redis` target failed
   before charon had set anything, because its source broke off or was too large, the clean-up deleted the key all the same,
-  and the older value was lost.
+  and the older value was lost. The value and its schema fingerprint are now set in one step: a write that fails leaves both
+  older ones. **The Redis user now needs the right to run `EVAL`** (the default user has it); without it a move into Redis
+  answers `write_refused`. The [reference](docs/reference/units/charon.md) lists the commands for an ACL.
 - **`charon`, `transfer-core`: contract change, late failures on object storage, Redis and workers are answered truly.** They
   could answer `endpoint_unavailable`, "move not started", although the data was stored. They now use the codes of the entry
   above: `write_refused` when the store, Redis or the worker itself refused, `commit_outcome_unknown` when nothing proves what

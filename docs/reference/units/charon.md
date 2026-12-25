@@ -60,11 +60,17 @@ append: one move writes one named object, key or DataFrame, so **repeating the s
 | Target | `write_refused` | `commit_outcome_unknown` |
 |---|---|---|
 | `seaweed` | the store answers the upload or the copy to the real key with a 4xx status (not `408` or `429`) | the copy to the real key was sent and has no such answer |
-| `redis` | Redis answers the first `SET` with an error | that `SET` was sent and has no answer, or the fingerprint after it failed; an older value under the key may be gone |
+| `redis` | Redis answers the write with an error; the older value under the key stays (also when the Redis user may not run `EVAL`) | the write was sent and has no answer; the key holds either the older value or the whole new one |
 | `worker_df` | the worker answers `INVALID_ARGUMENT`, `FAILED_PRECONDITION`, `NOT_FOUND`, `PERMISSION_DENIED` or `UNAUTHENTICATED` | the whole DataFrame was handed over, and the call ended in another way; a full workspace keeps its code `worker_resource_exhausted` |
 
 A temporary object that cannot be deleted does not fail the move: charon logs it, and the object stays under
-`<key>.tmp.<uuid>`.
+`<key>.tmp.<uuid>`. An object and its retention tag appear in one step: a tag that the store refuses fails the move with
+`write_refused`, and an older object under the key stays.
+
+**The Redis user needs the right to run `EVAL`.** Charon sets a value and its schema fingerprint in one script, so that they
+appear together. An ACL for its user has to allow the commands `EVAL`, `SET` and `MSET` (inside the script), `GET`, `DEL`,
+`EXISTS`, `STRLEN` and `PTTL`, on the keys of the moves and on `<key>:schema-fp`. Without the right to run `EVAL` every
+move into Redis answers `write_refused` and changes nothing. The default user of Redis has all of these rights.
 
 When the request carries an expected schema fingerprint it is verified end to end; the fingerprint is the same
 cross-engine algorithm the workers stamp on their first batch. Charon consumes `transfer-core` (shared move types,

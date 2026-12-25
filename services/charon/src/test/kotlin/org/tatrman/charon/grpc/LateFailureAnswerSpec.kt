@@ -14,7 +14,6 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisCommandTimeoutException
-import io.lettuce.core.SetArgs
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
@@ -291,22 +290,17 @@ class LateFailureAnswerSpec :
             objects.keys shouldBe setOf("source")
         }
 
-        "redis: a value whose answer is lost is unknown" {
+        "redis: a write whose answer is lost is unknown" {
             lost["set k"] = timeout
-            refused["del"] = timeout
             move(entry()) shouldBe unknown
-            redis.values.containsKey("k") shouldBe true
+            redis.values.keys shouldBe setOf("k", "k:schema-fp")
         }
 
-        "redis: a fingerprint that fails is unknown, with the clean-up" {
-            refused["set k:schema-fp"] = timeout
+        "redis: a write that is lost on its way is unknown, and the older value stays" {
+            redis.values["k"] = byteArrayOf(7)
+            refused["set k"] = timeout
             move(entry()) shouldBe unknown
-        }
-
-        "redis: a fingerprint that fails is unknown, without the clean-up" {
-            refused["set k:schema-fp"] = timeout
-            refused["del"] = timeout
-            move(entry()) shouldBe unknown
+            redis.values["k"] shouldBe byteArrayOf(7)
         }
 
         "redis: a value that Redis refuses is refused, and the older value stays" {
@@ -401,17 +395,21 @@ private class MemoryRedis(
 
     override fun get(key: ByteArray): ByteArray? = values[String(key)]
 
-    override fun set(
+    override fun setBoth(
         key: ByteArray,
         value: ByteArray,
-        args: SetArgs,
-    ): String {
-        step("set ${String(key)}") { values[String(key)] = value }
-        return "OK"
+        otherKey: ByteArray,
+        otherValue: ByteArray,
+        ttlSeconds: Long?,
+    ) {
+        step("set ${String(key)}") {
+            values[String(key)] = value
+            values[String(otherKey)] = otherValue
+        }
     }
 
     override fun del(vararg keys: ByteArray): Long {
-        step("del") { keys.forEach { values.remove(String(it)) } }
+        keys.forEach { values.remove(String(it)) }
         return keys.size.toLong()
     }
 

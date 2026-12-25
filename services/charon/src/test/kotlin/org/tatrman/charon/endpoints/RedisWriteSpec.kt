@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.charon.endpoints
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.longs.shouldBeInRange
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.lettuce.core.RedisClient
+import io.lettuce.core.RedisCommandExecutionException
+import io.lettuce.core.RedisCommandTimeoutException
+import io.lettuce.core.RedisURI
+import io.lettuce.core.codec.ByteArrayCodec
+import org.tatrman.testkit.containers.withMemoryLimit
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.utility.DockerImageName
+import java.time.Duration
+
+/** The one step that sets a value and its fingerprint, on a real Redis. */
+class RedisWriteSpec :
+    StringSpec({
+        val container =
+            GenericContainer(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379).withMemoryLimit()
+        lateinit var client: RedisClient
+        lateinit var ops: LettuceRedisOps
+        lateinit var admin: LettuceRedisOps
+
+        fun redis(vararg command: String) = container.execInContainer("redis-cli", *command).stdout.trim()
+
+        beforeSpec {
+            container.start()
+            client = RedisClient.create("redis://${container.host}:${container.firstMappedPort}")
+            val moves = client.connect(ByteArrayCodec.INSTANCE).also { it.timeout = Duration.ofSeconds(1) }
+            ops = LettuceRedisOps(moves)
+            admin = LettuceRedisOps(client.connect(ByteArrayCodec.INSTANCE))
+        }
+        beforeTest { redis("FLUSHALL") }
+        afterSpec {
+            client.shutdown()
+            container.stop()
+        }
+
+        fun bytes(text: String): ByteArray = text.toByteArray()
+
+        fun asMover(): LettuceRedisOps {
+            val uri = RedisURI.create("redis://mover:test@${container.host}:${container.firstMappedPort}")
+            return LettuceRedisOps(client.connect(ByteArrayCodec.INSTANCE, uri))
+        }
+
+        fun set(
+            value: ByteArray,
+            fingerprint: String,
+            ttlSeconds: Long?,
+        ) = ops.setBoth(bytes("k"), value, bytes("k:schema-fp"), bytes(fingerprint), ttlSeconds)
+
+        "both keys are set, with the same time to live, and replace the older ones" {
+            set(bytes("old"), "fp-old", null)
+            set(byteArrayOf(0, -1, 13, 10), "fp-new", 60)
+            admin.get(bytes("k")) shouldBe byteArrayOf(0, -1, 13, 10)
+            admin.get(bytes("k:schema-fp")) shouldBe bytes("fp-new")
+            admin.pttl(bytes("k")).shouldBeInRange(50_000L..60_000L)
+            admin.pttl(bytes("k:schema-fp")).shouldBeInRange(50_000L..60_000L)
+        }
+
+        "without a time to live the keys stay, also when the older ones had one" {
+            set(bytes("old"), "fp-old", 60)
+            set(bytes("new"), "fp-new", null)
+            admin.pttl(bytes("k")) shouldBe -1L
+            admin.pttl(bytes("k:schema-fp")) shouldBe -1L
+        }
+
+        "a write that Redis refuses leaves the older value and its fingerprint" {
+            set(bytes("old"), "fp-old", null)
+            redis("CONFIG", "SET", "maxmemory", "1")
+            try {
+                shouldThrow<RedisCommandExecutionException> { set(bytes("new"), "fp-new", 60) }
+            } finally {
+                redis("CONFIG", "SET", "maxmemory", "0")
+            }
+            admin.get(bytes("k")) shouldBe bytes("old")
+            admin.get(bytes("k:schema-fp")) shouldBe bytes("fp-old")
+        }
+
+        "a user without the right to run EVAL gets a refusal, and the older value stays" {
+            set(bytes("old"), "fp-old", null)
+            redis("ACL", "SETUSER", "mover", "reset", "on", ">test", "~*", "+@all", "-eval")
+            shouldThrow<RedisCommandExecutionException> {
+                asMover().setBoth(bytes("k"), bytes("new"), bytes("k:schema-fp"), bytes("fp-new"), 60)
+            }.message shouldContain "NOPERM"
+            admin.get(bytes("k")) shouldBe bytes("old")
+        }
+
+        "a user with the commands that the reference page names can do all that charon does" {
+            val commands = listOf("eval", "set", "mset", "get", "del", "exists", "strlen", "pttl")
+            redis("ACL", "SETUSER", "mover", "reset", "on", ">test", "~*", *commands.map { "+$it" }.toTypedArray())
+            val mover = asMover()
+            for (ttl in listOf(null, 60L)) {
+                mover.setBoth(bytes("k"), bytes("new"), bytes("k:schema-fp"), bytes("fp-new"), ttl)
+                mover.get(bytes("k")) shouldBe bytes("new")
+                mover.strlen(bytes("k")) shouldBe 3L
+                mover.pttl(bytes("k"))
+                mover.exists(bytes("k")) shouldBe 1L
+                mover.del(bytes("k"), bytes("k:schema-fp")) shouldBe 2L
+            }
+        }
+
+        "a write that gets no answer can still arrive, so nobody may call it not started" {
+            val docker = container.dockerClient
+            docker.pauseContainerCmd(container.containerId).exec()
+            try {
+                shouldThrow<RedisCommandTimeoutException> { set(bytes("late"), "fp-late", null) }
+            } finally {
+                docker.unpauseContainerCmd(container.containerId).exec()
+            }
+            // The answer to this question comes after the late write, on the same connection.
+            ops.exists(bytes("k"), bytes("k:schema-fp")) shouldBe 2L
+            admin.get(bytes("k")) shouldBe bytes("late")
+        }
+    })

@@ -4,11 +4,8 @@ package org.tatrman.charon.endpoints
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.shouldNotBe
-import io.lettuce.core.SetArgs
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.slot
 import io.mockk.verify
 import org.tatrman.transfer.v1.RedisEntry
 
@@ -72,11 +69,11 @@ class RedisEndpointSpec :
             endpoint.open() shouldBe null
         }
 
-        // --- Target: SET with TTL atomicity — value + sidecar get the same TTL via SetArgs ---
+        // --- Target: value and sidecar are set in one step, with the same TTL ---
 
-        "Target.commit uses SET with EX (TTL) for value and sidecar fingerprint" {
+        "Target.commit sets value and sidecar fingerprint in one step, with the TTL" {
             val ops = mockk<RedisOps>(relaxed = false)
-            every { ops.set(any<ByteArray>(), any<ByteArray>(), any<SetArgs>()) } returns "OK"
+            every { ops.setBoth(any(), any(), any(), any(), any()) } returns Unit
 
             val schema =
                 org.apache.arrow.vector.types.pojo.Schema(
@@ -99,36 +96,11 @@ class RedisEndpointSpec :
                     .setTtlSeconds(60)
                     .build(),
             )
-            // We don't drive a real batch through — the test asserts
-            // the I/O contract (two SETs with non-null SetArgs), not
-            // the IPC bytes. The cross-allocator buffer-association
-            // issue with `serializeBatchesToIpcStream` is covered in
-            // CharonMoveExecutorSpec's Seaweed round-trip suite;
-            // driving it through Redis with the same allocator pair
-            // would be redundant. The commit path is exercised end-
-            // to-end in CharonMoveExecutorSpec's Seaweed case.
+            // No batch is driven through: the test asserts the call, not the
+            // IPC bytes, which CharonMoveExecutorSpec covers.
             val receipt = endpoint.begin(schema)
             endpoint.commit(receipt)
-            // Capture the SetArgs passed to each SET call. SetArgs'
-            // `ex` field is private (Lettuce doesn't expose it), so we
-            // capture the args by reference and assert the SET was called
-            // with the right key + a non-null args object. The presence
-            // of the SetArgs arg (vs. the no-args `set(K, V)` overload)
-            // is the testable contract.
-            val valueSetArgs = slot<SetArgs>()
-            val fpSetArgs = slot<SetArgs>()
-            verify {
-                ops.set(eq(k("k")), any<ByteArray>(), capture(valueSetArgs))
-            }
-            verify {
-                ops.set(eq(k("k:schema-fp")), any<ByteArray>(), capture(fpSetArgs))
-            }
-            withClue("value SET must be called with a non-null SetArgs (TTL applied)") {
-                valueSetArgs.captured shouldNotBe null
-            }
-            withClue("sidecar SET must be called with a non-null SetArgs (TTL applied)") {
-                fpSetArgs.captured shouldNotBe null
-            }
+            verify(exactly = 1) { ops.setBoth(k("k"), any(), k("k:schema-fp"), any(), 60L) }
         }
 
         // --- Target: discard, before anything was set, leaves an older value under the key ---

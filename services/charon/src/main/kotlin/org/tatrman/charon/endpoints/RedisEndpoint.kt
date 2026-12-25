@@ -10,7 +10,7 @@ import org.tatrman.charon.core.WriteRefusedException
 import io.lettuce.core.RedisClient
 import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisURI
-import io.lettuce.core.SetArgs
+import io.lettuce.core.ScriptOutputType
 import io.lettuce.core.api.StatefulRedisConnection
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
@@ -31,8 +31,8 @@ private val log = LoggerFactory.getLogger(RedisEndpoint::class.java)
  * `RedisCommands<K,V>` is a 19-inheritance-deep union of every Redis
  * command group (string, hash, sorted set, stream, JSON, vector, …)
  * and proxies it via mockk/byte-buddy blow the JVM method limit
- * (`Method[] too large`). The endpoint only needs six commands: get,
- * set, del, exists, strlen, pttl — so we declare them on a small
+ * (`Method[] too large`). The endpoint only needs six: get, a set
+ * of two keys, del, exists, strlen, pttl — so we declare them on a small
  * interface and have Lettuce's `RedisCommands` fulfil it via a thin
  * default impl.
  *
@@ -42,11 +42,15 @@ private val log = LoggerFactory.getLogger(RedisEndpoint::class.java)
 interface RedisOps {
     fun get(key: ByteArray): ByteArray?
 
-    fun set(
+    /** Sets [key] to [value] and [otherKey] to [otherValue] in one step, both with the same time to live, if any.
+     *  Either both are set or neither is, and then the older values stay. */
+    fun setBoth(
         key: ByteArray,
         value: ByteArray,
-        args: SetArgs,
-    ): String
+        otherKey: ByteArray,
+        otherValue: ByteArray,
+        ttlSeconds: Long?,
+    )
 
     fun del(vararg keys: ByteArray): Long
 
@@ -65,11 +69,16 @@ class LettuceRedisOps(
 
     override fun get(key: ByteArray): ByteArray? = sync.get(key)
 
-    override fun set(
+    override fun setBoth(
         key: ByteArray,
         value: ByteArray,
-        args: SetArgs,
-    ): String = sync.set(key, value, args)
+        otherKey: ByteArray,
+        otherValue: ByteArray,
+        ttlSeconds: Long?,
+    ) {
+        val ttl = ttlSeconds?.toString().orEmpty().toByteArray(Charsets.UTF_8)
+        sync.eval<String>(SET_BOTH, ScriptOutputType.STATUS, arrayOf(key, otherKey), value, otherValue, ttl)
+    }
 
     override fun del(vararg keys: ByteArray): Long = sync.del(*keys)
 
@@ -78,18 +87,27 @@ class LettuceRedisOps(
     override fun strlen(key: ByteArray): Long = sync.strlen(key)
 
     override fun pttl(key: ByteArray): Long = sync.pttl(key)
+
+    private companion object {
+        /** One script and not MULTI: all moves share one connection, and a MULTI would take in other moves' commands. */
+        val SET_BOTH =
+            """
+            if ARGV[3] == '' then
+              return redis.call('MSET', KEYS[1], ARGV[1], KEYS[2], ARGV[2])
+            end
+            redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+            return redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+            """.trimIndent()
+    }
 }
 
 /**
  * Redis-backed endpoint for the platform Redis (charon/architecture.md §2).
  *
- * **Atomicity strategy.** Redis `SET key value EX ttl` is a single atomic
- * command; no temp-key dance is needed (architecture §5 "no-partial-write"
- * invariant). The fingerprint rides alongside the value as a sidecar key
- * `[key]:schema-fp` with the same TTL — set together via Lettuce's sync
- * API (each SET is a single Redis command; the server applies them
- * sequentially within the same connection, and Redis guarantees that
- * a `SET … EX` is atomic for the value itself).
+ * **Atomicity strategy.** The value and its fingerprint, a sidecar key
+ * `[key]:schema-fp` with the same TTL, are set by one script, which Redis runs
+ * as one step (architecture §5 "no-partial-write" invariant). A write that
+ * fails leaves the older value and its fingerprint.
  *
  * **Sidecar convention.** The schema fingerprint is stored at `[key]:schema-fp`
  * (Lettuce synchronous GET). A missing sidecar is drift: the pipe treats it
@@ -221,59 +239,21 @@ class RedisEndpoint(
                 throw e
             }
         val fp = Integrity.fingerprint(r.schema)
-        val setArgs =
-            r.ttlSeconds?.let { SetArgs.Builder.ex(it) }
-                ?: SetArgs() // no TTL: SET key value (no EX)
-        // Two SETs back-to-back on the same connection. Each is atomic at
-        // the server; the value + sidecar land with the same TTL. Once the
-        // first one is sent, only Redis's own refusal proves that nothing was set.
-        // Lettuce sends a command that waits for a lost connection again later.
+        // Value and sidecar appear together, with the same TTL, or not at all.
+        // Once the command is sent, only Redis's own refusal proves that nothing
+        // was set: Lettuce sends a command that waits for a lost connection later.
         try {
-            setValue(r.key, bytes, setArgs)
-            setFingerprint(r.key, fp, setArgs)
+            ops.setBoth(keyOf(r.key), bytes, keyOf(fpKey(r.key)), fp.toByteArray(Charsets.UTF_8), r.ttlSeconds)
             log.debug("commit: redis key {} ({} bytes, ttl={}s)", r.key, bytes.size, r.ttlSeconds)
+        } catch (e: RedisCommandExecutionException) {
+            throw WriteRefusedException(r.key, e)
+        } catch (e: Exception) {
+            throw CommitUnknownException(r.key, e)
         } finally {
             r.closeAll()
             r.allocator.close()
         }
         return CommitReceipt(key = r.key)
-    }
-
-    private fun setValue(
-        key: String,
-        value: ByteArray,
-        args: SetArgs,
-    ) {
-        try {
-            ops.set(keyOf(key), value, args)
-        } catch (e: RedisCommandExecutionException) {
-            throw WriteRefusedException(key, e)
-        } catch (e: Exception) {
-            throw CommitUnknownException(key, e)
-        }
-    }
-
-    /** Without its fingerprint the new value is incomplete, and the older one is gone. */
-    private fun setFingerprint(
-        key: String,
-        fingerprint: String,
-        args: SetArgs,
-    ) {
-        try {
-            ops.set(keyOf(fpKey(key)), fingerprint.toByteArray(Charsets.UTF_8), args)
-        } catch (e: Exception) {
-            remove(key)
-            throw CommitUnknownException(key, e)
-        }
-    }
-
-    /** Removes what a failed [commit] has set. */
-    private fun remove(key: String) {
-        try {
-            ops.del(keyOf(key), keyOf(fpKey(key)))
-        } catch (e: Exception) {
-            log.warn("commit: redis key {} could not be removed: {}", key, e.message)
-        }
     }
 
     override fun discard(receipt: Any) {
