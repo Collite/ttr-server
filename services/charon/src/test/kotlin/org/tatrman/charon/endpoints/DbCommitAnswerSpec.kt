@@ -25,6 +25,7 @@ import org.tatrman.transfer.v1.MoveResult
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
@@ -97,8 +98,11 @@ class DbCommitAnswerSpec :
                 ),
             )
 
-        fun appendLosingTheSession(commitArrives: Boolean): Either<CharonError, MoveResult> =
-            CommitCutter(pg.host, pg.getMappedPort(5432), commitArrives).use { cutter ->
+        fun appendLosingTheSession(
+            commitArrives: Boolean,
+            answer: String? = null,
+        ): Either<CharonError, MoveResult> =
+            CommitCutter(pg.host, pg.getMappedPort(5432), commitArrives, answer).use { cutter ->
                 val url = "jdbc:postgresql://127.0.0.1:${cutter.port}/${pg.databaseName}?sslmode=disable"
                 val connections = HikariConnectionProvider()
                 try {
@@ -149,6 +153,38 @@ class DbCommitAnswerSpec :
             result shouldFailWith "commit_outcome_unknown"
         }
 
+        "an append that was committed, with a pooler's plain error for the lost server, is never called refused" {
+            sql("CREATE TABLE orders (id bigint, region text)")
+            val result = appendLosingTheSession(commitArrives = true, answer = "08P01")
+            count("orders") shouldBe 2L
+            result shouldFailWith "commit_outcome_unknown"
+        }
+
+        "an append that was committed with a trigger's own warning of that code is never called refused" {
+            sql(
+                "CREATE TABLE orders (id bigint, region text); " +
+                    "CREATE OR REPLACE FUNCTION warn() RETURNS trigger LANGUAGE plpgsql AS " +
+                    "'BEGIN RAISE WARNING ''mine'' USING ERRCODE = ''25P01''; RETURN NULL; END'; " +
+                    "CREATE CONSTRAINT TRIGGER warn AFTER INSERT ON orders " +
+                    "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION warn()",
+            )
+            val result = move(DbWriteMode.APPEND)
+            count("orders") shouldBe 2L
+            result shouldFailWith "commit_outcome_unknown"
+        }
+
+        "an append whose session ends among the rows is unavailable, and nothing is stored" {
+            sql(
+                "CREATE TABLE orders (id bigint, region text); " +
+                    "CREATE OR REPLACE FUNCTION end_now() RETURNS trigger LANGUAGE plpgsql AS " +
+                    "'BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); PERFORM pg_sleep(5); RETURN NEW; END'; " +
+                    "CREATE TRIGGER end_now BEFORE INSERT ON orders FOR EACH ROW EXECUTE FUNCTION end_now()",
+            )
+            val result = move(DbWriteMode.APPEND)
+            count("orders") shouldBe 0L
+            result shouldFailWith "endpoint_unavailable"
+        }
+
         "an append whose commit never arrived gets the same answer, because nobody can tell" {
             sql("CREATE TABLE orders (id bigint, region text)")
             val result = appendLosingTheSession(commitArrives = false)
@@ -157,11 +193,15 @@ class DbCommitAnswerSpec :
         }
     })
 
-/** Stands between the driver and the database, and ends the session at the first COMMIT, before it or after it. */
+/**
+ * Stands between the driver and the database, and ends the session at the first COMMIT, before it or after it. With
+ * [answer], the client is first told an ERROR with that SQLSTATE, as a pooler may do when it has lost the server.
+ */
 private class CommitCutter(
     private val host: String,
     private val databasePort: Int,
     private val commitArrives: Boolean,
+    private val answer: String?,
 ) : AutoCloseable {
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     private val seen = AtomicBoolean(false)
@@ -180,9 +220,23 @@ private class CommitCutter(
                     commitArrives
                 }
                 // The database answers a COMMIT when it is carried out: that answer is dropped, and the session with it.
-                pump(database, client) { !committing.get() }
+                pump(database, client) {
+                    if (committing.get()) answer?.let { client.getOutputStream().write(error(it)) }
+                    !committing.get()
+                }
             }
         }
+    }
+
+    /** An ErrorResponse of the PostgreSQL protocol: its fields end with a zero each, and one more ends the message. */
+    private fun error(state: String): ByteArray {
+        val fields = listOf("SERROR", "C$state", "Mserver conn crashed", "").joinToString("") { it + Char(0) }
+        return ByteBuffer
+            .allocate(fields.length + 5)
+            .put('E'.code.toByte())
+            .putInt(fields.length + 4)
+            .put(fields.toByteArray())
+            .array()
     }
 
     private fun pump(

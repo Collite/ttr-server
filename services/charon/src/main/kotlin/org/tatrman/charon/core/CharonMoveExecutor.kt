@@ -500,6 +500,7 @@ class CharonMoveExecutor(
             is Either.Left -> "error"
         }
 
+    /** The move has its answer by now, and the rows may be committed: a metric that fails must not replace it. */
     private fun recordMetrics(
         rpc: MoveRpc,
         source: LocationKind,
@@ -507,27 +508,31 @@ class CharonMoveExecutor(
         outcome: String,
         startedAt: Long,
     ) {
-        val tags =
-            arrayOf(
-                "rpc",
-                rpc.name.lowercase(),
-                "source",
-                source.name.lowercase(),
-                "target",
-                target.name.lowercase(),
-                "result",
-                outcome,
-            )
-        Counter
-            .builder("charon_moves_total")
-            .tags(*tags)
-            .register(registry)
-            .increment()
-        Timer
-            .builder("charon_move_duration_ms")
-            .tags("rpc", rpc.name.lowercase(), "source", source.name.lowercase(), "target", target.name.lowercase())
-            .publishPercentileHistogram()
-            .register(registry)
-            .record(java.time.Duration.ofNanos(System.nanoTime() - startedAt))
+        try {
+            val tags =
+                arrayOf(
+                    "rpc",
+                    rpc.name.lowercase(),
+                    "source",
+                    source.name.lowercase(),
+                    "target",
+                    target.name.lowercase(),
+                    "result",
+                    outcome,
+                )
+            Counter
+                .builder("charon_moves_total")
+                .tags(*tags)
+                .register(registry)
+                .increment()
+            Timer
+                .builder("charon_move_duration_ms")
+                .tags("rpc", rpc.name.lowercase(), "source", source.name.lowercase(), "target", target.name.lowercase())
+                .publishPercentileHistogram()
+                .register(registry)
+                .record(java.time.Duration.ofNanos(System.nanoTime() - startedAt))
+        } catch (e: Exception) {
+            log.warn("the metrics of a {} could not be recorded: {}", rpc, e.message)
+        }
     }
 }
