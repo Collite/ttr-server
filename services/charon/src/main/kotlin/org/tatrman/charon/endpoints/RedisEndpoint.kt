@@ -151,9 +151,9 @@ class LettuceRedisOps(
  */
 class RedisEndpoint(
     private val ops: RedisOps,
-    /** The per-move byte cap mirrored from `charon.redis.max-value-bytes`
-     *  (contracts §8). Surfaced as a field for the executor's
-     *  `CharonError.ByteCapExceeded` translation. */
+    /** The most bytes that the finished value may have: the cap of this move,
+     *  at most `charon.redis.max-value-bytes` (contracts §8). A larger one is
+     *  not sent ([org.tatrman.charon.core.ValueTooLargeException]). */
     val maxValueBytes: Long = 64L * 1024L * 1024L,
     /** The fallback TTL (in seconds) for a `RedisEntry` whose
      *  `ttl_seconds` is unset. Mirrored from `charon.redis.default-ttl-s`
@@ -264,7 +264,7 @@ class RedisEndpoint(
         val r = receipt as RedisWriteReceipt
         val bytes =
             try {
-                SeaweedEndpoint.serializeBatchesToIpcStream(r.schema, r.pendingBatches, r.allocator)
+                SeaweedEndpoint.serializeBatchesToIpcStream(r.schema, r.pendingBatches, r.allocator, maxValueBytes)
             } catch (e: Exception) {
                 r.closeAll()
                 r.allocator.close()

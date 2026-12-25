@@ -6,6 +6,7 @@ import org.tatrman.charon.core.Integrity
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
+import org.tatrman.charon.core.ValueTooLargeException
 import org.tatrman.charon.core.WriteRefusedException
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
@@ -60,6 +61,9 @@ class SeaweedEndpoint(
      *  tests pass the same parent to the executor's source and
      *  target. */
     parentAllocator: org.apache.arrow.memory.RootAllocator? = null,
+    /** The most bytes that the finished object may have. A larger one is
+     *  not sent ([ValueTooLargeException]). */
+    private val maxObjectBytes: Long = Long.MAX_VALUE,
 ) : Source,
     Target {
     private val parentAllocator: org.apache.arrow.memory.RootAllocator =
@@ -174,7 +178,7 @@ class SeaweedEndpoint(
             // messages + a single EOS) — the only correct shape for a
             // reader. Memory is O(total bytes) at P1; Stage 1.4 replaces
             // this with a bounded-memory streamed upload.
-            val bytes = serializeBatchesToIpcStream(r.schema, r.pendingBatches, r.allocator)
+            val bytes = serializeBatchesToIpcStream(r.schema, r.pendingBatches, r.allocator, maxObjectBytes)
             // Upload to the temp key with the schema fingerprint in
             // user-metadata; copy to the real key; delete the temp.
             try {
@@ -413,8 +417,11 @@ class SeaweedEndpoint(
             // `TransferPair` requirement). The caller passes the
             // same allocator that the batches were allocated from.
             alloc: org.apache.arrow.memory.BufferAllocator,
+            // More than this → [ValueTooLargeException], thrown while
+            // writing, so that no more than this is ever held.
+            maxBytes: Long = Long.MAX_VALUE,
         ): ByteArray {
-            val out = ByteArrayOutputStream()
+            val out = CappedOutput(maxBytes)
             VectorSchemaRoot.create(schema, alloc).use { root ->
                 ArrowStreamWriter(root, null, out).use { writer ->
                     writer.start()
@@ -443,6 +450,29 @@ class SeaweedEndpoint(
             }
             return out.toByteArray()
         }
+    }
+}
+
+/** Holds at most [max] bytes. */
+private class CappedOutput(
+    private val max: Long,
+) : ByteArrayOutputStream() {
+    override fun write(b: Int) {
+        check(1)
+        super.write(b)
+    }
+
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) {
+        check(len)
+        super.write(b, off, len)
+    }
+
+    private fun check(more: Int) {
+        if (size().toLong() + more > max) throw ValueTooLargeException(size().toLong() + more)
     }
 }
 

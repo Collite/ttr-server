@@ -100,6 +100,12 @@ When the request carries an expected schema fingerprint it is verified end to en
 cross-engine algorithm the workers stamp on their first batch. Charon consumes `transfer-core` (shared move types,
 see [libraries](../libraries.md#transfer-core)). Image `ghcr.io/collite/charon`; Helm value key `charon`.
 
+**Size cap.** Every move is held to the smaller of two numbers: the server's cap for the target
+([Configuration](#configuration)) and `max_bytes` of the request, if it is above 0. A request can lower the server's cap and
+never raise it; a larger `max_bytes` is no error. A move above the cap answers `byte_cap_exceeded` (`RESOURCE_EXHAUSTED`),
+stores nothing, and says when it was the server's cap. For object storage and Redis the cap holds for the finished value with
+the header of each batch, before it is sent. For a table and a worker it holds for the data that charon has read.
+
 **Named connections.** Database connections are declared in a YAML file (`CHARON_CONNECTIONS_PATH`, default
 `/etc/charon/connections.yaml`), never in a request:
 
@@ -156,9 +162,10 @@ registers.
 | `OTEL_ENABLED_CHARON` | `false` | OpenTelemetry export |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | OTLP endpoint |
 
-HOCON only: `charon.move.chunk-rows` (65536), `charon.move.max-bytes-default` (128 MiB per move),
-`charon.move.deadline-default-ms` (120000), `charon.redis.default-ttl-s` (86400), `charon.redis.max-value-bytes`
-(64 MiB) and `charon.grpc.max-inbound-message-size-bytes` (32 MiB).
+HOCON only: `charon.move.max-bytes-default` (128 MiB, the size cap of a move into every target but Redis),
+`charon.redis.max-value-bytes` (64 MiB, the size cap of a move into Redis), `charon.redis.default-ttl-s` (86400) and
+`charon.grpc.max-inbound-message-size-bytes` (32 MiB). `charon.move.chunk-rows` (65536) and
+`charon.move.deadline-default-ms` (120000) stand in the file too, but charon does not read them yet.
 
 ## Build and test
 
