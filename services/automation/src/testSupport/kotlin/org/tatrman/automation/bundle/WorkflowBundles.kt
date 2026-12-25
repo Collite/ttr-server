@@ -11,7 +11,7 @@ import kotlin.io.path.writeText
 
 /** `src/test/resources/workflow-bundles`: bundles of workflows, written by hand (README there). Specs copy them. */
 object WorkflowBundles {
-    private val root: Path = Path.of("src/test/resources/workflow-bundles").toAbsolutePath()
+    private val fixtures: Path = Path.of("src/test/resources/workflow-bundles").toAbsolutePath()
     private const val PREFIX = "wf"
     const val RELEASE_ORDER = "${PREFIX}_release_order_0a1b2c3d4e5f"
     const val ROUTE_ORDER = "${PREFIX}_route_order_1a1b2c3d4e5f"
@@ -22,7 +22,7 @@ object WorkflowBundles {
 
     /** The bundles as a commit has them, laid over [target]. */
     fun copy(target: Path = Files.createTempDirectory("workflow-bundles")): Path {
-        copyFixtureTree(root.resolve("automation"), target.resolve("automation"))
+        copyFixtureTree(fixtures.resolve("automation"), target.resolve("automation"))
         return target
     }
 
@@ -34,7 +34,7 @@ object WorkflowBundles {
     fun Path.withNextAnswer() {
         val bundle = resolve("automation/format_answer/format_answer.bundle")
         bundle.toFile().deleteRecursively()
-        copyFixtureTree(root.resolve("next/format_answer.bundle"), bundle)
+        copyFixtureTree(fixtures.resolve("next/format_answer.bundle"), bundle)
         edit(manifest("settle_order")) { it.replace(FORMAT_ANSWER, NEXT_FORMAT_ANSWER) }
     }
 
