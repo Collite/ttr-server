@@ -20,6 +20,14 @@ outside this repo could notice is in.
   over and named in the warnings of `POST /automation/refresh` (a new field of its answer), the descriptor and the log; the
   rest of the commit loads. A deployment whose program runs such a recipe is no longer served. A bundle of version 5 that is
   wrong refuses the whole commit, as before.
+- **`automation`, `metadata`, `resolver`: the grammar is 0.23. Breaking for a model with programs.** The three units read
+  models with `tatrman-grammar` and `ttr-metadata` 0.23.0. A model that still has `def program`, a grant or a deployment with
+  `program:`, or `def approval program` has load errors, and `automation` refuses its commit. **Take them out of the model
+  first, then update.** `metadata` serves the new kinds, for example `operation`, `llm_call` and `client`, among its objects;
+  the export `defs.json` names the grammar 0.23.
+- **`automation`: a lower `automation.engine.longestStepSeconds` no longer takes a stored bundle out.** It judges only
+  commits that are loaded for the first time; before, the replicas could not load the served bundle after the change.
+- **`automation`: a workflow of only a `return`, or with a `do` as its first step, can run.** Its request failed.
 - **`automation`: a restart alone does not bring a commit compiled anew.** The service starts with the bundle it has stored.
   After the update, compile the repository to version 5, then call `POST /automation/refresh`, or let the poll do it.
 - **`automation`: the stored files of a bundle are deleted** a day after it was last served, unless an unfinished run needs

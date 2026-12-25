@@ -65,11 +65,11 @@ class DraftValuesPreviewSpec :
 
         "the authenticated Change dry run uses its draft value and closes without business effects" {
             val baseline = ApprovalFixture.copyTo(tempdir().toPath())
-            val world = baseline.resolve("model/worlds/demo.ttrm")
+            val world = baseline.resolve("automation/programs.json")
             world.writeText(
                 world.readText().replace(
-                    "def deployment $DEPLOYMENT   {",
-                    "def deployment $DEPLOYMENT   { debug: true,",
+                    "\"$DEPLOYMENT\": {",
+                    "\"$DEPLOYMENT\": { \"debug\": true,",
                 ),
             )
             val bundlePath = "automation/$RECIPE/$RECIPE.bundle"
@@ -553,12 +553,14 @@ class DraftValuesPreviewSpec :
                         bundles.served shouldBe served
 
                         registryClock.now = registryClock.now.plus(Duration.ofHours(24))
-                        val draftWorld = draft.resolve("model/worlds/demo.ttrm")
+                        val draftWorld = draft.resolve("automation/programs.json")
                         val enabledDebug = draftWorld.readText()
-                        draftWorld.writeText(enabledDebug.replace("debug: true,", "debug: true, enabled: false,"))
+                        draftWorld.writeText(
+                            enabledDebug.replace("\"debug\": true,", "\"debug\": true, \"enabled\": false,"),
+                        )
                         commit = "d".repeat(40)
                         open(refresh()).status shouldBe HttpStatusCode.Forbidden
-                        draftWorld.writeText(enabledDebug.replace("debug: true,", "debug: false,"))
+                        draftWorld.writeText(enabledDebug.replace("\"debug\": true,", "\"debug\": false,"))
                         commit = "e".repeat(40)
                         open(refresh()).status shouldBe HttpStatusCode.BadRequest
                         draftWorld.writeText(enabledDebug)

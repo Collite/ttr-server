@@ -50,11 +50,10 @@ class RoleResolutionSpec :
             val root = BundleFixture.copy()
             root.edit("model/worlds/demo.ttrm") {
                 it.replace(
-                    "    def grant { who: role.ops,",
+                    "    def executor native",
                     """
-                    def grant { who: role.legacy, program: morning_release, as: identity.automation_decider }
-                    def grant { who: role.legacy, program: release_on_placement, as: identity.automation_decider }
-                    def grant { who: role.ops,
+                    def grant { who: role.legacy, workflow: *, as: identity.automation_decider }
+                    def executor native
                     """.trimIndent(),
                 )
             }

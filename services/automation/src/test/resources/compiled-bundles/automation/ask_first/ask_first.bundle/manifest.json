@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "ask_first",
+  "fingerprints": {
+    "text": "sha256:76abfb255f8d868ccd1b2a6ce44e0e9303581ba12f6153d0014f26c5b0fe6741",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "workflow",
+      "name": "answer_only",
+      "fingerprint": "sha256:d55c52e92abaaf74ab03807219aea3e5011314216c97a1ada3e425e12f7e5cc5"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/ask_first.bpmn",
+      "sha256": "sha256:aa0b55615687123dbac23a10a336884749671e0a5fb86fdd3e6b0f1311b9ce1e"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "message"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "message"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/ask_first.bpmn",
+      "sha256": "sha256:aa0b55615687123dbac23a10a336884749671e0a5fb86fdd3e6b0f1311b9ce1e",
+      "binding": 1,
+      "processKey": "wf_ask_first_a2f879e40fb1"
+    },
+    "steps": [
+      {
+        "kind": "do",
+        "name": "answer",
+        "path": "answer",
+        "workflow": {
+          "name": "answer_only",
+          "fingerprint": "sha256:d55c52e92abaaf74ab03807219aea3e5011314216c97a1ada3e425e12f7e5cc5",
+          "processKey": "wf_answer_only_c0cfe6692e4e"
+        },
+        "in": {
+          "outcome": {
+            "ref": "request.outcome",
+            "set": false
+          },
+          "message": {
+            "ref": "request.message",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outcome",
+            "message"
+          ],
+          "properties": {
+            "outcome": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "outcome": "answer.outcome",
+          "message": "answer.message"
+        }
+      }
+    ]
+  }
+}

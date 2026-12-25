@@ -1,0 +1,65 @@
+package hartland.model
+model db schema dbo
+
+def table order_block {
+    description: "Order blocks: what holds an order, one row per block.",
+    primaryKey: [ob_block_id],
+    columns: [
+        def column ob_block_id { type: int, isKey: true },
+        def column ob_order_number { type: int },
+        def column ob_block_type { type: varchar },
+        def column ob_state { type: varchar }
+    ]
+}
+
+def table order_remark {
+    description: "Remarks a customer wrote on an order, one row per remark.",
+    primaryKey: [om_remark_id],
+    columns: [
+        def column om_remark_id { type: int, isKey: true },
+        def column om_order_number { type: int },
+        def column om_remark { type: varchar }
+    ]
+}
+
+def table customer_order {
+    description: "Orders: the customer, and whether they agreed to a substitute.",
+    primaryKey: [co_order_number],
+    columns: [
+        def column co_order_number { type: int, isKey: true },
+        def column co_customer { type: int },
+        def column co_substitute_agreed { type: bool }
+    ]
+}
+
+def table order_line {
+    description: "Lines of the orders.",
+    primaryKey: [ol_line_id],
+    columns: [
+        def column ol_line_id { type: int, isKey: true },
+        def column ol_order_number { type: int },
+        def column ol_item { type: int },
+        def column ol_quantity { type: int }
+    ]
+}
+
+def table stock {
+    description: "Pieces in stock per item.",
+    primaryKey: [st_item],
+    columns: [
+        def column st_item { type: int, isKey: true },
+        def column st_quantity { type: int }
+    ]
+}
+
+def table invoice {
+    description: "Invoices with what was paid.",
+    primaryKey: [iv_invoice_id],
+    columns: [
+        def column iv_invoice_id { type: int, isKey: true },
+        def column iv_customer { type: int },
+        def column iv_amount { type: { type: decimal, length: 12, precision: 2 } },
+        def column iv_paid { type: { type: decimal, length: 12, precision: 2 } },
+        def column iv_status { type: varchar }
+    ]
+}

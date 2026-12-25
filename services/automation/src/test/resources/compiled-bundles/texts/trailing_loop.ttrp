@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+// A loop with such a name: its rounds are a process of their own.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+def schema looped_request { order: int }
+def schema looped_answer  { blocks: int }
+
+workflow trailing_loop {
+    request: looped_request
+    result:  looped_answer
+
+    blocks := call read_blocks_of_order(order_number: request.order)
+    a_ := for each block in blocks {
+        b_ := do release_blocked_order(order: request.order, block: block.block_id)
+    }
+    let count_ := count(blocks)
+    return { blocks: count_ }
+}

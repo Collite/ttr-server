@@ -938,7 +938,7 @@ jobs:
       - name: self-test metadata rename guard with binary and path probes
         run: bash scripts/guard-metadata-rename.selftest.sh
 
-      - name: self-test automation fixture fingerprint guards
+      - name: self-test the rebuild of the compiled automation fixtures
         run: bash scripts/rebuild-automation-fixtures.selftest.sh
 
       - name: self-test the dev approvals seeding script (AU S2.3, D-184)

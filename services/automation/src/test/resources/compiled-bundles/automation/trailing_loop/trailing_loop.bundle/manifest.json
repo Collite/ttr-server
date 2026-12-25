@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "trailing_loop",
+  "fingerprints": {
+    "text": "sha256:95d0eccabbc6e4d6fad93f1ff8d54598515a7091185d3d0ddaf6155124a234b0",
+    "values": "sha256:c655b59ac6754053aaf5d78f7eeddb7c0d934e67d178388fbb933aaa8f4085d4",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_blocks_of_order",
+      "fingerprint": "sha256:73497fa6a3a5ef04865fc59dcf0a648632d8f5ef670f2597a04d9040e739ccb3"
+    },
+    {
+      "kind": "workflow",
+      "name": "release_blocked_order",
+      "fingerprint": "sha256:acf9f6a507656ce30c84205a049638a6c605d97af1af27d2a2e4b784993c0380"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/trailing_loop.bpmn",
+      "sha256": "sha256:e2641e4ffbc9e0bf29ca6570db15f06d5508d3ff419598bb4ded7e8617836a75"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "blocks"
+      ],
+      "properties": {
+        "blocks": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/trailing_loop.bpmn",
+      "sha256": "sha256:e2641e4ffbc9e0bf29ca6570db15f06d5508d3ff419598bb4ded7e8617836a75",
+      "binding": 1,
+      "processKey": "wf_trailing_loop_c4498910ac36"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "blocks",
+        "path": "blocks",
+        "operation": "read_blocks_of_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "block_type"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "block_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "for_each",
+        "name": "a_",
+        "path": "a_",
+        "over": "blocks",
+        "item": "block",
+        "bodyProcessKey": "wf_trailing_loop_c4498910ac36__a_",
+        "steps": [
+          {
+            "kind": "do",
+            "name": "b_",
+            "path": "a_/b_",
+            "workflow": {
+              "name": "release_blocked_order",
+              "fingerprint": "sha256:acf9f6a507656ce30c84205a049638a6c605d97af1af27d2a2e4b784993c0380",
+              "processKey": "wf_release_blocked_order_21f37ff2d6fc"
+            },
+            "in": {
+              "order": {
+                "ref": "request.order",
+                "set": false
+              },
+              "block": {
+                "ref": "block.block_id",
+                "set": false
+              }
+            },
+            "out": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "outcome",
+                "message"
+              ],
+              "properties": {
+                "outcome": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "kind": "let",
+        "name": "count_",
+        "path": "count_",
+        "expr": "CAST((SELECT count(*) FROM \"blocks\" r WHERE TRUE) AS BIGINT)",
+        "in": {
+          "blocks": {
+            "ref": "blocks",
+            "set": true
+          }
+        },
+        "out": {
+          "type": "integer"
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "blocks": "count_"
+        }
+      }
+    ]
+  }
+}

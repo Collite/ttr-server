@@ -1,5 +1,5 @@
 // hartland's automation package — design 17 §1 (parameters, actions, roles, approvals),
-// projection fixture migrated to grammar 0.22 (`model automation`; `//` comments; `keycloak_group`).
+// with the operations and the LLM call of a workflow.
 package hartland.automation
 model automation
 
@@ -79,6 +79,46 @@ def action start {                                                              
     approval:   none
 }
 
+// ---- what a workflow calls ----
+def schema order_key     { columns: [def column order { type: int }, def column action_id { type: text }] }
+def schema order_result  { columns: [def column result_code { type: int }] }
+def schema remark_in     { columns: [def column remark { type: text }] }
+def schema remark_typed  { columns: [def column remark_type { type: text }] }
+def operation release_order_row {
+    kind: procedure,
+    connection: hartland_erp,
+    procedure: "erp.release_order",
+    write: true,
+    request: order_key,
+    response: order_result,
+    idempotency: action_id,
+    code: result_code,
+    returns: { 0: done, 1: refused "the order is already released" },
+    timeout: 30 seconds
+}
+def operation type_remark {
+    kind: llm,
+    write: false,
+    request: remark_in,
+    response: remark_typed,
+    llm_call: remark_type
+}
+def llm_call remark_type {
+    model: "typing-small",
+    prompt: """A customer wrote this remark on an order: {remark}
+Say what the customer asks for.""",
+    params: { remark: text },
+    returns: { remark_type: closed_list.remark_types },
+    timeout: 20 seconds,
+    retry: 2
+}
+def closed_list remark_types {
+    items: {
+        release_now: { description: "asks for the order to be sent as soon as possible" },
+        no_request: { description: "asks for nothing" }
+    }
+}
+
 // ---- roles and approvals ----
 def role sales          { resolve: keycloak_group "hartland-sales" }
 def role ar             { resolve: keycloak_group "hartland-ar" }
@@ -91,5 +131,5 @@ def role ops            { resolve: keycloak_group "hartland-ops" }
 
 def approval recipe     { by: role.process_owner, quorum: 1 }
 def approval values     { by: role.process_owner, quorum: 1 }
-def approval program    { by: role.process_owner, quorum: 1 }
+def approval workflow   { by: role.process_owner, quorum: 1 }
 def approval deployment { by: role.ops,           quorum: 1 }

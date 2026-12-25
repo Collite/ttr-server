@@ -336,7 +336,9 @@ class WorkflowBundleLoadSpec :
             shouldThrow<BundleInvalidException> {
                 WorkflowBundles.load(
                     mixed().apply {
-                        edit("automation/programs.ttrm") { it.replace("recipe: settle,", "recipe: route_order,") }
+                        edit("automation/programs.json") {
+                            it.replace("\"recipe\": \"settle\"", "\"recipe\": \"route_order\"")
+                        }
                     },
                 )
             }.diagnostics shouldContain

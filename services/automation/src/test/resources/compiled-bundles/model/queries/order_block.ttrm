@@ -1,0 +1,8 @@
+package hartland.queries
+model query
+
+def query order_block_type {
+    description: "The type of an order block and the customer's remark",
+    language: SQL,
+    sourceText: "select block_type, remark from erp.order_block where block_id = {block_id}"
+}
