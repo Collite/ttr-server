@@ -1,8 +1,8 @@
 apiVersion: v2
 name: automation
 description: |
-  The automation service (AU) — runs recipes through the door, keeps the ledger and the protocol,
-  and is the exchange (the run API in, the connector SPI out). An env-agnostic Helm chart: image,
+  The automation service (AU) — serves recipes and governed queries, keeps the ledger and the protocol,
+  and holds the engine for workflow runs. An env-agnostic Helm chart: image,
   database, IdP, door wiring and credentials are values; per-environment values live in the
   deploying repo (olymp). The service migrates its own database at start (Flyway — the ledger, and
   pgmq installed SQL-only, D-130), so the chart has no init Job and no database image requirement.
