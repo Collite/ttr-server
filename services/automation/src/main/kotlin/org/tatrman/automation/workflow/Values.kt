@@ -190,6 +190,13 @@ internal object Expressions {
             is Boolean -> JsonPrimitive(value)
             is Long -> JsonPrimitive(value)
             is BigDecimal -> Json.parseToJsonElement(value.toPlainString())
+            // A float of the text. JSON has no word for the two infinities and for what is no number.
+            is Double ->
+                if (value.isFinite()) {
+                    JsonPrimitive(value)
+                } else {
+                    throw ValueException("the expression gives $value, which is no number")
+                }
             is LocalDate -> JsonPrimitive(value.toString())
             is LocalDateTime -> JsonPrimitive(value.toInstant(ZoneOffset.UTC).toString())
             is String -> JsonPrimitive(value)

@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0
+// Floats, and cases that are numbers with a fraction.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow rate_parcel {
+    request: parcel_rate
+    result:  rated_parcel
+
+    let rate    := request.rate
+    let inverse := 1 / request.rate
+    // Beyond what a float holds, for a rate over 1e34.
+    let ninth   := request.rate * request.rate * request.rate * request.rate * request.rate * request.rate * request.rate * request.rate * request.rate
+    rate_is := switch request.rate {
+        case 0.5: { let half := "half" }
+        else:     { let other := "other" }
+    }
+    amount_is := switch request.amount {
+        case 1.50: { let exact := "exact" }
+        else:      { let near := "near" }
+    }
+    let by_rate   := coalesce(half, other)
+    let by_amount := coalesce(exact, near)
+    return { rate: rate, inverse: inverse, by_rate: by_rate, by_amount: by_amount }
+}

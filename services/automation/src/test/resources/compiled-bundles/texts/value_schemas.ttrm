@@ -40,3 +40,17 @@ def schema passed_values {
         def column given_at { type: timestamp }
     ]
 }
+def schema parcel_rate {
+    columns: [
+        def column rate { type: float },
+        def column amount { type: decimal, optional: true }
+    ]
+}
+def schema rated_parcel {
+    columns: [
+        def column rate { type: float },
+        def column inverse { type: float },
+        def column by_rate { type: text },
+        def column by_amount { type: text }
+    ]
+}

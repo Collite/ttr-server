@@ -36,6 +36,7 @@ class CompiledBundleLoadSpec :
                     "format_release",
                     "pass_values",
                     "quote_parcel",
+                    "rate_parcel",
                     "release_blocked_order",
                     "release_order",
                     "trailing_loop",

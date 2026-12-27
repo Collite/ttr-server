@@ -8,12 +8,14 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.runner.BoundValue
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -40,7 +42,7 @@ class ValuesSpec :
         ) = Expressions.evaluate(sql, inputs.toMap().mapValues { BoundValue("", it.value) }).toString()
 
         "a workflow of values lacks nothing" {
-            for (name in listOf("format_release", "answer_only", "quote_parcel", "pass_values")) {
+            for (name in listOf("format_release", "answer_only", "quote_parcel", "pass_values", "rate_parcel")) {
                 piece(name).lacks() shouldBe emptyList()
             }
         }
@@ -62,6 +64,32 @@ class ValuesSpec :
             shouldThrow<ValueException> { evaluate("(SELECT count(*) FROM read_csv('$secret'))") }
                 .message
                 .shouldNotBeNull() shouldContain "disabled"
+            evaluate("current_setting('enable_external_access')") shouldBe "false"
+            evaluate("current_setting('autoinstall_known_extensions')") shouldBe "false"
+            evaluate("current_setting('autoload_known_extensions')") shouldBe "false"
+            evaluate("current_setting('lock_configuration')") shouldBe "true"
+            evaluate("current_setting('TimeZone')") shouldBe "\"UTC\""
+        }
+
+        "a float is written as a number, and one that is none fails" {
+            evaluate("CAST(:x AS DOUBLE PRECISION)", "x" to ValueType.NUMBER.bound(JsonPrimitive(0.1))) shouldBe "0.1"
+            evaluate("CAST(1 AS DOUBLE PRECISION) / 3") shouldBe "0.3333333333333333"
+            // As JSON may write it; it is the number 1e300.
+            evaluate("CAST('1e300' AS DOUBLE PRECISION)") shouldBe "1.0E300"
+            for ((sql, value) in listOf("'NaN'" to "NaN", "'Infinity'" to "Infinity", "'-Infinity'" to "-Infinity")) {
+                shouldThrow<ValueException> { evaluate("CAST($sql AS DOUBLE PRECISION)") }.message shouldBe
+                    "the expression gives $value, which is no number"
+            }
+        }
+
+        "a step of a called workflow does not take the run's request for its own" {
+            val piece = piece("pass_values")
+            val step = piece.steps.first { it.name == "amount" }
+            ValuePerformers.of(step.kind).perform(piece, step, StepCall(UUID.randomUUID(), "fetch/amount", 1)) shouldBe
+                StepAnswer.Failed(
+                    "a step of a called workflow cannot read values yet",
+                    JsonObject(mapOf("inputs" to JsonObject(emptyMap()))),
+                )
         }
 
         "an answer keeps its type, and a time is in UTC" {
@@ -73,7 +101,8 @@ class ValuesSpec :
             ) shouldBe
                 "\"2026-06-30T23:00:00Z\""
             evaluate("CAST(:x AS BOOLEAN)", "x" to null) shouldBe "null"
-            shouldThrow<ValueException> { evaluate("CAST(1 AS DOUBLE)") }
+            // No text has a time with a zone of its own.
+            shouldThrow<ValueException> { evaluate("CAST('2026-07-01 01:00:00+02' AS TIMESTAMPTZ)") }
         }
 
         "a value that is not of its type is not bound" {

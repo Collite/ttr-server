@@ -263,6 +263,9 @@ be carried out yet, and its workflow is not admitted.
 - **Numbers are exact, and the text's type rounds them.** A `let` has the type its text gives it, `DECIMAL(19,2)` when it gives a
   decimal none, so `1.005` in a request is `1.01` in such a `let`. A number too large for the type fails the step, and so does one
   with more than 38 digits. What a `return` takes straight from the request is passed on as it came.
+- **Floats.** A value of the type `float` is computed with as a 64-bit float and written as a number, so `1 / 3` is
+  `0.3333333333333333`. The limit of 38 digits holds for a float that a step reads, too: `1e300` fails it. A result that is
+  infinite or no number (`NaN`) fails its step, since JSON cannot write it.
 - **Times.** A `date-time` is computed with in UTC, and what a step makes of it is written with `Z`.
 - **`return`.** `returned` in the result has the fields the text maps, null where there is no value. A field that the declared result
   requires and that has no value fails the run: `failure` names the `return`, the kind `step` and the field.
