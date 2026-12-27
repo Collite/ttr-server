@@ -40,8 +40,7 @@ class RedisWriteSpec :
         beforeSpec {
             container.start()
             client = RedisClient.create("redis://${container.host}:${container.firstMappedPort}")
-            val moves = client.connect(ByteArrayCodec.INSTANCE).also { it.timeout = Duration.ofSeconds(1) }
-            ops = LettuceRedisOps(moves)
+            ops = LettuceRedisOps(client.connect(ByteArrayCodec.INSTANCE))
             admin = LettuceRedisOps(client.connect(ByteArrayCodec.INSTANCE))
         }
         beforeTest { redis("FLUSHALL") }
@@ -193,15 +192,20 @@ class RedisWriteSpec :
         }
 
         "a write that gets no answer can still arrive, so nobody may call it not started" {
+            // Only this case waits for the time limit. On a loaded machine a large value can take longer than that.
+            val hasty =
+                LettuceRedisOps(client.connect(ByteArrayCodec.INSTANCE).also { it.timeout = Duration.ofSeconds(1) })
             val docker = container.dockerClient
             docker.pauseContainerCmd(container.containerId).exec()
             try {
-                shouldThrow<RedisCommandTimeoutException> { set(bytes("late"), "fp-late", null) }
+                shouldThrow<RedisCommandTimeoutException> {
+                    hasty.setBoth(bytes("k"), bytes("late"), bytes("k:schema-fp"), bytes("fp-late"), null)
+                }
             } finally {
                 docker.unpauseContainerCmd(container.containerId).exec()
             }
             // The answer to this question comes after the late write, on the same connection.
-            ops.exists(bytes("k"), bytes("k:schema-fp")) shouldBe 2L
+            hasty.exists(bytes("k"), bytes("k:schema-fp")) shouldBe 2L
             admin.get(bytes("k")) shouldBe bytes("late")
         }
     })
