@@ -69,7 +69,7 @@ class WhoisSyncServiceSpec :
             coVerify(exactly = 1) { repo.syncUserRolesBatch(eq(source), any()) }
         }
 
-        "a source that fails ends its sync, writes nothing, and the next sync works" {
+        "a source whose users cannot be fetched ends its sync, writes nothing, and the next sync works" {
             val repo = repo()
             val ada = GenericUser(id = "kc-1", username = "ada", email = "ada@x.cz", enabled = true)
             val failing = client()
