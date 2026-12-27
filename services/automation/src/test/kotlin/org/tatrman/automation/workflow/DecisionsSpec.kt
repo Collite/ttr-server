@@ -9,6 +9,7 @@ import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import java.nio.file.Files
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -261,6 +262,16 @@ class DecisionsSpec :
                     }.message shouldBe "the recipe still_blocked was not decided within 500 ms"
                 }
             took shouldBeLessThan 5_000
+        }
+
+        "a decision reads nothing but its parts" {
+            val file = Files.createTempFile("decision", ".csv").also { Files.writeString(it, "a\n1\n") }
+            val door = PartsDoor(BLOCKS to emptyList())
+            for (text in listOf("SELECT * FROM read_csv('$file')", "SELECT * FROM '$file'")) {
+                val failed = failure { decide(door, "still_blocked", statement = text) }
+                failed.message shouldBe "the decision of the recipe still_blocked cannot be computed"
+                failed.record.text("cause") shouldContain "disabled"
+            }
         }
 
         "the record has the reads, the instant, the parameters and the rows; for a key the whole explanation" {

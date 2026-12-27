@@ -37,6 +37,7 @@ import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.CandidateScope
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
+import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.DuckDbCombiner
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
 import org.tatrman.automation.runner.ReadResult
@@ -154,7 +155,7 @@ class Decisions(
             val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
             val answer =
                 try {
-                    DuckDbCombiner().use { db ->
+                    DuckDbCombiner(DuckDb.CLOSED).use { db ->
                         inTime(db) {
                             parts.forEach { (part, table) ->
                                 db.load(part.name, table)

@@ -5,6 +5,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import java.time.Duration
+import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.Caller
@@ -128,9 +129,12 @@ class CallsSpec :
         }
 
         "a decision is performed for a recipe with a rule set and nothing else; what is lacking is named" {
+            val served = bundle
+
             fun lacks(
                 workflow: String,
                 direct: Boolean = true,
+                bundle: Bundle = served,
             ): String? {
                 val piece = bundle.pieces.getValue(workflow)
                 val decide = DecideStep(Decisions(NoDoor, 1, 1), NO_STAGING, Duration.ofSeconds(1)).takeIf { direct }
@@ -153,6 +157,13 @@ class CallsSpec :
             lacks("decide_given") shouldBe "the recipe missing_given is given a set, and no step reads a set yet"
             lacks("decide_state", direct = false) shouldBe
                 "its verdicts would be written through the door (verdicts.sink), which cannot be done yet"
+            val other = WorkflowBundles.compiled()
+            other.resolve(WorkflowBundles.manifest("still_blocked")).let {
+                val ruleSets = it.readText().substringAfter("\"decision\": {")
+                it.writeText(it.readText().replace(ruleSets, ruleSets.replaceFirst("duckdb", "drools")))
+            }
+            lacks("decide_state", bundle = WorkflowBundles.load(other)) shouldBe
+                "the recipe still_blocked decides by the engine drools, which is not there"
         }
 
         "a call counts its sends itself, and a value step does not" {

@@ -3,6 +3,7 @@ package org.tatrman.automation.staging
 
 import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisLoadingException
+import org.slf4j.LoggerFactory
 import software.amazon.awssdk.services.s3.model.S3Exception
 import java.io.IOException
 
@@ -14,7 +15,7 @@ class StagingRefused(
 
 /**
  * No output larger than [maxOutputBytes] is written. A write that the store answers with a refusal, as when it is full,
- * is a [StagingRefused] too; a store that does not answer is not, and its step may be entered again.
+ * is a [StagingRefused] too, whose cause has the store's own text: that is not for a caller; a store that does not answer is not, and its step may be entered again.
  */
 class BoundedStagingStore(
     private val store: StagingStore,
@@ -31,11 +32,16 @@ class BoundedStagingStore(
             store.putIfAbsent(path, bytes)
         } catch (e: Exception) {
             if (!refusal(e)) throw e
-            throw StagingRefused("the store refuses its ${bytes.size} bytes: ${e.message}", e)
+            log.warn("the store refuses {} bytes at {}", bytes.size, path, e)
+            throw StagingRefused("the store refuses its ${bytes.size} bytes", e)
         }
     }
 
     /** Local storage has no connection to lose: whatever its disk answers is final. */
     private fun refusal(e: Exception) =
         e is S3Exception || e is IOException || (e is RedisCommandExecutionException && e !is RedisLoadingException)
+
+    private companion object {
+        val log = LoggerFactory.getLogger(BoundedStagingStore::class.java)
+    }
 }

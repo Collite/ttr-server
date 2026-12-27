@@ -73,7 +73,7 @@ class BoundedStagingStoreSpec :
                             100,
                         ).putIfAbsent("a", ByteArray(9))
                     }
-                e.message shouldBe "the store refuses its 9 bytes: ${fault.message}"
+                e.message shouldBe "the store refuses its 9 bytes"
                 e.cause shouldBe fault
             }
             for (fault in listOf(

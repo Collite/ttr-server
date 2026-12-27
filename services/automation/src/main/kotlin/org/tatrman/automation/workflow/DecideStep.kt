@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.LoadedPiece
+import org.tatrman.automation.bundle.RecipeDecision
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.runner.BoundValue
@@ -42,6 +43,8 @@ class DecideStep(
             recipe.given.isNotEmpty() -> "the recipe $name is given a set, and no step reads a set yet"
             recipe.decision.ruleSets.isEmpty() ->
                 "the recipe $name decides by a switch of its own, and only a rule set can be performed yet"
+            recipe.decision.engine != RecipeDecision.DUCKDB ->
+                "the recipe $name decides by the engine ${recipe.decision.engine}, which is not there"
             else -> ValuePerformers.unreadable(piece, step)
         }
     }
@@ -101,7 +104,17 @@ class DecideStep(
             val staged = StagedSets.stage(staging, step, call.run, call.attempt, decided.table)
             StepAnswer.Done(staged, decided.record, verdicts)
         } catch (e: StagingRefused) {
-            StepAnswer.Failed("the verdicts of the step ${step.path} cannot be staged: ${e.message}", decided.record)
+            val record =
+                decided.record + (
+                    e.cause
+                        ?.message
+                        ?.let { mapOf("cause" to Values.json(it)) }
+                        .orEmpty()
+                )
+            StepAnswer.Failed(
+                "the verdicts of the step ${step.path} cannot be staged: ${e.message}",
+                JsonObject(record),
+            )
         }
     }
 

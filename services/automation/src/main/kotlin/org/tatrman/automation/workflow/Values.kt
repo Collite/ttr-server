@@ -14,6 +14,7 @@ import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.runner.BoundValue
+import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.JdbcTables
 import org.tatrman.automation.runner.bindable
 import java.math.BigDecimal
@@ -203,7 +204,7 @@ internal object Expressions {
         inputs: Map<String, BoundValue>,
     ): JsonElement =
         DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD).use { c ->
-            c.createStatement().use { st -> CLOSED.forEach(st::execute) }
+            c.createStatement().use { st -> DuckDb.CLOSED.forEach(st::execute) }
             val answer =
                 try {
                     JdbcTables.query(c, "SELECT $expression", inputs)
@@ -215,12 +216,4 @@ internal object Expressions {
         }
 
     private val ONE_THREAD = Properties().apply { setProperty("threads", "1") }
-    private val CLOSED =
-        listOf(
-            "SET TimeZone = 'UTC'",
-            "SET autoinstall_known_extensions = false",
-            "SET autoload_known_extensions = false",
-            "SET enable_external_access = false",
-            "SET lock_configuration = true",
-        )
 }

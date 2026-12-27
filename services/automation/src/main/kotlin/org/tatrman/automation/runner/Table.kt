@@ -119,12 +119,28 @@ object JdbcTables {
     }
 }
 
+internal object DuckDb {
+    const val UTC = "SET TimeZone = 'UTC'"
+
+    /** A database that reads no file and no network, loads no extension, and stays so. */
+    val CLOSED =
+        listOf(
+            UTC,
+            "SET autoinstall_known_extensions = false",
+            "SET autoload_known_extensions = false",
+            "SET enable_external_access = false",
+            "SET lock_configuration = true",
+        )
+}
+
 /** One in-memory database per run. It contains only governed door results. */
-class DuckDbCombiner : AutoCloseable {
+class DuckDbCombiner(
+    settings: List<String> = listOf(DuckDb.UTC),
+) : AutoCloseable {
     private val connection =
         java.sql.DriverManager
             .getConnection("jdbc:duckdb:")
-            .also { db -> db.createStatement().use { it.execute("SET TimeZone = 'UTC'") } }
+            .also { db -> db.createStatement().use { settings.forEach(it::execute) } }
 
     @Volatile
     private var running: Statement? = null

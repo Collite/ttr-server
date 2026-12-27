@@ -34,7 +34,13 @@ data class RecipeDecision(
     val ruleSets: List<NamedFingerprint> = emptyList(),
     /** By the rule set. */
     val mode: Map<String, String> = emptyMap(),
-)
+    /** What decides; when it is not written, the database of this service. */
+    val engine: String = DUCKDB,
+) {
+    companion object {
+        const val DUCKDB = "duckdb"
+    }
+}
 
 /** The verdict of a rule set: one statement, over the results of the [parts] it names. */
 class DecisionIsland(
