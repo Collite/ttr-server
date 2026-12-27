@@ -522,6 +522,6 @@ internal fun exactAtDoor(
 ) {
     val number = value.value as? BigDecimal ?: return
     if (BigDecimal(number.toDouble().toString()).compareTo(number) != 0) {
-        throw ValueException("the argument $name, $number, has more digits than a query can be given")
+        throw ValueException("the argument $name has more digits than a query can be given")
     }
 }

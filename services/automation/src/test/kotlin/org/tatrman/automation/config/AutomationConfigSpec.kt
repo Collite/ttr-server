@@ -56,6 +56,13 @@ class AutomationConfigSpec :
             c.connections shouldBe emptyMap()
         }
 
+        "where a verdict is written: through the door, unless the operator says directly" {
+            load(required).verdictSink shouldBe VerdictSink.DOOR
+            load("$required\nautomation.verdicts.sink = direct").verdictSink shouldBe VerdictSink.DIRECT
+            shouldThrow<IllegalArgumentException> { load("$required\nautomation.verdicts.sink = table") }
+                .message shouldBe "automation.verdicts.sink must be door or direct, not table"
+        }
+
         "several replicas need a staging store they share" {
             load(required).replicas shouldBe 1
             val refused = shouldThrow<IllegalArgumentException> { load("$required\nautomation.replicas = 2") }

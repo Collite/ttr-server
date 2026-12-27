@@ -64,14 +64,15 @@ class DecisionsSpec :
             timeout: Duration = Duration.ofSeconds(20),
             identified: RunIdentity = identity,
             statement: String? = null,
+            performed: RecipePiece? = null,
             change: (RecipeBlock) -> RecipeBlock = { it },
         ): Decided {
             val piece = bundle.pieces.getValue(recipe).recipe!!
-            val performed = piece.with(piece.body.copy(recipe = change(piece.recipe)), statement)
+            val asked = performed ?: piece.with(piece.body.copy(recipe = change(piece.recipe)), statement)
             val run = CallScope(UUID.randomUUID(), "hero", identified)
             val by = key?.mapValues { BoundValue("INTEGER", it.value) }
             val ask =
-                DecisionAsk(recipe, "sha256:f", performed, run, "verdict", bundle.modelFp, by, start, timeout)
+                DecisionAsk(recipe, "sha256:f", asked, run, "verdict", bundle.modelFp, by, start, timeout)
             return Decisions(door, ceiling, keep).decide(ask)
         }
 
@@ -364,6 +365,74 @@ class DecisionsSpec :
             failure { decide(nobody, "release_payment_block") }.message.orEmpty() shouldContain "(null-key)"
         }
 
+        "a part that is read by the key and lacks its column fails the decision, which names it" {
+            val door = PartsDoor(BLOCKS to emptyList())
+            val part =
+                bundle.pieces
+                    .getValue("still_blocked")
+                    .recipe!!
+                    .recipe.parts
+                    .single()
+            val failed =
+                failure {
+                    decide(door, "still_blocked", mapOf("block_id" to 1L)) {
+                        it.copy(parts = listOf(part.copy(columns = part.columns.drop(1))))
+                    }
+                }
+            failed.message shouldBe "the recipe still_blocked reads the part ${part.name} by [block_id], which it lacks"
+            door.asked.size shouldBe 0
+        }
+
+        "at most four parts are read at once" {
+            val open = AtomicInteger()
+            val most = AtomicInteger()
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            door.onRead = {
+                most.accumulateAndGet(open.incrementAndGet(), ::maxOf)
+                delay(100)
+                open.decrementAndGet()
+            }
+            val recipe = bundle.pieces.getValue("still_blocked").recipe!!
+            val part = recipe.recipe.parts.single()
+            val names = listOf(part.name) + (1..7).map { "more_$it" }
+            val body = recipe.body.copy(recipe = recipe.recipe.copy(parts = names.map { part.copy(name = it) }))
+            val islands =
+                body.islands.map { island ->
+                    val outputs = island.outputs.map { it.copy(combine = it.combine?.copy(parts = names)) }
+                    island.copy(outputs = outputs)
+                }
+            decide(door, "still_blocked", performed = recipe.with(body.copy(islands = islands), null)).said() shouldBe
+                listOf("1 active: the block is active")
+            door.asked.size shouldBe 8
+            most.get() shouldBe 4
+        }
+
+        "a statement is given the start of the run, and a parameter only as exactly as the door takes it" {
+            val door =
+                PartsDoor(PAYMENT_BLOCKS to listOf(listOf(1L, 10L, "active", 7L)), INVOICES to emptyList())
+
+            fun asked(
+                tolerance: String,
+                vararg params: String,
+            ) = decide(door, "release_payment_block") { recipe ->
+                recipe.copy(
+                    parameters = recipe.parameters.map { it.copy(value = tolerance) },
+                    parts = recipe.parts.map { it.copy(params = params.toList()) },
+                )
+            }
+            asked("50.00", "as_of")
+            door.asked.map { it.bindings } shouldBe List(2) { mapOf("as_of" to BoundValue("datetime", start)) }
+            failure { asked("12345678901234567.89", "invoice_tolerance") }.message shouldBe
+                "the argument invoice_tolerance has more digits than a query can be given"
+        }
+
+        "a decision that answers other columns than it should is named by what lacks" {
+            val door = PartsDoor(BLOCKS to emptyList())
+            val text = "SELECT 1 AS block_id, 'a' AS route, 'b' AS because, NULL AS ttr_refused, NULL AS ttr_explain"
+            failure { decide(door, "still_blocked", statement = text) }.message shouldBe
+                "the decision of the recipe still_blocked answers no [ttr_refused_names]"
+        }
+
         "the record has the reads, the instant, the parameters and the rows; for a key the whole explanation" {
             val door =
                 PartsDoor(
@@ -410,6 +479,10 @@ class DecisionsSpec :
             val decided = decide(door, "still_blocked", mapOf("block_id" to 1L), keep = 20)
             decided.said() shouldBe listOf("1 active: the block is active")
             val inputs = decided.record.getValue("inputs").jsonObject
+            decided.record
+                .getValue("explain")
+                .jsonObject
+                .text("notKept") shouldBe "true"
             inputs.text("notKept") shouldBe "true"
             inputs.text("bytes").toInt() shouldBe
                 decide(door, "still_blocked", mapOf("block_id" to 1L))

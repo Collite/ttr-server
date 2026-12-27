@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.LoadedPiece
@@ -131,7 +130,12 @@ class DecideStep(
         val all =
             row.candidate + row.values + mapOf("route" to Values.json(row.route), "because" to Values.json(row.because))
         val declared = ((step.out?.get("schema") as? JsonObject)?.get("properties") as? JsonObject).orEmpty()
-        return JsonObject(declared.keys.associateWith { all[it] ?: JsonNull })
+        return JsonObject(
+            declared.keys.associateWith {
+                all[it]
+                    ?: throw ValueException("the recipe ${verdicts.recipe} answers no $it")
+            },
+        )
     }
 
     private fun nobody(
