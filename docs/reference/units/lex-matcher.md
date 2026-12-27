@@ -10,7 +10,7 @@ The proto package and the Kotlin package keep the older name `fuzzy` (`org.tatrm
 
 | Interface | Port | What |
 |---|---|---|
-| HTTP | 7265 | health, readiness, `/match`, `/refresh` |
+| HTTP | 7265 | health, readiness, status, `/match`, `/refresh` |
 | gRPC | 7266 | `org.tatrman.fuzzy.v1.FuzzyService`: `Match`, `BatchMatch` (N spans × M categories in one call), `GetStatus` (categories, staleness, entity profiles, `engine_version`), `Lookup` (one scoped term, for the resolver's lookup rung) ([gRPC services](../apis.md#grpc-services)) |
 
 Image `ghcr.io/collite/lex-matcher`, umbrella chart key `fuzzy`. Consumers: the [resolver](resolver.md) (`BatchMatch`,
@@ -31,7 +31,11 @@ layer.
   `RG-FUZ-003` no read plan) and keeps its previous load; no listing at all (`RG-FUZ-004`) keeps the previous member
   layer. A first boot with no listing still serves its declared layer and retries within seconds.
 
-The member layer refreshes every `FUZZY_REFRESH_INTERVAL_SECONDS`, or on `POST /refresh`.
+Both layers refresh every `FUZZY_REFRESH_INTERVAL_SECONDS`, or on `POST /refresh`. Only while no member layer has ever loaded
+does the service try again sooner: after 5, 10, 20 seconds and so on, up to the interval. So when the members load and
+an archive does not, for example because metadata was restarting, the archive's words are missing until the next
+interval although the pod is ready; `/status` shows it, and `POST /refresh` reads it at once. A refresh that fails altogether is repeated after the
+interval too, and `/status` keeps its error.
 
 ### Declared layer (lexicon archives)
 
@@ -82,9 +86,31 @@ The effective values are logged at startup, and the version is echoed in `FuzzyS
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/health` | liveness, `{"status":"UP"}` |
-| `GET` | `/ready` | 200 when the catalog is loaded, else 503 |
+| `GET` | `/ready` | 200 when there is a catalog to serve, else 503 with the reason; see below |
+| `GET` | `/status` | what each layer loaded, what is missing, since when and why; see below |
 | `POST` | `/match` | `{query, category?, algorithm = "TATRMAN", limit = 10, algorithms?}`; secured when `SECURITY_ENABLED` |
-| `POST` | `/refresh` | reload the member layer now; admin only (an `admin` role or an admin API key) |
+| `POST` | `/refresh` | reload both layers now; admin only (an `admin` role or an admin API key) |
+
+`/ready` answers 200 after the first refresh, also when one of the two layers is missing: each is served without the other.
+There is one exception. With an archive configured, and neither an archive nor the member vocabularies ever loaded, there
+is nothing to serve, and it stays 503 until one of them has loaded and its words are served. After that a failed refresh never closes it. With
+`FUZZY_REFRESH_INTERVAL_SECONDS=0` the service reads nothing by itself: the pod answers 503 until the first `POST /refresh`,
+which must go to the pod itself because its Service sends an unready pod nothing. That first refresh then opens it, also with
+nothing loaded, because nothing would try again.
+
+`/status` answers from memory:
+
+| Field | Meaning |
+|---|---|
+| `ready`, `refresh_interval_seconds` | as `/ready` answers; the setting |
+| `last_refresh_at`, `last_refresh_error` | the last refresh that finished; why a later one did not |
+| `members` | `source`, `state` (`not_loaded`, `loaded`), `loaded_at`, `failing_since`, `vocabularies`, `values`, `warnings` as in `GetStatus` |
+| `lexicon` | `state` (`not_configured`, `not_loaded`, `partial` when a further archive is not served, `loaded`), `loaded_at`, `archives_configured`, `archives_served`, `targets` with declared words, `served`, `skipped`, `failing` |
+| `overlay_version` | the learned overlay's version, or empty |
+
+`skipped` names each archive whose words are not served, `failing` each one that the last read could not read and that is
+served from its last good copy, if it has one; both with the reason and `since`. An archive without entries is `loaded`.
+An empty string means never. The learned overlay and nlp do not decide `/ready`.
 
 ## Configuration
 
@@ -96,7 +122,7 @@ The effective values are logged at startup, and the version is echoed in `FuzzyS
 | `SECURITY_ENABLED`, `API_KEYS` | `false`, none | API-key security on `/match` |
 | `FUZZY_ADMIN_API_KEYS` | empty | API keys allowed on `/refresh` |
 | `KEYCLOAK_URL`, `KEYCLOAK_REALM`, `FUZZY_KEYCLOAK_CLIENT_ID`, `FUZZY_KEYCLOAK_CLIENT_SECRET`, `SECURITY_SERVICE_NAME` | none, `fuzzy` | identity-provider settings |
-| `FUZZY_REFRESH_INTERVAL_SECONDS` | `3600` | member-layer refresh interval |
+| `FUZZY_REFRESH_INTERVAL_SECONDS` | `3600` | refresh interval of both layers; 0 is only `POST /refresh` |
 | `FUZZY_LOADER_SOURCE` | `static` | `static` or `metadata` |
 | `FUZZY_METADATA_HOST`, `FUZZY_METADATA_PORT` | `metadata`, `7261` | metadata gRPC target |
 | `FUZZY_METADATA_TIMEOUT_MS`, `FUZZY_METADATA_NAMESPACE` | `10000`, empty | |

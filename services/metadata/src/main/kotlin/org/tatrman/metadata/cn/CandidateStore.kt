@@ -156,6 +156,9 @@ interface CandidateStore : AutoCloseable {
     /** Every registered version, in registration order. */
     fun vocabularyVersions(): List<VocabularyVersion>
 
+    /** What the store said last; asks it nothing. */
+    val health: StoreHealth
+
     override fun close() = Unit
 }
 
@@ -175,6 +178,7 @@ class InMemoryCandidateStore : CandidateStore {
     private val candidates = ConcurrentHashMap<String, StoredCandidate>()
     private val events = mutableListOf<CandidateEvent>()
     private val versions = mutableListOf<VocabularyVersion>()
+    private val createdAt = Instant.now()
 
     @Synchronized
     override fun insert(c: StoredCandidate): Inserted {
@@ -226,4 +230,7 @@ class InMemoryCandidateStore : CandidateStore {
 
     @Synchronized
     override fun vocabularyVersions(): List<VocabularyVersion> = versions.toList()
+
+    override val health: StoreHealth
+        @Synchronized get() = StoreHealth().answered(createdAt).copy(vocabularyVersions = versions.size)
 }

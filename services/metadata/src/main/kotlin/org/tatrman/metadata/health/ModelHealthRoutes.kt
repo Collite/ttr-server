@@ -14,7 +14,12 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import org.tatrman.metadata.cn.CnSetup
+import org.tatrman.metadata.cn.notReadyReason
+import org.tatrman.metadata.cn.statusJson
+import org.tatrman.ttr.metadata.model.CnSchema
 import org.tatrman.ttr.metadata.registry.MetadataRegistry
+import org.tatrman.ttr.metadata.registry.RegistrySnapshot
 import org.tatrman.metadata.read.templateCatalogs
 import org.tatrman.metadata.read.servedLexicons
 import org.tatrman.metadata.refresh.diagnostic
@@ -39,23 +44,26 @@ internal const val PARSING = "stored queries are being parsed"
  *
  * `/ready` answers 200 only when every configured source has loaded at least once, the model
  * built from those loads is swapped in ([SourceLoadBoard.isReady]) and the stored queries of that first
- * model are parsed ([FirstParseGate]); until then it answers 503 with a one-line reason.
+ * model are parsed ([FirstParseGate]), and a candidate store that is switched on has answered once since the start
+ * ([notReadyReason]); until then it answers 503 with a one-line reason.
  * `/status` always answers 200 and carries the per-source detail: what each source is, whether it
  * has loaded, when it last tried and succeeded, and the last error. `strict_swap` advertises the
  * configured publication policy. `issues` includes rejected model diagnostics as well as optional
  * content that was left out of the served model: a layout file that does not parse or repeats a taken name,
  * `layout <path>: <reason>` (VL V-38). Neither makes the model any less loaded.
+ * `candidate_store` is what the optional candidate store said last.
  */
 fun Route.modelHealthRoutes(
     registry: MetadataRegistry,
     board: SourceLoadBoard,
     refresher: GuardedRefresher? = null,
     firstParse: FirstParseGate? = null,
+    cn: CnSetup? = null,
 ) {
     get("/ready") {
         val (snap, ready) = synchronized(registry) { registry.read().let { it to board.isReady(it?.swappedAt) } }
-        val open = snap != null && ready && firstParse?.isOpen(snap) != false
-        if (snap != null && open) {
+        val reason = notReadyReason(snap, ready, board, firstParse, cn)
+        if (snap != null && reason == null) {
             call.respondJson(
                 buildJsonObject {
                     put("status", "UP")
@@ -66,7 +74,7 @@ fun Route.modelHealthRoutes(
             call.respondJson(
                 buildJsonObject {
                     put("status", "NOT_READY")
-                    put("reason", if (snap != null && ready) PARSING else notReadyReason(board))
+                    put("reason", reason)
                 },
                 HttpStatusCode.ServiceUnavailable,
             )
@@ -129,7 +137,7 @@ fun Route.modelHealthRoutes(
                 }
                 put("service", "metadata")
                 put("strict_swap", board.strictSwap)
-                put("ready", ready && (snap == null || firstParse?.isOpen(snap) != false))
+                put("ready", notReadyReason(snap, ready, board, firstParse, cn) == null)
                 put("ready_note", snap?.let { firstParse?.note(it) }.orEmpty())
                 put("model_loaded", snap != null)
                 put("model_version", snap?.model?.version?.value ?: "")
@@ -147,6 +155,10 @@ fun Route.modelHealthRoutes(
                     snap?.templateCatalogs()?.flatMap { it.issues }?.forEach { add(it) }
                     snap?.servedLexicons()?.mapNotNull { it.issue }?.forEach { add(it) }
                 }
+                cn?.let {
+                    val served = (snap?.model?.schemas?.get("cn") as? CnSchema)?.vocabularyVersions?.size ?: 0
+                    put("candidate_store", it.statusJson(served))
+                }
                 putJsonArray("sources") { sourceStates.forEach { addJsonObject { putState(it) } } }
             },
         )
@@ -158,6 +170,23 @@ private suspend fun ApplicationCall.respondJson(
     body: JsonObject,
     status: HttpStatusCode = HttpStatusCode.OK,
 ) = respondText(body.toString(), ContentType.Application.Json, status)
+
+/**
+ * Why the service is not ready; null when it is. The first-parse gate is asked last: it opens once and for good, so it
+ * may only see the model that would be served now. A missing source brings another model, and so does the candidate
+ * store when it comes back.
+ */
+private fun notReadyReason(
+    snapshot: RegistrySnapshot?,
+    loaded: Boolean,
+    board: SourceLoadBoard,
+    firstParse: FirstParseGate?,
+    cn: CnSetup?,
+): String? =
+    when {
+        snapshot == null || !loaded -> notReadyReason(board)
+        else -> cn?.notReadyReason() ?: PARSING.takeIf { firstParse?.isOpen(snapshot) == false }
+    }
 
 private fun notReadyReason(board: SourceLoadBoard): String {
     val pending = board.states().filter { !it.loadedOnce }

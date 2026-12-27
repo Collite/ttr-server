@@ -15,6 +15,13 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.tatrman.metadata.cn.CandidateService
+import org.tatrman.metadata.cn.CandidateStore
+import org.tatrman.metadata.cn.CnSetup
+import org.tatrman.metadata.cn.CnSurface
+import org.tatrman.metadata.cn.CnTestKit
+import org.tatrman.metadata.cn.InMemoryCandidateStore
+import org.tatrman.metadata.cn.StoreHealth
 import org.tatrman.metadata.parse.QueryParseState
 import org.tatrman.ttr.metadata.graph.ModelGraph
 import org.tatrman.ttr.metadata.model.AreaRecord
@@ -42,11 +49,11 @@ class FirstParseGateSpec :
             val gate = FirstParseGate(state, limitMs = 120_000, nowMs = { clock })
             val board = SourceLoadBoard()
 
-            init {
+            fun source(id: String) =
                 board
-                    .recording("github-model", "git x") {
+                    .recording(id, "git x") {
                         SourceSnapshot(
-                            sourceId = "github-model",
+                            sourceId = id,
                             priority = 100,
                             version = "abc",
                             areas =
@@ -60,11 +67,17 @@ class FirstParseGateSpec :
                                         ),
                                 ),
                         )
-                    }.load()
+                    }
+
+            init {
+                source("github-model").load()
                 registry.addListener { state.reset(it.model.version.value, it.model.queries.keys) }
             }
 
-            fun swap(version: String) {
+            fun swap(
+                version: String,
+                queries: List<QualifiedName> = listOf(one, two),
+            ) {
                 val model =
                     Model(
                         descriptor = ModelDescriptor(id = "t", name = "t"),
@@ -72,7 +85,7 @@ class FirstParseGateSpec :
                         schemas = emptyMap(),
                         mappings = emptyList(),
                         queries =
-                            listOf(one, two).associateWith {
+                            queries.associateWith {
                                 Query(
                                     internalId = it.name,
                                     qname = it,
@@ -85,12 +98,14 @@ class FirstParseGateSpec :
                 registry.swap(model, ModelGraph.build(model))
             }
 
-            suspend fun probe(body: suspend HttpClient.() -> Unit) =
-                testApplication {
-                    environment { config = MapApplicationConfig() }
-                    application { routing { modelHealthRoutes(registry, board, firstParse = gate) } }
-                    client.body()
-                }
+            suspend fun probe(
+                cn: CnSetup? = null,
+                body: suspend HttpClient.() -> Unit,
+            ) = testApplication {
+                environment { config = MapApplicationConfig() }
+                application { routing { modelHealthRoutes(registry, board, firstParse = gate, cn = cn) } }
+                client.body()
+            }
         }
 
         suspend fun HttpClient.ready() = get("/ready").status
@@ -139,6 +154,46 @@ class FirstParseGateSpec :
                 ready() shouldBe HttpStatusCode.OK
                 status().text("queries_unparsed") shouldBe "2"
                 status().text("ready_note") shouldBe ""
+            }
+        }
+
+        "asked while a source is still missing, the gate neither opens nor starts its limit" {
+            val e = Estate()
+            val late = e.source("late")
+            e.swap("v1", queries = emptyList())
+            e.probe {
+                ready() shouldBe HttpStatusCode.ServiceUnavailable
+                status().text("ready") shouldBe "false"
+                e.swap("v2")
+                ready() shouldBe HttpStatusCode.ServiceUnavailable
+                e.clock = 500_000
+                late.load()
+                e.swap("v3")
+                get("/ready").bodyAsText() shouldContain PARSING
+                e.clock = 619_999
+                status().text("ready") shouldBe "false"
+                e.clock = 620_000
+                ready() shouldBe HttpStatusCode.OK
+            }
+        }
+
+        "asked while the candidate store is away: its return publishes a new model, and that one is parsed first" {
+            val e = Estate()
+            var said = StoreHealth().failed(Instant.EPOCH, "away")
+            val store =
+                object : CandidateStore by InMemoryCandidateStore() {
+                    override val health get() = said
+                }
+            val surface = CnSurface.On(CandidateService(store, CnTestKit.policy), CnTestKit.callers)
+            e.swap("v1", queries = emptyList())
+            e.probe(CnSetup(surface, store)) {
+                get("/ready").bodyAsText() shouldContain "away"
+                status().text("ready") shouldBe "false"
+                said = said.answered(Instant.EPOCH)
+                e.swap("v2")
+                get("/ready").bodyAsText() shouldContain PARSING
+                listOf(one, two).forEach { e.state.set("v2", it, ParseStatus.ParseSuccess(ByteArray(0))) }
+                ready() shouldBe HttpStatusCode.OK
             }
         }
 

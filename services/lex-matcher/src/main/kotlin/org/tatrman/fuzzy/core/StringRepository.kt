@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -31,6 +32,20 @@ data class LoaderWarningInfo(
     val code: String,
     val category: String,
     val message: String,
+)
+
+/** The member layer and the refreshes, for `/status`. */
+data class MemberLayerStatus(
+    /** The last load that was taken; null when none ever was. */
+    val loadedAt: Instant?,
+    /** The first load that failed since then; null when the last one was taken. */
+    val failingSince: Instant?,
+    val vocabularies: Int,
+    val values: Int,
+    val warnings: List<LoaderWarningInfo>,
+    /** The last refresh that published, and why a later one ended without publishing. */
+    val refreshedAt: Instant?,
+    val refreshError: String,
 )
 
 class StringRepository(
@@ -183,6 +198,18 @@ class StringRepository(
     @Volatile
     private var memberMisses: Int = 0
 
+    @Volatile
+    private var servesLoadedLayer: Boolean = false
+
+    @Volatile
+    private var memberFailingSince: Instant? = null
+
+    @Volatile
+    private var refreshedAt: Instant? = null
+
+    @Volatile
+    private var refreshError: String = ""
+
     // review-104 F15 — one refresh at a time. `POST /refresh` and the scheduled tick used to be able
     // to overlap, interleaving two loads' writes to the cache and to each layer's clock.
     private val refreshLock = Mutex()
@@ -236,7 +263,42 @@ class StringRepository(
         return backoff.coerceAtMost(interval)
     }
 
-    private suspend fun refreshCache() = refreshLock.withLock { refreshLocked() }
+    private suspend fun refreshCache() =
+        refreshLock.withLock {
+            try {
+                refreshLocked()
+                refreshedAt = Instant.now()
+                refreshError = ""
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                refreshError = e.message ?: e.javaClass.simpleName
+                throw e
+            }
+        }
+
+    /** Reads memory only: it asks neither the loader nor an archive. */
+    fun memberLayerStatus(): MemberLayerStatus {
+        val members = memberCache
+        return MemberLayerStatus(
+            loadedAt = loadedAtMs.takeIf { memberLoaded }?.let(Instant::ofEpochMilli),
+            failingSince = memberFailingSince,
+            vocabularies = members.size,
+            values = members.values.sumOf { it.size },
+            warnings = loaderWarnings(),
+            refreshedAt = refreshedAt,
+            refreshError = refreshError,
+        )
+    }
+
+    /**
+     * Whether a published catalog has ever held a loaded layer: the member vocabularies or the lexicon archive, also one
+     * without an entry. A layer that a refresh has read but not published yet does not count.
+     */
+    fun servesLoadedLayer(): Boolean = servesLoadedLayer
+
+    /** How many targets the declared layer has words for. */
+    fun declaredTargets(): Int = declaredCache.size
 
     private suspend fun refreshLocked() {
         logger.info("Starting cache refresh...")
@@ -252,6 +314,7 @@ class StringRepository(
         var nextMemberVersions = memberVersions
         var nextNarrowing = narrowingCategories
         if (loaded == null) {
+            memberFailingSince = memberFailingSince ?: Instant.now()
             if (memberLoaded) {
                 logger.warn("Loader signalled failure; preserving the previous member layer")
             } else {
@@ -279,6 +342,7 @@ class StringRepository(
             nextNarrowing = nextMembers.filterValues { rows -> rows.any { narrowedAfterScoring(it) } }.keys
             memberLoaded = true
             memberMisses = 0
+            memberFailingSince = null
             loadedAtMs = System.currentTimeMillis()
         }
 
@@ -313,8 +377,10 @@ class StringRepository(
         memberVersions = nextMemberVersions
         narrowingCategories = nextNarrowing
         version = computeVersion(nextCache, declaredHash, loadedAtMs)
-        isCatalogReady.set(true)
         rebuildIndices()
+        // Last, so that nobody is told "ready" before the indices answer.
+        if (memberLoaded || declaredHash.isNotEmpty()) servesLoadedLayer = true
+        isCatalogReady.set(true)
     }
 
     private suspend fun refreshDeclaredIfChanged() {

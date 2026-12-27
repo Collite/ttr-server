@@ -679,10 +679,12 @@ class MultiArchiveLayerTest :
                 }
             }
 
-            // ONE archive, absent at boot, is still the pre-RV estate: silent, nothing skipped.
+            // ONE archive, absent at boot, is still the pre-RV estate: no warning, nothing skipped, said once.
             val alone = LexiconArchiveSource(dir.resolve("never.tar.zst"))
             logsFrom { alone.hash() }.shouldBeEmpty()
             alone.skippedArchives() shouldBe 0
+            val never = LexiconArchiveSource(dir.resolve("never.tar.zst"))
+            linesFrom { repeat(3) { never.hash() } }.single() shouldContainText "absent"
         }
 
         "the load line counts the archives MERGED, not the configured ones, and names a skipped one" {
