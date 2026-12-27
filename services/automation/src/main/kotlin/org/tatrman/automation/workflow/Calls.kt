@@ -110,6 +110,7 @@ class ServicePerformers(
                 when (type) {
                     ValueType.INTEGER -> "int"
                     ValueType.NUMBER -> "decimal"
+                    ValueType.FLOAT -> "float"
                     ValueType.BOOLEAN -> "bool"
                     ValueType.TEXT -> "text"
                     ValueType.DATE -> "date"

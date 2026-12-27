@@ -1,0 +1,200 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "rate_steps",
+  "fingerprints": {
+    "text": "sha256:d0b69934289be7e79bac0e1a72ca1ad1bbdd08977eccf16c381b01e6283bde78",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [],
+  "files": [
+    {
+      "path": "bpmn/rate_steps.bpmn",
+      "sha256": "sha256:b3760012d4db553eb29d1dd4b792a1a9b57886ce44a76f3375098e65dd3ca910"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rate",
+        "divisor",
+        "amount"
+      ],
+      "properties": {
+        "rate": {
+          "type": "number"
+        },
+        "divisor": {
+          "type": "number"
+        },
+        "amount": {
+          "type": "number",
+          "precision": 12,
+          "scale": 2
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "share",
+        "copied",
+        "small",
+        "raised",
+        "kept"
+      ],
+      "properties": {
+        "share": {
+          "type": "number"
+        },
+        "copied": {
+          "type": "number"
+        },
+        "small": {
+          "type": "number"
+        },
+        "raised": {
+          "type": "number"
+        },
+        "kept": {
+          "type": "number",
+          "precision": 38,
+          "scale": 3
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/rate_steps.bpmn",
+      "sha256": "sha256:b3760012d4db553eb29d1dd4b792a1a9b57886ce44a76f3375098e65dd3ca910",
+      "binding": 1,
+      "processKey": "wf_rate_steps_5059a790254c"
+    },
+    "steps": [
+      {
+        "kind": "let",
+        "name": "share",
+        "path": "share",
+        "expr": "CAST((CAST(CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION) / NULLIF(CAST(CAST(3 AS BIGINT) AS DOUBLE PRECISION), 0)) AS DOUBLE PRECISION)",
+        "in": {
+          "request_rate": {
+            "ref": "request.rate",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "copied",
+        "path": "copied",
+        "expr": "CAST(CAST(:share AS DOUBLE PRECISION) AS DOUBLE PRECISION)",
+        "in": {
+          "share": {
+            "ref": "share",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "small",
+        "path": "small",
+        "expr": "CAST((CAST(CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION) / NULLIF(CAST(CAST(:request_divisor AS DOUBLE PRECISION) AS DOUBLE PRECISION), 0)) AS DOUBLE PRECISION)",
+        "in": {
+          "request_rate": {
+            "ref": "request.rate",
+            "set": false
+          },
+          "request_divisor": {
+            "ref": "request.divisor",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "raised",
+        "path": "raised",
+        "expr": "CAST(CAST(CAST(:small AS DOUBLE PRECISION) * CAST(:request_divisor AS DOUBLE PRECISION) AS DOUBLE PRECISION) AS DOUBLE PRECISION)",
+        "in": {
+          "small": {
+            "ref": "small",
+            "set": false
+          },
+          "request_divisor": {
+            "ref": "request.divisor",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "half",
+        "path": "half",
+        "expr": "CAST(CAST(CAST(CAST(:request_amount AS DECIMAL(12,2)) AS DECIMAL(38,2)) * CAST(0.5 AS DECIMAL(38,1)) AS DECIMAL(38,3)) AS DECIMAL(38,3))",
+        "in": {
+          "request_amount": {
+            "ref": "request.amount",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number",
+          "precision": 38,
+          "scale": 3
+        }
+      },
+      {
+        "kind": "let",
+        "name": "kept",
+        "path": "kept",
+        "expr": "CAST(CAST(:half AS DECIMAL(38,3)) AS DECIMAL(38,3))",
+        "in": {
+          "half": {
+            "ref": "half",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number",
+          "precision": 38,
+          "scale": 3
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "share": "share",
+          "copied": "copied",
+          "small": "small",
+          "raised": "raised",
+          "kept": "kept"
+        }
+      }
+    ]
+  }
+}

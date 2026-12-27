@@ -2,14 +2,21 @@
 package org.tatrman.identity.client
 
 import com.github.tomakehurst.wiremock.WireMockServer
+import com.github.tomakehurst.wiremock.client.WireMock.aResponse
+import com.github.tomakehurst.wiremock.client.WireMock.equalTo
 import com.github.tomakehurst.wiremock.client.WireMock.get
+import com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.okJson
+import com.github.tomakehurst.wiremock.client.WireMock.post
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
+import org.tatrman.keycloak.auth.CachingTokenProvider
+import org.tatrman.keycloak.auth.KeycloakTokenProvider
 import org.tatrman.keycloak.auth.TokenProvider
 
 /**
@@ -51,6 +58,32 @@ class KeycloakClientComponentSpec :
                 val users = runBlocking { client(wm).fetchUsers() }
                 users.map { it.id } shouldContainExactlyInAnyOrder listOf("kc-1", "kc-2")
                 users.first { it.id == "kc-2" }.enabled shouldBe false
+            } finally {
+                wm.stop()
+            }
+        }
+
+        "a token endpoint that is away is named by its status, and nothing is asked without a token" {
+            val wm = startWiremock()
+            try {
+                val users = urlPathEqualTo("/admin/realms/$realm/users")
+                wm.stubFor(get(users).willReturn(okJson("[]")))
+                wm.stubFor(post("/token").willReturn(aResponse().withStatus(503).withBody("<html>away</html>")))
+                val tokens =
+                    CachingTokenProvider.create(
+                        KeycloakTokenProvider.create("http://127.0.0.1:${wm.port()}/token", "identity", "synthetic"),
+                    )
+                val client = KeycloakClient("http://127.0.0.1:${wm.port()}", realm, tokens)
+                runBlocking {
+                    shouldThrow<KeycloakTokenProvider.TokenEndpointStatusException> { client.fetchUsers() }
+                        .status shouldBe 503
+                    wm.verify(0, getRequestedFor(users))
+
+                    val token = """{ "access_token": "a-token", "expires_in": 300 }"""
+                    wm.stubFor(post("/token").willReturn(okJson(token)))
+                    client.fetchUsers() shouldBe emptyList()
+                }
+                wm.verify(1, getRequestedFor(users).withHeader("Authorization", equalTo("Bearer a-token")))
             } finally {
                 wm.stop()
             }

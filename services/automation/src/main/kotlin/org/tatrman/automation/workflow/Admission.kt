@@ -204,29 +204,28 @@ class ServedAdmission(
             }
         }
 
-        /** The identity the run gets. What runs inside the workflow needs no grant of its own. */
+        /**
+         * The identity the run gets, null when it runs as its caller or on behalf of its user. A grant opens the deployments
+         * whose `run_as` is its `as`, and no others. What runs inside the workflow needs no grant of its own.
+         */
         private fun granted(
             workflow: String,
             deployment: WorkflowDeployment,
         ): String? {
-            val runAs = grantable(deployment)
+            val runAs = BundleLoader.runAs(deployment.runAs)
             if (!grants.allowsWorkflow(caller, workflow, runAs)) {
                 noGrant("no grant lets ${caller.principal} run the workflow $workflow as ${runAs.wire}")
             }
-            if (runAs is RunAsRef.Named) return runAs.identity
-            // As the author only where the author is an identity of the world.
-            return world.identities.firstOrNull { it.principal == bundle.author }?.name
-                ?: noGrant("the author of the served bundle is no identity of the world")
-        }
-
-        /** What the `as` of a grant must be. No text can grant a run as its caller or on behalf of a user. */
-        private fun grantable(deployment: WorkflowDeployment): RunAsRef =
-            when (val runAs = deployment.runAs) {
-                is WorkflowRunAs.Identity -> RunAsRef.Named(runAs.name)
-                WorkflowRunAs.Author -> RunAsRef.Author
-                WorkflowRunAs.OnBehalfOf, WorkflowRunAs.Caller ->
-                    noGrant("no grant can be written for a deployment that runs as ${mode(runAs)}")
+            return when (runAs) {
+                is RunAsRef.Named -> runAs.identity
+                // Only where the author is an identity of the world.
+                RunAsRef.Author ->
+                    world.identities.firstOrNull { it.principal == bundle.author }?.name
+                        ?: noGrant("the author of the served bundle is no identity of the world")
+                // As a person or a client: whom, the run's row says.
+                RunAsRef.Caller, RunAsRef.OnBehalfOf -> null
             }
+        }
 
         private fun noGrant(message: String): Nothing = throw RequestRefused(RequestErrorCode.NO_GRANT, message)
 
@@ -321,7 +320,8 @@ internal object WorkflowPieces {
     }
 
     /**
-     * The refusal of a workflow with a step that cannot be performed, its own or one of a workflow it runs. A loop and a
+     * The refusal of a workflow with a value whose type cannot be read, for a run would find it out after its writes, or
+     * with a step that cannot be performed: its own, or one of a workflow it runs. A loop and a
      * call that is answered later are not built, whatever the performers say: a loop would do its work once, and the
      * call would be sent again when its answer comes.
      */
@@ -331,6 +331,16 @@ internal object WorkflowPieces {
         performers: Performers,
     ): RequestRefused? {
         for ((prefix, p) in withCalled(bundle, piece)) {
+            p.unreadable.firstOrNull()?.let { value ->
+                return RequestRefused(
+                    RequestErrorCode.WORKFLOW_NOT_SUPPORTED,
+                    "this version of the service cannot read how the workflow ${p.name} declares $value",
+                    buildJsonObject {
+                        put("workflow", p.name)
+                        put("field", value)
+                    },
+                )
+            }
             for (step in p.steps) {
                 val lacks =
                     when {

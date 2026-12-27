@@ -51,19 +51,20 @@ object Fingerprints {
         )
 
     /**
-     * The deployment of a workflow: its [world], where the names it uses are declared; each property it can have, always
-     * in this order, whether it is written or not; then any other one that is written, by name. The order of the text and
-     * a comment do not count.
+     * The deployment of a workflow or a recipe: its [world], where the names it uses are declared; which of the two it
+     * is of; each other property it can have, always in this order, whether it is written or not; then any other one that
+     * is written, by name. The order of the text and a comment do not count.
      */
     fun deployment(
         world: String,
         d: WorkflowDeployment,
     ): String =
         sha256(
-            listOf(
+            listOfNotNull(
                 "deployment ${d.qname.name}",
                 "world=$world",
-                "workflow=${d.workflow}",
+                d.workflow?.let { "workflow=$it" },
+                d.recipe?.let { "recipe=$it" },
                 "run_as=${runAsWire(d.runAs)}",
                 "user=${if (d.userGatesWrites) "gates_writes" else null}",
                 "deadline=${d.deadline?.let { "${number(it.amount)} ${it.unit}" }}",
@@ -76,7 +77,7 @@ object Fingerprints {
         )
 
     private val OF_A_WORKFLOW =
-        setOf("workflow", "run_as", "user", "deadline", "enabled", "dry_run", "review", "target")
+        setOf("workflow", "recipe", "run_as", "user", "deadline", "enabled", "dry_run", "review", "target")
 
     private fun runAsWire(r: WorkflowRunAs): String =
         when (r) {

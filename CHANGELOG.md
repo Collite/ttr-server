@@ -21,6 +21,21 @@ outside this repo could notice is in.
   tables beside other large moves, the container came to its limit of 1 GiB without the line and to 747 MiB with it. That is
   no upper bound: single runs under other conditions went higher. It does not change what is refused. A deployment that sets
   this variable itself should drop it.
+- **`automation`, `metadata`, `resolver`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.1.** A model may now
+  have a deployment of a recipe (`recipe:`), a grant whose `as` is `caller` or `on_behalf_of`, and a `golem` operation without
+  `response`; an older `automation` refuses a commit with any of them. **Update the services before such a model.** A recipe's
+  deployment loads with a warning and cannot be asked for yet (`404 workflow_unknown`), and a workflow that asks an agent is
+  still answered `501 workflow_not_supported`.
+- **`automation`: a grant opens every way a deployment runs.** A deployment that runs as its `caller` or `on_behalf_of` a user
+  answered `403 no_grant` to everybody. It can now be asked for by whom a grant with the same `as` names; nothing runs without
+  a grant.
+- **`automation`: a computed float is read unchanged by the steps after it.** One with 16 or 17 digits could change in its last
+  digit, and a very small or very large one failed the step that read it. This holds for bundles of compiler 0.23.1 and
+  later; one of 0.23.0 does not say which number is a float and is read as before. Decimals stay exact.
+- **`automation`: a workflow with a value whose declaration cannot be read is not run.** An unknown type, or digits that no
+  decimal can have, such as 40 after the point, loaded without a word, and the run failed, at the worst after its writes.
+  Now the load names the field in its warnings, and a request for the workflow, or for one that runs it, is answered
+  `501 workflow_not_supported` with the field in `detail`.
 - **`automation`: a workflow of `let`, `if`, `switch`, `return` and `fail` runs.** It is admitted when all of its steps are
   of these kinds and read single values. The result has the mapped values in `returned`, or the `fail`'s message. A decimal
   is rounded by the type the text gives it. More in the

@@ -73,6 +73,8 @@ class RunAs(
         return when (runAs) {
             RunAsRef.Caller -> RunIdentity(caller, runAs, caller.principal, credential = null)
             RunAsRef.Author -> asAuthor(caller, deployment)
+            // Never permitted above: a program's deployment cannot say it.
+            RunAsRef.OnBehalfOf -> refuse(IdentityRefusal.NO_GRANT, "a program does not run on behalf of a user")
             is RunAsRef.Named -> {
                 val identity =
                     identities[runAs.identity]
@@ -97,6 +99,7 @@ class RunAs(
             RunAsRef.Caller -> true
             RunAsRef.Author -> caller.principal == deployment.author || grants.allows(caller, deployment.program, runAs)
             is RunAsRef.Named -> grants.allows(caller, deployment.program, runAs)
+            RunAsRef.OnBehalfOf -> false
         }
 
     private fun asAuthor(
