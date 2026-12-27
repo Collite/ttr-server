@@ -35,6 +35,7 @@ import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.query
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.util.UUID
@@ -324,6 +325,20 @@ class CancelSpec :
                     post("/$run/cancel").json() shouldBe cancelled(run)
                     post("/cancel?requestId=r").json() shouldBe cancelled(run)
                 }
+            }
+        }
+
+        "the protocol says of a cancel that waited the time of its mark, which is not before the wait ended" {
+            waitingRun { rig, run ->
+                lateinit var released: String
+                rig.waiting(run, { holder ->
+                    released = holder.query("SELECT clock_timestamp()::text") { it.getString(1) }.single()
+                }) { rig.cancel(run) }
+                rig.rows(
+                    "SELECT p.at = r.cancel_requested_at, p.at >= ?::timestamptz FROM automation.run_protocol p " +
+                        "JOIN automation.runs r ON r.id = p.run WHERE p.section = 'cancel'",
+                    released,
+                ) { it.getBoolean(1) to it.getBoolean(2) } shouldBe listOf(true to true)
             }
         }
 

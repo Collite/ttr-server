@@ -161,7 +161,13 @@ class WorkflowRuns(
                         caller.principal,
                         run,
                     )
-                    protocol(c, run, "cancel", buildJsonObject { put("principal", caller.principal) })
+                    // The mark's own time: the section's default is when this transaction began, before the wait for the lock.
+                    c.exec(
+                        "INSERT INTO automation.run_protocol (run, section, seq, payload, at) " +
+                            "SELECT id, 'cancel', 1, ?::jsonb, cancel_requested_at FROM automation.runs WHERE id = ?",
+                        buildJsonObject { put("principal", caller.principal) }.toString(),
+                        run,
+                    )
                 }
             }
             view(c, run)
