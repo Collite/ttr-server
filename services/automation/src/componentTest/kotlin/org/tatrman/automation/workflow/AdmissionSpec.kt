@@ -33,6 +33,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.api.ON_BEHALF_OF
 import org.tatrman.automation.api.installAutomationErrors
@@ -352,24 +353,22 @@ class AdmissionSpec :
             served {
                 val answer = ask(Ask(chat, more = callback("https://chat.example/")))
                 answer.code() shouldBe "callback_address_not_allowed"
-                answer.detail().text("delivery") shouldBe "poll"
+                answer.error()["detail"] shouldBe JsonObject(mapOf("delivery" to JsonPrimitive("poll")))
             }
         }
 
-        "no grant can be written for a run as its caller or on behalf of a user, so nobody may ask for one" {
-            served { r ->
-                val asked =
-                    listOf(
-                        Ask(chat, user = maya, workflow = "trailing_names", key = ORDER, more = FOR_USER),
-                        Ask(chat, workflow = "trailing_names", key = ORDER, more = AS_CALLER),
-                    )
-                for ((mode, ask) in listOf("on_behalf_of", "caller").zip(asked)) {
-                    val answer = ask(ask)
+        for ((mode, asked) in listOf(
+            "on_behalf_of" to Ask(chat, user = maya, workflow = "trailing_names", key = ORDER, more = FOR_USER),
+            "caller" to Ask(chat, workflow = "trailing_names", key = ORDER, more = AS_CALLER),
+        )) {
+            "no grant can be written for a deployment that runs as $mode, so nobody may ask for its run" {
+                served { r ->
+                    val answer = ask(asked)
                     answer.status.value to answer.code() shouldBe (403 to "no_grant")
-                    answer.error().text("message") shouldContain "no grant can be written"
-                    answer.error().text("message") shouldContain mode
+                    answer.error().text("message") shouldBe
+                        "no grant can be written for a deployment that runs as $mode"
+                    r.nothingStarted()
                 }
-                r.nothingStarted()
             }
         }
 
