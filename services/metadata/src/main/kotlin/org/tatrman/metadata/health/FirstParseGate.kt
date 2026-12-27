@@ -29,6 +29,9 @@ class FirstParseGate(
     /**
      * Whether the gate is open for [snapshot]. Both `/ready` and `/status` ask, and only when nothing else holds the
      * service back: a yes is remembered, so that `/ready` never takes it back, and the first no starts the limit.
+     *
+     * So a probe changes state here, on purpose. A loop of its own could open the gate instead, but between two of its
+     * looks a new model could close `/ready` again after a 200. Remembering the answer given is the smaller evil.
      */
     @Synchronized
     fun isOpen(snapshot: RegistrySnapshot): Boolean {
