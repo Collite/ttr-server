@@ -155,7 +155,7 @@ class CallSendsSpec :
                 leave() shouldBe Leave.Go(1, "restart")
                 journal.finish(run, "release", keyed, 0, StepAnswer.Wrote("done_confirmed")) shouldBe "ok"
                 leave() shouldBe Leave.Over("ok")
-                rig.execute("UPDATE automation.runs SET sealed_at = clock_timestamp()")
+                rig.execute("UPDATE automation.runs SET result = '{}', sealed_at = clock_timestamp()")
                 leave() shouldBe Leave.Over("failed")
                 rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 1")
             }
