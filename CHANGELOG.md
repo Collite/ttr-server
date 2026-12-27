@@ -16,6 +16,20 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
+  first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
+  itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and
+  after the first load, nothing changes. `/status` has a new field `lexicon`: the archives served, skipped and failing.
+- **`lex-matcher`: a new route `GET /status`, and `/ready` no longer opens with nothing to serve.** `/status` names what the
+  member vocabularies and each lexicon archive loaded, what is missing, since when and why. With an archive configured and
+  neither an archive nor the member vocabularies ever loaded, `/ready` answers 503 until one of them loads; the service tries
+  again by itself. One loaded layer is enough, and with a refresh interval of 0 nothing changes. An archive that is absent at
+  the start is now said once in the log.
+- **`metadata`: `/ready` waits for the candidate store, if it is switched on.** It answers 503 with the reason until the store
+  has answered once since the start; an empty store counts. The service asks again by itself. **A restart while the store's
+  database is down now leaves no model until the database is back**, and a `resolver` that reads its archives from
+  `metadata` waits with it. After the first answer, and with the store off, nothing changes.
+- **`metadata`: `/status` has a new field `candidate_store`:** off, never asked, ready or unavailable, since when and why.
 - **`metadata`: a slow HTTP model source is given up at its deadline.** With a source of `type = http` whose answer came slowly,
   the read could last until the answer ended, past `read-timeout-ms`, and hold the refresh for as long. One limit stays: in
   an answer with a length or in chunks, a read that began just before the deadline can last one more `read-timeout-ms`.

@@ -42,6 +42,9 @@ token is an identity; the `X-User-Id` header, the `user_id` argument and the `ad
 - **Declared vocabulary.** With a lexicon archive configured (`RESOLVER_LEXICON_ARCHIVE_PATH(S)` or `_URLS`, the same
   archives lex-matcher mounts), the registry feeds anchored span proposal and narrows what the gate asks lex-matcher.
   Blank keeps the registry empty. Several archives load as one layer; the first is the primary.
+  The service is not ready until the primary has loaded once, since its vocabulary is empty before. It reads the archive
+  again by itself every `RESOLVER_LEXICON_ARCHIVE_CHECK_INTERVAL_SECONDS`, so no restart is needed. A later failed read
+  keeps the last good copy and the service stays ready. A further archive that is missing costs its own words only.
 - **Named members.** A place or person name nothing in the question governs is offered only to the member
   vocabularies whose lex-matcher entity profile holds such names, and binds only to a member whose value is the name.
 - **Grounding rung** (off by default). With `RESOLVER_GROUNDING_ENABLED=true` and a package (per request, or
@@ -68,8 +71,14 @@ token is an identity; the `X-User-Id` header, the `user_id` argument and the `ad
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/health` | liveness |
-| `GET` | `/ready` | readiness |
-| `GET` | `/status` | `{service, grpc_port, llm: false}` |
+| `GET` | `/ready` | 200 when the primary lexicon archive has loaded once, or none is configured; 503 with the reason otherwise |
+| `GET` | `/status` | `{service, grpc_port, llm: false, lexicon}`; see below |
+
+`lexicon` in `/status`: `state` (`not_configured`, `not_loaded`, `partial` when a further archive is not served, `loaded`),
+`loaded_at`, `archives_configured`, `archives_served`, `entity_types` (objects with declared words or facts), `served`,
+`skipped` and `failing`. `skipped` names each archive whose words are not served, `failing` each one that the last read could not read
+(the primary, or a further one served from its last good copy), both with the reason and `since`. Mounted archives are read when a
+question comes, so there it is the state at the last question.
 
 ## Configuration
 
@@ -89,7 +98,7 @@ token is an identity; the `X-User-Id` header, the `user_id` argument and the `ad
 | `RESOLVER_LEXICON_ARCHIVE_PATH` | empty | one lexicon archive |
 | `RESOLVER_LEXICON_ARCHIVE_PATHS` | empty | comma-separated archives, primary first |
 | `RESOLVER_LEXICON_ARCHIVE_URLS` | empty | archive URLs on metadata, polled in the background |
-| `RESOLVER_LEXICON_ARCHIVE_CHECK_INTERVAL_SECONDS` | `30` | URL polling interval |
+| `RESOLVER_LEXICON_ARCHIVE_CHECK_INTERVAL_SECONDS` | `30` | URL polling interval; for mounted archives, how often the primary is tried until it has loaded once |
 | `RESOLVER_CONCEPT_MODEL_PATH` | empty | model source tree or `*.tar.zst` snapshot for the conceptual doors |
 | `RESOLVER_LOOKUP_BUDGET_MS` | `250` | lookup rung and operator-word budget; `0` is off |
 | `RESOLVER_GROUNDING_ENABLED` | `false` | the grounding rung |

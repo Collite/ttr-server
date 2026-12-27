@@ -58,6 +58,7 @@ metadata:
   profile: ""
 
 # CN candidate store: optional; the service needs DB host/password and a token issuer.
+# Switched on, the pod is not ready until the store has answered once since the start.
 # Empty strings keep the runtime defaults. Passwords/tokens are Secret refs only. Existing
 # extraEnv/secretEnv entries win by env name over these generated settings (migration compatible).
 cn:

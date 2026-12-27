@@ -7,6 +7,6 @@ plugins {
 kotlin { jvmToolchain(21) }
 tasks.test { useJUnitPlatform() }
 dependencies {
-    implementation(libs.kotlinx.serialization.json)
+    api(libs.kotlinx.serialization.json)
     testImplementation(libs.bundles.kotest)
 }
