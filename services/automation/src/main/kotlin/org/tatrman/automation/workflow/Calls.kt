@@ -91,7 +91,7 @@ class ServicePerformers(
                             queries.send(bundle, operation, step, scope, arguments, attempt, rest)
                         }
                 } catch (e: ValueException) {
-                    StepAnswer.Failed(checkNotNull(e.message))
+                    StepAnswer.Failed(checkNotNull(e.message), code = e.code)
                 }
             return answer.saying("inputs", JsonObject(inputs))
         }

@@ -262,6 +262,64 @@ with `why` (`no_answer`: the answer was lost; `restart`: the process that sent i
 in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise), and those that were `refused` or, in a
 dry run, `skipped`.
 
+**What the message says.** A failure that came from outside the service, from the query service, a database, the identity provider
+or the staging store, is told by its code and the service's own sentence for it, as
+`UNAVAILABLE: the query service could not be reached`. The text that came with it can name a host or a schema, so it is only in the
+run's protocol and in the ledger (`automation.effects.error`, its code in `failure_code`). The same holds for the `reason` of a write that
+the policy refused, or whose database error the operation reads as a refusal, in `effects` and where the workflow reads it. A
+message about a deadline names the step that kept failing and its code. Whole are the message of a `fail`, the reason an operation
+declares for a refusal, and what the service itself says of the request's values and of the workflow. A code that is not in this
+table is shown with a general sentence. A run that ended before this version keeps its message.
+
+<!-- failure codes -->
+| Code | What the caller reads |
+|---|---|
+| `ABORTED` | the call was broken off |
+| `CANCELLED` | the call was broken off |
+| `DEADLINE_EXCEEDED` | no answer came in the step's time |
+| `INTERNAL` | the query service failed |
+| `PERMISSION_DENIED` | the policy does not allow it |
+| `RESOURCE_EXHAUSTED` | the query service has no capacity left, or the answer is too large |
+| `UNAUTHENTICATED` | the call was not accepted without a valid identity |
+| `UNAVAILABLE` | the query service could not be reached |
+| `UNKNOWN` | the query service failed |
+| `access_denied` | the policy does not allow it |
+| `column_denied` | the policy does not allow a column of it |
+| `connection_not_supported` | the worker does not serve this connection |
+| `deadline-exceeded` | no answer came in the step's time |
+| `identity` | the call named no identity |
+| `identity-mismatch` | the identity provider answered with another identity |
+| `identity-refused` | the identity provider gave no token |
+| `identity-unavailable` | the identity provider could not be reached |
+| `identity-unmapped` | the token of the run's identity names nobody |
+| `invalid-result` | the answer could not be read |
+| `metadata_unavailable` | the model could not be read |
+| `no_procedure_worker` | no worker that can do this is ready |
+| `no_stateful_worker_available` | no worker that can do this is ready |
+| `no_worker_for_connection` | no worker that can do this is ready |
+| `procedure_connection_mismatch` | the call names another connection than its world has |
+| `procedure_connection_missing` | the call names no connection |
+| `procedure_failed` | the database raised an error, and nothing of the call stayed |
+| `procedure_not_decided` | the policy gave no decision on the call |
+| `procedure_not_started` | the worker could not begin the call |
+| `procedure_plan_changed` | the call was changed on its way, and was not made |
+| `procedure_request_invalid` | the call carried what a procedure call cannot have |
+| `procedure_shape` | the call or its answer does not fit the procedure |
+| `query_failed` | the query service failed and gave no reason |
+| `role_source_unavailable` | the roles of the identity could not be read |
+| `schema_ambiguous` | the statement does not fit the model or the database |
+| `schema_mixed` | the statement does not fit the model or the database |
+| `staging-failed` | the answer could not be kept in the staging store |
+| `step-broken` | an unexpected error ended the step |
+| `storage-unmapped` | it is not set up which storage this call goes to |
+| `translator_failed` | the statement could not be translated |
+| `translator_unavailable` | the translator could not be reached |
+| `unknown_table` | the statement does not fit the model or the database |
+| `validator_unavailable` | the policy could not be asked |
+| `worker_execution_failed` | the database raised an error |
+| `worker_stream_failed` | the connection to the worker was lost |
+<!-- end of failure codes -->
+
 **Before a write leaves.** The service asks the ledger before a write starts and again before each of its sends: has the run
 passed its deadline, and is the service paused? If so, nothing leaves, the step fails and the run ends `failed` with that
 `kind`. What the result says of the write:

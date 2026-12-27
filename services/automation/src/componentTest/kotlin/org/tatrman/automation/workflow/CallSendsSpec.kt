@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -102,10 +105,57 @@ class CallSendsSpec :
                             "effect" to "refused",
                             "refusedBy" to "policy",
                             "whose" to "rule 7",
-                            "reason" to "no grant",
+                            "reason" to "PERMISSION_DENIED: the policy does not allow it",
                         ),
                     )
                 door.sends.size shouldBe 1
+            }
+        }
+
+        "no text of a door or a database reaches the caller of a write, and the protocol keeps it" {
+            val host = "db1.internal"
+            val text = "$host: relation erp.order_block"
+            for ((outcome, onError, message) in listOf(
+                Triple(CallOutcome.Refused("rule 7", text), null, "PERMISSION_DENIED: the policy does not allow it"),
+                Triple(CallOutcome.TargetError("SP001", text), "refused", null),
+                Triple(CallOutcome.TargetError("SP001", text), null, null),
+                Triple(
+                    CallOutcome.NotSent(text, again = false, "no_procedure_worker"),
+                    null,
+                    "no_procedure_worker: no worker that can do this is ready",
+                ),
+            )) {
+                val step =
+                    Step("call", write = true, operation = "demo.orders.release", counted = true) { call ->
+                        Sends(1, Duration.ofSeconds(20), repeatable = false, write = true)
+                            .perform(call.sends(null)) { _, _ ->
+                                Outcomes(emptyMap(), onError).sent(outcome) { JsonObject(emptyMap()) }
+                            }
+                    }
+                WorkflowRig.rig(StandIns(mapOf("release" to step))) { rig ->
+                    val run = rig.request("r")
+                    val result = rig.sealed(run)
+                    withClue("$outcome $onError") {
+                        "$result" shouldNotContain host
+                        (result["failure"] as? JsonObject)?.text("message") shouldBe message
+                        "${rig.protocol(run)}" shouldContain host
+                    }
+                }
+            }
+        }
+
+        "a reason that the operation declares is read whole" {
+            val outcomes = Outcomes(mapOf("1" to OperationReturn.Refused("order 7 is closed at erp.internal")), null)
+            val step =
+                Step("call", write = true, operation = "demo.orders.release", counted = true) { call ->
+                    Sends(1, Duration.ofSeconds(20), repeatable = false, write = true)
+                        .perform(call.sends(null)) { _, _ ->
+                            outcomes.sent(CallOutcome.Returned(1, emptyMap())) { JsonObject(emptyMap()) }
+                        }
+                }
+            WorkflowRig.rig(StandIns(mapOf("release" to step))) { rig ->
+                rig.sealed(rig.request("r")).effects().single()["reason"] shouldBe
+                    JsonPrimitive("order 7 is closed at erp.internal")
             }
         }
 
@@ -113,7 +163,8 @@ class CallSendsSpec :
             run(keyed = true, noWorker) { rig, door ->
                 val run = rig.request("r")
                 val result = rig.sealed(run)
-                result.getValue("failure").jsonObject.text("message") shouldBe "the call was not sent: no worker"
+                result.getValue("failure").jsonObject.text("message") shouldBe
+                    "step-broken: an unexpected error ended the step"
                 result.effects() shouldBe emptyList()
                 door.sends.size shouldBe 3
                 rig.journal(run) shouldContainExactly listOf("release not_sent failed - 3")

@@ -42,7 +42,7 @@ class TwoStartersSpec :
                         } finally {
                             holder.rollback()
                         }
-                        // V18…V23 by one of them, nothing by the other.
+                        // V18…V25 by one of them, nothing by the other.
                         starts.map { it.get(60, TimeUnit.SECONDS) } shouldContainExactlyInAnyOrder listOf(6, 0)
                     }
                     // A process that ends between two commits would leave a migration without its row.
@@ -82,7 +82,7 @@ class TwoStartersSpec :
             servicePool("two_starters_empty").use { first ->
                 servicePool("two_starters_empty").use { second ->
                     val starts = listOf(first, second).map { CompletableFuture.supplyAsync { migrateLedger(it) } }
-                    starts.sumOf { it.get(60, TimeUnit.SECONDS) } shouldBe 23
+                    starts.sumOf { it.get(60, TimeUnit.SECONDS) } shouldBe 24
                 }
             }
         }

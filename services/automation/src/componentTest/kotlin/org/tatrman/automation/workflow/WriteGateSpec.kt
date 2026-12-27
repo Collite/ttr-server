@@ -343,6 +343,25 @@ class WriteGateSpec :
             }
         }
 
+        "a read with two live entries at the deadline ends the run by the deadline" {
+            val step = Step("call", write = false, counted = true) { StepAnswer.Done() }
+            byHand(step) { rig, journal, run ->
+                journal.enter(run, "release", step, "i")
+                repeat(2) { journal.leave(run, "release", step, null, null, SoFar()) }
+                rig.expire(run)
+                journal.leave(run, "release", step, null, 3, SoFar(1)).shouldBeInstanceOf<Leave.NoneLeft>()
+                journal.finish(run, "release", step, 1, StepAnswer.Failed("no worker", code = "UNAVAILABLE"))
+                Sealing(rig.db).seal(run, "step", "release")
+                rig
+                    .result(run)!!
+                    .getValue("failure")
+                    .jsonObject
+                    .text("message") shouldBe
+                    "the run's deadline passed; step release kept failing: UNAVAILABLE"
+                rig.result(run)!!.failure() shouldBe failure("release", "deadline")
+            }
+        }
+
         "a cancelled run ends cancelled, whatever ends it" {
             val step = read()
             for ((kind, at) in listOf("fail" to "refuse", "deadline" to null, "step" to "release", null to null)) {

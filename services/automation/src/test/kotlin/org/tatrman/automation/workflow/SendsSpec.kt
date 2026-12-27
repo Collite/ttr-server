@@ -59,8 +59,8 @@ class SendsSpec :
         "a text that the ledger cannot store is cut to what it can" {
             val zero = 0.toChar()
             val answer = outcomes.of(CallOutcome.Refused("rule 7", "no${zero}grant" + "x".repeat(1000)))
-            val reason = ((answer as Sent.Final).answer as StepAnswer.Wrote).detail.getValue("reason") as JsonPrimitive
-            reason.content shouldBe "nogrant" + "x".repeat(493)
+            val said = (answer as Sent.Final).answer.evaluation!!.getValue("message") as JsonPrimitive
+            said.content shouldBe "nogrant" + "x".repeat(493)
         }
 
         "a refusal by the policy is an effect, and the step fails" {
@@ -68,8 +68,12 @@ class SendsSpec :
                 Sent.Final(
                     StepAnswer.Wrote(
                         "refused",
-                        json("""{"refusedBy": "policy", "whose": "rule 7", "reason": "no grant"}"""),
+                        json(
+                            """{"refusedBy": "policy", "whose": "rule 7", "reason": "PERMISSION_DENIED: the policy does not allow it"}""",
+                        ),
                         failure = "the call is refused: no grant",
+                        evaluation = json("""{"message": "no grant"}"""),
+                        code = "PERMISSION_DENIED",
                     ),
                     ofThisSend = true,
                 )
@@ -90,7 +94,12 @@ class SendsSpec :
                 Sent.Final(
                     StepAnswer.Wrote(
                         "refused",
-                        json("""{"refusedBy": "target", "reason": "locked", "code": "SP001"}"""),
+                        texts(
+                            "refusedBy" to "target",
+                            "reason" to FailureTexts.of("procedure_failed"),
+                            "code" to "SP001",
+                        ),
+                        evaluation = json("""{"message": "locked"}"""),
                     ),
                     ofThisSend = true,
                 )
@@ -101,9 +110,20 @@ class SendsSpec :
         }
 
         "what was not sent has no effect; it is tried again only where a later try may pass" {
-            val answer = StepAnswer.NotSent("the call was not sent: no worker")
+            val answer = StepAnswer.NotSent("the call was not sent: no worker", code = "step-broken")
             outcomes.of(CallOutcome.NotSent("no worker", again = true)) shouldBe Sent.Again(answer)
             outcomes.of(CallOutcome.NotSent("no worker", again = false)) shouldBe Sent.Final(answer, ofThisSend = true)
+        }
+
+        "the code that the door gave goes with the answer" {
+            val refused = outcomes.of(CallOutcome.Refused("rule 7", "no grant", "procedure_not_decided")) as Sent.Final
+            (refused.answer as StepAnswer.Wrote).let {
+                it.code shouldBe "procedure_not_decided"
+                it.detail["reason"] shouldBe
+                    JsonPrimitive("procedure_not_decided: the policy gave no decision on the call")
+            }
+            val notSent = outcomes.of(CallOutcome.NotSent("db1", again = true, "no_procedure_worker")) as Sent.Again
+            (notSent.otherwise as StepAnswer.NotSent).code shouldBe "no_procedure_worker"
         }
 
         "a keyed write is sent until it has an answer" {
@@ -169,7 +189,13 @@ class SendsSpec :
                 return later.orEmpty().mapValues { (it.value as JsonPrimitive).content }
             }
             later(CallOutcome.Refused("rule 7", "no grant")) shouldBe
-                mapOf("outcome" to "refused", "refusedBy" to "policy", "whose" to "rule 7", "reason" to "no grant")
+                mapOf(
+                    "outcome" to "refused",
+                    "refusedBy" to "policy",
+                    "whose" to "rule 7",
+                    "reason" to "PERMISSION_DENIED: the policy does not allow it",
+                    "message" to "no grant",
+                )
             later(CallOutcome.NotSent("no worker", again = false)) shouldBe
                 mapOf("outcome" to "not_sent", "message" to "the call was not sent: no worker")
             later(CallOutcome.NotSent("no worker", again = true)) shouldBe
@@ -295,6 +321,13 @@ private fun unanswered() =
         "done_not_confirmed",
         json("""{"why": "no_answer"}"""),
         evaluation = json("""{"message": "cut"}"""),
+    )
+
+private fun texts(vararg values: Pair<String, String>) =
+    JsonObject(
+        values.toMap().mapValues {
+            JsonPrimitive(it.value)
+        },
     )
 
 private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject

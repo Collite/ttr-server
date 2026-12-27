@@ -87,8 +87,12 @@ class Outcomes(
                 Sent.Final(
                     StepAnswer.Wrote(
                         REFUSED,
-                        detail("refusedBy" to "policy", "whose" to outcome.by, "reason" to outcome.reason),
+                        (outcome.code ?: FailureTexts.DENIED).let {
+                            detail("refusedBy" to "policy", "whose" to outcome.by, "reason" to FailureTexts.of(it))
+                        },
                         failure = "the call is refused: ${outcome.reason}",
+                        evaluation = said(outcome.reason),
+                        code = outcome.code ?: FailureTexts.DENIED,
                     ),
                     ofThisSend = true,
                 )
@@ -102,9 +106,13 @@ class Outcomes(
                     ),
                 )
             is CallOutcome.NotSent ->
-                StepAnswer.NotSent("the call was not sent: ${outcome.reason}").let {
-                    if (outcome.again) Sent.Again(it) else Sent.Final(it, ofThisSend = true)
-                }
+                StepAnswer
+                    .NotSent(
+                        "the call was not sent: ${outcome.reason}",
+                        code = outcome.code ?: FailureTexts.STEP_BROKEN,
+                    ).let {
+                        if (outcome.again) Sent.Again(it) else Sent.Final(it, ofThisSend = true)
+                    }
         }
 
     private fun returned(
@@ -135,7 +143,12 @@ class Outcomes(
         if (onError == REFUSED) {
             StepAnswer.Wrote(
                 REFUSED,
-                detail("refusedBy" to "target", "reason" to error.message, "code" to error.code),
+                detail(
+                    "refusedBy" to "target",
+                    "reason" to FailureTexts.of(FailureTexts.TARGET_ERROR),
+                    "code" to error.code,
+                ),
+                evaluation = said(error.message),
             )
         } else {
             StepAnswer.Wrote(

@@ -28,6 +28,8 @@ import java.util.UUID
 /** Something is wrong with a value, and will be the next time too: the step or the end that reads it fails. */
 internal class ValueException(
     message: String,
+    /** Set when the message names what the installation has set up: the caller reads the code's sentence instead. */
+    val code: String? = null,
 ) : Exception(message)
 
 /** The type of one value, as the JSON schemas of a manifest write it. */

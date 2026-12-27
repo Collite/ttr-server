@@ -171,12 +171,14 @@ sealed interface CallOutcome {
     data class Refused(
         val by: String,
         val reason: String,
+        val code: String? = null,
     ) : CallOutcome
 
     /** Nothing of the call stayed, and no policy said no. [again]: a later try may pass. */
     data class NotSent(
         val reason: String,
         val again: Boolean,
+        val code: String? = null,
     ) : CallOutcome
 
     /** It may have run. Only a call with a key may be sent again. */

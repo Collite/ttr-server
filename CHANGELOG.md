@@ -84,6 +84,14 @@ outside this repo could notice is in.
   with no older replica running (`Recreate`).** Under `RollingUpdate` the migration can wait behind a workflow step in flight on an
   older replica, and a write that was done can then read `done_not_confirmed`; an older replica also does not know the pause and holds
   no write. **Stay on `Recreate` for later updates too**, until the changelog says that a rolling update is supported.
+- **`automation`: `failure.message` of a workflow run no longer has the text of a door, a database or a store**, which could name a host
+  or a schema. It is a code and the service's own sentence, as `UNAVAILABLE: the query service could not be reached`; the
+  [reference](docs/reference/units/automation.md#workflow-runs) has the table. So is the `reason` of a write that the policy refused, or whose
+  database error the operation reads as a refusal, also where the workflow reads it. A message about a deadline names the
+  step and the code. **A client that reads these texts must change.** The message of a `fail`, a declared reason and what the
+  service says of the request or the workflow stay whole; the text from outside is in the run's protocol. A run past its deadline
+  now always ends with the kind `deadline` when one of its steps failed. The update brings one migration, `V25`, which changes
+  `automation.effects`: **stay on `Recreate`**.
 - **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
   first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
   itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and

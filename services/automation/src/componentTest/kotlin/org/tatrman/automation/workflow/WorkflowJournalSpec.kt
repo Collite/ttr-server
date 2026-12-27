@@ -6,7 +6,6 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldBeIn
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -259,13 +258,13 @@ class WorkflowJournalSpec :
             }
         }
 
-        "a step that keeps failing until the deadline is named with its last error" {
+        "a step that keeps failing until the deadline is named with the code of its last error" {
             val steps = StandIns(mapOf("a" to read { error("the pool is closed") }), Duration.ofSeconds(3))
             rig(steps) {
                 val failure = failure(it.sealed(it.request("r")))
                 failure.text("kind") shouldBe "deadline"
                 failure.text("step") shouldBe "a"
-                failure.text("message") shouldContain "the pool is closed"
+                failure.text("message") shouldBe "the run's deadline passed; step a kept failing: step-broken"
             }
         }
 

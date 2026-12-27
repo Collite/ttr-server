@@ -7,8 +7,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.workflow.Counting
+import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.automation.workflow.Leave
 import org.tatrman.automation.workflow.SoFar
+import org.tatrman.automation.workflow.StagingFailed
 import org.tatrman.automation.workflow.Step
 import org.tatrman.automation.workflow.StepAnswer
 import java.sql.Connection
@@ -248,6 +250,8 @@ class Journal(
         val detail: JsonObject? = null,
         val output: JsonObject? = null,
         val error: String? = null,
+        /** Null for an [error] that is this service's own text. */
+        val code: String? = null,
     )
 
     private fun end(
@@ -259,9 +263,16 @@ class Journal(
                 End("finished", OUTCOME_OK, if (step.write) CONFIRMED else null, output = answer.output)
             is StepAnswer.Failed ->
                 if (step.write) {
-                    End("not_confirmed", OUTCOME_FAILED, NOT_CONFIRMED, why("target_error"), error = answer.message)
+                    End(
+                        "not_confirmed",
+                        OUTCOME_FAILED,
+                        NOT_CONFIRMED,
+                        why("target_error"),
+                        error = answer.message,
+                        code = answer.code,
+                    )
                 } else {
-                    End("failed", OUTCOME_FAILED, error = answer.message)
+                    End("failed", OUTCOME_FAILED, error = answer.message, code = answer.code)
                 }
             is StepAnswer.Wrote ->
                 End(
@@ -271,8 +282,9 @@ class Journal(
                     answer.detail,
                     answer.output,
                     answer.failure,
+                    answer.code,
                 )
-            is StepAnswer.NotSent -> End("not_sent", OUTCOME_FAILED, error = answer.message)
+            is StepAnswer.NotSent -> End("not_sent", OUTCOME_FAILED, error = answer.message, code = answer.code)
             is StepAnswer.Settled -> error("the ledger has given this step its end")
         }
 
@@ -319,7 +331,7 @@ class Journal(
             val finished =
                 c.exec(
                     "UPDATE automation.effects SET state = ?, outcome = ?, effect = ?, effect_detail = ?::jsonb, " +
-                        "output = ?::jsonb, error = ?, finished_at = clock_timestamp() " +
+                        "output = ?::jsonb, error = ?, failure_code = ?, finished_at = clock_timestamp() " +
                         "WHERE run_id = ? AND step_path = ? AND state = 'started'",
                     end.state,
                     end.outcome,
@@ -327,6 +339,7 @@ class Journal(
                     end.detail?.toString(),
                     end.output?.toString(),
                     end.error?.let(::storable),
+                    end.code?.let(::storable),
                     run,
                     path,
                 )
@@ -396,8 +409,10 @@ class Journal(
     ) {
         db.readCommitted { c ->
             c.exec(
-                "UPDATE automation.effects SET error = ? WHERE run_id = ? AND step_path = ? AND state = 'started'",
+                "UPDATE automation.effects SET error = ?, failure_code = ? " +
+                    "WHERE run_id = ? AND step_path = ? AND state = 'started'",
                 storable(cause.message ?: cause.javaClass.simpleName),
+                if (cause is StagingFailed) FailureTexts.STAGING_FAILED else FailureTexts.STEP_BROKEN,
                 run,
                 path,
             )

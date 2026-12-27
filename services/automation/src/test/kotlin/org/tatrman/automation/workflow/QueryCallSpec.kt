@@ -2,13 +2,16 @@
 package org.tatrman.automation.workflow
 
 import com.sun.net.httpserver.HttpServer
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.ManifestColumn
@@ -30,11 +33,13 @@ import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.BoundedStagingStore
 import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.automation.staging.StagingStore
 import org.tatrman.common.v1.ResponseMessage
 import org.tatrman.common.v1.Severity
 import org.tatrman.query.v1.CompileResponse
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.worker.v1.ResultBatch
+import java.io.IOException
 import java.math.BigDecimal
 import java.net.ConnectException
 import java.net.InetAddress
@@ -110,12 +115,69 @@ class QueryCallSpec :
                 "the answer of the step blocks cannot be staged: it has n bytes, and at most 10 are allowed"
         }
 
+        "a store that refuses for another reason than the size has a code; one that fails is an exception with it" {
+            fun store(failure: Exception) =
+                object : StagingStore by local {
+                    override fun putIfAbsent(
+                        path: String,
+                        bytes: ByteArray,
+                    ): Boolean = throw failure
+                }
+
+            fun sent(
+                failure: Exception,
+                maxBytes: Long = 1_000_000,
+            ) = QueryCall(
+                Asked { answer(blocks) },
+                setOf("hero/erp"),
+                BoundedStagingStore(store(failure), maxBytes),
+                100,
+            ).send(bundle, operation, step, scope, order, 1, Duration.ofSeconds(7))
+            val refused = (sent(IOException("redis.internal: no space")) as Sent.Final).answer as StepAnswer.Failed
+            refused.code shouldBe "staging-failed"
+            refused.message shouldContain "redis.internal"
+            ((sent(IOException("away"), maxBytes = 10) as Sent.Final).answer as StepAnswer.Failed).code shouldBe null
+            shouldThrow<StagingFailed> { sent(IllegalStateException("redis.internal is away")) }.message shouldBe
+                "redis.internal is away"
+        }
+
         "a column that is missing or of another type fails the step by its name" {
             val other = Table(listOf(columns[0], ManifestColumn("block_id", "text")), emptyList())
             send(Asked { answer(Table(columns.take(1), emptyList())) }).message() shouldBe
                 "the step blocks: its answer has no column block_id"
             send(Asked { answer(other) }).message() shouldBe
                 "the step blocks: its answer has the column block_id as text, which is not what is declared"
+        }
+
+        "a declared number without digits takes a column of either kind of number, and no text" {
+            val floats = WorkflowBundles.load(WorkflowBundles.compiledNow())
+            floats.pieces.values.all { it.floats } shouldBe true
+            val declared =
+                buildJsonObject {
+                    putJsonObject("schema") {
+                        putJsonObject("properties") { putJsonObject("weight") { put("type", "number") } }
+                    }
+                }
+            val weighed = step.copy(out = declared)
+            for ((type, value) in listOf(
+                "float" to 1.5,
+                "decimal" to BigDecimal("1.5"),
+                "int" to 1L,
+                "text" to "1.5",
+            )) {
+                val table = Table(listOf(ManifestColumn("weight", type)), listOf(listOf(value)))
+                val sent =
+                    QueryCall(Asked { answer(table) }, setOf("hero/erp"), local, 100)
+                        .send(floats, operation, weighed, scope, order, 20 + type.length, Duration.ofSeconds(7))
+                withClue(type) {
+                    if (type == "text") {
+                        sent.message() shouldBe
+                            "the step blocks: its answer has the column weight as text, which is not what is declared"
+                    } else {
+                        ((sent as Sent.Final).answer as StepAnswer.Done).output!!.text("rows") shouldBe "1"
+                    }
+                }
+            }
         }
 
         "only what may pass is worth another send" {
@@ -130,7 +192,7 @@ class QueryCallSpec :
                 // What `query` says of every fault it has no code for, one of `dispatch` too.
                 "query_failed" to true,
             )) {
-                val answer = StepAnswer.Failed("the step blocks was not answered: $code: no")
+                val answer = StepAnswer.Failed("the step blocks was not answered: $code: no", code = code)
                 withClue(code) {
                     send(Asked { refuse(code) }) shouldBe if (again) Sent.Again(answer) else Sent.Final(answer)
                 }
@@ -194,6 +256,7 @@ class QueryCallSpec :
                 Sent.Again(
                     StepAnswer.Failed(
                         "the step blocks was not answered: identity-unavailable: the identity provider could not be reached",
+                        code = "identity-unavailable",
                     ),
                 )
             (asked(IllegalStateException("HTTP 401")) is Sent.Final) shouldBe true
@@ -207,10 +270,17 @@ class QueryCallSpec :
                     override suspend fun compile(request: RunRequest) = error("not asked")
                 }
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            var elsewhere = 0
+            server.createContext("/elsewhere") { exchange ->
+                elsewhere++
+                exchange.sendResponseHeaders(200, -1)
+                exchange.close()
+            }
             server.createContext("/") { exchange ->
                 exchange.requestBody.use { it.readBytes() }
                 val body = """{"error":"from the provider"}""".encodeToByteArray()
                 exchange.responseHeaders.set("Content-Type", "application/json")
+                exchange.responseHeaders.set("Location", "http://127.0.0.1:${server.address.port}/elsewhere")
                 exchange.sendResponseHeaders(
                     exchange.requestURI.path
                         .substringAfter('/')
@@ -233,15 +303,16 @@ class QueryCallSpec :
                     val said = "the step blocks was not answered: identity-"
                     withClue(status) {
                         sent shouldBe
-                            if (status == 429 || status >= 500) {
+                            if (status < 400 || status == 429 || status >= 500) {
                                 val why = "unavailable: the identity provider could not be reached: HTTP $status"
-                                Sent.Again(StepAnswer.Failed(said + why))
+                                Sent.Again(StepAnswer.Failed(said + why, code = "identity-unavailable"))
                             } else {
                                 val why = "refused: the identity provider gave no token: HTTP $status"
-                                Sent.Final(StepAnswer.Failed(said + why))
+                                Sent.Final(StepAnswer.Failed(said + why, code = "identity-refused"))
                             }
                     }
                 }
+                elsewhere shouldBe 0
             } finally {
                 server.stop(0)
             }
@@ -274,6 +345,7 @@ class QueryCallSpec :
                     Sent.Again(
                         StepAnswer.Failed(
                             "the step blocks was not answered: deadline-exceeded: the query exceeded its budget",
+                            code = "deadline-exceeded",
                         ),
                     )
                 (Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(10)) shouldBe true
@@ -286,6 +358,8 @@ class QueryCallSpec :
                 val names = routes.filter { it.startsWith("hero/") }.map { it.substringAfter('/') }.sorted()
                 send(door, routes = routes).message() shouldBe
                     "the step blocks: which storage to read is not clear: the world hero routes $names"
+                ((send(door, routes = routes) as Sent.Final).answer as StepAnswer.Failed).code shouldBe
+                    "storage-unmapped"
                 door.asked shouldBe emptyList()
             }
         }

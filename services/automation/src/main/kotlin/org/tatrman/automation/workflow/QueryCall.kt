@@ -48,6 +48,11 @@ internal fun Model.ambiguous(name: String?): String? =
 /** The `def operation` that a call names; null when the model has none, or more than one. */
 internal fun Bundle.operation(name: String?): AutomationOperation? = model.operations(name).singleOrNull()
 
+/** The staging store did not take a set, and may the next time: the engine enters the step again. */
+internal class StagingFailed(
+    cause: Exception,
+) : Exception(cause.message ?: cause.javaClass.simpleName, cause)
+
 /** Where a call reads, and as whom. */
 class CallScope(
     val run: UUID,
@@ -96,18 +101,22 @@ class QueryCall(
                 }
             Sent.Final(staged(step, scope.run, attempt, answer))
         } catch (e: ValueException) {
-            failed("the step $path: ${e.message}")
+            failed("the step $path: ${e.message}", e.code)
         } catch (e: StagingRefused) {
-            failed("the answer of the step $path cannot be staged: ${e.message}")
+            val code = FailureTexts.STAGING_FAILED.takeUnless { e.tooLarge }
+            failed("the answer of the step $path cannot be staged: ${e.message}", code)
         } catch (e: AutomationException) {
             val code = ((e.detail as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull
             val reason = listOfNotNull(code, e.message).joinToString(": ")
-            val answer = StepAnswer.Failed("the step $path was not answered: $reason")
+            val answer = StepAnswer.Failed("the step $path was not answered: $reason", code = code)
             if (passing(code)) Sent.Again(answer) else Sent.Final(answer)
         }
     }
 
-    private fun failed(message: String) = Sent.Final(StepAnswer.Failed(message))
+    private fun failed(
+        message: String,
+        code: String?,
+    ) = Sent.Final(StepAnswer.Failed(message, code = code))
 
     /** The door takes a number as a floating one, and another value than the one meant would read other rows. */
     private fun exact(
@@ -124,7 +133,10 @@ class QueryCall(
     private fun storage(world: String): String {
         val routed = routes.filter { it.startsWith("$world/") }.map { it.substringAfter('/') }
         return routed.filterNot { it.startsWith("automation") }.singleOrNull()
-            ?: throw ValueException("which storage to read is not clear: the world $world routes ${routed.sorted()}")
+            ?: throw ValueException(
+                "which storage to read is not clear: the world $world routes ${routed.sorted()}",
+                FailureTexts.STORAGE_UNMAPPED,
+            )
     }
 
     private fun staged(
@@ -140,7 +152,13 @@ class QueryCall(
         val bytes = ArrowTables.encode(table)
         // Of this send alone: another one may read other rows, and what is staged does not change.
         val ref = "runs/$run/steps/${step.path}.$attempt.arrow"
-        staging.putIfAbsent(ref, bytes)
+        try {
+            staging.putIfAbsent(ref, bytes)
+        } catch (e: StagingRefused) {
+            throw e
+        } catch (e: Exception) {
+            throw StagingFailed(e)
+        }
         val set =
             buildJsonObject {
                 put("ref", ref)

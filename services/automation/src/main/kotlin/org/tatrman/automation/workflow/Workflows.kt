@@ -36,15 +36,17 @@ sealed interface StepAnswer {
         override val evaluation: JsonObject? = null,
     ) : StepAnswer
 
+    /** With a [code] the message is not this service's own, and the caller reads the code's sentence ([FailureTexts]). */
     data class Failed(
         val message: String,
         override val evaluation: JsonObject? = null,
+        val code: String? = null,
     ) : StepAnswer
 
     /**
      * A write reached its end with an [effect]. With a [failure] the step fails nevertheless. [own] is the number of the last
      * send of the entry that answers, when it can speak only of its own sends; null when the target said what became of the
-     * write, whoever sent it.
+     * write, whoever sent it. [code] is of the [failure], as at [Failed].
      */
     data class Wrote(
         val effect: String,
@@ -53,13 +55,15 @@ sealed interface StepAnswer {
         val failure: String? = null,
         override val evaluation: JsonObject? = null,
         val own: Int? = null,
+        val code: String? = null,
     ) : StepAnswer
 
-    /** Nothing of a write was started: the step fails, and there is no effect. [own] as at [Wrote]. */
+    /** Nothing of a write was started: the step fails, and there is no effect. [own] as at [Wrote], [code] as at [Failed]. */
     data class NotSent(
         val message: String,
         override val evaluation: JsonObject? = null,
         val own: Int? = null,
+        val code: String? = null,
     ) : StepAnswer
 
     /** The ledger has given the step its end meanwhile, by the run's seal or the gate; nothing is left to write. */

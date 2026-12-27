@@ -19,6 +19,7 @@ import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.journal.storable
+import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.automation.workflow.ValueException
 import java.sql.Connection
 import java.time.Duration
@@ -110,11 +111,12 @@ class Sealing(
         val outcome: String?,
         val heldBy: String?,
         val error: String?,
+        val code: String?,
     )
 
     /**
      * The reason the workflow names is refined from the ledger. A cancel wins over everything. A step that was held ends the
-     * run by what held it, and a run past its deadline is never done.
+     * run by what held it, and a run past its deadline is never done. No text from outside is in it ([FailureTexts]).
      */
     private fun failure(
         steps: List<StepRow>,
@@ -128,7 +130,8 @@ class Sealing(
             when {
                 run.cancelled -> Cause.CANCEL
                 kind == null -> Cause.DEADLINE.takeIf { run.late }
-                kind == STEP && row != null -> Cause.entries.firstOrNull { it.heldBy == row.heldBy }
+                kind == STEP && row != null ->
+                    Cause.entries.firstOrNull { it.heldBy == row.heldBy } ?: Cause.DEADLINE.takeIf { run.late }
                 kind == STEP || kind == Cause.DEADLINE.kind -> Cause.DEADLINE
                 else -> null
             }
@@ -137,11 +140,15 @@ class Sealing(
             Cause.CANCEL -> Failure(held, cause.kind, "the run was cancelled")
             Cause.DEADLINE -> {
                 val broken = steps.lastOrNull { it.error != null && it.outcome != OUTCOME_OK }
-                val failing = broken?.let { "; step ${it.path} kept failing: ${it.error}" }.orEmpty()
+                val code = broken?.code?.let { ": ${FailureTexts.shown(it)}" }.orEmpty()
+                val failing = broken?.let { "; step ${it.path} kept failing$code" }.orEmpty()
                 Failure(broken?.path ?: held, cause.kind, "the run's deadline passed$failing")
             }
             Cause.PAUSE -> Failure(step, cause.kind, "the service was paused when the run reached a write")
-            null -> kind?.let { Failure(step, it, row?.error ?: message ?: "step $step failed") }
+            null -> {
+                val error = row?.error?.let { FailureTexts.read(it, row.code) }
+                kind?.let { Failure(step, it, error ?: message ?: "step $step failed") }
+            }
         }
     }
 
@@ -150,10 +157,10 @@ class Sealing(
         run: UUID,
     ): List<StepRow> =
         c.query(
-            "SELECT step_path, outcome, held_by, error FROM automation.effects WHERE run_id = ? " +
+            "SELECT step_path, outcome, held_by, error, failure_code FROM automation.effects WHERE run_id = ? " +
                 "ORDER BY started_at, step_path",
             run,
-        ) { StepRow(it.getString(1), it.getString(2), it.getString(3), it.getString(4)) }
+        ) { StepRow(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5)) }
 
     /** `result/v1`. What no step can fill yet (decisions, refused candidates, rounds) is there and empty. */
     private fun result(
