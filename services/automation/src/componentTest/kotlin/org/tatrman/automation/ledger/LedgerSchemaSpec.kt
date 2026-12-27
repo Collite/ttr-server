@@ -39,7 +39,7 @@ class LedgerSchemaSpec :
                 "SELECT version, success FROM automation.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank",
             ) {
                 it.getString(1) to it.getBoolean(2)
-            } shouldContainExactly (1..23).map { it.toString() to true }
+            } shouldContainExactly ((1..23) + 25).map { it.toString() to true }
             migrateLedger(db) shouldBe 0
         }
 
