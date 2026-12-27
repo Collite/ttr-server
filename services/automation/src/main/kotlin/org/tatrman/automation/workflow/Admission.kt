@@ -149,7 +149,8 @@ class ServedAdmission(
                 mode = mode(deployment.runAs),
                 identity = identity,
                 user = takingPart,
-                dryRun = deployment.dryRun,
+                // A request can make its run dry, never the other way.
+                dryRun = deployment.dryRun || request.dryRun,
             )
         }
 

@@ -156,7 +156,7 @@ class Sends(
         val limit = if (repeatable) retry else 1
         var last: StepAnswer? = null
         // The answer that stands for a send that may have run, until the target itself says what became of it.
-        var unknown: StepAnswer? = null
+        var unknown: StepAnswer.Wrote? = null
         var wait = FIRST_PAUSE
         while (true) {
             val rest = Duration.ofNanos(end - now())
@@ -178,13 +178,26 @@ class Sends(
                 unknown = unconfirmed((counted as Leave.Go).why)
             }
             when (val sent = send(attempt, Duration.ofNanos(end - now()))) {
-                is Sent.Final -> return unknown?.takeIf { sent.ofThisSend } ?: sent.answer
+                is Sent.Final -> return unknown?.takeIf { sent.ofThisSend }?.after(sent.answer) ?: sent.answer
                 is Sent.Again -> {
                     if (sent.otherwise is StepAnswer.Wrote) unknown = sent.otherwise
-                    last = unknown ?: sent.otherwise
+                    last = unknown?.takeIf { it !== sent.otherwise }?.after(sent.otherwise) ?: sent.otherwise
                 }
             }
         }
+    }
+
+    /** This answer stands, and the protocol has what a [later] send met beside it. */
+    private fun StepAnswer.Wrote.after(later: StepAnswer): StepAnswer {
+        val met =
+            when (later) {
+                is StepAnswer.Wrote -> mapOf("outcome" to JsonPrimitive(later.effect)) + later.detail.orEmpty()
+                is StepAnswer.NotSent ->
+                    mapOf("outcome" to JsonPrimitive("not_sent"), "message" to JsonPrimitive(storable(later.message)))
+                else -> emptyMap()
+            }
+        val all = JsonObject(met + later.evaluation.orEmpty())
+        return copy(evaluation = JsonObject(evaluation.orEmpty() + ("later" to all)))
     }
 
     private fun unconfirmed(why: String) = StepAnswer.Wrote(Journal.NOT_CONFIRMED, Journal.why(why))

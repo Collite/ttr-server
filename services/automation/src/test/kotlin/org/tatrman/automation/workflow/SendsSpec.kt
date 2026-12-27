@@ -132,9 +132,9 @@ class SendsSpec :
         "after a lost answer, a send that was refused or not sent does not say that nothing ran" {
             val refused = Sent.Final(StepAnswer.Wrote("refused", failure = "no grant"), ofThisSend = true)
             for (second in listOf(refused, NOT_SENT)) {
-                Rig().perform(LOST, second, NOT_SENT) shouldBe unanswered()
+                Rig().perform(LOST, second, NOT_SENT).effect() shouldBe unanswered().effect()
                 // The lost one was sent by an entry before this.
-                Rig(before = 1).perform(second, NOT_SENT) shouldBe
+                Rig(before = 1).perform(second, NOT_SENT).effect() shouldBe
                     StepAnswer.Wrote("done_not_confirmed", json("""{"why": "restart"}"""))
                 Rig().perform(second, NOT_SENT, NOT_SENT) shouldBe
                     if (second is Sent.Final) second.answer else NOT_SENT.otherwise
@@ -153,11 +153,34 @@ class SendsSpec :
             for (table in listOf(outcomes, strict)) {
                 val lost = table.of(CallOutcome.NoAnswer("cut"))
                 for (second in sequences) {
-                    withClue("$second") { Rig().perform(lost, table.of(second)) shouldBe unanswered() }
+                    withClue("$second") {
+                        Rig().perform(lost, table.of(second)).effect() shouldBe unanswered().effect()
+                    }
                 }
                 val answered = table.of(CallOutcome.Returned(1, back)) as Sent.Final
                 Rig().perform(lost, answered) shouldBe answered.answer
             }
+        }
+
+        "the protocol keeps what the later send met" {
+            fun later(outcome: CallOutcome): Map<String, String> {
+                val answer = Rig(before = 1).perform(outcomes.of(outcome), outcomes.of(outcome))
+                val later = answer.evaluation.orEmpty()["later"] as? JsonObject
+                return later.orEmpty().mapValues { (it.value as JsonPrimitive).content }
+            }
+            later(CallOutcome.Refused("rule 7", "no grant")) shouldBe
+                mapOf("outcome" to "refused", "refusedBy" to "policy", "whose" to "rule 7", "reason" to "no grant")
+            later(CallOutcome.NotSent("no worker", again = false)) shouldBe
+                mapOf("outcome" to "not_sent", "message" to "the call was not sent: no worker")
+            later(CallOutcome.NotSent("no worker", again = true)) shouldBe
+                mapOf("outcome" to "not_sent", "message" to "the call was not sent: no worker")
+            later(CallOutcome.TargetError("SP001", "locked")) shouldBe
+                mapOf(
+                    "outcome" to "done_not_confirmed",
+                    "why" to "target_error",
+                    "code" to "SP001",
+                    "message" to "locked",
+                )
         }
 
         "a write without a key is sent once, also when it was not sent at all" {
@@ -197,6 +220,9 @@ class SendsSpec :
 private val DONE = Sent.Final(StepAnswer.Wrote("done_confirmed"))
 private val LOST = Sent.Again(unanswered())
 private val NOT_SENT = Sent.Again(StepAnswer.NotSent("no worker"))
+
+/** The answer without what is for the protocol only. */
+private fun StepAnswer.effect() = (this as StepAnswer.Wrote).copy(evaluation = null)
 
 private fun unanswered() =
     StepAnswer.Wrote(

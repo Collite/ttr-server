@@ -104,6 +104,7 @@ class EveryClient(
             ) = Admitted(
                 request.workflow?.let(workflows::named)
                     ?: throw RequestRefused(RequestErrorCode.WORKFLOW_UNKNOWN, "no such workflow"),
+                dryRun = request.dryRun,
             )
         }
 }
@@ -127,7 +128,8 @@ class WorkflowRig(
         id: String,
         order: Int = 1,
         workflow: String = WORKFLOW,
-    ): UUID = runs.request(CALLER, RunRequest(workflow, key = key(order), requestId = id).body()).id
+        dry: Boolean = false,
+    ): UUID = runs.request(CALLER, RunRequest(workflow, key = key(order), requestId = id, dryRun = dry).body()).id
 
     fun result(run: UUID): JsonObject? = runs.read(CALLER, run.toString()).result
 

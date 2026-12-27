@@ -23,6 +23,7 @@ data class RunRequest(
     val callback: Callback? = null,
     val origin: String? = null,
     val deployment: String? = null,
+    val dryRun: Boolean = false,
 ) {
     @Serializable
     data class Callback(
@@ -49,13 +50,15 @@ data class RunRequest(
     fun contentHash(user: String? = null): String {
         val content =
             JsonObject(
-                mapOf(
+                listOfNotNull(
                     "workflow" to JsonPrimitive(workflow),
                     "recipe" to JsonPrimitive(recipe),
                     "key" to key,
                     "deployment" to JsonPrimitive(deployment),
                     "user" to JsonPrimitive(user),
-                ),
+                    // Left out when it is not asked for: the ids that were used before it keep their content.
+                    ("dryRun" to JsonPrimitive(true)).takeIf { dryRun },
+                ).toMap(),
             )
         return MessageDigest
             .getInstance("SHA-256")
@@ -66,8 +69,8 @@ data class RunRequest(
     companion object {
         private val JSON = Json { ignoreUnknownKeys = true }
 
-        /** Fields of the contract that this version does not take: passed over, a dry run would write. */
-        private val NOT_YET = listOf("dryRun", "slot")
+        /** Fields of the contract that this version does not take: passed over, the request would mean another one. */
+        private val NOT_YET = listOf("slot")
 
         /** A body as it was sent; refused with 400 unless it is a request. */
         fun parse(body: String): RunRequest {

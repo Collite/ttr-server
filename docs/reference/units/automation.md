@@ -75,10 +75,10 @@ require the bearer. `{id}` is a run UUID.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
+| POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?, dryRun?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
 
-A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run) and [Values between steps](#values-between-steps).
+A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query`, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps) and [Calls](#calls).
 
 **Queries and lists**
 
@@ -164,8 +164,8 @@ same process. A caller asks for a run and reads one result. The caller's own `re
 harmless:
 
 - An id belongs to the client the token was issued to (`azp`, else `client_id`). Another client's run is `404 request_unknown`.
-- The same id with the same content is the same run. The content is the workflow, the key, the deployment and the user; the order
-  of names and the spelling of a number (`1`, `1.0`) do not matter. A word or number that JSON does not have, such as
+- The same id with the same content is the same run. The content is the workflow, the key, the deployment, the user and
+  `dryRun: true`; the order of names and the spelling of a number (`1`, `1.0`) do not matter. A word or number that JSON does not have, such as
   `TRUE` or `01`, is `400 bad-request`. The callback and the origin are not part of it.
 - The same id with another content is `409 request_id_conflict`. An id is never freed, also not by a failed run: another
   try is a new request with a new id.
@@ -180,7 +180,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 |---|---|
 | `401 unauthenticated` | the caller's token does not verify |
 | `403 client_unknown` | no `def client` of the served world has the token's client as its `keycloak_client` |
-| `400 bad-request` | the body is no request; `detail.problem` says why. `dryRun` and `slot` are refused too, whatever their value: this version has neither |
+| `400 bad-request` | the body is no request; `detail.problem` says why. `slot` is refused too, whatever its value: this version does not have it |
 | `403 impersonation_not_allowed` | there is a user, and the client has no `may_impersonate: true` |
 | `401 unauthenticated` | the user's token does not verify |
 | `403 user_not_allowed` | the user's token is a service's, the client's own included, not a person's: `detail.reason` is `not_a_person`. Or the user has none of the client's `user_roles`; a client without `user_roles` admits no user |
@@ -231,18 +231,26 @@ whether a step may run when the engine enters it, for the first time or again:
 | none | The row is written as started, then the step runs. |
 | finished | The step keeps its answer and does not run. |
 | started, and a repeat does no harm (every read; a write that says so of itself) | The step runs again. |
+| started, but the write never left | The step runs again. |
 | started, any other write | Nothing is sent. The effect is `done_not_confirmed` and the run goes on. |
 
 **The deadline.** The engine fires a run's deadline on one of its step threads, and a step holds its thread for its whole
 call. So `engine.deadlineThreads` threads of the service's own look for due deadlines every `engine.deadlineEveryMs` and
 seal the run, also while every step thread is in a call. A deadline that cannot be kept, for example because the database is
 away, is logged once and tried again after a pause that grows from `engine.deadlineEveryMs` to 30 seconds; it holds up no
-other run. A call still in flight then is not cut off: its answer changes nothing any more.
+other run. A call still in flight then is not cut off: its answer changes nothing any more. That of a write is
+kept in the run's protocol, section `addendum`, as a `late_answer`.
 
 A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
 deadline, and the first end wins. The result says `done` or `failed`; a failed run names the `step`, the `kind` (`step` or
-`deadline`) and a `message`. `effects` lists every write that may have happened: `done_confirmed`, or `done_not_confirmed`
-with `why` (`restart`, `no_answer`, `target_error` or `deadline`).
+`deadline`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
+with `why` (`restart`, `no_answer`, `target_error`, `undeclared_code` or `deadline`), and those that were `refused` or, in a
+dry run, `skipped`.
+
+**A dry run.** With `dryRun: true` in the request, or `dry_run` at the deployment, reads are made and no write is sent: its
+effect is `skipped` and the run goes on. A request can make a run dry, never the other way. What the write would have
+answered is null, so a `return` that requires it fails the run. In the protocol the steps after a skipped write have
+`afterSkippedWrite`.
 
 The engine's tables hold the run's id, its deadline, each step's outcome (`ok` or `failed`) and the name of the branch an `if` or
 a `switch` took, and no business data.
@@ -278,6 +286,24 @@ be carried out yet, and its workflow is not admitted.
 
 The branch a step took is kept with its answer, so a step that is entered again takes the same one. The run's protocol has the
 `inputs` and the `value` of each step.
+
+### Calls
+
+A `call` performs an operation of the model. This version makes the calls of operations of the kind `query`; any other kind, and a
+call that needs an approval, is not admitted.
+
+- **What it reads, and as whom.** The query runs through `query` with the step's values bound as parameters, never written into its
+  text. It runs as the identity the run was admitted with, and with that identity's row security. The world must route exactly
+  one storage beside the service's own.
+- **The answer is a set.** It is staged as one file, and the journal keeps its reference and its number of rows. No later step
+  can read a set yet. An answer with more than `query.maxLimit` rows, or larger than `staging.maxOutputBytes`, fails the
+  step, which names itself and the limit; a set is never cut. So does an answer without a declared column.
+- **Numbers.** `query` takes a number as a 64-bit float. A decimal that this would change fails the step.
+- **How often it is sent.** `retry` counts the sends of the step, `calls.defaultRetry` where nothing says it, and `none` is one
+  send. A read that got no answer is sent again. After a restart a read is sent once more, whatever the count.
+- **How long it takes.** The step's time-out covers all sends of one entry into it, never past the run's deadline. Between two
+  sends it waits 200 ms, then twice as long each time. So a second send helps after a quick loss, such as a dead worker; a
+  target that is silent for the whole time-out gets one send.
 
 ## The served bundle
 
@@ -323,6 +349,8 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | two clients with one `keycloak_client`, or two deployments of one name | also in two worlds |
 | a deployment's `deadline` is not above zero | or in a unit the service does not know |
 | a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |
+| a `call` is answered later (`mode: async`) | this version makes no such call |
+| a step's `retry` is neither `none` nor a number above zero | |
 | a step's time-out is above `engine.longestStepSeconds` | or in a unit the service does not know |
 | a text of the model uses what the grammar has cut | since 0.12.0 also `def program`, `program:` of a grant or a deployment, and `def approval program`; the finding names what replaces it |
 | two bundles have a process of one key | |
@@ -353,7 +381,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DOOR_WRITE_ROUTES` (`door.writeRoutes`) | empty | The same shape for row writes; never falls back to `door.routes`. Each alias needs a writable world in `query`. |
 | `AUTOMATION_DOOR_SIDECAR_URL` (`door.sidecarUrl`) | unset | Loaded, not used by the current code. |
 | `AUTOMATION_DOOR_IRIS_URL` (`door.irisUrl`) | unset | Base URL of the agent front for the `golem` lane of `POST /automation/query`; unset disables that lane. |
-| `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. |
+| `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read. |
 | `AUTOMATION_PG_SCHEMAS` (`pgSchemas`) | empty | `world=schema` pairs: where refresh creates each world's model tables in the service's database. An unmapped world refuses refresh with `422 bundle-invalid`. |
 | `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. |
 | `AUTOMATION_WORLD_ZONES` (`worldZones`) | empty | `world=Region/City` pairs: the zone an `expect` row's `due` date is computed in. Unmapped worlds use UTC; a fixed offset or unknown zone stops the start. |
@@ -386,6 +414,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.deadlineThreads` / `deadlineEveryMs` | `2` / `500` | Threads beside the step threads that seal a run at its deadline (0 to 16), and how often each looks. With `0` a run whose deadline passes while every step thread is in a call is sealed late. |
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
+| `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
 | `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |

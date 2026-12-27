@@ -325,11 +325,16 @@ class WorkflowBundleLoadSpec :
             }
         }
 
-        "a task that waits for a call answered later loads" {
-            val dir = WorkflowBundles.copy()
-            dir.edit(manifest("release_order")) { it.replace("\"mode\": \"sync\"", "\"mode\": \"async\"") }
-            dir.withTask("receiveTask", "read_tail__wait")
-            WorkflowBundles.load(dir).pieces.keys shouldContain "release_order"
+        fun answeredLater(vararg steps: String) =
+            steps.map {
+                "bundle release_order: step $it is answered later, and this Server makes no such call"
+            }
+
+        "a call that is answered later refuses the commit; the task that waits for it is no second reason" {
+            refusal {
+                edit(manifest("release_order")) { it.replace("\"mode\": \"sync\"", "\"mode\": \"async\"") }
+                withTask("receiveTask", "read_tail__wait")
+            } shouldBe answeredLater("read_type", "release", "read_tail")
         }
 
         "a second task of a call that is answered at once refuses the commit: the call would be made twice" {
@@ -351,18 +356,28 @@ class WorkflowBundleLoadSpec :
         }
 
         "a task of a step is found by the end of its id, whatever the step is called" {
-            val dir = WorkflowBundles.copy()
-            dir.edit(manifest("release_order")) {
-                it.replace("\"read_tail\"", "\"a_\"").replace("\"mode\": \"sync\"", "\"mode\": \"async\"")
-            }
-            dir.editBpmn("release_order") {
-                it
-                    .replace("\"read_tail\"", "\"a_\"")
-                    .replace("<endEvent id=\"ttr_end\">", "<serviceTask id=\"a___done\"/><endEvent id=\"ttr_end\">")
-            }
-            val piece = WorkflowBundles.load(dir).pieces.getValue("release_order")
-            piece.stepAt(WorkflowBundles.RELEASE_ORDER, "a___done")?.name shouldBe "a_"
-            piece.stepAt(WorkflowBundles.RELEASE_ORDER, "a___other").shouldBeNull()
+            val end = "<endEvent id=\"ttr_end\">"
+
+            fun with(task: String): List<String> =
+                refusal {
+                    edit(manifest("release_order")) {
+                        it
+                            .replace("\"read_tail\"", "\"a_\"")
+                            .replace("\"mode\": \"sync\"", "\"mode\": \"async\"")
+                    }
+                    editBpmn("release_order") {
+                        it
+                            .replace("\"read_tail\"", "\"a_\"")
+                            .replace(end, "<serviceTask id=\"$task\"/>$end")
+                    }
+                }
+            val calls = answeredLater("read_type", "release", "a_")
+            with("a___done") shouldBe calls
+            with("a___other") shouldBe
+                listOf(
+                    "bundle release_order: the process ${WorkflowBundles.RELEASE_ORDER} has the activity a___other, " +
+                        "which is no step of the manifest",
+                ) + calls
         }
 
         "two steps of one name, a step without a name and one of an unknown kind refuse the commit" {

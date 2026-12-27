@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.ManifestColumn
+import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.runner.ArrowTables
@@ -119,6 +120,42 @@ class CallStepsSpec :
                 door.asked.size shouldBe 3
                 b.output(run).text("ref") shouldBe "runs/$run/steps/a_.3.arrow"
                 b.rig.journal(run).first() shouldBe "a_ finished ok - 3"
+            }
+        }
+
+        "a later step reads what became of a write, also when a dry run skipped it" {
+            val effect = """{"ref": "a_.effect", "set": false}"""
+            dir.resolve(WorkflowBundles.manifest("trailing_names")).let {
+                it.writeText(
+                    it
+                        .readText()
+                        .replace("\"write\": false", "\"write\": true")
+                        .replace("CAST(7 AS BIGINT)", "CASE :w WHEN 'refused' THEN 1 WHEN 'skipped' THEN 2 END")
+                        .replace(Regex("(\"expr\": .*\\s*\"in\": )\\{\\s*\\}"), "$1{\"w\": $effect}"),
+                )
+            }
+            val refusing =
+                object : Performers by ValuePerformers {
+                    override fun within(bundle: Bundle) = this
+
+                    override fun of(kind: String) =
+                        if (kind == "call") {
+                            Performer { _, _, _ -> StepAnswer.Wrote("refused", JsonObject(emptyMap())) }
+                        } else {
+                            ValuePerformers.of(kind)
+                        }
+                }
+            BundleReplica("r0", { WorkflowBundles.checkout(dir) }, refusing).use { b ->
+                b.refresh()
+                b.rig.engine.start()
+                for ((dry, read) in listOf(false to "1", true to "2")) {
+                    val body =
+                        """{"workflow": "trailing_names", "requestId": "$dry", "key": {"order": 1}, "dryRun": $dry}"""
+                    val run = b.rig.runs.request(WorkflowRig.CALLER, body)
+                    val result = b.rig.sealed(run.id)
+                    val returned = result.getValue("returned").jsonObject
+                    returned.text("blocks") shouldBe read
+                }
             }
         }
 

@@ -111,6 +111,13 @@ internal class Reference(
 
     /** Null when the manifest declares no such value. */
     val type: ValueType? =
+        if (step?.kind == WorkflowStep.CALL && step.writes == true && field in OF_A_WRITE) {
+            ValueType.TEXT
+        } else {
+            declared(piece)
+        }
+
+    private fun declared(piece: LoadedPiece): ValueType? =
         ValueType.of(
             when {
                 ofRequest ->
@@ -128,6 +135,9 @@ internal class Reference(
 
     private companion object {
         const val REQUEST = "request"
+
+        /** What every write answers beside what its operation declares; the manifest does not list them. */
+        val OF_A_WRITE = setOf("effect", "refusedBy", "reason")
     }
 }
 
@@ -148,8 +158,11 @@ internal object RunValues {
             paths
                 .flatMap { path ->
                     c.query(
-                        "SELECT output::text FROM automation.effects " +
-                            "WHERE run_id = ? AND step_path = ? AND output IS NOT NULL",
+                        // What became of a write is read by its step's name, as its outputs are.
+                        "SELECT (coalesce(output, '{}') || CASE WHEN effect IS NULL THEN '{}' ELSE " +
+                            "jsonb_build_object('effect', effect, 'refusedBy', effect_detail -> 'refusedBy', " +
+                            "'reason', effect_detail -> 'reason') END)::text " +
+                            "FROM automation.effects WHERE run_id = ? AND step_path = ?",
                         run,
                         path,
                     ) { path to json(it.getString(1)) }

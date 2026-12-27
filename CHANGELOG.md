@@ -29,6 +29,16 @@ outside this repo could notice is in.
   decimal, whatever its value.
 - **`automation`: a key it does not know in a declared request or result no longer stops the workflow.** It is passed over and
   named in the warnings of the load.
+- **`automation`: a workflow can call an operation of the kind `query`.** The query runs with the step's values bound, as the
+  identity the run was admitted with. Its rows are staged as one set; no later step can read a set yet. A call that got no
+  answer is sent again, up to `retry` times or the new `calls.defaultRetry` (3), inside the step's time-out. More in the
+  [reference](docs/reference/units/automation.md#calls).
+- **`automation`: a request can ask for a dry run with `dryRun: true`.** Reads are made and every write is `skipped`. A
+  deployment with `dry_run` stays dry whatever the request says. Until now the field was refused with `400`.
+- **`automation`: a commit with a call that is answered later (`mode: async`) is refused at the refresh**, and so is one with a
+  `retry` that is neither `none` nor a number above zero. Until now it was loaded, and its requests were answered `501`.
+- **`automation`: a write's answer that comes after its run was sealed is kept** in the run's protocol, in the new section
+  `addendum`. The update brings one migration, `V22`.
 - **`automation`: outputs kept in a staging store have an expiry and a largest size.** What is written to `redis` goes by
   itself after `staging.expiryHours` (72). **With `redis` the service does not start when `retention.stagingHours` is as long or
   longer**: where you set that to 72 or more, set the new value higher with the update. An output over

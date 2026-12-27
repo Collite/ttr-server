@@ -296,6 +296,7 @@ internal class PieceReader(
             step.kind != WorkflowStep.CALL -> null
             step.writes == null -> "step ${step.path} does not say whether it writes"
             step.operation.isNullOrBlank() -> "step ${step.path} names no operation"
+            step.mode == "async" -> "step ${step.path} is answered later, and this Server makes no such call"
             else -> null
         }
 

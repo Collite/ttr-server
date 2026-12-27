@@ -37,6 +37,7 @@ sealed interface Entry {
 internal data class LockedRun(
     val sealed: Boolean,
     val late: Boolean,
+    val dry: Boolean,
 )
 
 internal fun lockRun(
@@ -45,9 +46,10 @@ internal fun lockRun(
 ): LockedRun =
     c
         .query(
-            "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline FROM automation.runs WHERE id = ? FOR UPDATE",
+            "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline, dry_run FROM automation.runs " +
+                "WHERE id = ? FOR UPDATE",
             run,
-        ) { LockedRun(it.getBoolean(1), it.getBoolean(2)) }
+        ) { LockedRun(it.getBoolean(1), it.getBoolean(2), it.getBoolean(3)) }
         .single()
 
 /** One entry of a workflow run's protocol; the caller holds the run's row. */
@@ -92,6 +94,7 @@ class Journal(
                 state.sealed -> Entry.Answered(OUTCOME_FAILED)
                 row != null && row.state != "started" -> Entry.Answered(row.outcome ?: OUTCOME_FAILED, row.output)
                 state.late -> notPerformed(c, run, path, step, instance, row)
+                state.dry && step.write -> skipped(c, run, path, step, instance)
                 row == null -> {
                     insert(c, run, path, step, instance, "started")
                     Entry.Perform(step.firstAttempt)
@@ -200,6 +203,7 @@ class Journal(
         db.readCommitted { c ->
             if (lockRun(c, run).sealed) {
                 log.info("run {}: the answer of step {} came after the run was sealed", run, path)
+                if (step.write) lateAnswer(c, run, path, step, attempt, end)
                 return@readCommitted
             }
             val finished =
@@ -224,6 +228,31 @@ class Journal(
         return end.outcome
     }
 
+    /** The result and the row stay as they were sealed; whoever looks into the write finds here what became of it. */
+    private fun lateAnswer(
+        c: Connection,
+        run: UUID,
+        path: String,
+        step: Step,
+        attempt: Int,
+        end: End,
+    ) = protocol(
+        c,
+        run,
+        "addendum",
+        buildJsonObject {
+            put("what", "late_answer")
+            put("step", path)
+            put("attempt", if (step.counted) row(c, run, path)?.attempt ?: attempt else attempt)
+            step.operation?.let { put("operation", it) }
+            put("state", end.state)
+            end.effect?.let { put("effect", it) }
+            end.detail?.let { put("detail", it) }
+            end.output?.let { put("output", it) }
+            end.error?.let { put("error", storable(it)) }
+        },
+    )
+
     /** An exception on its way to the engine, which enters the step again when the job's lock has lapsed. */
     fun broke(
         run: UUID,
@@ -238,6 +267,25 @@ class Journal(
                 path,
             )
         }
+    }
+
+    /** A dry run sends no write: its step succeeds, and the steps after it say that it was skipped. */
+    private fun skipped(
+        c: Connection,
+        run: UUID,
+        path: String,
+        step: Step,
+        instance: String,
+    ): Entry {
+        insert(c, run, path, step, instance, "skipped")
+        c.exec(
+            "UPDATE automation.effects SET attempt = 0, outcome = '$OUTCOME_OK', effect = '$SKIPPED', " +
+                "finished_at = clock_timestamp() WHERE run_id = ? AND step_path = ?",
+            run,
+            path,
+        )
+        stepEntry(c, run, path, step, 0, OUTCOME_OK)
+        return Entry.Answered(OUTCOME_OK)
     }
 
     /** The deadline has passed: nothing starts, and nothing already started is sent again. */
@@ -338,10 +386,25 @@ class Journal(
                 row.effect?.let { put("effect", it) }
                 row.heldBy?.let { put("heldBy", it) }
                 row.error?.let { put("error", it) }
+                if (afterSkippedWrite(c, run, path)) put("afterSkippedWrite", true)
                 evaluation?.forEach { (name, value) -> put(name, value) }
             },
         )
     }
+
+    /** What such a step read may not be what it would have been. */
+    private fun afterSkippedWrite(
+        c: Connection,
+        run: UUID,
+        path: String,
+    ): Boolean =
+        c
+            .query(
+                "SELECT EXISTS (SELECT 1 FROM automation.effects WHERE run_id = ? AND step_path <> ? AND state = 'skipped')",
+                run,
+                path,
+            ) { it.getBoolean(1) }
+            .single()
 
     private data class Row(
         val state: String,
@@ -384,6 +447,7 @@ class Journal(
     companion object {
         internal const val CONFIRMED = "done_confirmed"
         internal const val NOT_CONFIRMED = "done_not_confirmed"
+        internal const val SKIPPED = "skipped"
 
         internal fun why(reason: String) = JsonObject(mapOf("why" to JsonPrimitive(reason)))
     }

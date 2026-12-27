@@ -5,6 +5,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -125,6 +126,54 @@ class CallSendsSpec :
                 result.getValue("failure").jsonObject.text("kind") shouldBe "deadline"
                 result.effects().map { it.getValue("effect") } shouldBe listOf(JsonPrimitive("done_not_confirmed"))
                 door.sends.size shouldBe 1
+            }
+        }
+
+        "an answer after the seal goes into the protocol's addendum, and changes nothing else" {
+            run(keyed = true, Meets.Answer(done)) { rig, door ->
+                door.onSend = {
+                    val id = UUID.fromString(it.key!!.substringBefore('/'))
+                    rig.due(id)
+                    rig.sealed(id)
+                }
+                val run = rig.request("r")
+                val result = rig.sealed(run)
+                result.getValue("failure").jsonObject.text("kind") shouldBe "deadline"
+                result.effects() shouldBe listOf(texts("effect" to "done_not_confirmed", "why" to "deadline"))
+                val journal = rig.journal(run)
+                val late =
+                    await("the late answer is recorded") {
+                        rig
+                            .rows(
+                                "SELECT payload::text FROM automation.run_protocol WHERE run = ? AND section = 'addendum'",
+                                run,
+                            ) { Json.parseToJsonElement(it.getString(1)).jsonObject }
+                            .singleOrNull()
+                    }
+                listOf("what", "step", "attempt", "state", "effect").map(late::text) shouldBe
+                    listOf("late_answer", "release", "1", "finished", "done_confirmed")
+                rig.result(run) shouldBe result
+                rig.journal(run) shouldBe journal
+            }
+        }
+
+        "a dry run sends no write, goes on, and marks the steps after it" {
+            val door = StandInDoor("action_id")
+            val steps =
+                linkedMapOf("before" to read(), "release" to step(door, keyed = true), "after" to read())
+            WorkflowRig.rig(StandIns(steps)) { rig ->
+                val run = rig.request("r", dry = true)
+                val result = rig.sealed(run)
+                listOf("status", "dryRun").map(result::text) shouldBe listOf("done", "true")
+                result.effects() shouldBe listOf(texts("effect" to "skipped"))
+                door.sends.size shouldBe 0
+                rig.journal(run) shouldContainExactly
+                    listOf("before finished ok - 1", "release skipped ok skipped 0", "after finished ok - 1")
+                rig.rows(
+                    "SELECT concat_ws(' ', payload ->> 'step', payload ->> 'afterSkippedWrite') " +
+                        "FROM automation.run_protocol WHERE run = ? AND section = 'step' ORDER BY seq",
+                    run,
+                ) { it.getString(1) } shouldContainExactly listOf("before", "release", "after true")
             }
         }
 
