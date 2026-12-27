@@ -67,6 +67,23 @@ class HealthRoutesSpec :
             }
         }
 
+        "without the ledger the report says what the installation's own switch says" {
+            for (installation in listOf(true, false)) {
+                healthReport(
+                    FakeSources(db = false, paused = !installation, installation = installation),
+                ).paused shouldBe
+                    installation
+                testApplication {
+                    application {
+                        install(ContentNegotiation) { json() }
+                        routing { healthRoutes(FakeSources(abandonedFailure = true, installation = installation)) }
+                    }
+                    Json.parseToJsonElement(client.get("/automation/health").bodyAsText()).jsonObject["paused"] shouldBe
+                        JsonPrimitive(installation)
+                }
+            }
+        }
+
         "a source that throws answers DOWN rather than a 500" {
             testApplication {
                 application {
@@ -86,6 +103,7 @@ private class FakeSources(
     private val refreshFailed: Boolean = false,
     private val paused: Boolean = false,
     private val abandonedFailure: Boolean = false,
+    private val installation: Boolean = false,
 ) : HealthSources {
     override fun dbReachable() = db
 
@@ -95,5 +113,7 @@ private class FakeSources(
 
     override fun refreshFailed() = refreshFailed
 
-    override fun paused() = paused
+    override fun paused() = if (db) paused else error("the ledger is away")
+
+    override fun pausedByInstallation() = installation
 }

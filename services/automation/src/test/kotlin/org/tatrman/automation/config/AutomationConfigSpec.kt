@@ -291,6 +291,14 @@ class AutomationConfigSpec :
             e.message shouldContain "'lonely'"
         }
 
+        "who may pause: names separated by commas, nobody unless they are given; it needs an audience" {
+            load(required).ops.pauseRoles shouldBe emptySet()
+            val roles = "\nautomation.ops.pauseRoles = \"operators, on-call\""
+            load("$required\nautomation.auth.audience = automation$roles").ops.pauseRoles shouldBe
+                setOf("operators", "on-call")
+            shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
+        }
+
         "connections: HOCON first, the TTR_CONN_<NAME> env over it; other env ignored" {
             val c =
                 load(

@@ -60,6 +60,8 @@ class CallerSpec :
                 override fun refreshFailed() = false
 
                 override fun paused() = false
+
+                override fun pausedByInstallation() = false
             }
 
         fun ApplicationTestBuilder.service() {

@@ -184,6 +184,79 @@ class ReplicasSpec :
             }
         }
 
+        "a pause set on one replica holds the writes of the other and refuses its requests, until it ends" {
+            val settings =
+                """
+                automation.engine.threads = 1
+                automation.auth.audience = "${TestRealm.AUDIENCE}"
+                automation.ops.pauseRoles = "pausers"
+                """.trimIndent()
+            val pauser = realm.person(roles = listOf("pausers"))
+
+            fun Replica.pause(body: String): JsonObject {
+                val answer = put("/automation/pause", body, pauser)
+                withClue(answer.body()) { answer.statusCode() shouldBe 200 }
+                return json(answer.body())
+            }
+            Replica("r0", dir, realm, settings).use { a ->
+                Replica("r1", dir, realm, settings).use { b ->
+                    listOf(a, b).forEach { it.ready() }
+                    a.get("/automation/pause", operator).statusCode() shouldBe 403
+                    // One write is in flight on the first replica's one thread, and its queue has the other runs.
+                    val runs = (1..4).map { a.request("paused-$it") }
+                    val inFlight = await("a write is in flight") { runs.singleOrNull(a::entered) }
+
+                    val protocol = { a.get("/automation/runs/$inFlight/protocol", client).statusCode() }
+                    val before = protocol()
+
+                    val state = b.pause("""{"paused": true, "reason": "stocktaking"}""")
+                    listOf("paused", "reason", "by", "static").map(state::text) shouldBe
+                        listOf("true", "stocktaking", "maya", "false")
+                    json(a.get("/automation/pause", pauser).body()) shouldBe state
+
+                    listOf(a, b).forEach { it.open() }
+                    // Its gate was passed before the pause.
+                    a.sealed(inFlight, Duration.ofSeconds(20)).text("status") shouldBe "done"
+                    val held = runs - inFlight
+                    val results = held.map { a.sealed(it, Duration.ofSeconds(20)) }
+                    for ((run, result) in held.zip(results)) {
+                        result.getValue("failure").jsonObject.text("kind") shouldBe "paused"
+                        result.getValue("effects").jsonArray.size shouldBe 0
+                        journal(run).size shouldBe 2
+                        listOf(a, b).map { it.entered(run) } shouldBe listOf(false, false)
+                    }
+                    withClue("held by the replica that was not told") {
+                        held.any { "release r0 -" in journal(it) } shouldBe true
+                    }
+
+                    val known = """{"workflow": "$WORKFLOW", "key": {"order": 1}, "requestId": "paused-1"}"""
+                    for (refused in listOf(
+                        a.post("/automation/requests", known.replace("paused-1", "new"), client),
+                        a.post("/automation/requests", known, client),
+                        a.post("/automation/requests", known),
+                        a.post("/automation/query", "{}", client),
+                        a.post("/automation/query", "{}"),
+                    )) {
+                        refused.statusCode() shouldBe 503
+                        refused.body() shouldContain "\"paused\""
+                        refused.headers().firstValue("Retry-After").get() shouldBe "30"
+                    }
+                    LedgerTestDb.ready().getDataSource().readCommitted { c ->
+                        c.query("SELECT count(*) FROM automation.admission_refusals") { it.getInt(1) }
+                    } shouldBe listOf(0)
+                    a.get("/automation/requests/$inFlight", client).statusCode() shouldBe 200
+                    withClue("answered as without the pause") { protocol() shouldBe before }
+                    json(a.get("/automation/health").body()).text("paused") shouldBe "true"
+                    json(a.get("/automation/", operator).body()).text("paused") shouldBe "true"
+
+                    b.pause("""{"paused": false}""").text("paused") shouldBe "false"
+                    val next = listOf(a, b).mapIndexed { i, replica -> replica.request("after-$i") }
+                    next.forEach { b.sealed(it, Duration.ofSeconds(20)).text("status") shouldBe "done" }
+                    held.map { json(a.get("/automation/requests/$it", client).body()) } shouldBe results
+                }
+            }
+        }
+
         "a replica whose staging is a directory of its own does not start beside others" {
             Replica("r0", dir, realm, "automation.replicas = 2").use { a ->
                 withClue("it must not go on") { a.ended(Duration.ofSeconds(60)) shouldBe true }
