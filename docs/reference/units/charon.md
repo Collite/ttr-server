@@ -119,6 +119,21 @@ never raise it; a larger `max_bytes` is no error. A move above the cap answers `
 stores nothing, and says when it was the server's cap. For object storage and Redis the cap holds for the finished value with
 the header of each batch, before it is sent. For a table and a worker it holds for the data that charon has read.
 
+For a worker every byte that is sent counts, the schema before each batch included.
+
+**Memory.** All moves share the memory of the pod. A move whose source is a blob asks for its size first, and waits until
+there is room before it reads anything, so it holds nothing while it waits. The size of a table or of a worker's frame is
+not known beforehand: such a move asks for room when its value is built, and while it waits it holds its rows outside the
+heap, under a limit of their own, and the connection to its database. Waiting moves can so take every connection of a pool
+(`pool.max`); the next move on it waits up to 30 seconds for a connection and then answers `endpoint_unavailable`. The wait
+for memory ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until then the caller sees only a call
+that takes longer. Then,
+and when memory runs out all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and
+the text says whether the same move can work later or is too large for this charon. @@FIGURE@@
+
+**Batches of a table.** `chunk_rows` below 1000 is raised to 1000, and a log line names both numbers: each batch takes at
+least 32 kB for each column, however few rows it has. It changes how the rows are packed, never the rows.
+
 **Named connections.** Database connections are declared in a YAML file (`CHARON_CONNECTIONS_PATH`, default
 `/etc/charon/connections.yaml`), never in a request:
 
@@ -151,11 +166,11 @@ registers.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | liveness |
-| GET | `/ready` | always 200 (a broken connection does not make the pod unready); lists the registered connection ids |
+| GET | `/health` | liveness; 503 when moves that have ended still hold so much memory that a value of `charon.redis.max-value-bytes` no longer fits, which only a restart heals. Moves that are running never count |
+| GET | `/ready` | 503 in that same state, else 200 (a broken connection does not make the pod unready); lists the registered connection ids |
 | GET | `/status` | service name, endpoint kinds and registered connection ids |
 | POST | `/refresh` | reload the connections file; `no-op` when there is none |
-| GET | `/metrics` | Prometheus scrape |
+| GET | `/metrics` | Prometheus scrape; `charon_move_memory_reserved_bytes` (heap), `_held_bytes` (outside the heap) and `_lost_bytes` show the memory of moves |
 
 ## Configuration
 
@@ -176,7 +191,8 @@ registers.
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | OTLP endpoint |
 
 HOCON only: `charon.move.max-bytes-default` (128 MiB, the size cap of a move into every target but Redis),
-`charon.redis.max-value-bytes` (64 MiB, the size cap of a move into Redis), `charon.redis.default-ttl-s` (86400) and
+`charon.redis.max-value-bytes` (64 MiB, the size cap of a move into Redis), `charon.redis.default-ttl-s` (86400),
+`charon.move.min-chunk-rows` (1000), `charon.move.wait-ms` (30000) and
 `charon.grpc.max-inbound-message-size-bytes` (32 MiB). `charon.move.chunk-rows` (65536) and
 `charon.move.deadline-default-ms` (120000) stand in the file too, but charon does not read them yet.
 

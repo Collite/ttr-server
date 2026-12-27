@@ -70,6 +70,17 @@ outside this repo could notice is in.
   - `charon.move.max-bytes-default` is read now. It was in the configuration without effect, and the cap was always 128 MiB.
   - In Kotlin, `CharonError.ByteCapExceeded` has a third value, `serverCap`, by default `false`.
 
+- **`charon`, `transfer-core`: large moves at the same time no longer use up charon's memory for good.** After three moves of
+  58 MiB at once, every large move failed until a restart, while the probes said that all was well. All moves now share one
+  budget, and a move waits for its room, up to 30 seconds and no longer than its caller.
+  - New code `memory_exhausted` (`RESOURCE_EXHAUSTED`): there was no room, nothing was written, and the text says whether
+    trying again later can help. In Kotlin, `CharonError` has the variant `MemoryExhausted`, so an exhaustive `when` over it
+    needs one more branch.
+  - `chunk_rows` below 1000 is raised to 1000 (`charon.move.min-chunk-rows`). Every batch takes at least 32 kB for each
+    column, so 20,000 batches of one row took all memory. The rows stay the same.
+  - What is sent to a worker is held to the size cap with the schema that every batch repeats, and reading a worker's
+    frame stops at the cap. Before, a frame of 900 kB could send 502 MB.
+  - `/health` and `/ready` answer 503 when memory is lost that only a restart brings back. Load alone never does that.
 - **`charon`: a move with the write mode `CREATE` works on PostgreSQL.** When the table did not exist, the move failed with
   `endpoint_unavailable` and "current transaction is aborted": the look for the table had failed inside the transaction, and
   PostgreSQL refused the `CREATE TABLE` after it. The table is now made and filled. A `CREATE` into an existing table is

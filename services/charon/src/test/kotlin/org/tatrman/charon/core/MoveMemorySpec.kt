@@ -283,6 +283,64 @@ class MoveMemorySpec :
             CharonMoveExecutor(mockk(), redis, memory = memory).move(entry("a"), entry("b")).error() shouldBe null
         }
 
+        "many table moves that wait to their end leave nothing behind" {
+            val database = HikariConnectionProvider()
+            // Its pool has two connections.
+            val db = H2TestSupport.handle("waiters")
+            val pool = Executors.newFixedThreadPool(12)
+            try {
+                H2TestSupport.exec(
+                    database,
+                    db,
+                    "CREATE TABLE public.source (id BIGINT)",
+                    "INSERT INTO public.source SELECT * FROM generate_series(1, 2500)",
+                )
+                val redis = MapRedis().apply { values["a"] = stream(1, 200_000) }
+                val memory = MoveMemory(4 * MIB, 16 * MIB, waitMillis = 500)
+                val executor =
+                    CharonMoveExecutor(
+                        mockk(),
+                        redis,
+                        connectionRegistry = ConnectionRegistry.of(listOf(db)),
+                        dbProvider = database,
+                        memory = memory,
+                    )
+                val table =
+                    DbTable
+                        .newBuilder()
+                        .setConnectionId("waiters")
+                        .setSchema("public")
+                        .setTable("source")
+                val source = Location.newBuilder().setDbTable(table).build()
+                val large = memory.open()
+                large.reserveFinished(4 * MIB)
+                val moves =
+                    List(12) {
+                        CompletableFuture.supplyAsync({ executor.move(source, entry("t$it")).error() }, pool)
+                    }
+                Thread.sleep(300)
+                // The rows of those that wait are in Arrow's memory, under its limit.
+                memory.heldBytes() shouldBeGreaterThan 0
+                for (move in moves) {
+                    move.get(60, TimeUnit.SECONDS).shouldBeInstanceOf<CharonError.MemoryExhausted>()
+                }
+                memory.heldBytes() shouldBe 0
+                memory.lostBytes() shouldBe 0
+                memory.reservedBytes() shouldBe 4 * MIB
+                large.close()
+                memory.reservedBytes() shouldBe 0
+                redis.values.keys shouldBe setOf("a")
+
+                executor.move(entry("a"), entry("b")).error() shouldBe null
+                executor.move(source, entry("t")).error() shouldBe null
+                // Both connections are free again.
+                database.open(db).use { database.open(db).use { it.isValid(1) shouldBe true } }
+            } finally {
+                pool.shutdownNow()
+                database.close()
+            }
+        }
+
         "batches that do not fit outside the heap are refused, and given back" {
             val redis = MapRedis().apply { values["a"] = stream(4, 200_000) }
             val memory = MoveMemory(64 * MIB, 4 * MIB)
