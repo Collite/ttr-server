@@ -26,6 +26,10 @@ outside this repo could notice is in.
   **reads the table once more from the start**; the target gets what the second read saw. Small tables and tables that go
   into another table are read at once, as before. The connection goes back to its pool after the last row. More in the
   [reference](docs/reference/units/charon.md).
+- **`charon`: large moves that come at once now wait for each other** instead of being refused, so more of them work and a
+  single one takes longer. With six of them at a time, a large table arrived in about 4.5 seconds in the median instead of
+  2.4 to 3, and a value of 64 MiB in Redis in 3.9 instead of 0.7. **A caller's deadline has to allow for the wait**: up to
+  `charon.move.wait-ms` (30 seconds), and twice that for a large table that is read again.
 - **`charon`: tables of wide rows or of many columns are read in smaller batches**, of at most 16 MiB. A target can so get
   more and smaller batches than `chunk_rows` asks for. One fetch from PostgreSQL is limited to 64 MiB. **Rows wider than that
   together are now refused with `memory_exhausted`**; `maxResultBuffer` in a connection's `jdbc_url` changes the limit.

@@ -157,7 +157,9 @@ values of up to 1 MiB pass, and a larger one waits behind those that came first.
 size cap, and with it the room a large table takes: two with a low one can be read at the same time.
 
 The wait for memory ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until then the
-caller sees only a call that takes longer. A move that starts again has this time once more. Then, and when memory runs out
+caller sees only a call that takes longer. A move that starts again has this time once more. **Large moves queue when
+several come at once**: each takes longer than if some of them were refused, and more of them work. A caller's deadline
+has to allow for both waits, 60 seconds by default, and for the move itself. Then, and when memory runs out
 all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and the text says whether
 the same move can work later or is too large for this charon. A move into a table keeps its memory while it waits for a
 connection, for up to 30 seconds.
