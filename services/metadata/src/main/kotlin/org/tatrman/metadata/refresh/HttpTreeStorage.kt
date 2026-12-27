@@ -16,7 +16,7 @@ import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A GET produces one immutable in-memory tree; list/read never revisit the network or extract files.
@@ -61,16 +61,17 @@ internal class HttpTreeStorage(
     override fun fetchVersion(): String {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeoutMs.toLong())
         val connection = openConnection(uri)
-        val expired = AtomicBoolean(false)
+        // Exactly one thread closes the connection. Two at once can meet the JDK's Keep-Alive-SocketCleaner between
+        // them: it takes the stream's lock and reads the rest of a slow body, and the second closer waits for its end.
+        val closer = AtomicReference<Closer?>()
         var received = false
 
         fun checkDeadline() {
-            check(!expired.get() && System.nanoTime() < deadline) { "http_source_timeout" }
+            check(closer.get() != Closer.WATCHDOG && System.nanoTime() < deadline) { "http_source_timeout" }
         }
         val watchdog =
             deadlines.schedule({
-                expired.set(true)
-                connection.disconnect()
+                if (closer.compareAndSet(null, Closer.WATCHDOG)) connection.disconnect()
             }, maxOf(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)
         connection.instanceFollowRedirects = false
         connection.useCaches = false
@@ -89,6 +90,10 @@ internal class HttpTreeStorage(
             connection.connect()
             checkDeadline()
             val status = connection.responseCode
+            // Only the headers need the watchdog: the body's reader checks the deadline itself, between reads that the
+            // read timeout bounds.
+            check(closer.compareAndSet(null, Closer.READER)) { "http_source_timeout" }
+            watchdog.cancel(false)
             checkDeadline()
             when (status) {
                 304 -> return tree?.version ?: error("http_source_304_without_cache")
@@ -96,7 +101,6 @@ internal class HttpTreeStorage(
                     val body =
                         connection.inputStream.use { input ->
                             readBounded(input, maxBytes, ::checkDeadline).also {
-                                watchdog.cancel(false)
                                 received = true
                             }
                         }
@@ -117,7 +121,11 @@ internal class HttpTreeStorage(
             // Neither URL/query, bearer, upstream body nor archive names enter exception diagnostics.
             throw IllegalStateException(
                 if (!received &&
-                    (e is java.net.SocketTimeoutException || expired.get() || System.nanoTime() >= deadline)
+                    (
+                        e is java.net.SocketTimeoutException ||
+                            closer.get() == Closer.WATCHDOG ||
+                            System.nanoTime() >= deadline
+                    )
                 ) {
                     "http_source_timeout"
                 } else {
@@ -127,9 +135,12 @@ internal class HttpTreeStorage(
             )
         } finally {
             watchdog.cancel(false)
-            connection.disconnect()
+            closer.compareAndSet(null, Closer.READER)
+            if (closer.get() == Closer.READER) connection.disconnect()
         }
     }
+
+    private enum class Closer { READER, WATCHDOG }
 
     companion object {
         private val deadlines =

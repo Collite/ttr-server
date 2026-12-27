@@ -187,7 +187,7 @@ one level deep.
 |---|---|
 | `git` | `remote-uri`; optional `branch` (default `main`), `subdirectory`, `local-checkout-dir`, `lexicon-path`, `username`, `password` or `token` |
 | `filesystem` | `path`; optional `subdirectory` |
-| `http` | `url` returning a gzip tar tree; optional bearer `token`, `subdirectory`, `connect-timeout-ms` (10000), `read-timeout-ms` (30000, a deadline for the whole response), `max-bytes` (33554432) |
+| `http` | `url` returning a gzip tar tree; optional bearer `token`, `subdirectory`, `connect-timeout-ms` (10000), `read-timeout-ms` (30000, a deadline for the whole response; a read that began just before it can last as long again), `max-bytes` (33554432) |
 
 An HTTP source sends its ETag as `If-None-Match` and reuses its cached tree on 304; its version is the SHA-256 of the
 bytes. Redirects, links, absolute or traversing paths and oversized archives fail the load. HTTP sources serve no
