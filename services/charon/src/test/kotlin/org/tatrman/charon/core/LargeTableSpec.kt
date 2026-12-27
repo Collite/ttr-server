@@ -23,6 +23,7 @@ import java.io.ByteArrayInputStream
 import java.sql.Connection
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -110,6 +111,7 @@ private class Setup(
     fun move(
         table: String,
         key: String = "t",
+        maxBytes: Long = 0,
     ): Either<CharonError, MoveResult> =
         moveFrom(
             Location
@@ -122,6 +124,7 @@ private class Setup(
                         .setTable(table),
                 ).build(),
             key,
+            maxBytes,
         )
 
     fun moveStored(
@@ -132,9 +135,11 @@ private class Setup(
     private fun moveFrom(
         source: Location,
         key: String,
+        maxBytes: Long = 0,
     ): Either<CharonError, MoveResult> {
         val target = Location.newBuilder().setRedis(RedisEntry.newBuilder().setKey(key)).build()
-        return executor.copy(Plan(MoveRpc.COPY, source, target, MoveOptions.getDefaultInstance()))
+        val options = MoveOptions.newBuilder().setMaxBytes(maxBytes).build()
+        return executor.copy(Plan(MoveRpc.COPY, source, target, options))
     }
 
     fun nothingHeld() {
@@ -142,8 +147,8 @@ private class Setup(
         memory.heldBytes() shouldBe 0
         memory.lostBytes() shouldBe 0
         provider.out.get() shouldBe 0
-        // The turn is free, and so is all room.
-        memory.open().use { it.tryTurn(Long.MAX_VALUE) shouldBe true }
+        // All room is free.
+        memory.open().use { it.tryOutside(Long.MAX_VALUE) shouldBe true }
     }
 
     override fun close() = provider.database.close()
@@ -162,11 +167,11 @@ private fun Either<CharonError, MoveResult>.error(): CharonError? = (this as? Ei
 
 class LargeTableSpec :
     StringSpec({
-        "a large table that finds the turn taken gives everything back, waits, and is read anew" {
+        "a large table that finds no room gives everything back, waits, and is read anew" {
             Setup().use { s ->
                 s.table("large", 24_000)
                 val other = s.memory.open()
-                other.tryTurn(MIB) shouldBe true
+                other.tryOutside(Long.MAX_VALUE) shouldBe true
                 val move = CompletableFuture.supplyAsync { s.move("large") }
                 eventually(15.seconds) {
                     s.provider.taken.get() shouldBe 1
@@ -203,7 +208,7 @@ class LargeTableSpec :
                     }
                 }
                 val other = s.memory.open()
-                other.tryTurn(MIB) shouldBe true
+                other.tryOutside(Long.MAX_VALUE) shouldBe true
                 val large = CompletableFuture.supplyAsync { s.move("large") }
                 eventually(15.seconds) {
                     s.provider.taken.get() shouldBe before + 1
@@ -211,7 +216,7 @@ class LargeTableSpec :
                 }
                 other.close()
                 secondRead.await(15, TimeUnit.SECONDS) shouldBe true
-                // The table has the turn and is about to be read. 5 MB from Redis to Redis go past it.
+                // The table has its room and is about to be read. 5 MB from Redis to Redis go past it.
                 val stored = CompletableFuture.supplyAsync { s.moveStored("stored", "copy") }
                 try {
                     stored.get(5, TimeUnit.SECONDS).error() shouldBe null
@@ -223,14 +228,125 @@ class LargeTableSpec :
             }
         }
 
-        "a large table reads once when the turn is free, and a small one never needs it" {
+        "two large tables that have room beside each other are read at the same time" {
+            Setup().use { s ->
+                s.table("large", 20_000)
+                val firstWrites = CountDownLatch(1)
+                val goOn = CountDownLatch(1)
+                val writes = AtomicInteger()
+                s.redis.onWrite = {
+                    if (writes.incrementAndGet() == 1) {
+                        firstWrites.countDown()
+                        goOn.await(30, TimeUnit.SECONDS)
+                    }
+                }
+                val first = CompletableFuture.supplyAsync { s.move("large", "t1", 24 * MIB) }
+                try {
+                    firstWrites.await(15, TimeUnit.SECONDS) shouldBe true
+                    CompletableFuture
+                        .supplyAsync { s.move("large", "t2", 24 * MIB) }
+                        .get(10, TimeUnit.SECONDS)
+                        .error() shouldBe null
+                } finally {
+                    goOn.countDown()
+                }
+                first.get(30, TimeUnit.SECONDS).error() shouldBe null
+                s.provider.taken.get() shouldBe 2
+                s.nothingHeld()
+            }
+        }
+
+        for (n in listOf(2, 3)) {
+            "$n large tables that arrive together all work, each with two reads at most" {
+                Setup().use { s ->
+                    s.table("large", 24_000)
+                    val moves = List(n) { i -> CompletableFuture.supplyAsync { s.move("large", "t$i") } }
+                    moves.mapNotNull { it.get(30, TimeUnit.SECONDS).error() }.shouldBeEmpty()
+                    s.redis.values.size shouldBe n
+                    (s.provider.taken.get() <= 2 * n) shouldBe true
+                    s.nothingHeld()
+                }
+            }
+        }
+
+        "a table that starts again keeps its place before one that comes later" {
+            Setup().use { s ->
+                s.table("large", 24_000)
+                val order = ConcurrentLinkedQueue<String>()
+                s.redis.onWrite = { order.add(it) }
+                val other = s.memory.open()
+                other.tryOutside(Long.MAX_VALUE) shouldBe true
+                val moves =
+                    List(3) { i ->
+                        CompletableFuture
+                            .supplyAsync { s.move("large", "t$i") }
+                            .also {
+                                // Read for the first time, and given back.
+                                eventually(15.seconds) {
+                                    s.provider.taken.get() shouldBe i + 1
+                                    s.provider.out.get() shouldBe 0
+                                    s.memory.heldBytes() shouldBe 0
+                                }
+                                Thread.sleep(200)
+                            }
+                    }
+                other.close()
+                moves.mapNotNull { it.get(30, TimeUnit.SECONDS).error() }.shouldBeEmpty()
+                order.toList() shouldBe listOf("t0", "t1", "t2")
+                s.nothingHeld()
+            }
+        }
+
+        "room outside the heap is given first come, first served, and nobody passes who would fit earlier" {
+            val memory = MoveMemory(8 * MIB, 70 * MIB)
+            val few = memory.open()
+            val rest = memory.open()
+            few.tryOutside(10 * MIB) shouldBe true
+            rest.tryOutside(30 * MIB) shouldBe true
+            val order = ConcurrentLinkedQueue<String>()
+
+            fun waiting(
+                name: String,
+                bytes: Long,
+            ) = CompletableFuture
+                .runAsync {
+                    memory.open().use {
+                        it.reserveOutside(bytes)
+                        order.add(name)
+                    }
+                }.also { Thread.sleep(200) }
+            val large = waiting("large", 35 * MIB)
+            val smaller = waiting("smaller", 6 * MIB)
+            few.close()
+            // Now 10 MiB are free. The smaller one and a table that is being read would fit, but the large one was first.
+            Thread.sleep(200)
+            order.shouldBeEmpty()
+            memory.open().use { it.tryOutside(5 * MIB) shouldBe false }
+            rest.close()
+            CompletableFuture.allOf(large, smaller).get(10, TimeUnit.SECONDS)
+            order.toList() shouldBe listOf("large", "smaller")
+        }
+
+        "a table that grows takes all it may still need at once" {
+            Setup().use { s ->
+                s.table("large", 24_000)
+                var othersGet: Boolean? = null
+                s.redis.onWrite = { othersGet = s.memory.open().use { it.tryOutside(30 * MIB) } }
+                s.move("large").error() shouldBe null
+                // It has 24 MB and may have 64 MiB. Of the 91 MiB for large moves no 30 are left.
+                othersGet shouldBe false
+                s.nothingHeld()
+            }
+        }
+
+        "a large table is read once when there is room, and a small one needs none" {
             Setup().use { s ->
                 s.table("large", 24_000)
                 s.table("small", 500)
                 s.move("large").error() shouldBe null
                 s.provider.taken.get() shouldBe 1
                 s.memory.open().use { other ->
-                    other.tryTurn(MIB) shouldBe true
+                    other.tryOutside(Long.MAX_VALUE) shouldBe true
                     s.move("small").error() shouldBe null
                 }
                 s.provider.taken.get() shouldBe 2
@@ -238,11 +354,11 @@ class LargeTableSpec :
             }
         }
 
-        "when the turn does not come in time, the answer is that memory is exhausted, and nothing is written" {
+        "when the room does not come in time, the answer is that memory is exhausted, and nothing is written" {
             Setup(waitMillis = 500).use { s ->
                 s.table("large", 24_000)
                 val other = s.memory.open()
-                other.tryTurn(MIB) shouldBe true
+                other.tryOutside(Long.MAX_VALUE) shouldBe true
                 val started = System.nanoTime()
                 s.move("large").error().shouldBeInstanceOf<CharonError.MemoryExhausted>()
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 10_000
@@ -266,7 +382,7 @@ class LargeTableSpec :
             }
         }
 
-        "a failure after the turn was taken gives the turn back" {
+        "a failure after the room was taken gives it back" {
             Setup().use { s ->
                 s.table("large", 24_000)
                 s.redis.onWrite = { throw IllegalStateException("Redis fails") }
@@ -325,25 +441,25 @@ class LargeTableSpec :
             }
         }
 
-        "a caller that has gone, or has no time left, gets no turn" {
+        "a caller that has gone, or has no time left, gets no room outside the heap" {
             val memory = MoveMemory(8 * MIB, 32 * MIB)
             val other = memory.open()
-            other.tryTurn(MIB) shouldBe true
+            other.tryOutside(Long.MAX_VALUE) shouldBe true
             val timer = Executors.newSingleThreadScheduledExecutor()
             try {
                 Context.current().withDeadlineAfter(200, TimeUnit.MILLISECONDS, timer).use { context ->
-                    context.call { memory.open().use { shouldThrow<NoRoomException> { it.takeTurn(MIB) } } }
+                    context.call { memory.open().use { shouldThrow<NoRoomException> { it.reserveOutside(2 * MIB) } } }
                 }
                 val gone = Context.current().withCancellation()
                 val waiting =
                     CompletableFuture.supplyAsync {
-                        gone.call { memory.open().use { runCatching { it.takeTurn(MIB) }.exceptionOrNull() } }
+                        gone.call { memory.open().use { runCatching { it.reserveOutside(2 * MIB) }.exceptionOrNull() } }
                     }
                 Thread.sleep(200)
                 gone.cancel(null)
                 other.close()
                 waiting.get(10, TimeUnit.SECONDS).shouldBeInstanceOf<NoRoomException>()
-                memory.open().use { it.tryTurn(MIB) shouldBe true }
+                memory.open().use { it.tryOutside(Long.MAX_VALUE) shouldBe true }
             } finally {
                 timer.shutdownNow()
             }

@@ -28,14 +28,14 @@ private val log = LoggerFactory.getLogger(CharonMoveExecutor::class.java)
 /** What a worker's frame takes on the heap before it is read. */
 private const val FRAME_START_BYTES = 8L * 1024L * 1024L
 
-/** What a table may take outside the heap without the turn for large ones. */
+/** What a table may take outside the heap before it has to ask for room. */
 private const val SMALL_TABLE_BYTES = 16L * 1024L * 1024L
 
 /** Beside the value itself: the last step of a buffer that grows, and small buffers. */
 private const val OUTSIDE_EXTRA_BYTES = 5L * 1024L * 1024L
 
-/** Takes the batches of a table. When they outgrow the small share, the move needs the turn, or has to start again. */
-private class OneLargeTable(
+/** Takes the batches of a table. When they outgrow the small share, the move needs [room], or has to start again. */
+private class GrowingTable(
     private val target: Target,
     private val share: MoveMemory.Share,
     private val room: Long,
@@ -45,7 +45,7 @@ private class OneLargeTable(
         root: VectorSchemaRoot,
     ) {
         target.writeBatch(receipt, root)
-        if (share.allocator.allocatedMemory > SMALL_TABLE_BYTES && !share.tryTurn(room)) throw TurnTakenException()
+        if (share.allocator.allocatedMemory > SMALL_TABLE_BYTES && !share.tryOutside(room)) throw OutgrownException()
     }
 }
 
@@ -336,10 +336,10 @@ class CharonMoveExecutor(
                 once()
             } catch (e: Exception) {
                 if (answer != null || !startsAgain(e, src, tgt)) throw e
-                // Its rows and its connection are given back, and nothing was written. Once only: this time it has the
-                // turn and the room before it reads. The table is read anew, so the move is this second read alone.
-                log.info("a large table is read again from the start, when its turn has come")
-                once { it.takeTurn(outsideFor(capOf(plan, tgt))) }
+                // Its rows and its connection are given back, and nothing was written. Once only: this time it has
+                // all its room before it reads. The table is read anew, so the move is this second read alone.
+                log.info("a large table is read again from the start, when there is room for it")
+                once { it.reserveOutside(outsideFor(capOf(plan, tgt))) }
             }
         } catch (e: Throwable) {
             // Failed while the memory was given back: what became of the data is known already.
@@ -360,7 +360,7 @@ class CharonMoveExecutor(
     ): Long = capFor(plan.options, if (tgt.hasRedis()) redisMaxValueBytes else maxMoveBytes)
 
     /** Only a table grows without telling its size before. Into another table the rows pass through in small parts. */
-    private fun mayNeedTurn(
+    private fun growsUnseen(
         src: Location,
         tgt: Location,
     ): Boolean = src.hasDbTable() && !tgt.hasDbTable()
@@ -370,10 +370,10 @@ class CharonMoveExecutor(
         src: Location,
         tgt: Location,
     ): Boolean =
-        mayNeedTurn(src, tgt) &&
+        growsUnseen(src, tgt) &&
             generateSequence<Throwable>(e) { it.cause }
                 .take(10)
-                .any { it is TurnTakenException || it is OutOfMemoryException }
+                .any { it is OutgrownException || it is OutOfMemoryException }
 
     /** The batches of a value of [size] bytes as the pool stores them, or the value while it goes to Redis. */
     private fun outsideFor(size: Long): Long = size + size / 8 + OUTSIDE_EXTRA_BYTES
@@ -417,7 +417,7 @@ class CharonMoveExecutor(
             when (val t = buildTarget(tgt, plan.options, share)) {
                 is Either.Left -> return t
                 is Either.Right ->
-                    if (mayNeedTurn(src, tgt)) OneLargeTable(t.value, share, outsideFor(cap)) else t.value
+                    if (growsUnseen(src, tgt)) GrowingTable(t.value, share, outsideFor(cap)) else t.value
             }
         try {
             // Before any room is taken: a move that waits for a silent Redis would keep it from the others.

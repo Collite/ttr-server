@@ -143,13 +143,17 @@ and waits until there is room in both before it reads anything, so it holds noth
 for a first 8 MiB on the heap; a larger one asks for more as it is read, and is refused if there is none.
 
 The size of a table is not known beforehand. A table that takes up to 16 MiB outside the heap is read at once. A larger
-one, unless it goes into another table, needs a turn, and there is one turn for all. If another large table has it, the
+one, unless it goes into another table, then takes room for all that its size cap allows. If others hold that room, the
 move gives back its rows and its connection, waits, and **reads the table again from the start**. This happens once for a
 move at most, and nothing was written before it. A table that changes between the two reads arrives as the second read saw
 it, and so do the row count and the fingerprint in the answer. The connection to the database goes back to its pool after
 the last row, before the value is built and sent.
 
-The wait for memory and for the turn ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until then the
+Room outside the heap is given first come, first served, to tables and to values alike; only moves of up to 1 MiB pass. A
+large move that waits is so not overtaken by smaller ones that would fit earlier. `max_bytes` in the request lowers the
+size cap, and with it the room a large table takes: two with a low one can be read at the same time.
+
+The wait for memory ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until then the
 caller sees only a call that takes longer. A move that starts again has this time once more. Then, and when memory runs out
 all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and the text says whether
 the same move can work later or is too large for this charon. A move into a table keeps its memory while it waits for a

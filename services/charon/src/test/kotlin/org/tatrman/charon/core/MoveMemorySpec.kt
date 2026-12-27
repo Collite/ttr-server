@@ -182,7 +182,7 @@ class MoveMemorySpec :
             Thread.sleep(300)
             other.close()
             val waits =
-                Regex("outside (\\d+), heap (\\d+);")
+                Regex("outside the heap (\\d+), on it (\\d+);")
                     .find(times.get(10, TimeUnit.SECONDS))!!
                     .groupValues
                     .drop(1)
