@@ -217,6 +217,7 @@ class StoreRefusalAnswerSpec :
             objects += "run/a"
             answers["LIST"] = 403
             evict("run/") shouldBe "FAILED_PRECONDITION [store_refused]"
+            said shouldContain "nothing was deleted"
             objects shouldContainExactly setOf("run/a")
         }
 

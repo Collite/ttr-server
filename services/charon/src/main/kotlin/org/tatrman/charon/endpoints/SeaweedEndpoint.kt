@@ -364,7 +364,8 @@ class SeaweedEndpoint(
                 try {
                     unlessGone { client.listObjectsV2(builder.build()) } ?: break
                 } catch (e: SdkException) {
-                    return failed(e, ", and there may be more that were not listed")
+                    if (found == 0) return Either.Left(failure(e, "nothing could be listed, nothing was deleted"))
+                    return failed(e, ", and there may be more that could not be listed")
                 }
             continuationToken = if (page.isTruncated == true) page.nextContinuationToken() else null
             found += page.contents().size
