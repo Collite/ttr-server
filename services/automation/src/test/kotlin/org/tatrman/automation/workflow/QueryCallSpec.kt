@@ -198,6 +198,11 @@ class QueryCallSpec :
                     send(Asked { refuse(code) }) shouldBe if (again) Sent.Again(answer) else Sent.Final(answer)
                 }
             }
+            // Without a code nobody knows whose text it is.
+            val codeless = Asked { throw AutomationException(ErrorCode.DOOR_REFUSED, "db1.internal is away") }
+            val answer = (send(codeless) as Sent.Final).answer as StepAnswer.Failed
+            answer.message shouldBe "the step blocks was not answered: db1.internal is away"
+            FailureTexts.read(answer.message, answer.code) shouldBe "step-broken: an unexpected error ended the step"
         }
 
         "a lost worker, as the services behind the real door report it, is worth another send" {
