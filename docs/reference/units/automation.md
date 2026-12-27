@@ -41,8 +41,9 @@ a token the realm issued to any client verifies; the service logs a warning at s
 A deployment runs **as caller** (the door sees the caller's own token), **as author** (the deployer, mapped from the
 bundle's commit author through `AUTOMATION_AUTHOR_MAP`) or **as a named identity** (`def identity` in the world,
 running on its client credentials `TTR_CONN_<NAME>` = `<client id>:<client secret>`). Running as someone else needs a
-`def grant`; the deployer may always run their own deployment as author. Run reads (status, protocol, batch, route rows)
-are owned by the verified subject that opened the run; another subject gets `403 identity`.
+`def grant`; the deployer may always run their own deployment as author. Run reads (status, batch, route rows)
+are owned by the verified subject that opened the run; another subject gets `403 identity`. A run's protocol is for operators
+only: whoever opened the run does not read it either.
 
 ## HTTP routes
 
@@ -68,7 +69,7 @@ require the bearer. `{id}` is a run UUID.
 |---|---|---|
 | GET | `/automation/runs/{id}/routes/{route}` | Rows of one route of a closed run, from its stored history: the key columns, the columns an action's wiring names, and `verdict_reason`; `detail` is empty. `offset` (≥ 0) and `limit` (1 to `displayRows`); `rowCount` and `truncated` count the whole route. A run captured before this shape reads back with only the key and `verdict_reason`. `409 run-closed` when the run keeps no rows of the route. |
 | GET | `/automation/runs/{id}` | Durable status from the ledger: status, verdict, guards, pinned recipe/program/deployment, batch summary, actions, error. `Retry-After: 15` while open or running. |
-| GET | `/automation/runs/{id}/protocol` | The owner's protocol document (`protocol/v1`, nine sections). The default and `?render=raw` return `410 protocol-expired` once a terminal run's stored end reaches the configured age limit. `?render=pt` answers `501 protocol-renderer-unavailable` for the owner. The last `writes` entry is the run's final count: `rows`, `applied`, `failed`, `skipped`, `unknown`, `staleState`, `settled`, `reconciled`, `history` and the same per entity, plus `held` and `groups` when rows wait for a decision. `state` is `committed`, `held`, or `deadline-exceeded` for a run abandoned after it had sent rows. That last state also counts `unsent` rows, and its `unknown` history includes requests that were never answered. |
+| GET | `/automation/runs/{id}/protocol` | The run's protocol document (`protocol/v1`, nine sections), of every run, for a caller with a role in `ops.roles`. Everybody else gets one `403 identity`, whether they opened the run, another subject did or it does not exist, and also with a subject in `ops.readerSubjects`. The default and `?render=raw` return `410 protocol-expired` once a terminal run's stored end reaches the configured age limit. `?render=pt` answers `501 protocol-renderer-unavailable`. The last `writes` entry is the run's final count: `rows`, `applied`, `failed`, `skipped`, `unknown`, `staleState`, `settled`, `reconciled`, `history` and the same per entity, plus `held` and `groups` when rows wait for a decision. `state` is `committed`, `held`, or `deadline-exceeded` for a run abandoned after it had sent rows. That last state also counts `unsent` rows, and its `unknown` history includes requests that were never answered. |
 | GET | `/automation/runs/{id}/batch` | The run's ordered apply batch (`mode: "preview"` rows). `409 batch-not-ready` before evaluation completes. |
 
 **Workflow runs**
@@ -490,11 +491,12 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_OPS_PAUSE_ROLES` (`ops.pauseRoles`) | empty | Realm roles that may read and set the pause, comma-separated; empty: nobody. As every key under `ops` it needs `AUTOMATION_AUTH_AUDIENCE`; without one the service does not start. |
 | `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount `POST /automation/dev/approvals`. |
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |
-| `ops.roles` / `ops.readerSubjects` / `ops.importDeployments` | empty | Who may read the ops artefacts, and which service subjects may import runs for which deployments. |
+| `ops.roles` | empty | Realm roles whose callers read the protocol of every run and the ops artefacts. Empty: nobody reads a protocol by the route. It has no environment variable: an installation sets it in the chart's `configFragment.content`, for example `automation.ops.roles = ["ops"]`. It needs `AUTOMATION_AUTH_AUDIENCE`, or the service does not start. |
+| `ops.readerSubjects` / `ops.importDeployments` | empty | Which service subjects read the ops artefacts too, and which may import runs for which deployments. |
 | `OTEL_ENABLED_AUTOMATION` | `false` | OpenTelemetry export; `AUTOMATION_OTEL_PROTOCOL` (default `grpc`). |
 
 The protocol GET window ends at the stored end plus `retention.protocolDays`, inclusive. Imports use the end recorded at
-first successful ingest. An unfinished run or a run without a stored end remains readable to its owner. Expired GETs leave
+first successful ingest. An unfinished run or a run without a stored end remains readable. Expired GETs leave
 stored evidence available to internal recovery paths.
 
 ## Terminal run metrics

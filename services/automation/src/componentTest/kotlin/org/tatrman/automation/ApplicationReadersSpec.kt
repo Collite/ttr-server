@@ -38,6 +38,7 @@ class ApplicationReadersSpec :
         val clock = Clock.systemUTC()
         val ledger = Ledger(Duration.ofMinutes(30), clock)
         val token = realm.person()
+        val operator = realm.person(username = "operator", roles = listOf("ops"))
         // A separate owned application pool on the fixture's server. Module shutdown closes that pool;
         // restore the fixture's Exposed default afterwards so other component specs keep their own pool.
         val jdbc = db.getConnection().use { URI(it.metaData.url.removePrefix("jdbc:")) }
@@ -57,6 +58,7 @@ class ApplicationReadersSpec :
                     automation.auth.jwksUrl = "${realm.jwksUrl}"
                     automation.auth.issuer = "${TestRealm.ISSUER}"
                     automation.auth.audience = "${TestRealm.AUDIENCE}"
+                    automation.ops.roles = ["ops"]
                     automation.staging.path = "${staging.toString().replace("\\", "\\\\")}"
                     telemetry.enabled = false
                     """.trimIndent(),
@@ -138,7 +140,7 @@ class ApplicationReadersSpec :
                     progress.recipe shouldBe "release_order"
                     progress.bundle shouldBe "original-bundle"
                     progress.dryRun shouldBe true
-                    val protocol = client.get("/automation/runs/$id/protocol") { bearerAuth(token) }
+                    val protocol = client.get("/automation/runs/$id/protocol") { bearerAuth(operator) }
                     protocol.status shouldBe HttpStatusCode.OK
                     val document = Json.decodeFromString<ProtocolDocument>(protocol.bodyAsText())
                     document.schema shouldBe "protocol/v1"
@@ -164,7 +166,7 @@ class ApplicationReadersSpec :
             val id = completed()
             val legacy = open(null)
             api { _ ->
-                for (suffix in listOf("", "/protocol", "/batch")) {
+                for (suffix in listOf("", "/batch")) {
                     client.get("/automation/runs/$id$suffix").status shouldBe HttpStatusCode.Unauthorized
                     client
                         .get("/automation/runs/$id$suffix") {
@@ -189,14 +191,46 @@ class ApplicationReadersSpec :
                     client.get("/automation/runs/$legacy$suffix") { bearerAuth(token) }.status shouldBe
                         HttpStatusCode.Forbidden
                 }
-                client.get("/automation/runs/$id/protocol?render=pt") { bearerAuth(token) }.status shouldBe
-                    HttpStatusCode.NotImplemented
-                client.get("/automation/runs/$id/protocol?render=bad") { bearerAuth(token) }.status shouldBe
-                    HttpStatusCode.BadRequest
+            }
+        }
+
+        "a protocol is read with an operator's role and by nobody else" {
+            val id = completed()
+            val legacy = open(null)
+            val reader = realm.service("metadata-fixture")
+            api("""automation.ops.readerSubjects = ["sub-metadata-fixture"]""") { _ ->
+                val path = "/automation/runs/$id/protocol"
+                client.get("/automation/ops/policies.conf") { bearerAuth(reader) }.status shouldBe HttpStatusCode.OK
+                client.get(path).status shouldBe HttpStatusCode.Unauthorized
                 client
-                    .get("/automation/runs/$id/protocol?render=pt") {
-                        bearerAuth(realm.person(subject = "another-subject"))
-                    }.status shouldBe HttpStatusCode.Forbidden
+                    .get(path) { bearerAuth(realm.person(roles = listOf("ops"), signWith = TestRealm.rsaPair())) }
+                    .status shouldBe HttpStatusCode.Unauthorized
+                client.get("/automation/runs/not-a-uuid/protocol") { bearerAuth(operator) }.status shouldBe
+                    HttpStatusCode.BadRequest
+                val unknown = UUID.randomUUID()
+                val hidden =
+                    listOf(token, realm.person(subject = "another-subject"), reader)
+                        .flatMap { bearer -> listOf(id, legacy, unknown).map { it to bearer } }
+                        .plus(unknown to operator)
+                        .map { (run, bearer) ->
+                            val response = client.get("/automation/runs/$run/protocol") { bearerAuth(bearer) }
+                            response.status shouldBe HttpStatusCode.Forbidden
+                            response.bodyAsText()
+                        }
+                hidden.distinct().size shouldBe 1
+                for (run in listOf(id, legacy)) {
+                    client.get("/automation/runs/$run/protocol") { bearerAuth(operator) }.status shouldBe
+                        HttpStatusCode.OK
+                }
+                client.get("$path?render=pt") { bearerAuth(operator) }.status shouldBe HttpStatusCode.NotImplemented
+                client.get("$path?render=bad") { bearerAuth(operator) }.status shouldBe HttpStatusCode.BadRequest
+                client.get("$path?render=pt") { bearerAuth(token) }.status shouldBe HttpStatusCode.Forbidden
+            }
+            api("automation.ops.roles = []") { _ ->
+                for (bearer in listOf(operator, token)) {
+                    client.get("/automation/runs/$id/protocol") { bearerAuth(bearer) }.status shouldBe
+                        HttpStatusCode.Forbidden
+                }
             }
         }
 
@@ -221,7 +255,7 @@ class ApplicationReadersSpec :
             }
         }
 
-        "historical protocol GET discloses expiry only to the owner and preserves renderer errors" {
+        "historical protocol GET discloses expiry only to an operator and preserves renderer errors" {
             val id = completed()
             val legacy = open(null)
             val ended = clock.instant().minus(Duration.ofDays(401)).atOffset(ZoneOffset.UTC)
@@ -234,7 +268,6 @@ class ApplicationReadersSpec :
             }
             api { _ ->
                 val path = "/automation/runs/$id/protocol"
-                val renamed = realm.person(username = "renamed", subject = "sub-maya")
                 val other = realm.person(username = "maya", subject = "different-subject")
 
                 fun error(body: String): JsonObject {
@@ -250,8 +283,10 @@ class ApplicationReadersSpec :
                         path to other,
                         "$path?render=pt" to other,
                         "$path?render=bad" to other,
+                        path to token,
                         "/automation/runs/$legacy/protocol" to token,
                         "/automation/runs/${UUID.randomUUID()}/protocol" to token,
+                        "/automation/runs/${UUID.randomUUID()}/protocol" to operator,
                     ).map { (url, bearer) ->
                         val response = client.get(url) { bearerAuth(bearer) }
                         response.status shouldBe HttpStatusCode.Forbidden
@@ -260,17 +295,17 @@ class ApplicationReadersSpec :
                 hidden.distinct().size shouldBe 1
                 error(hidden.first()).getValue("code") shouldBe JsonPrimitive("identity")
 
-                val pt = client.get("$path?render=pt") { bearerAuth(token) }
+                val pt = client.get("$path?render=pt") { bearerAuth(operator) }
                 pt.status shouldBe HttpStatusCode.NotImplemented
                 error(pt.bodyAsText()).getValue("code") shouldBe
                     JsonPrimitive("protocol-renderer-unavailable")
-                val invalid = client.get("$path?render=bad") { bearerAuth(token) }
+                val invalid = client.get("$path?render=bad") { bearerAuth(operator) }
                 invalid.status shouldBe HttpStatusCode.BadRequest
                 error(invalid.bodyAsText()).getValue("code") shouldBe
                     JsonPrimitive("bad-request")
 
-                for ((url, bearer) in listOf(path to token, "$path?render=raw" to renamed)) {
-                    val response = client.get(url) { bearerAuth(bearer) }
+                for (url in listOf(path, "$path?render=raw", "/automation/runs/$legacy/protocol")) {
+                    val response = client.get(url) { bearerAuth(operator) }
                     response.status shouldBe HttpStatusCode.Gone
                     error(response.bodyAsText()).filterValues { it != JsonNull } shouldBe
                         buildJsonObject {
@@ -290,13 +325,13 @@ class ApplicationReadersSpec :
             }
             val path = "/automation/runs/$id/protocol"
             api(overrides = "automation.retention.protocolDays = 2") { _ ->
-                client.get(path) { bearerAuth(token) }.status shouldBe HttpStatusCode.OK
+                client.get(path) { bearerAuth(operator) }.status shouldBe HttpStatusCode.OK
             }
             api(overrides = "automation.clock.skew = 36h") { _ ->
-                client.get(path) { bearerAuth(token) }.status shouldBe HttpStatusCode.OK
+                client.get(path) { bearerAuth(operator) }.status shouldBe HttpStatusCode.OK
             }
             api(overrides = "automation.retention.protocolDays = 2\nautomation.clock.skew = 36h") { _ ->
-                client.get(path) { bearerAuth(token) }.status shouldBe HttpStatusCode.Gone
+                client.get(path) { bearerAuth(operator) }.status shouldBe HttpStatusCode.Gone
             }
         }
 
@@ -307,8 +342,8 @@ class ApplicationReadersSpec :
                 // The former Stopping subscription closed the real application pool at this point.
                 installed.monitor.raise(ApplicationStopping, installed)
                 client.get("/ready").status shouldBe HttpStatusCode.OK
-                for (suffix in listOf("", "/protocol", "/batch")) {
-                    client.get("/automation/runs/$id$suffix") { bearerAuth(token) }.status shouldBe HttpStatusCode.OK
+                for ((suffix, bearer) in listOf("" to token, "/protocol" to operator, "/batch" to token)) {
+                    client.get("/automation/runs/$id$suffix") { bearerAuth(bearer) }.status shouldBe HttpStatusCode.OK
                 }
             }
         }

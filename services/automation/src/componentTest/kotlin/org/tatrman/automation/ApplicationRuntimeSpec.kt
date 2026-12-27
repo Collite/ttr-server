@@ -135,8 +135,10 @@ class ApplicationRuntimeSpec :
             val f = fixture(offlineDeployment = true)
             val uploader = realm.service("offline-fixture")
             val peer = realm.service("offline-peer")
+            val operator = realm.person(username = "operator", roles = listOf("ops"))
             val config =
                 """
+                automation.ops.roles = ["ops"]
                 automation.ops.importDeployments { "sub-offline-fixture" = ["release_offline"] }
                 automation.clock.skew = 0h
                 """.trimIndent()
@@ -202,11 +204,13 @@ class ApplicationRuntimeSpec :
                         .bodyAsText()
                         .contains(runId) shouldBe
                         true
-                    client.get("/automation/runs/$runId/protocol") { bearerAuth(peer) }.status shouldBe
-                        HttpStatusCode.Forbidden
+                    for (bearer in listOf(peer, uploader)) {
+                        client.get("/automation/runs/$runId/protocol") { bearerAuth(bearer) }.status shouldBe
+                            HttpStatusCode.Forbidden
+                    }
                     client.get("/automation/runs/$runId") { bearerAuth(peer) }.status shouldBe HttpStatusCode.Forbidden
                     client.get("/automation/runs/$runId") { bearerAuth(uploader) }.status shouldBe HttpStatusCode.OK
-                    val protocol = client.get("/automation/runs/$runId/protocol") { bearerAuth(uploader) }
+                    val protocol = client.get("/automation/runs/$runId/protocol") { bearerAuth(operator) }
                     protocol.status shouldBe HttpStatusCode.OK
                     val retained =
                         Json
@@ -618,9 +622,12 @@ class ApplicationRuntimeSpec :
             try {
                 val id = pastRun()
                 val reads = listOf("", "/batch", "/protocol", "/routes/release")
+                val operator = realm.person(username = "operator", roles = listOf("ops"))
+                val roles = """automation.ops.roles = ["ops"]"""
 
                 suspend fun ApplicationTestBuilder.read(path: String): JsonObject {
-                    val response = client.get("/automation/runs/$id$path") { bearerAuth(f.token) }
+                    val reader = if (path == "/protocol") operator else f.token
+                    val response = client.get("/automation/runs/$id$path") { bearerAuth(reader) }
                     withClue(path) { response.status shouldBe HttpStatusCode.OK }
                     client
                         .get("/automation/runs/$id$path") { bearerAuth(realm.person(subject = "another-subject")) }
@@ -628,7 +635,7 @@ class ApplicationRuntimeSpec :
                     return Json.parseToJsonElement(response.bodyAsText()).jsonObject
                 }
                 lateinit var first: List<JsonObject>
-                f.api { _ ->
+                f.api(extraConfig = roles) { _ ->
                     first = reads.map { read(it) }
                     val (status, batch, protocol, route) = first
                     status["status"] shouldBe JsonPrimitive("closed")
@@ -648,7 +655,7 @@ class ApplicationRuntimeSpec :
                         .single()
                         .jsonObject["order_number"] shouldBe JsonPrimitive("4711")
                 }
-                f.api { _ -> reads.map { read(it) } shouldBe first }
+                f.api(extraConfig = roles) { _ -> reads.map { read(it) } shouldBe first }
             } finally {
                 f.close()
             }
