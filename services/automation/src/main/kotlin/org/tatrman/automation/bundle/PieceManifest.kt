@@ -212,6 +212,12 @@ class LoadedPiece(
 
     val steps: List<WorkflowStep> = stepsOf.values.flatten()
 
+    /**
+     * Whether a `number` without `precision` and `scale` is a float. Compiler 0.23.0 wrote a decimal so too, and nothing
+     * tells the two apart: there each is read as a decimal.
+     */
+    val floats: Boolean = manifest.toolchain.substringAfterLast(':') != "0.23.0"
+
     /** The values the manifest types in a way this service cannot read, as `request.weight`; none may be run. */
     val unreadable: List<String> = manifest.workflow?.let { DeclaredValues.unreadable(it, steps) }.orEmpty()
 

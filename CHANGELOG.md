@@ -29,6 +29,9 @@ outside this repo could notice is in.
 - **`automation`: a grant opens every way a deployment runs.** A deployment that runs as its `caller` or `on_behalf_of` a user
   answered `403 no_grant` to everybody. It can now be asked for by whom a grant with the same `as` names; nothing runs without
   a grant.
+- **`automation`: a computed float is read unchanged by the steps after it.** One with 16 or 17 digits could change in its last
+  digit, and a very small or very large one failed the step that read it. This holds for bundles of compiler 0.23.1 and
+  later; one of 0.23.0 does not say which number is a float and is read as before. Decimals stay exact.
 - **`automation`: a workflow with a value whose declaration cannot be read is not run.** An unknown type, or digits that no
   decimal can have, such as 40 after the point, loaded without a word, and the run failed, at the worst after its writes.
   Now the load names the field in its warnings, and a request for the workflow, or for one that runs it, is answered

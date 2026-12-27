@@ -283,8 +283,11 @@ be carried out yet, and its workflow is not admitted.
   with more than 38 digits. What a `return` takes straight from the request is passed on as it came, also
   with more digits than the declared result has.
 - **Floats.** A value of the type `float` is computed with as a 64-bit float and written as a number, so `1 / 3` is
-  `0.3333333333333333`. The limit of 38 digits holds for a float that a step reads, too: `1e300` fails it. A result that is
-  infinite or no number (`NaN`) fails its step, since JSON cannot write it.
+  `0.3333333333333333`. A later step reads the same float, however many digits it has or however small it is. A number in the
+  request beyond the largest float fails the step that reads it. A result that is infinite or no number (`NaN`) fails its step,
+  since JSON cannot write it. **A bundle built by compiler 0.23.0 does not say which number is a float:** there the limit
+  of 38 digits holds for a float too, and one that a step computed can change in its last digit when a later step reads it.
+  Build the model anew with a later compiler to be rid of both.
 - **Times.** A `date-time` is computed with in UTC, and what a step makes of it is written with `Z`.
 - **`return`.** `returned` in the result has the fields the text maps, null where there is no value. A field that the declared result
   requires and that has no value fails the run: `failure` names the `return`, the kind `step` and the field.
