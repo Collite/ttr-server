@@ -43,7 +43,8 @@ follow no redirect.
 
 A polling trigger: choose a Deployment and set n8n's Poll Times. Each poll lists the credential holder's closed runs
 with `GET /automation/runs?deployment=…&since=…&status=closed`, follows the page cursors, and emits one item per new
-run: `{_tatrman: {run, protocolRef}, payload: <the listed run>}`.
+run: `{_tatrman: {run, protocolRef}, payload: <the listed run>}`. `protocolRef` is only the
+path of the run's protocol: to read it, a bearer needs a role in the service's `ops.roles`.
 
 `since` is an exclusive lower bound on the run's **start** time; it defaults to the first poll, and a value without an
 offset uses the workflow time zone. The saved watermark advances only after every page succeeds, and a five-minute
