@@ -9,6 +9,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.automation.workflow.StepAnswer
 import java.sql.Connection
 import java.util.UUID
@@ -21,6 +22,8 @@ internal data class KnownSends(
     val why: String? = null,
     /** What the last send met, for the protocol. */
     val met: JsonObject? = null,
+    /** The code of the last send, when it is known not to have left. */
+    val code: String? = null,
 ) {
     /** [answer] is what send [attempt] came to. A gap before it stays one: the send in it may still be on its way. */
     fun after(
@@ -29,7 +32,7 @@ internal data class KnownSends(
     ): KnownSends {
         val met = answer.evaluation ?: (answer as? StepAnswer.NotSent)?.let { message(it.message) }
         return if (answer is StepAnswer.NotSent) {
-            copy(neverLeft = if (attempt == neverLeft + 1) attempt else neverLeft, met = met)
+            copy(neverLeft = if (attempt == neverLeft + 1) attempt else neverLeft, met = met, code = answer.code)
         } else {
             val lost =
                 (answer as? StepAnswer.Wrote)
@@ -46,6 +49,7 @@ internal data class KnownSends(
             put("neverLeft", neverLeft)
             why?.let { put("why", it) }
             met?.let { put("met", it) }
+            code?.let { put("code", it) }
         }
 
     companion object {
@@ -55,6 +59,7 @@ internal data class KnownSends(
                 sends.getValue("neverLeft").jsonPrimitive.int,
                 sends["why"]?.jsonPrimitive?.content,
                 sends["met"]?.jsonObject,
+                sends["code"]?.jsonPrimitive?.content,
             )
         }
 
@@ -77,6 +82,16 @@ internal data class Row(
 ) {
     /** What the answer of an earlier send was lost by: what is known of it, an exception, or the end of its process. */
     val whyUnconfirmed: String get() = sends.why ?: if (error == null) "restart" else "no_answer"
+
+    /** The step's answer when it was sent and every send is known not to have left, by the last of them. Null otherwise. */
+    val notSent: StepAnswer.NotSent?
+        get() =
+            if (attempt == 0 || sends.neverLeft != attempt) {
+                null
+            } else {
+                val message = (sends.met?.get("message") as? JsonPrimitive)?.content ?: "the call was not sent"
+                StepAnswer.NotSent(message, code = sends.code ?: FailureTexts.STEP_BROKEN)
+            }
 
     /**
      * Null when no send has left. Otherwise why the write is not confirmed; [inFlight] when only its last send may have run.

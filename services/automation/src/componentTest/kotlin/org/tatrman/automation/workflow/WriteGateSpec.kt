@@ -343,6 +343,108 @@ class WriteGateSpec :
             }
         }
 
+        val never = StepAnswer.NotSent("no worker at db1.internal", code = "no_procedure_worker")
+
+        /** What a process leaves behind that dies in the wait after so many [sends], none of which left. */
+        fun Journal.died(
+            run: UUID,
+            step: Step,
+            sends: Int,
+        ) {
+            enter(run, "release", step, "i")
+            for (n in 1..sends) {
+                leave(run, "release", step, "k", 3, SoFar(n - 1))
+                met(run, "release", step, n, never)
+            }
+        }
+
+        "after a restart a write whose every send never left goes on, and is confirmed when the target answers" {
+            val door = door(Meets.Answer(done))
+            val step = release(door)
+            byHand(step) { rig, journal, run ->
+                journal.died(run, step, sends = 1)
+                rig.engine.start()
+                val result = rig.sealed(run)
+                result.text("status") shouldBe "done"
+                result.effects() shouldBe
+                    listOf(mapOf("effect" to JsonPrimitive("done_confirmed"), "code" to JsonPrimitive("0")))
+                door.sends.size shouldBe 1
+                rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 2")
+            }
+        }
+
+        "after a restart such a write fails its step when the next send does not leave either" {
+            val door = door(Meets.Answer(CallOutcome.NotSent("wrong model", again = false, "procedure_plan_changed")))
+            val step = release(door)
+            byHand(step) { rig, journal, run ->
+                journal.died(run, step, sends = 1)
+                rig.engine.start()
+                val result = rig.sealed(run)
+                result.failure() shouldBe failure("release", "step")
+                result.getValue("failure").jsonObject.text("message") shouldBe
+                    "procedure_plan_changed: the call was changed on its way, and was not made"
+                result.effects() shouldBe emptyList()
+                door.sends.size shouldBe 1
+                rig.journal(run) shouldContainExactly listOf("release not_sent failed - 2")
+            }
+        }
+
+        "after a restart such a write with no send left fails its step, and nothing leaves" {
+            for ((keyed, sends) in listOf(true to 3, false to 1)) {
+                val door = door(Meets.Answer(done))
+                val step = release(door, keyed)
+                byHand(step) { rig, journal, run ->
+                    journal.died(run, step, sends)
+                    rig.engine.start()
+                    val result = rig.sealed(run)
+                    result.failure() shouldBe failure("release", "step")
+                    result.getValue("failure").jsonObject.text("message") shouldBe
+                        "no_procedure_worker: no worker that can do this is ready"
+                    result.effects() shouldBe emptyList()
+                    door.sends.size shouldBe 0
+                    rig.journal(run) shouldContainExactly listOf("release not_sent failed - $sends")
+                    rig.protocol(run).last().text("error") shouldBe "no worker at db1.internal"
+                }
+            }
+        }
+
+        "after a restart past the deadline such a write is held" {
+            for (keyed in listOf(true, false)) {
+                val door = door(Meets.Answer(done))
+                val step = release(door, keyed)
+                byHand(step) { rig, journal, run ->
+                    journal.died(run, step, sends = 1)
+                    rig.expire(run)
+                    rig.engine.start()
+                    val result = rig.sealed(run)
+                    result.failure() shouldBe failure("release", "deadline")
+                    result.effects() shouldBe emptyList()
+                    door.sends.size shouldBe 0
+                    rig.journal(run) shouldContainExactly listOf("release held failed - 1")
+                }
+            }
+        }
+
+        "a send in flight at the restart, or a row of an older version, leaves the write not confirmed" {
+            for (older in listOf(false, true)) {
+                val door = door(Meets.Answer(CallOutcome.NotSent("wrong model", again = false)))
+                val step = release(door)
+                byHand(step) { rig, journal, run ->
+                    journal.died(run, step, sends = 1)
+                    if (older) {
+                        rig.execute("UPDATE automation.effects SET sends = NULL")
+                    } else {
+                        journal.leave(run, "release", step, "k", 3, SoFar(1))
+                    }
+                    rig.engine.start()
+                    val result = rig.sealed(run)
+                    result.text("status") shouldBe "done"
+                    result.effects() shouldBe notConfirmed("restart")
+                    door.sends.size shouldBe 1
+                }
+            }
+        }
+
         "a read with two live entries at the deadline ends the run by the deadline" {
             val step = Step("call", write = false, counted = true) { StepAnswer.Done() }
             byHand(step) { rig, journal, run ->

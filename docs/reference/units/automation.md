@@ -240,7 +240,7 @@ whether a step may run when the engine enters it, for the first time or again:
 | none | The row is written as started, then the step runs. |
 | finished | The step keeps its answer and does not run. |
 | started, and a repeat does no harm (every read; a write that says so of itself) | The step runs again. |
-| started, but the write was never sent | The step runs again. |
+| started, but the write was never sent, or none of its sends left | The step runs again. Its earlier sends count for `retry`; when none is left, it fails with the code of the last one and there is no effect. |
 | started, any other write | Nothing is sent. The effect is `done_not_confirmed` and the run goes on. |
 
 **The deadline.** The engine fires a run's deadline on one of its step threads, and a step holds its thread for its whole

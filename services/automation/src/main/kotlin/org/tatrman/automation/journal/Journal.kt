@@ -133,8 +133,8 @@ class Journal(
                 insert(c, run, path, step, instance, "started")
                 Entry.Perform(step.firstAttempt)
             }
-            // Of a step that counts its sends, a row without one says that nothing has left yet.
-            step.retryable || row.attempt == 0 -> {
+            // Of a step that counts its sends, a row says that nothing has left: none is counted, or none of them left.
+            step.retryable || row.attempt == 0 || row.notSent != null -> {
                 val more = if (step.counted) 0 else 1
                 c.exec(
                     "UPDATE automation.effects SET attempt = attempt + ?, replica = ? WHERE run_id = ? AND step_path = ?",
@@ -173,14 +173,15 @@ class Journal(
             // A write that would not leave anyway ends without the pause.
             val spent = limit != null && row.attempt >= limit
             val held = gate.holds(c, state, leaves = step.write && !spent)
+            val why = row.whyUnconfirmed.takeIf { row.notSent == null }
             when {
                 // Another entry has sent after this one, and is the one to say what became of the write.
-                held != null && so.last in 1..<row.attempt -> Leave.NoneLeft(row.attempt, row.whyUnconfirmed)
+                held != null && so.last in 1..<row.attempt -> Leave.NoneLeft(row.attempt, why, row.notSent)
                 held != null -> {
                     notPerformed(c, run, path, step, "", row, held, so.met)
                     Leave.Over(OUTCOME_FAILED)
                 }
-                spent -> Leave.NoneLeft(row.attempt, row.whyUnconfirmed)
+                spent -> Leave.NoneLeft(row.attempt, why, row.notSent)
                 else -> {
                     c.exec(
                         "UPDATE automation.effects SET attempt = attempt + 1, idempotency_key = ? " +
@@ -189,7 +190,7 @@ class Journal(
                         run,
                         path,
                     )
-                    Leave.Go(row.attempt + 1, row.whyUnconfirmed, state.rest)
+                    Leave.Go(row.attempt + 1, why, state.rest)
                 }
             }
         }

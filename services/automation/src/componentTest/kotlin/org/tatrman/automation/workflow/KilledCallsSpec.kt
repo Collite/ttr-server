@@ -40,7 +40,10 @@ class KilledCallsSpec :
                 rig.workflows.all().forEach(rig.engine::deploy)
                 val run = rig.request("killed")
                 HeldProcess(dir, write.name, KilledCalls::class.java).use { process ->
-                    process.awaiting("the call has left") { HeldProcess.writes(dir).firstOrNull() }
+                    process.awaiting("the call has left, or the process waits after it") {
+                        val sent = HeldProcess.writes(dir).firstOrNull()
+                        sent.takeIf { write != Calls.NEVER_LEFT || dir.resolve("waits").exists() }
+                    }
                     process.kill()
                 }
                 rig.engine.start()
@@ -52,6 +55,15 @@ class KilledCallsSpec :
 
         "a write with a key leaves again with the same key, and is confirmed" {
             killed(Calls.KEYED) { rig, run, sends ->
+                sends shouldContainExactly listOf("$run/release 1", "$run/release 2")
+                rig.result(run)!!.effect() shouldBe texts("effect" to "done_confirmed", "code" to "0")
+                rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 2")
+            }
+        }
+
+        "a write whose only send never left leaves again, and is confirmed" {
+            killed(Calls.NEVER_LEFT) { rig, run, sends ->
+                // The first of them did not reach the target.
                 sends shouldContainExactly listOf("$run/release 1", "$run/release 2")
                 rig.result(run)!!.effect() shouldBe texts("effect" to "done_confirmed", "code" to "0")
                 rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 2")
@@ -108,6 +120,9 @@ enum class Calls(
     KEYED(true, 3),
     ONCE(true, 1),
     UNKEYED(false, 3),
+
+    /** The process that is killed is told that its send did not leave, and waits for the next one. */
+    NEVER_LEFT(true, 2),
     ;
 
     /** Each send is noted in [dir] as `key attempt`; with [stay] its answer never comes. */
@@ -116,10 +131,16 @@ enum class Calls(
         stay: Boolean = false,
     ): Workflows {
         val outcomes = Outcomes(mapOf("0" to OperationReturn.Done), null)
+        val waits = stay && this == NEVER_LEFT
+
+        fun pause(wait: Duration) {
+            if (waits) Files.writeString(dir.resolve("waits"), "")
+            do Thread.sleep(wait) while (waits)
+        }
         val step =
             Step("call", write = true, retryable = keyed, operation = "demo.orders.release", counted = true) { call ->
                 val key = "${call.run}/${call.path}".takeIf { keyed }
-                Sends(retry, Duration.ofSeconds(60), keyed, write = true)
+                Sends(retry, Duration.ofSeconds(60), keyed, write = true, pause = ::pause)
                     .perform(call.sends(key)) { attempt, _ ->
                         Files.writeString(
                             dir.resolve("writes"),
@@ -127,6 +148,7 @@ enum class Calls(
                             StandardOpenOption.CREATE,
                             StandardOpenOption.APPEND,
                         )
+                        if (waits) return@perform outcomes.sent(NO_WORKER) { JsonObject(emptyMap()) }
                         while (stay && !dir.resolve("open").exists()) Thread.sleep(20)
                         outcomes.sent(CallOutcome.Returned(0, emptyMap())) { JsonObject(emptyMap()) }
                     }
@@ -134,6 +156,8 @@ enum class Calls(
         return StandIns(mapOf("release" to step), Duration.ofMinutes(5))
     }
 }
+
+private val NO_WORKER = CallOutcome.NotSent("no worker", again = true, "no_procedure_worker")
 
 /** The process that is killed; its last argument names the [Calls] it makes. */
 object KilledCalls {

@@ -149,6 +149,23 @@ class SendsSpec :
             rig.sent shouldBe emptyList()
         }
 
+        "sends of an earlier entry that never left are no loss" {
+            Rig(before = 1, lost = false).let {
+                it.perform(DONE) shouldBe DONE.answer
+                it.sent shouldContainExactly listOf(2)
+            }
+            Rig(before = 1, lost = false).let {
+                it.perform(NOT_SENT, NOT_SENT) shouldBe NOT_SENT.otherwise
+                it.sent shouldContainExactly listOf(2, 3)
+            }
+            Rig(before = 1, lost = false).perform(LOST, LOST) shouldBe unanswered()
+            // None is left, and the ledger knows what the last one met.
+            Rig(before = 3, lost = false).let {
+                it.perform(DONE) shouldBe StepAnswer.NotSent("no worker, says the ledger")
+                it.sent shouldBe emptyList()
+            }
+        }
+
         "after a lost answer, a send that was refused or not sent does not say that nothing ran" {
             val refused = Sent.Final(StepAnswer.Wrote("refused", failure = "no grant"), ofThisSend = true)
             for (second in listOf(refused, NOT_SENT)) {
@@ -345,6 +362,8 @@ private class Rig(
     /** The seconds that the ledger takes for each count. */
     private val slow: Long = 0,
     private val runRest: Duration? = null,
+    /** False when the ledger knows that no send of an earlier entry has left. */
+    private val lost: Boolean = true,
 ) {
     private var clock = 0L
     val sent = mutableListOf<Int>()
@@ -369,10 +388,12 @@ private class Rig(
                     told += so
                     clock += Duration.ofSeconds(slow).toNanos()
                     while (before + 1 in others) before++
+                    val why = "restart".takeIf { lost }
+                    val last = StepAnswer.NotSent("no worker, says the ledger").takeIf { !lost }
                     return when {
                         before + 1 == overAt -> Leave.Over("failed")
-                        limit != null && before >= limit -> Leave.NoneLeft(before, "restart")
-                        else -> Leave.Go(++before, "restart", runRest)
+                        limit != null && before >= limit -> Leave.NoneLeft(before, why, last)
+                        else -> Leave.Go(++before, why, runRest)
                     }
                 }
 

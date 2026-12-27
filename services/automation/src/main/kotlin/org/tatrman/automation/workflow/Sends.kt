@@ -36,18 +36,22 @@ data class SoFar(
 sealed interface Leave {
     /**
      * Send number [attempt] of the step is counted, and the count is committed. [why] an earlier one is not confirmed, if
-     * there was one. [rest] is what is left of the run's time.
+     * there was one; null when all of them are known not to have left. [rest] is what is left of the run's time.
      */
     data class Go(
         val attempt: Int,
-        val why: String,
+        val why: String?,
         val rest: Duration? = null,
     ) : Leave
 
-    /** All the sends are used up, the last with the number [attempt]; [why] as in [Go]. */
+    /**
+     * All the sends are used up, the last with the number [attempt]; [why] as in [Go]. [last] is the answer when none of
+     * them has left.
+     */
     data class NoneLeft(
         val attempt: Int,
-        val why: String,
+        val why: String?,
+        val last: StepAnswer.NotSent? = null,
     ) : Leave
 
     /** The run is sealed, or the gate holds the step; the ledger has given it its [outcome]. */
@@ -209,12 +213,12 @@ class Sends(
             when (val counted = counting.leave(if (!write && last == null) null else limit, so)) {
                 is Leave.Go -> {
                     left = listOfNotNull(Duration.ofNanos(end - now()), counted.rest).min()
-                    if (write && counted.attempt > own + 1) unknown = unknown ?: unconfirmed(counted.why)
+                    if (write && counted.attempt > own + 1) unknown = unknown ?: counted.why?.let(::unconfirmed)
                     own = counted.attempt
                 }
                 is Leave.NoneLeft -> {
-                    if (write && counted.attempt > own) unknown = unknown ?: unconfirmed(counted.why)
-                    return standing(unknown, last).of(own)
+                    if (write && counted.attempt > own) unknown = unknown ?: counted.why?.let(::unconfirmed)
+                    return standing(unknown, last ?: counted.last).of(own)
                 }
                 is Leave.Over -> return StepAnswer.Settled(counted.outcome)
             }

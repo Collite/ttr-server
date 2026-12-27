@@ -94,6 +94,8 @@ outside this repo could notice is in.
   `automation.effects`: **stay on `Recreate`**.
 - **`automation`: a redirect of the token endpoint is `identity-unavailable`**, and the read is sent again. The redirect is still never
   followed. Until now it was `identity-refused`, which is final; that is now a 4xx other than 429 only.
+- **`automation`: after a restart, a write whose sends are all known not to have left is no longer reported as
+  `done_not_confirmed`.** It is sent again while `retry` allows it; when no send is left, its step fails and there is no effect.
 - **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
   first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
   itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and
