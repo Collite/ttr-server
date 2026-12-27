@@ -204,6 +204,70 @@ class SendsSpec :
             rig.rests.map { it.toSeconds() } shouldContainExactly listOf(10, 5, 1)
         }
 
+        "a send that another entry made in between may have run, whatever became of this entry's own" {
+            val restart = StepAnswer.Wrote("done_not_confirmed", json("""{"why": "restart"}"""))
+            val refused = Sent.Final(StepAnswer.Wrote("refused", failure = "no grant"), ofThisSend = true)
+            for (second in listOf(refused, NOT_SENT)) {
+                val rig = Rig(others = setOf(2))
+                rig.perform(NOT_SENT, second).effect() shouldBe restart
+                rig.sent shouldContainExactly listOf(1, 3)
+            }
+            val rig = Rig(others = setOf(2, 3))
+            rig.perform(NOT_SENT).effect() shouldBe restart
+            rig.sent shouldContainExactly listOf(1)
+        }
+
+        "the ledger hears what the entry knows of its sends" {
+            val rig = Rig()
+            rig.perform(NOT_SENT, LOST, DONE)
+            rig.told shouldContainExactly
+                listOf(
+                    SoFar(),
+                    SoFar(1, met = json("""{"message": "no worker"}""")),
+                    SoFar(2, json("""{"why": "no_answer"}"""), json("""{"message": "cut"}""")),
+                )
+        }
+
+        "an answer says which send it speaks of, and the target's own answer speaks of the write" {
+            val refused = Sent.Final(StepAnswer.Wrote("refused", failure = "no grant"), ofThisSend = true)
+            for ((script, own) in listOf(
+                listOf(DONE) to null,
+                listOf(LOST, DONE) to null,
+                listOf(refused) to 1,
+                listOf(NOT_SENT, refused) to 2,
+                listOf(LOST, LOST, LOST) to 3,
+                listOf(NOT_SENT, NOT_SENT, NOT_SENT) to 3,
+            )) {
+                val rig = Rig()
+                rig.perform(*script.toTypedArray())
+                withClue("$script") { rig.own shouldBe own }
+            }
+            // This one made no send: it answers for the entries before it.
+            val none = Rig(before = 3)
+            none.perform().effect() shouldBe StepAnswer.Wrote("done_not_confirmed", json("""{"why": "restart"}"""))
+            none.own shouldBe null
+        }
+
+        "a send is given the smaller of the step's rest and the run's" {
+            for ((step, run, given) in listOf(Triple(30L, 4L, 4L), Triple(3L, 40L, 3L))) {
+                val rig = Rig(timeout = step, runRest = Duration.ofSeconds(run))
+                rig.perform(DONE)
+                rig.rests shouldContainExactly listOf(Duration.ofSeconds(given))
+            }
+            val none = Rig(runRest = Duration.ZERO)
+            none.perform(DONE) shouldBe StepAnswer.NotSent("the call was not sent: the step's time was over")
+            none.sent shouldBe emptyList()
+        }
+
+        "when the count took all the time that was left, nothing leaves" {
+            val first = Rig(timeout = 5, slow = 6)
+            first.perform(DONE) shouldBe StepAnswer.NotSent("the call was not sent: the step's time was over")
+            first.sent shouldBe emptyList()
+            val second = Rig(timeout = 10, slow = 6)
+            second.perform(LOST, DONE) shouldBe unanswered()
+            second.sent shouldContainExactly listOf(1)
+        }
+
         "a target that is silent for the whole time gets one send" {
             val rig = Rig(timeout = 10, takes = 10)
             rig.perform(LOST, DONE) shouldBe unanswered()
@@ -241,28 +305,48 @@ private class Rig(
     repeatable: Boolean = true,
     write: Boolean = true,
     private val overAt: Int? = null,
+    /** The numbers of the sends that an entry beside this one makes. */
+    private val others: Set<Int> = emptySet(),
+    /** The seconds that the ledger takes for each count. */
+    private val slow: Long = 0,
+    private val runRest: Duration? = null,
 ) {
     private var clock = 0L
     val sent = mutableListOf<Int>()
     val rests = mutableListOf<Duration>()
+    val told = mutableListOf<SoFar>()
+
+    /** The number the last answer carries, when it speaks only of this entry's sends. */
+    var own: Int? = null
+        private set
     private val sends =
         Sends(3, Duration.ofSeconds(timeout), repeatable, write, now = { clock }, pause = { clock += it.toNanos() })
 
     fun perform(vararg script: Sent): StepAnswer {
         val left = script.toMutableList()
         val counting =
-            Counting { limit ->
+            Counting { limit, so ->
+                told += so
+                clock += Duration.ofSeconds(slow).toNanos()
+                while (before + 1 in others) before++
                 when {
                     before + 1 == overAt -> Leave.Over("failed")
-                    limit != null && before >= limit -> Leave.NoneLeft("restart")
-                    else -> Leave.Go(++before, "restart")
+                    limit != null && before >= limit -> Leave.NoneLeft(before, "restart")
+                    else -> Leave.Go(++before, "restart", runRest)
                 }
             }
-        return sends.perform(counting) { attempt, rest ->
-            sent += attempt
-            rests += rest
-            clock += Duration.ofSeconds(takes).toNanos()
-            left.removeFirst()
+        val answer =
+            sends.perform(counting) { attempt, rest ->
+                sent += attempt
+                rests += rest
+                clock += Duration.ofSeconds(takes).toNanos()
+                left.removeFirst()
+            }
+        own = (answer as? StepAnswer.Wrote)?.own ?: (answer as? StepAnswer.NotSent)?.own
+        return when (answer) {
+            is StepAnswer.Wrote -> answer.copy(own = null)
+            is StepAnswer.NotSent -> answer.copy(own = null)
+            else -> answer
         }
     }
 }

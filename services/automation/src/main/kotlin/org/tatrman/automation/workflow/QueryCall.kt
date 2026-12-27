@@ -16,24 +16,37 @@ import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorQuery
+import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
 import org.tatrman.automation.runner.QueryAnswer
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.StagingRefused
 import org.tatrman.automation.staging.StagingStore
 import org.tatrman.ttr.metadata.model.AutomationOperation
 import org.tatrman.ttr.metadata.model.AutomationSchema
+import org.tatrman.ttr.metadata.model.Model
 import java.math.BigDecimal
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
 import java.util.UUID
 
-/** The `def operation` that a call names; null when the model has none. */
-internal fun Bundle.operation(name: String?): AutomationOperation? =
-    model.schemas.values
-        .filterIsInstance<AutomationSchema>()
-        .flatMap { it.operations }
-        .firstOrNull { it.qname.name == name }
+private val AutomationOperation.fullName: String
+    get() = listOf(qname.`package`, qname.name).filter { it.isNotEmpty() }.joinToString(".")
+
+/** Every `def operation` that answers to [name]: with its package one, else all of the simple name. */
+internal fun Model.operations(name: String?): List<AutomationOperation> {
+    val all = schemas.values.filterIsInstance<AutomationSchema>().flatMap { it.operations }
+    return all.filter { it.fullName == name }.ifEmpty { all.filter { it.qname.name == name } }
+}
+
+/** Why it is not clear which operation [name] is; null when it is clear, or there is none. */
+internal fun Model.ambiguous(name: String?): String? =
+    operations(name).takeIf { it.size > 1 }?.let { found ->
+        "operation $name is ambiguous: ${found.map { it.fullName }.sorted()}"
+    }
+
+/** The `def operation` that a call names; null when the model has none, or more than one. */
+internal fun Bundle.operation(name: String?): AutomationOperation? = model.operations(name).singleOrNull()
 
 /** Where a call reads, and as whom. */
 class CallScope(
@@ -90,7 +103,7 @@ class QueryCall(
             val code = ((e.detail as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull
             val reason = listOfNotNull(code, e.message).joinToString(": ")
             val answer = StepAnswer.Failed("the step $path was not answered: $reason")
-            if (code in PASSING) Sent.Again(answer) else Sent.Final(answer)
+            if (passing(code)) Sent.Again(answer) else Sent.Final(answer)
         }
     }
 
@@ -159,8 +172,23 @@ class QueryCall(
     }
 
     private companion object {
-        /** What may be gone by the next send: the door was not reached, or the worker was lost. */
-        val PASSING = setOf("UNAVAILABLE", "ABORTED", "DEADLINE_EXCEEDED", "deadline-exceeded")
+        /**
+         * What may be gone by the next send: `query` was not reached (a status), the worker was lost or none is there yet
+         * (what `dispatch` answers), a service behind `query` was not reached, or the identity provider was not.
+         */
+        val PASSING =
+            setOf(
+                "UNAVAILABLE",
+                "ABORTED",
+                "DEADLINE_EXCEEDED",
+                "deadline-exceeded",
+                "worker_stream_failed",
+                "no_worker_for_connection",
+                "no_stateful_worker_available",
+                IDENTITY_UNAVAILABLE,
+            )
+
+        fun passing(code: String?) = code != null && (code in PASSING || code.endsWith("_unavailable"))
 
         /** Of a column's type, the declared types it can stand for. */
         val TYPES =

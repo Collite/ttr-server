@@ -92,6 +92,40 @@ class CallsSpec :
                 "it reads the set request.order, and no step reads a set yet"
         }
 
+        "a name that two operations have is not one of them: the step is refused, and the load warns" {
+            val dir = WorkflowBundles.compiled()
+            val first = dir.resolve("automation/blocks_of_order.ttrm").readText()
+            val second = first.replace("package hartland.automation", "package hartland.other")
+            check(second != first) { "the package changed" }
+            dir.resolve("automation/second.ttrm").writeText(second)
+            val changed = WorkflowBundles.load(dir)
+            changed.operation("read_blocks_of_order") shouldBe null
+            val both =
+                "operation read_blocks_of_order is ambiguous: " +
+                    "[hartland.automation.read_blocks_of_order, hartland.other.read_blocks_of_order]"
+            changed.model.operations("hartland.other.read_blocks_of_order").size shouldBe 1
+            val piece = changed.pieces.getValue("trailing_names")
+            ServicePerformers(QueryCall(NoDoor, emptySet(), NO_STAGING, 1), CallDefaults())
+                .within(changed)
+                .lacks(piece, piece.steps.first()) shouldBe both
+            changed.warnings.filter { it.startsWith("workflow trailing_names") } shouldBe
+                listOf("workflow trailing_names: the step a_ cannot be performed: $both")
+        }
+
+        "a query in another language than SQL cannot be sent, and is named" {
+            val dir = WorkflowBundles.compiled()
+            dir.resolve("model/queries/blocks_of_order.ttrm").let {
+                it.writeText(it.readText().replace("language: SQL", "language: TRANSFORMATION_DSL"))
+            }
+            val changed = WorkflowBundles.load(dir)
+            val piece = changed.pieces.getValue("trailing_names")
+            val lacks =
+                ServicePerformers(QueryCall(NoDoor, emptySet(), NO_STAGING, 1), CallDefaults())
+                    .within(changed)
+                    .lacks(piece, piece.steps.first())
+            lacks!!.substringAfter(" is ") shouldBe "TRANSFORMATION_DSL, not SQL over entities"
+        }
+
         "a call counts its sends itself, and a value step does not" {
             val queries = QueryCall(NoDoor, emptySet(), NO_STAGING, 1)
             val performers = ServicePerformers(queries, CallDefaults()).within(bundle)

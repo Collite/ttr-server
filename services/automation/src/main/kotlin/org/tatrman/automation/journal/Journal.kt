@@ -9,9 +9,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.workflow.Leave
+import org.tatrman.automation.workflow.SoFar
 import org.tatrman.automation.workflow.Step
 import org.tatrman.automation.workflow.StepAnswer
 import java.sql.Connection
+import java.time.Duration
 import java.util.UUID
 import javax.sql.DataSource
 
@@ -38,6 +40,8 @@ internal data class LockedRun(
     val sealed: Boolean,
     val late: Boolean,
     val dry: Boolean,
+    /** What is left until the deadline; null for a run without one. */
+    val rest: Duration?,
 )
 
 internal fun lockRun(
@@ -46,11 +50,14 @@ internal fun lockRun(
 ): LockedRun =
     c
         .query(
-            "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline, dry_run FROM automation.runs " +
+            "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline, dry_run, " +
+                "floor(extract(epoch FROM deadline - clock_timestamp()) * 1000)::text FROM automation.runs " +
                 "WHERE id = ? FOR UPDATE",
             run,
-        ) { LockedRun(it.getBoolean(1), it.getBoolean(2), it.getBoolean(3)) }
-        .single()
+        ) {
+            val rest = it.getString(4)?.let { left -> Duration.ofMillis(left.toLong()) }
+            LockedRun(it.getBoolean(1), it.getBoolean(2), it.getBoolean(3), rest)
+        }.single()
 
 /** One entry of a workflow run's protocol; the caller holds the run's row. */
 internal fun protocol(
@@ -112,7 +119,7 @@ class Journal(
                     Entry.Perform(row.attempt + more)
                 }
                 else -> {
-                    notConfirmed(c, run, path, row, OUTCOME_OK)
+                    notConfirmed(c, run, path, why(row.whyUnconfirmed), OUTCOME_OK)
                     stepEntry(c, run, path, step, row.attempt, OUTCOME_OK)
                     Entry.Answered(OUTCOME_OK)
                 }
@@ -121,7 +128,8 @@ class Journal(
 
     /**
      * Counts a send of a step before it leaves, and keeps the [key] it leaves with. Nothing leaves for a run that is sealed
-     * or past its deadline, or when [limit] sends have left already.
+     * or past its deadline, or when [limit] sends have left already. [so] is what the entry that asks knows of its own sends:
+     * by it a write whose deadline has passed is one that may have run, or one that never left.
      */
     fun leave(
         run: UUID,
@@ -129,6 +137,7 @@ class Journal(
         step: Step,
         key: String?,
         limit: Int?,
+        so: SoFar,
     ): Leave =
         db.readCommitted { c ->
             val state = lockRun(c, run)
@@ -136,11 +145,14 @@ class Journal(
             when {
                 state.sealed -> Leave.Over(OUTCOME_FAILED)
                 row.state != "started" -> Leave.Over(row.outcome ?: OUTCOME_FAILED)
+                // Another entry has sent after this one, and is the one to say what became of the write.
+                state.late && so.last in 1..<row.attempt -> Leave.NoneLeft(row.attempt, row.whyUnconfirmed)
                 state.late -> {
-                    notPerformed(c, run, path, step, "", row)
+                    val others = why(row.whyUnconfirmed).takeIf { row.attempt > so.last }
+                    notPerformed(c, run, path, step, "", row, so.unknown ?: others, so.met)
                     Leave.Over(OUTCOME_FAILED)
                 }
-                limit != null && row.attempt >= limit -> Leave.NoneLeft(row.whyUnconfirmed)
+                limit != null && row.attempt >= limit -> Leave.NoneLeft(row.attempt, row.whyUnconfirmed)
                 else -> {
                     c.exec(
                         "UPDATE automation.effects SET attempt = attempt + 1, idempotency_key = ? " +
@@ -149,7 +161,7 @@ class Journal(
                         run,
                         path,
                     )
-                    Leave.Go(row.attempt + 1, row.whyUnconfirmed)
+                    Leave.Go(row.attempt + 1, row.whyUnconfirmed, state.rest)
                 }
             }
         }
@@ -190,21 +202,45 @@ class Journal(
             is StepAnswer.Settled -> error("the ledger has given this step its end")
         }
 
-    /** The step's answer. A row is finished at most once, and a sealed run changes no more. */
+    /**
+     * The step's answer, and its outcome for the engine. A row is finished at most once, and a sealed run changes no more.
+     * When another entry has finished the row, the engine goes on by that end, and what a write answered here is kept beside
+     * it. Null when another entry has sent the write after this one, which can speak only of its own sends: the row stays
+     * as it is, and the step is the other entry's to end.
+     */
     fun finish(
         run: UUID,
         path: String,
         step: Step,
         attempt: Int,
         answer: StepAnswer,
-    ): String {
+    ): String? {
         if (answer is StepAnswer.Settled) return answer.outcome
+        val own = (answer as? StepAnswer.Wrote)?.own ?: (answer as? StepAnswer.NotSent)?.own
         val end = end(step, answer)
-        db.readCommitted { c ->
+        return db.readCommitted { c ->
             if (lockRun(c, run).sealed) {
                 log.info("run {}: the answer of step {} came after the run was sealed", run, path)
-                if (step.write) lateAnswer(c, run, path, step, attempt, end)
-                return@readCommitted
+                if (step.write) {
+                    aside(
+                        c,
+                        run,
+                        path,
+                        step,
+                        own ?: count(c, run, path, step, attempt),
+                        end,
+                        answer.evaluation,
+                        sealed = true,
+                    )
+                }
+                return@readCommitted end.outcome
+            }
+            if (step.write && own != null) {
+                val row = checkNotNull(row(c, run, path)) { "the step $path was not entered" }
+                if (row.state == "started" && row.attempt > own) {
+                    aside(c, run, path, step, own, end, answer.evaluation, sealed = false)
+                    return@readCommitted null
+                }
             }
             val finished =
                 c.exec(
@@ -221,35 +257,60 @@ class Journal(
                     path,
                 )
             if (finished == 1) {
-                val sent = if (step.counted) checkNotNull(row(c, run, path)).attempt else attempt
-                stepEntry(c, run, path, step, sent, end.outcome, answer.evaluation)
+                stepEntry(c, run, path, step, count(c, run, path, step, attempt), end.outcome, answer.evaluation)
+                return@readCommitted end.outcome
             }
+            log.info("run {}: the answer of step {} came after the step had its end", run, path)
+            if (step.write) {
+                aside(
+                    c,
+                    run,
+                    path,
+                    step,
+                    own ?: count(c, run, path, step, attempt),
+                    end,
+                    answer.evaluation,
+                    sealed = false,
+                )
+            }
+            row(c, run, path)?.outcome ?: end.outcome
         }
-        return end.outcome
     }
 
-    /** The result and the row stay as they were sealed; whoever looks into the write finds here what became of it. */
-    private fun lateAnswer(
+    /** The sends of the step so far; [attempt] for a step that does not count them itself. */
+    private fun count(
+        c: Connection,
+        run: UUID,
+        path: String,
+        step: Step,
+        attempt: Int,
+    ): Int = if (step.counted) checkNotNull(row(c, run, path)).attempt else attempt
+
+    /** The row stays as it is, and so does a result; whoever looks into the write finds here what became of it. */
+    private fun aside(
         c: Connection,
         run: UUID,
         path: String,
         step: Step,
         attempt: Int,
         end: End,
+        evaluation: JsonObject?,
+        sealed: Boolean,
     ) = protocol(
         c,
         run,
-        "addendum",
+        if (sealed) "addendum" else "step",
         buildJsonObject {
-            put("what", "late_answer")
+            put("what", if (sealed) "late_answer" else "other_entry")
             put("step", path)
-            put("attempt", if (step.counted) row(c, run, path)?.attempt ?: attempt else attempt)
+            put("attempt", attempt)
             step.operation?.let { put("operation", it) }
             put("state", end.state)
             end.effect?.let { put("effect", it) }
             end.detail?.let { put("detail", it) }
             end.output?.let { put("output", it) }
             end.error?.let { put("error", storable(it)) }
+            evaluation?.forEach { (name, value) -> put(name, value) }
         },
     )
 
@@ -288,7 +349,10 @@ class Journal(
         return Entry.Answered(OUTCOME_OK)
     }
 
-    /** The deadline has passed: nothing starts, and nothing already started is sent again. */
+    /**
+     * The deadline has passed: nothing starts, and nothing already started is sent again. [unknown] says why a write that
+     * may have run is not confirmed; it is null when no send of it has left.
+     */
     private fun notPerformed(
         c: Connection,
         run: UUID,
@@ -296,12 +360,14 @@ class Journal(
         step: Step,
         instance: String,
         row: Row?,
+        unknown: JsonObject? = row?.let { why(it.whyUnconfirmed) },
+        met: JsonObject? = null,
     ): Entry {
         when {
             row == null -> insert(c, run, path, step, instance, "held")
-            row.attempt == 0 ->
+            row.attempt == 0 || step.write && unknown == null ->
                 c.exec("UPDATE automation.effects SET state = 'held' WHERE run_id = ? AND step_path = ?", run, path)
-            step.write -> notConfirmed(c, run, path, row, OUTCOME_FAILED)
+            step.write -> notConfirmed(c, run, path, checkNotNull(unknown), OUTCOME_FAILED)
             else ->
                 c.exec(
                     "UPDATE automation.effects SET state = 'failed' WHERE run_id = ? AND step_path = ?",
@@ -315,7 +381,7 @@ class Journal(
             run,
             path,
         )
-        stepEntry(c, run, path, step, row?.attempt ?: step.firstAttempt, OUTCOME_FAILED)
+        stepEntry(c, run, path, step, row?.attempt ?: step.firstAttempt, OUTCOME_FAILED, met)
         return Entry.Answered(OUTCOME_FAILED)
     }
 
@@ -343,19 +409,19 @@ class Journal(
         )
     }
 
-    /** A write whose answer is lost: by an exception, else by the end of the process that sent it. */
+    /** A write that may have run, and [why] nobody can say. */
     private fun notConfirmed(
         c: Connection,
         run: UUID,
         path: String,
-        row: Row,
+        why: JsonObject,
         outcome: String,
     ) {
         c.exec(
             "UPDATE automation.effects SET state = 'not_confirmed', effect = '$NOT_CONFIRMED', " +
                 "effect_detail = ?::jsonb, outcome = ?, finished_at = clock_timestamp() " +
                 "WHERE run_id = ? AND step_path = ?",
-            why(row.whyUnconfirmed).toString(),
+            why.toString(),
             outcome,
             run,
             path,

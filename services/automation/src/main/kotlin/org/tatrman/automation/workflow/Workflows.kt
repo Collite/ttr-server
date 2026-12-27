@@ -23,7 +23,11 @@ class StepCall(
     val path: String,
     val attempt: Int,
     /** Counts one more send in the ledger; for a step that is [counted][Step.counted]. */
-    val leave: (key: String?, limit: Int?) -> Leave = { _, _ -> error("this step's sends are not counted") },
+    val leave: (
+        key: String?,
+        limit: Int?,
+        so: SoFar,
+    ) -> Leave = { _, _, _ -> error("this step's sends are not counted") },
 )
 
 /** A step's answer. A step that throws has no answer: the engine enters it again. */
@@ -41,19 +45,25 @@ sealed interface StepAnswer {
         override val evaluation: JsonObject? = null,
     ) : StepAnswer
 
-    /** A write reached its end with an [effect]. With a [failure] the step fails nevertheless. */
+    /**
+     * A write reached its end with an [effect]. With a [failure] the step fails nevertheless. [own] is the number of the last
+     * send of the entry that answers, when it can speak only of its own sends; null when the target said what became of the
+     * write, whoever sent it.
+     */
     data class Wrote(
         val effect: String,
         val detail: JsonObject = JsonObject(emptyMap()),
         val output: JsonObject? = null,
         val failure: String? = null,
         override val evaluation: JsonObject? = null,
+        val own: Int? = null,
     ) : StepAnswer
 
-    /** Nothing of a write was started: the step fails, and there is no effect. */
+    /** Nothing of a write was started: the step fails, and there is no effect. [own] as at [Wrote]. */
     data class NotSent(
         val message: String,
         override val evaluation: JsonObject? = null,
+        val own: Int? = null,
     ) : StepAnswer
 
     /** The ledger has given the step its end meanwhile, by the run's seal or its deadline; nothing is left to write. */

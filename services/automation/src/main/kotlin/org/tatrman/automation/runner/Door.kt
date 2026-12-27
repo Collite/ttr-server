@@ -33,6 +33,7 @@ import org.tatrman.query.v1.RowWindow
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.translate.v1.Language
 import org.tatrman.worker.v1.ResultBatch
+import java.io.IOException
 import java.time.Duration
 import java.util.UUID
 
@@ -215,6 +216,9 @@ fun interface QueryRun {
         error("Query Compile is required for ER scope preflight")
 }
 
+/** The code of a call that was not made because the named identity's token could not be fetched. */
+internal const val IDENTITY_UNAVAILABLE = "identity-unavailable"
+
 /**
  * The governed door. Each `world/storage` must map to an explicit Query world alias (QUERY_WORLDS).
  * Never fall back to Query's default connection: that could read ERP instead of the ledger.
@@ -241,6 +245,14 @@ class QueryDoor(
         }
         return principal.roles.toList()
     }
+
+    /** An identity provider that does not answer has its own code: nothing was asked of `query` yet. */
+    private suspend fun <T> reached(ask: suspend () -> T): T =
+        try {
+            ask()
+        } catch (e: IOException) {
+            refuse(IDENTITY_UNAVAILABLE, "the identity provider could not be reached")
+        }
 
     override suspend fun read(read: DoorRead): ReadResult {
         try {
@@ -337,7 +349,7 @@ class QueryDoor(
                     .newBuilder()
                     .setCorrelationId("${query.run}/${query.label}")
                     .setUserId(query.identity.principal)
-                    .addAllAuthRoles(roles(query.identity))
+                    .addAllAuthRoles(reached { roles(query.identity) })
                     .setModelVersion(query.modelFp)
                     .addAllParameters(query.bindings.map { (name, binding) -> parameter(name, binding) })
                     .build()

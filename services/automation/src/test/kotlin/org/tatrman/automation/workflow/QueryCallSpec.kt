@@ -4,6 +4,7 @@ package org.tatrman.automation.workflow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -14,6 +15,7 @@ import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.RunIdentity
+import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.BoundValue
@@ -21,11 +23,19 @@ import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorQuery
 import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.QueryAnswer
+import org.tatrman.automation.runner.QueryDoor
+import org.tatrman.automation.runner.QueryRun
 import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.BoundedStagingStore
 import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.common.v1.ResponseMessage
+import org.tatrman.common.v1.Severity
+import org.tatrman.query.v1.CompileResponse
+import org.tatrman.query.v1.RunRequest
+import org.tatrman.worker.v1.ResultBatch
 import java.math.BigDecimal
+import java.net.ConnectException
 import java.nio.file.Files
 import java.time.Duration
 import java.util.UUID
@@ -49,7 +59,7 @@ class QueryCallSpec :
         val local = LocalStagingStore(Files.createTempDirectory("query-call"))
 
         fun send(
-            door: Asked,
+            door: Door,
             attempt: Int = 1,
             routes: Set<String> = setOf("hero/erp", "hero/automation", "other/erp"),
             maxBytes: Long = 1_000_000,
@@ -108,16 +118,80 @@ class QueryCallSpec :
             for ((code, again) in listOf(
                 "UNAVAILABLE" to true,
                 "ABORTED" to true,
+                "DEADLINE_EXCEEDED" to true,
                 "deadline-exceeded" to true,
                 "PERMISSION_DENIED" to false,
                 "identity-unmapped" to false,
                 "invalid-result" to false,
+                "query_failed" to false,
             )) {
                 val answer = StepAnswer.Failed("the step blocks was not answered: $code: no")
                 withClue(code) {
                     send(Asked { refuse(code) }) shouldBe if (again) Sent.Again(answer) else Sent.Final(answer)
                 }
             }
+        }
+
+        "a lost worker, as the services behind the real door report it, is worth another send" {
+            fun said(code: String) =
+                ResponseMessage
+                    .newBuilder()
+                    .setSeverity(Severity.ERROR)
+                    .setCode(code)
+                    .setHumanMessage("no")
+                    .build()
+
+            fun door(
+                compiled: CompileResponse,
+                batch: ResultBatch,
+            ) = QueryDoor(
+                object : QueryRun {
+                    override fun run(request: RunRequest) = flowOf(batch)
+
+                    override suspend fun compile(request: RunRequest) = compiled
+                },
+                mapOf("hero/erp" to "hero_world"),
+                ServiceTokens(emptyMap(), fetch = { error("no token is asked for") }),
+            )
+            val well = CompileResponse.getDefaultInstance()
+            for ((code, again) in listOf(
+                "worker_stream_failed" to true,
+                "no_worker_for_connection" to true,
+                "no_stateful_worker_available" to true,
+                "translator_unavailable" to true,
+                "validator_unavailable" to true,
+                "access_denied" to false,
+            )) {
+                val batch = ResultBatch.newBuilder().addMessages(said(code)).build()
+                val compiled = CompileResponse.newBuilder().addMessages(said(code)).build()
+                for (door in listOf(door(well, batch), door(compiled, ResultBatch.getDefaultInstance()))) {
+                    withClue(code) { (send(door) is Sent.Again) shouldBe again }
+                }
+            }
+        }
+
+        "an identity provider that cannot be reached is worth another send; one that refuses is not" {
+            val query =
+                object : QueryRun {
+                    override fun run(request: RunRequest) = error("not asked")
+
+                    override suspend fun compile(request: RunRequest) = error("not asked")
+                }
+
+            fun asked(failure: Exception): Sent {
+                val tokens = ServiceTokens(mapOf("DECIDER" to "id:secret"), fetch = { throw failure })
+                val door = QueryDoor(query, mapOf("hero/erp" to "hero_world"), tokens)
+                val named = RunIdentity(caller, RunAsRef.Named("decider"), "decider", credential = "DECIDER")
+                return QueryCall(door, setOf("hero/erp"), local, 100)
+                    .send(bundle, operation, step, CallScope(run, "hero", named), order, 1, Duration.ofSeconds(7))
+            }
+            asked(ConnectException("idp.internal")) shouldBe
+                Sent.Again(
+                    StepAnswer.Failed(
+                        "the step blocks was not answered: identity-unavailable: the identity provider could not be reached",
+                    ),
+                )
+            (asked(IllegalStateException("HTTP 401")) is Sent.Final) shouldBe true
         }
 
         "a world with no storage of its own, or with two, is no guess" {

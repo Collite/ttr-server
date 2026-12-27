@@ -24,5 +24,13 @@ internal object ModelQueries {
             }
     }
 
+    /** Why the door cannot run [query]; null when it can. */
+    fun unreadable(query: Query): String? =
+        if (query.sourceLanguage.equals("sql", ignoreCase = true)) {
+            null
+        } else {
+            "query ${query.qname.dotted()} is ${query.sourceLanguage}, not SQL over entities"
+        }
+
     private fun statement(message: String): Nothing = throw AutomationException(ErrorCode.STATEMENT, message)
 }

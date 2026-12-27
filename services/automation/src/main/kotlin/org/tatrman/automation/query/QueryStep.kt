@@ -465,9 +465,7 @@ class QueryStep(
     ): Lane {
         request.query?.let { name ->
             val query = ModelQueries.named(bundle, name)
-            if (!query.sourceLanguage.equals("sql", ignoreCase = true)) {
-                statement("query ${query.qname.dotted()} is ${query.sourceLanguage}, not SQL over entities")
-            }
+            ModelQueries.unreadable(query)?.let { statement(it) }
             return Lane.Sql(
                 AdHocLane.QUERY,
                 query.qname.dotted(),

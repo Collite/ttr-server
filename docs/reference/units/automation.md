@@ -239,12 +239,18 @@ call. So `engine.deadlineThreads` threads of the service's own look for due dead
 seal the run, also while every step thread is in a call. A deadline that cannot be kept, for example because the database is
 away, is logged once and tried again after a pause that grows from `engine.deadlineEveryMs` to 30 seconds; it holds up no
 other run. A call still in flight then is not cut off: its answer changes nothing any more. That of a write is
-kept in the run's protocol, section `addendum`, as a `late_answer`.
+kept in the run's protocol, section `addendum`, as a `late_answer`. The effect in the result stays as it was sealed, also when
+the late answer says that the write was done.
+
+**Two replicas in one step.** The lock of a step can lapse while its replica lives, after a long pause or a cut to the database;
+another replica then enters the step too. A send that was refused, failed or never left says nothing of the other replica's send:
+the replica that sent last ends the step, and the protocol has what the other one met, as `other_entry`. The first end stands.
 
 A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
 deadline, and the first end wins. The result says `done` or `failed`; a failed run names the `step`, the `kind` (`step` or
 `deadline`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
-with `why` (`restart`, `no_answer`, `target_error`, `undeclared_code` or `deadline`), and those that were `refused` or, in a
+with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
+in flight when the deadline sealed the run), and those that were `refused` or, in a
 dry run, `skipped`.
 
 **A dry run.** With `dryRun: true` in the request, or `dry_run` at the deployment, reads are made and no write is sent: its
@@ -294,14 +300,17 @@ call that needs an approval, is not admitted.
 
 - **What it reads, and as whom.** The query runs through `query` with the step's values bound as parameters, never written into its
   text. It runs as the identity the run was admitted with, and with that identity's row security. The world must route exactly
-  one storage beside the service's own.
+  one storage beside the service's own. A query that is not in SQL cannot be called. Nor can an operation whose name two
+  packages have: the workflow is not admitted, and the warnings of the load name both.
 - **The answer is a set.** It is staged as one file, and the journal keeps its reference and its number of rows. No later step
   can read a set yet. An answer with more than `query.maxLimit` rows, or larger than `staging.maxOutputBytes`, fails the
   step, which names itself and the limit; a set is never cut. So does an answer without a declared column.
 - **Numbers.** `query` takes a number as a 64-bit float. A decimal that this would change fails the step.
 - **How often it is sent.** `retry` counts the sends of the step, `calls.defaultRetry` where nothing says it, and `none` is one
-  send. A read that got no answer is sent again. After a restart a read is sent once more, whatever the count.
-- **How long it takes.** The step's time-out covers all sends of one entry into it, never past the run's deadline. Between two
+  send. A read that got no answer is sent again: `query`, a service behind it or the identity provider was not reached, a
+  worker was lost or none is there. After a restart a read is sent once more, whatever the count.
+- **How long it takes.** The step's time-out covers all sends of one entry into it, and a send gets no more than what is left of
+  the run's time. Between two
   sends it waits 200 ms, then twice as long each time. So a second send helps after a quick loss, such as a dead worker; a
   target that is silent for the whole time-out gets one send.
 

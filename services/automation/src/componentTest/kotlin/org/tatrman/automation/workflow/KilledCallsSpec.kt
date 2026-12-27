@@ -119,7 +119,7 @@ enum class Calls(
             Step("call", write = true, retryable = keyed, operation = "demo.orders.release", counted = true) { call ->
                 val key = "${call.run}/${call.path}".takeIf { keyed }
                 Sends(retry, Duration.ofSeconds(60), keyed, write = true)
-                    .perform({ limit -> call.leave(key, limit) }) { attempt, _ ->
+                    .perform({ limit, so -> call.leave(key, limit, so) }) { attempt, _ ->
                         Files.writeString(
                             dir.resolve("writes"),
                             "${key ?: "-"} $attempt\n",

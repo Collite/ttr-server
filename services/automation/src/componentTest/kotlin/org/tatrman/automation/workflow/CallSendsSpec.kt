@@ -22,6 +22,7 @@ import org.tatrman.automation.runner.StandInDoor.Meets
 import org.tatrman.ttr.metadata.model.OperationReturn
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 
 /** A write that counts its sends in the ledger, up to the run's result, on a door with a target behind it. */
 class CallSendsSpec :
@@ -43,7 +44,7 @@ class CallSendsSpec :
             val key = "${call.run}/${call.path}"
             val outcomes = Outcomes(mapOf("0" to OperationReturn.Done), null)
             Sends(3, Duration.ofSeconds(20), keyed, write = true)
-                .perform({ limit -> call.leave(key.takeIf { keyed }, limit) }) { _, rest ->
+                .perform({ limit, so -> call.leave(key.takeIf { keyed }, limit, so) }) { _, rest ->
                     val args = if (keyed) listOf(NamedValue("action_id", "text", key)) else emptyList()
                     outcomes.sent(runBlocking { door.call(doorCall(key, args, rest)) }) { JsonObject(emptyMap()) }
                 }
@@ -124,8 +125,151 @@ class CallSendsSpec :
                 door.onSend = { rig.expire(UUID.fromString(it.key!!.substringBefore('/'))) }
                 val result = rig.sealed(rig.request("r"))
                 result.getValue("failure").jsonObject.text("kind") shouldBe "deadline"
-                result.effects().map { it.getValue("effect") } shouldBe listOf(JsonPrimitive("done_not_confirmed"))
+                result.effects() shouldBe listOf(texts("effect" to "done_not_confirmed", "why" to "no_answer"))
                 door.sends.size shouldBe 1
+            }
+        }
+
+        "a write whose send never left has no effect when the deadline passes before the next" {
+            run(keyed = true, noWorker, Meets.Answer(done)) { rig, door ->
+                door.onSend = { rig.expire(UUID.fromString(it.key!!.substringBefore('/'))) }
+                val run = rig.request("r")
+                val result = rig.sealed(run)
+                result.getValue("failure").jsonObject.text("kind") shouldBe "deadline"
+                result.effects() shouldBe emptyList()
+                door.sends.size shouldBe 1
+                rig.journal(run) shouldContainExactly listOf("release held failed - 1")
+            }
+        }
+
+        "nothing leaves for a step that has its end, or for a run that is sealed" {
+            val steps = StandIns(mapOf("release" to step(StandInDoor(), keyed = true)))
+            WorkflowRig.rig(steps, start = false) { rig ->
+                steps.all().forEach(rig.engine::deploy)
+                val journal = Journal(rig.db, "replica-0")
+                val run = rig.request("r")
+                val keyed = step(StandInDoor(), keyed = true)
+
+                fun leave() = journal.leave(run, "release", keyed, "k", 3, SoFar()).timeless()
+                journal.enter(run, "release", keyed, "i")
+                leave() shouldBe Leave.Go(1, "restart")
+                journal.finish(run, "release", keyed, 0, StepAnswer.Wrote("done_confirmed")) shouldBe "ok"
+                leave() shouldBe Leave.Over("ok")
+                rig.execute("UPDATE automation.runs SET sealed_at = clock_timestamp()")
+                leave() shouldBe Leave.Over("failed")
+                rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 1")
+            }
+        }
+
+        "the answer of a second entry changes no end; the engine goes on by the first, and the protocol has both" {
+            val steps = StandIns(mapOf("release" to step(StandInDoor(), keyed = true)))
+            WorkflowRig.rig(steps, start = false) { rig ->
+                steps.all().forEach(rig.engine::deploy)
+                val journal = Journal(rig.db, "replica-0")
+                val run = rig.request("r")
+                val keyed = step(StandInDoor(), keyed = true)
+                repeat(2) { journal.enter(run, "release", keyed, "i") }
+                journal.finish(run, "release", keyed, 0, StepAnswer.Wrote("done_confirmed")) shouldBe "ok"
+                journal.finish(run, "release", keyed, 0, StepAnswer.NotSent("no worker")) shouldBe "ok"
+                rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 0")
+                rig.rows(
+                    "SELECT concat_ws(' ', payload ->> 'what', payload ->> 'state', payload ->> 'error') " +
+                        "FROM automation.run_protocol WHERE run = ? AND section = 'step' ORDER BY seq",
+                    run,
+                ) { it.getString(1) } shouldContainExactly listOf("finished", "other_entry not_sent no worker")
+            }
+        }
+
+        "an entry whose send is not the last leaves the step to the one that sent last" {
+            val refused = StepAnswer.Wrote("refused", failure = "no grant")
+            for ((first, last, end) in listOf(
+                Triple(refused.copy(own = 1), StepAnswer.Wrote("done_confirmed"), "finished ok done_confirmed 2"),
+                Triple(StepAnswer.NotSent("no worker", own = 1), refused.copy(own = 2), "finished failed refused 2"),
+                // The target's own answer speaks of the write, whoever sent it.
+                Triple(StepAnswer.Wrote("done_confirmed"), refused.copy(own = 2), "finished ok done_confirmed 2"),
+            )) {
+                val steps = StandIns(mapOf("release" to step(StandInDoor(), keyed = true)))
+                WorkflowRig.rig(steps, start = false) { rig ->
+                    steps.all().forEach(rig.engine::deploy)
+                    val journal = Journal(rig.db, "replica-0")
+                    val run = rig.request("r")
+                    val keyed = step(StandInDoor(), keyed = true)
+                    repeat(2) {
+                        journal.enter(run, "release", keyed, "i")
+                        journal.leave(run, "release", keyed, "k", 3, SoFar())
+                    }
+                    val left = first is StepAnswer.NotSent || (first as StepAnswer.Wrote).own != null
+                    journal.finish(run, "release", keyed, 0, first) shouldBe if (left) null else "ok"
+                    if (left) rig.journal(run) shouldContainExactly listOf("release started - 2")
+                    journal.finish(run, "release", keyed, 0, last)
+                    rig.journal(run) shouldContainExactly listOf("release $end")
+                }
+            }
+        }
+
+        "with two replicas in one step the write that was done is done, whatever the first send met" {
+            for (met in listOf(
+                CallOutcome.Refused("rule 7", "no grant"),
+                CallOutcome.NotSent("no such procedure", again = false),
+                CallOutcome.TargetError("SP001", "locked"),
+            )) {
+                val firstLeft = CountDownLatch(1)
+                val secondLeft = CountDownLatch(1)
+                val go = CountDownLatch(1)
+                val outcomes = Outcomes(mapOf("0" to OperationReturn.Done), null)
+                val step =
+                    Step(
+                        "call",
+                        write = true,
+                        retryable = true,
+                        operation = "demo.orders.release",
+                        counted = true,
+                    ) { call ->
+                        Sends(3, Duration.ofSeconds(60), repeatable = true, write = true)
+                            .perform({ limit, so -> call.leave("k", limit, so) }) { attempt, _ ->
+                                val outcome =
+                                    if (attempt == 1) {
+                                        firstLeft.countDown()
+                                        secondLeft.await()
+                                        met
+                                    } else {
+                                        secondLeft.countDown()
+                                        go.await()
+                                        done
+                                    }
+                                outcomes.sent(outcome) { JsonObject(emptyMap()) }
+                            }
+                    }
+                val steps = StandIns(linkedMapOf("release" to step, "after" to read()))
+                WorkflowRig.replicas(steps) { rig, _ ->
+                    try {
+                        val run = rig.request("r")
+                        firstLeft.await()
+                        // What a long pause, or a cut to the database, does to a replica that lives.
+                        rig.execute(
+                            "UPDATE engine.act_ru_job SET lock_owner_ = NULL, lock_exp_time_ = NULL WHERE type_ <> 'timer'",
+                        )
+                        await("the first entry has said what its send met") {
+                            rig
+                                .rows(
+                                    "SELECT payload ->> 'attempt' FROM automation.run_protocol " +
+                                        "WHERE run = ? AND payload ->> 'what' = 'other_entry'",
+                                    run,
+                                ) { it.getString(1) }
+                                .singleOrNull()
+                        } shouldBe "1"
+                        rig.journal(run) shouldContainExactly listOf("release started - 2")
+                        go.countDown()
+                        val result = rig.sealed(run, Duration.ofSeconds(60))
+                        result.text("status") shouldBe "done"
+                        result.effects() shouldBe listOf(texts("effect" to "done_confirmed", "code" to "0"))
+                        rig.journal(run) shouldContainExactly
+                            listOf("release finished ok done_confirmed 2", "after finished ok - 1")
+                    } finally {
+                        secondLeft.countDown()
+                        go.countDown()
+                    }
+                }
             }
         }
 
@@ -185,7 +329,7 @@ class CallSendsSpec :
                 val run = rig.request("keyed")
                 val keyed = step(StandInDoor(), keyed = true)
 
-                fun leave() = journal.leave(run, "release", keyed, "k", 2)
+                fun leave() = journal.leave(run, "release", keyed, "k", 2, SoFar()).timeless()
 
                 fun enter() = journal.enter(run, "release", keyed, "i")
                 enter() shouldBe Entry.Perform(0)
@@ -193,14 +337,14 @@ class CallSendsSpec :
                 enter() shouldBe Entry.Perform(1)
                 leave() shouldBe Leave.Go(2, "restart")
                 enter() shouldBe Entry.Perform(2)
-                leave() shouldBe Leave.NoneLeft("restart")
+                leave() shouldBe Leave.NoneLeft(2, "restart")
                 journal.broke(run, "release", IllegalStateException("cut"))
-                leave() shouldBe Leave.NoneLeft("no_answer")
+                leave() shouldBe Leave.NoneLeft(2, "no_answer")
 
                 val other = rig.request("unkeyed")
                 val unkeyed = step(StandInDoor(), keyed = false)
                 repeat(2) { journal.enter(other, "release", unkeyed, "i") shouldBe Entry.Perform(0) }
-                journal.leave(other, "release", unkeyed, null, 1) shouldBe Leave.Go(1, "restart")
+                journal.leave(other, "release", unkeyed, null, 1, SoFar()).timeless() shouldBe Leave.Go(1, "restart")
                 journal.enter(other, "release", unkeyed, "i") shouldBe Entry.Answered("ok")
                 rig.journal(other) shouldContainExactly listOf("release not_confirmed ok done_not_confirmed 1")
             }
@@ -221,6 +365,9 @@ class CallSendsSpec :
             }
         }
     })
+
+/** Without what is left of the run's time. */
+private fun Leave.timeless() = if (this is Leave.Go) copy(rest = null) else this
 
 private fun doorCall(
     key: String,

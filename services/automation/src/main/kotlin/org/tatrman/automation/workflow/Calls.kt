@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
+import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowStep
@@ -14,7 +15,9 @@ import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.RunIdentity
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.journal.query
+import org.tatrman.automation.query.ModelQueries
 import org.tatrman.automation.runner.BoundValue
+import org.tatrman.ttr.metadata.model.AutomationOperation
 import java.sql.Connection
 import java.time.Duration
 import java.util.UUID
@@ -46,14 +49,25 @@ class ServicePerformers(
             step: WorkflowStep,
         ): String? {
             if (step.kind != WorkflowStep.CALL) return ValuePerformers.lacks(piece, step)
-            val kind = bundle.operation(step.operation)?.operationKind
+            val operation = bundle.operation(step.operation)
+            val kind = operation?.operationKind
+            bundle.model.ambiguous(step.operation)?.let { return it }
             return when {
                 kind != QUERY -> "a call of the operation ${step.operation} (${kind ?: "unknown"}) cannot be made yet"
                 step.writes != false -> "a query that writes cannot be made"
                 step.approval == "required" -> "nobody can be asked for an approval yet"
-                else -> ValuePerformers.unreadable(piece, step)
+                else -> language(checkNotNull(operation)) ?: ValuePerformers.unreadable(piece, step)
             }
         }
+
+        private fun language(operation: AutomationOperation): String? =
+            try {
+                ModelQueries.unreadable(
+                    ModelQueries.named(bundle, checkNotNull(operation.query) { "it names no query" }),
+                )
+            } catch (e: AutomationException) {
+                e.message
+            }
 
         private fun call(
             piece: LoadedPiece,
@@ -73,7 +87,7 @@ class ServicePerformers(
                     val scope = RunScopes.read(c, call.run, bundle)
                     val limit = step.timeout?.duration() ?: defaults.timeout
                     Sends(step.sends ?: defaults.retry, limit, repeatable = true, write = false)
-                        .perform({ call.leave(null, it) }) { attempt, rest ->
+                        .perform({ limit, so -> call.leave(null, limit, so) }) { attempt, rest ->
                             queries.send(bundle, operation, step, scope, arguments, attempt, rest)
                         }
                 } catch (e: ValueException) {
