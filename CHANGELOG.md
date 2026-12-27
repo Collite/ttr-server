@@ -17,8 +17,8 @@ outside this repo could notice is in.
 ## Unreleased
 
 - **`metadata`: a slow HTTP model source is given up at its deadline.** With a source of `type = http` whose answer came slowly,
-  the read could last until the answer ended, past `read-timeout-ms`, and hold the refresh for as long. One limit stays: a
-  read that began just before the deadline can last one more `read-timeout-ms`.
+  the read could last until the answer ended, past `read-timeout-ms`, and hold the refresh for as long. One limit stays: in
+  an answer with a length or in chunks, a read that began just before the deadline can last one more `read-timeout-ms`.
 - **`automation`: only bundles of version 5 are loaded.** A bundle whose `manifest.json` has `schemaVersion` 3 or 4 is passed
   over and named in the warnings of `POST /automation/refresh` (a new field of its answer), the descriptor and the log; the
   rest of the commit loads. A deployment whose program runs such a recipe is no longer served. A bundle of version 5 that is

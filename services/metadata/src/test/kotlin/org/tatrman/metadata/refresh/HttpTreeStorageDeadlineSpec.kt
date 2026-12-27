@@ -2,6 +2,7 @@
 package org.tatrman.metadata.refresh
 
 import io.kotest.assertions.throwables.shouldThrowAny
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
@@ -15,8 +16,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.LockSupport
 
 /**
- * One thread closes a response that missed its deadline. When two did, the JDK could hold one of them until a slow body
- * had been read to its end, so the deadline was missed by as much. Which threads close does not depend on the machine.
+ * Which thread closes a response that misses its deadline. With a length and two closers, the JDK could hold one of them
+ * until a slow body had been read to its end, so the deadline was missed by as much. This does not depend on the machine.
  */
 class HttpTreeStorageDeadlineSpec :
     StringSpec({
@@ -24,18 +25,26 @@ class HttpTreeStorageDeadlineSpec :
         /** Records who closes; [headers] and [body] run in place of the server. */
         class Recorded(
             private val headers: Recorded.() -> Int = { 200 },
-            private val body: () -> Int,
+            private val framing: Pair<String, String>? = "Content-Length" to "100000",
+            private val connecting: Recorded.() -> Unit = {},
+            private val body: Recorded.() -> Int,
         ) : HttpURLConnection(URI("http://source.example/tree").toURL()) {
+            /** Who closed the connection or its stream; who closed the connection. */
             val closers = CopyOnWriteArrayList<Thread>()
+            val cutters = CopyOnWriteArrayList<Thread>()
             val cut = CountDownLatch(1)
 
-            override fun connect() = Unit
+            override fun connect() = connecting()
 
             override fun usingProxy() = false
 
             override fun getResponseCode(): Int = headers()
 
+            override fun getHeaderField(name: String?): String? =
+                framing?.takeIf { it.first.equals(name, true) }?.second
+
             override fun disconnect() {
+                cutters += Thread.currentThread()
                 closers += Thread.currentThread()
                 cut.countDown()
             }
@@ -64,14 +73,37 @@ class HttpTreeStorageDeadlineSpec :
             deadlineMs: Int = 200,
         ) = HttpTreeStorage("s", "http://source.example/tree", readTimeoutMs = deadlineMs) { connection }
 
-        "a slow body: only the reader closes, also when a read ends long after the deadline" {
+        "a slow body with a length or in chunks: only the reader closes, also after a read past the deadline" {
+            for (framing in listOf("Content-Length" to "100000", "Transfer-Encoding" to "chunked")) {
+                withClue(framing) {
+                    val connection =
+                        Recorded(framing = framing) {
+                            Thread.sleep(400)
+                            0
+                        }
+                    shouldThrowAny { storage(connection).fetchVersion() }.message shouldBe "http_source_timeout"
+                    connection.closers.toSet() shouldContainExactly setOf(Thread.currentThread())
+                }
+            }
+        }
+
+        "a slow body without a length: the watchdog cuts the read at the deadline, and the reader does not cut again" {
             val connection =
-                Recorded {
-                    Thread.sleep(400)
-                    0
+                Recorded(framing = null) {
+                    check(cut.await(10, TimeUnit.SECONDS)) { "nobody cut the read" }
+                    throw SocketException("Socket closed")
                 }
             shouldThrowAny { storage(connection).fetchVersion() }.message shouldBe "http_source_timeout"
-            connection.closers.toSet() shouldContainExactly setOf(Thread.currentThread())
+            connection.cutters.map { it.name } shouldContainExactly listOf("metadata-http-deadline")
+        }
+
+        "a connection that is made only after the watchdog fired: the reader closes it" {
+            val connection =
+                Recorded(connecting = { check(cut.await(10, TimeUnit.SECONDS)) { "the watchdog did not fire" } }) {
+                    error("no body")
+                }
+            shouldThrowAny { storage(connection).fetchVersion() }.message shouldBe "http_source_timeout"
+            connection.closers.last() shouldBe Thread.currentThread()
         }
 
         "headers that do not come: only the watchdog closes, and that ends the wait" {
