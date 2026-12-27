@@ -39,6 +39,7 @@ fun Route.queryRoutes(
     step: QueryStep,
     served: () -> Bundle?,
     ledger: Ledger,
+    paused: () -> Boolean,
 ) {
     post("/automation/query") {
         val outcome = step.run(call.receive<QueryRequest>(), call.caller())
@@ -47,7 +48,7 @@ fun Route.queryRoutes(
             call.response.header(HttpHeaders.RetryAfter, "5")
         }
         call.respond(HttpStatusCode.fromValue(outcome.status), outcome.response)
-    }
+    }.refusedWhilePaused(paused)
 
     // The served bundle's `def query` objects (T4; n8n-nodes §2.4's loadOptions, the templates' query choices).
     get("/automation/queries") {

@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.workflow.WorkflowRig.Companion.replicas
 import org.tatrman.automation.workflow.WorkflowRig.Companion.rig
 import java.io.File
@@ -90,6 +91,7 @@ class WorkflowEngineSpec :
                     LedgerTestDb.ready().getDataSource(),
                     Served(),
                     WorkflowConfig("replica-0"),
+                    Pause(LedgerTestDb.ready().getDataSource()),
                     sessionSql = "SET no_such_setting = 0",
                 )
             }.message shouldContain "the database refused such a session"

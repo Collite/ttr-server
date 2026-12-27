@@ -42,7 +42,11 @@ interface HealthSources {
 
     fun refreshFailed(): Boolean
 
+    /** By either switch; asked only when the ledger answers. */
     fun paused(): Boolean
+
+    /** By the installation's own switch, which is known without the ledger. */
+    fun pausedByInstallation(): Boolean
 }
 
 private val log = LoggerFactory.getLogger("org.tatrman.automation.api.HealthRoutes")
@@ -59,7 +63,7 @@ fun healthReport(sources: HealthSources): HealthReport {
             served = sources.served(),
             abandoned = null,
             refreshFailed = sources.refreshFailed(),
-            paused = sources.paused(),
+            paused = sources.pausedByInstallation(),
         )
     }
     sources.follow()
@@ -97,7 +101,7 @@ fun Route.healthRoutes(sources: HealthSources) {
                 healthReport(sources)
             } catch (e: Exception) {
                 log.warn("health: a source failed; answering DOWN", e)
-                HealthReport("DOWN", null, null, refreshFailed = false, paused = false)
+                HealthReport("DOWN", null, null, refreshFailed = false, paused = sources.pausedByInstallation())
             }
         call.respond(if (report.status == "DOWN") HttpStatusCode.ServiceUnavailable else HttpStatusCode.OK, report)
     }

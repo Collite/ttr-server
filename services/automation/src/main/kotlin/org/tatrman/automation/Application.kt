@@ -20,6 +20,7 @@ import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.api.descriptorRoutes
 import org.tatrman.automation.api.healthRoutes
 import org.tatrman.automation.api.installAutomationErrors
+import org.tatrman.automation.api.pauseRoutes
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.launchPreviewEviction
 import org.tatrman.automation.bundle.Bundles
@@ -37,6 +38,7 @@ import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.ServiceTokens
+import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.api.opsRoutes
 import org.tatrman.automation.api.runImportRoutes
@@ -230,7 +232,8 @@ fun Application.module(
             previewAuthority = previewAuthority,
             refreshRoles = automation.auth.refreshRoles,
         )
-    val sources = LedgerHealthSources(ledger, automation, bundles)
+    val pause = Pause(db.getDataSource(), automation.paused)
+    val sources = LedgerHealthSources(ledger, pause, bundles)
 
     if (automation.auth.audience == null) {
         log.warn(
@@ -264,7 +267,7 @@ fun Application.module(
         )
     val workflows = workflowsOf(bundles, performers)
     // It stops the start when the database does not suit it.
-    workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow)
+    workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow, pause)
     val draining = AtomicBoolean()
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
@@ -306,7 +309,6 @@ fun Application.module(
             tokens,
             automation.door.routes.keys
                 .toSet(),
-            { automation.paused },
             QueryLimits(
                 automation.query.defaultLimit,
                 automation.query.maxLimit,
@@ -343,8 +345,9 @@ fun Application.module(
             followingBundle(bundles)
             durableRunRoutes(RunStatusReader(ledger), ProtocolRecorder(ledger), automation.budgets.displayRows)
             devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
-            queryRoutes(queryStep, served, ledger)
-            requestRoutes(workflowRuns)
+            queryRoutes(queryStep, served, ledger, pause::holds)
+            requestRoutes(workflowRuns, pause::holds)
+            pauseRoutes(pause, automation.ops.pauseRoles)
             opsRoutes(automation.ops)
             runImportRoutes(automation.ops, bundles, ledger)
             descriptorRoutes(
@@ -354,7 +357,7 @@ fun Application.module(
                     approvals = ledgerBundles,
                     tokens = tokens,
                     metadata = MetadataHandshake(metadataStatus, automation.bundleGit.metadataSource),
-                    paused = { automation.paused },
+                    paused = pause::holds,
                     refreshRoles = automation.auth.refreshRoles,
                     deploymentDefinitions =
                         automation.engine.url?.let {
@@ -429,7 +432,7 @@ private suspend fun refreshQuietly(refresh: suspend () -> Unit) {
 /** The health report's reads, over the ledger and the bundle registry. */
 private class LedgerHealthSources(
     private val ledger: Ledger,
-    private val automation: AutomationConfig,
+    private val pause: Pause,
     private val bundles: Bundles,
 ) : HealthSources {
     override fun dbReachable(): Boolean = ledger.ping()
@@ -445,5 +448,7 @@ private class LedgerHealthSources(
 
     override fun refreshFailed(): Boolean = bundles.refreshFailed
 
-    override fun paused(): Boolean = automation.paused
+    override fun paused(): Boolean = pause.holds()
+
+    override fun pausedByInstallation(): Boolean = pause.static
 }

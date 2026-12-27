@@ -3,6 +3,7 @@ package org.tatrman.automation.workflow
 
 import com.typesafe.config.ConfigFactory
 import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.journal.Pause
 import shared.libs.db.common.DatabaseConnection
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,7 +33,7 @@ object KilledProcess {
                 Thread.sleep(Long.MAX_VALUE)
                 StepAnswer.Done()
             }
-        val engine = WorkflowEngine(db, service, workflows, WorkflowConfig("replica-0"))
+        val engine = WorkflowEngine(db, service, workflows, WorkflowConfig("replica-0"), Pause(service))
         engine.start()
         WorkflowRuns(EveryClient(workflows), engine, service, Duration.ofMinutes(5))
             .request(WorkflowRig.CALLER, RunRequest(WORKFLOW, key = WorkflowRig.key(1), requestId = "killed").body())

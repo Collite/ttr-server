@@ -72,6 +72,18 @@ outside this repo could notice is in.
   longer**: where you set that to 72 or more, set the new value higher with the update. An output over
   `staging.maxOutputBytes` (16 MiB) fails its step. The chart has both as `automation.staging.expiryHours` and
   `automation.staging.maxOutputBytes`.
+- **`automation`: an operator can pause the service while it runs**, for every replica at once, with `PUT /automation/pause`; `GET`
+  says who paused it, when and why. Both need a role in the new `ops.pauseRoles` (`AUTOMATION_OPS_PAUSE_ROLES`, in the chart
+  `automation.ops.pauseRoles`), which is empty by default: then nobody may. It needs `auth.audience`. More in the
+  [reference](docs/reference/units/automation.md#the-pause).
+- **`automation`: a paused service refuses `POST /automation/requests` too, and holds the writes of running workflows.** A run that reaches
+  a write ends `failed` with the new kind `paused`. Until now `AUTOMATION_PAUSED` refused queries only. `503 paused` now has
+  `Retry-After: 30` and is answered before the token is checked.
+- **`automation`: a run that its deadline ends between two sends of a write says what became of them**: no effect when none of them
+  left, `why: no_answer` when an answer was lost. The update brings one migration, `V23`, which changes `automation.effects`. **Update
+  with no older replica running (`Recreate`).** Under `RollingUpdate` the migration can wait behind a workflow step in flight on an
+  older replica, and a write that was done can then read `done_not_confirmed`; an older replica also does not know the pause and holds
+  no write. **Stay on `Recreate` for later updates too**, until the changelog says that a rolling update is supported.
 - **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
   first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
   itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and

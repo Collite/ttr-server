@@ -5,6 +5,7 @@ import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.journal.Pause
 import shared.libs.db.common.DatabaseConnection
 import java.io.File
 import java.nio.file.Files
@@ -66,7 +67,13 @@ class HeldProcess(
             val (host, port, dir, hold) = args
             val db = database(host, port)
             val service = DatabaseConnection(db).also { it.init() }.getDataSource()
-            WorkflowEngine(db, service, workflows(Path.of(dir), hold), WorkflowConfig("replica-0")).start()
+            WorkflowEngine(
+                db,
+                service,
+                workflows(Path.of(dir), hold),
+                WorkflowConfig("replica-0"),
+                Pause(service),
+            ).start()
             Thread.sleep(Long.MAX_VALUE)
         }
     }

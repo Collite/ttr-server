@@ -20,6 +20,7 @@ import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowBundles.declare
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.ledger.LedgerBundles
 import shared.libs.db.common.DatabaseConnection
 import java.nio.file.Path
@@ -508,7 +509,8 @@ object ServingProcess {
                 LedgerBundles(),
                 deploy = { bundle -> bundle.workflows().forEach(engine::deploy) },
             )
-        engine = WorkflowEngine(db, service, ServedWorkflows(bundles, ValuePerformers), WorkflowConfig(name))
+        engine =
+            WorkflowEngine(db, service, ServedWorkflows(bundles, ValuePerformers), WorkflowConfig(name), Pause(service))
         runBlocking { bundles.refresh() }
         engine.start()
         Thread.sleep(Long.MAX_VALUE)

@@ -311,7 +311,7 @@ suspend fun describe(
         registry = bundle?.let { sources.registry.grid(it) }.orEmpty(),
         modelDrift = served?.let { sources.metadata?.drift(it.commit) },
         warnings = bundle?.warnings.orEmpty(),
-        paused = sources.paused(),
+        paused = withContext(Dispatchers.IO) { sources.paused() },
         version = RUN_API_VERSION,
         bundle = preview?.id,
     )

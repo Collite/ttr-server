@@ -21,7 +21,10 @@ import org.tatrman.automation.workflow.WorkflowRuns
 const val ON_BEHALF_OF = "X-Ttr-On-Behalf-Of"
 
 /** The request API: a workflow run is asked for once, under the caller's own id, and its result is read by run id. */
-fun Route.requestRoutes(runs: WorkflowRuns) {
+fun Route.requestRoutes(
+    runs: WorkflowRuns,
+    paused: () -> Boolean,
+) {
     post("/automation/requests") {
         val caller = call.caller()
         // Read by the runs: who asks is looked at before what is asked.
@@ -33,7 +36,7 @@ fun Route.requestRoutes(runs: WorkflowRuns) {
         val run = withContext(Dispatchers.IO) { runs.request(caller, body, user) }
         call.response.header(HttpHeaders.Location, "/automation/requests/${run.id}")
         call.respondRun(if (run.sealed) HttpStatusCode.OK else HttpStatusCode.Accepted, run)
-    }
+    }.refusedWhilePaused(paused)
     get("/automation/requests/{runId}") {
         val id = call.parameters["runId"].orEmpty()
         val caller = call.caller()

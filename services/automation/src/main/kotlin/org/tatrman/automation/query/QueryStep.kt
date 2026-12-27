@@ -130,7 +130,6 @@ class QueryStep(
     private val ledger: Ledger,
     private val tokens: ServiceTokens,
     private val doorRoutes: Set<String>,
-    private val paused: () -> Boolean,
     private val limits: QueryLimits = QueryLimits(),
     private val clock: Clock = Clock.systemUTC(),
     private val attempts: AdHocTelemetry? = null,
@@ -139,7 +138,6 @@ class QueryStep(
         request: QueryRequest,
         caller: Caller,
     ): QueryOutcome {
-        if (paused()) throw AutomationException(ErrorCode.PAUSED, "automation is paused")
         val lanes = listOfNotNull(request.query, request.statement, request.golem)
         if (lanes.size != 1) statement("name exactly one of query, statement or golem")
         if (request.asOf != null && request.asOf != "now") {

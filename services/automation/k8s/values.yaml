@@ -129,8 +129,14 @@ engine:
   # The embedded workflow engine: the longest a step's call may take.
   longestStepSeconds: 120
 
-# `true` answers queries `503 paused`; there is no scheduler to hold.
+# The installation's own switch. `true` pauses the service as PUT /automation/pause does: requests and queries are answered
+# `503 paused`, and a running workflow starts no write. The route cannot end it.
 paused: false
+
+# `pauseRoles`: the realm roles that may read and set the pause with /automation/pause; empty = nobody. It needs
+# `auth.audience`: without one the service does not start.
+ops:
+  pauseRoles: []
 
 # The `automation.ops` policies fragment (D-95, S4.2): rendered as the ConfigMap `<fullname>-policies`
 # (`automation-policies` by default), which the cluster's validate values include. The automation

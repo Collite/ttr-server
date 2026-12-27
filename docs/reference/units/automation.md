@@ -55,7 +55,7 @@ require the bearer. `{id}` is a run UUID.
 |---|---|---|
 | GET | `/health` | Liveness: `{"status":"UP"}`. |
 | GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`. |
-| GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused`. |
+| GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused` (by either switch; without the ledger, by the installation's own). |
 | GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run. `?bundle=<id>` describes a loaded preview bundle. |
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
@@ -115,6 +115,15 @@ exception details and inherited diagnostic context.
 | GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` substituted. |
 
 Both need a role in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
+
+**The pause**
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/automation/pause` | Whether the service is paused: `{"paused", "reason", "by", "since", "static"}`. |
+| PUT | `/automation/pause` | `{"paused": true, "reason": "…"}` pauses every replica, `{"paused": false}` ends it. The same answer. `reason` may be missing and has at most 500 characters. |
+
+Both need a role in `ops.pauseRoles`, else `403 identity`; it is empty by default, and then nobody may. See [The pause](#the-pause).
 
 **Development only** (mounted when `AUTOMATION_DEV_ROUTES=true`, otherwise 404; each needs the world's ops role)
 
@@ -215,7 +224,7 @@ and so does its move to another world.
 
 **What is kept.** Each refusal of a caller whose token verified leaves a row in `automation.admission_refusals`: the time, the
 client, the caller, the code, and the request id and the name asked for as far as they could be read. It is deleted after
-`retention.protocolDays`. A `401` and `503 draining` leave none.
+`retention.protocolDays`. A `401`, `503 draining` and `503 paused` leave none.
 
 **A replica that stops.** From the stop signal on, every call that is not a read is answered `503 draining` with
 `Retry-After`, before its token is looked at; send it again and another replica takes it. The steps in flight end, for up to
@@ -231,7 +240,7 @@ whether a step may run when the engine enters it, for the first time or again:
 | none | The row is written as started, then the step runs. |
 | finished | The step keeps its answer and does not run. |
 | started, and a repeat does no harm (every read; a write that says so of itself) | The step runs again. |
-| started, but the write never left | The step runs again. |
+| started, but the write was never sent | The step runs again. |
 | started, any other write | Nothing is sent. The effect is `done_not_confirmed` and the run goes on. |
 
 **The deadline.** The engine fires a run's deadline on one of its step threads, and a step holds its thread for its whole
@@ -247,11 +256,23 @@ another replica then enters the step too. A send that was refused, failed or nev
 the replica that sent last ends the step, and the protocol has what the other one met, as `other_entry`. The first end stands.
 
 A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
-deadline, and the first end wins. The result says `done` or `failed`; a failed run names the `step`, the `kind` (`step` or
-`deadline`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
+deadline, and the first end wins. The result says `done` or `failed`; a failed run names the `step`, the `kind` (`step`, `fail`,
+`deadline` or `paused`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
 with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
-in flight when the deadline sealed the run), and those that were `refused` or, in a
+in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise), and those that were `refused` or, in a
 dry run, `skipped`.
+
+**Before a write leaves.** The service asks the ledger before a write starts and again before each of its sends: has the run
+passed its deadline, and is the service paused? If so, nothing leaves, the step fails and the run ends `failed` with that
+`kind`. What the result says of the write:
+
+| The write | Its row | In `effects` |
+|---|---|---|
+| was not started, or none of its sends left | `held`, with `held_by` | nothing: there is nothing to look into |
+| was sent, and its answer was lost | `not_confirmed` | `done_not_confirmed` with the `why` of the lost answer |
+
+The step's record in the protocol has `heldBy` and what its last send met. A dry run's write is asked for in the same way, so a
+dry run is held where its real run would be.
 
 **A dry run.** With `dryRun: true` in the request, or `dry_run` at the deployment, reads are made and no write is sent: its
 effect is `skipped` and the run goes on. A request can make a run dry, never the other way. What the write would have
@@ -268,6 +289,30 @@ with a message. Behind a connection pooler, use one that keeps a session per cli
 A connection that dies without a word, as after a network cut, ends by itself: a statement that waits longer than
 `engine.longestStepSeconds` and 30 seconds fails, the renewal of locks after `engine.lockRenewSeconds`, and the database
 ends a transaction of the service's own pool that is idle as long. A step's call is not affected, however long it takes.
+
+### The pause
+
+An operator pauses the service with `PUT /automation/pause`. The switch is a row of the ledger (`automation.switches`) and is read
+each time, never kept in memory: once the `PUT` is answered it holds in every replica, without a restart. A write that was
+let go just before still leaves.
+
+While the service is paused:
+
+- **`POST /automation/requests` and `POST /automation/query` are answered `503 paused`** with `Retry-After: 30`, before the token is
+  read, also for a request id that is known. No refusal is recorded.
+- **A running workflow goes on until it reaches a write.** Reads, `let`, `if`, `switch` and `return` are carried out. A write is
+  held, and the run ends `failed` with the kind `paused`. **It is not taken up again when the pause ends**: ask for it anew, with a new
+  `requestId`. The message of the result does not have the operator's reason.
+- A write that would not be sent again anyway (all its sends are used up, or it has no key and was sent before a restart) ends as
+  `done_not_confirmed` as without a pause, and its run goes on.
+- Everything else is answered: the reads of runs, results and protocols, the health report, the descriptor and the pause itself.
+
+**There are two switches, and either one pauses.** `AUTOMATION_PAUSED` is the installation's own; it needs a restart, and the route cannot
+end it. `paused` in the answer is what holds and `static` says that the installation's switch is on, so after a `PUT` with
+`false` the answer can still say `"paused": true`. `reason`, `by` and `since` are the operator's, and null while the operator's
+switch is off. A `PUT` with `true` on a pause that is on replaces `reason` and `by`; `since` stays. Each change leaves one log line.
+
+When the ledger cannot be read, no write leaves and a request fails as at any failure of the ledger.
 
 ### Values between steps
 
@@ -441,7 +486,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
 | `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
-| `AUTOMATION_PAUSED` (`paused`) | `false` | `true` answers queries `503 paused`. |
+| `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |
+| `AUTOMATION_OPS_PAUSE_ROLES` (`ops.pauseRoles`) | empty | Realm roles that may read and set the pause, comma-separated; empty: nobody. As every key under `ops` it needs `AUTOMATION_AUTH_AUDIENCE`; without one the service does not start. |
 | `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount `POST /automation/dev/approvals`. |
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |
 | `ops.roles` / `ops.readerSubjects` / `ops.importDeployments` | empty | Who may read the ops artefacts, and which service subjects may import runs for which deployments. |
