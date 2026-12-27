@@ -138,7 +138,9 @@ class SendsSpec :
                 it.sent shouldContainExactly listOf(1, 2, 3)
             }
             Rig(before = 2).let {
-                it.perform(LOST, DONE) shouldBe unanswered()
+                // Of the two losses the first one is told.
+                it.perform(LOST, DONE).effect() shouldBe
+                    StepAnswer.Wrote("done_not_confirmed", json("""{"why": "restart"}"""))
                 it.sent shouldContainExactly listOf(3)
             }
         }

@@ -389,8 +389,8 @@ class CallSendsSpec :
                 leave() shouldBe Leave.Go(2, "restart")
                 enter() shouldBe Entry.Perform(2)
                 leave() shouldBe Leave.NoneLeft(2, "restart")
-                journal.broke(run, "release", IllegalStateException("cut"))
-                leave() shouldBe Leave.NoneLeft(2, "no_answer")
+                journal.broke(run, "release", IllegalStateException("cut"), lost = 2)
+                leave() shouldBe Leave.NoneLeft(2, "restart")
 
                 val other = rig.request("unkeyed")
                 val unkeyed = step(StandInDoor(), keyed = false)

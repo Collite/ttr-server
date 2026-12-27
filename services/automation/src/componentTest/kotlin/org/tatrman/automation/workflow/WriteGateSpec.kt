@@ -36,6 +36,7 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The one check before a step and before each send of a write. The door shows that nothing left. */
 class WriteGateSpec :
@@ -43,6 +44,7 @@ class WriteGateSpec :
         val done = CallOutcome.Returned(0, emptyMap())
         val lost = Meets.LostAnswer(done)
         val noWorker = Meets.Answer(CallOutcome.NotSent("no worker", again = true))
+        val broken = AtomicBoolean()
 
         fun release(
             door: StandInDoor,
@@ -561,6 +563,7 @@ class WriteGateSpec :
                 listOf(gone, never) to "no_answer",
                 listOf(never, gone) to "no_answer",
                 // Nobody has said what the first send met: its process ended.
+                listOf(null, gone) to "restart",
                 listOf(null, never) to "restart",
                 listOf(null, null) to "restart",
                 listOf(never, never) to null,
@@ -584,10 +587,89 @@ class WriteGateSpec :
             byHand(step) { rig, journal, run ->
                 journal.enter(run, "release", step, "i")
                 journal.leave(run, "release", step, "k", 3, SoFar())
-                journal.broke(run, "release", IllegalStateException("the answer could not be read"))
+                journal.broke(run, "release", IllegalStateException("the answer could not be read"), lost = 1)
                 rig.expire(run)
                 Sealing(rig.db).seal(run, "deadline", null)
                 rig.result(run)!!.effects() shouldBe notConfirmed("no_answer")
+            }
+        }
+
+        "an exception before a send lost no answer: the send in flight at the deadline is told as that" {
+            val step = release(door())
+            for (sends in listOf(0, 1)) {
+                byHand(step) { rig, journal, run ->
+                    journal.died(run, step, sends)
+                    journal.broke(run, "release", IllegalStateException("no connection"))
+                    journal.enter(run, "release", step, "i")
+                    journal.leave(run, "release", step, "k", 3, SoFar())
+                    rig.expire(run)
+                    Sealing(rig.db).seal(run, "deadline", null)
+                    withClue("$sends") { rig.result(run)!!.effects() shouldBe notConfirmed("deadline") }
+                }
+            }
+        }
+
+        "an exception before the first send, in the engine: the send after it is in flight at the deadline" {
+            val door = door(Meets.Answer(done))
+            val sending = release(door)
+            val step =
+                Step(
+                    "call",
+                    write = true,
+                    retryable = true,
+                    operation = "demo.orders.release",
+                    counted = true,
+                ) { call ->
+                    if (broken.compareAndSet(false, true)) error("no connection")
+                    sending.perform(call)
+                }
+            broken.set(false)
+            WorkflowRig.rig(StandIns(mapOf("release" to step))) { rig ->
+                door.onSend = {
+                    val run = UUID.fromString(it.key!!.substringBefore('/'))
+                    rig.due(run)
+                    rig.sealed(run)
+                }
+                rig.sealed(rig.request("r"), Duration.ofSeconds(60)).effects() shouldBe notConfirmed("deadline")
+            }
+        }
+
+        "a late report of a living entry corrects the row while it is not finished" {
+            val step = release(door())
+            for (final in listOf(false, true)) {
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i")
+                    repeat(2) { journal.leave(run, "release", step, "k", 3, SoFar()) }
+                    journal.met(run, "release", step, 2, never)
+                    if (final) {
+                        journal.finish(run, "release", step, 0, never.copy(own = 1)) shouldBe null
+                    } else {
+                        journal.met(run, "release", step, 1, never)
+                    }
+                    rig.expire(run)
+                    Sealing(rig.db).seal(run, "deadline", null)
+                    withClue("$final") { rig.result(run)!!.effects() shouldBe emptyList() }
+                }
+            }
+        }
+
+        "a row that the version before this one wrote is read as it was meant" {
+            val step = release(door())
+            for ((sends, why) in listOf(
+                """{"neverLeft": 2}""" to null,
+                """{"neverLeft": 1}""" to "deadline",
+                """{"neverLeft": 0}""" to "restart",
+                """{"neverLeft": 0, "why": "no_answer"}""" to "no_answer",
+            )) {
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i")
+                    rig.execute("UPDATE automation.effects SET attempt = 2, sends = ?::jsonb", sends)
+                    rig.expire(run)
+                    Sealing(rig.db).seal(run, "deadline", null)
+                    withClue(sends) {
+                        rig.result(run)!!.effects() shouldBe (why?.let(::notConfirmed) ?: emptyList())
+                    }
+                }
             }
         }
 

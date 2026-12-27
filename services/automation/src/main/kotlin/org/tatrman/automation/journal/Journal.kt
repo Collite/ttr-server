@@ -196,24 +196,48 @@ class Journal(
         }
 
     /** The sends of one entry into a step, which leave with this [key]. */
-    fun sends(
-        run: UUID,
-        path: String,
-        step: Step,
-        key: String?,
-    ) = object : Counting {
+    inner class EntrySends(
+        private val run: UUID,
+        private val path: String,
+        private val step: Step,
+        private val key: String?,
+    ) : Counting {
+        /** The send that is out, or whose answer the ledger does not have yet. */
+        var open: Int? = null
+            private set
+
         override fun leave(
             limit: Int?,
             so: SoFar,
-        ) = leave(run, path, step, key, limit, so)
+        ) = leave(run, path, step, key, limit, so).also { if (it is Leave.Go) open = it.attempt }
 
         override fun met(
             attempt: Int,
             answer: StepAnswer,
         ) {
             met(run, path, step, attempt, answer)
+            open = null
         }
     }
+
+    fun sends(
+        run: UUID,
+        path: String,
+        step: Step,
+        key: String?,
+    ) = EntrySends(run, path, step, key)
+
+    private fun keep(
+        c: Connection,
+        run: UUID,
+        path: String,
+        sends: KnownSends,
+    ) = c.exec(
+        "UPDATE automation.effects SET sends = ?::jsonb WHERE run_id = ? AND step_path = ?",
+        sends.json().toString(),
+        run,
+        path,
+    )
 
     /**
      * What send [attempt] of a write met when another may follow. It is written before the entry waits for that one: whoever
@@ -231,15 +255,7 @@ class Journal(
         if (sealed || row.state != "started") {
             aside(c, run, path, step, attempt, end(step, answer), answer.evaluation, sealed)
         } else {
-            c.exec(
-                "UPDATE automation.effects SET sends = ?::jsonb WHERE run_id = ? AND step_path = ?",
-                row.sends
-                    .after(attempt, answer)
-                    .json()
-                    .toString(),
-                run,
-                path,
-            )
+            keep(c, run, path, row.sends.after(attempt, answer))
         }
     }
 
@@ -325,6 +341,7 @@ class Journal(
             if (step.write && own != null) {
                 val row = checkNotNull(row(c, run, path)) { "the step $path was not entered" }
                 if (row.state == "started" && row.attempt > own) {
+                    if (answer is StepAnswer.NotSent) keep(c, run, path, row.sends.after(own, answer))
                     aside(c, run, path, step, own, end, answer.evaluation, sealed = false)
                     return@readCommitted null
                 }
@@ -402,13 +419,22 @@ class Journal(
         },
     )
 
-    /** An exception on its way to the engine, which enters the step again when the job's lock has lapsed. */
+    /**
+     * An exception on its way to the engine, which enters the step again when the job's lock has lapsed. [lost] is the send
+     * whose answer it took with it; null when none was out, and then it is no loss.
+     */
     fun broke(
         run: UUID,
         path: String,
         cause: Throwable,
+        lost: Int? = null,
     ) {
         db.readCommitted { c ->
+            lockRun(c, run)
+            val row = row(c, run, path)
+            if (row?.state == "started") {
+                keep(c, run, path, row.sends.broke(lost))
+            }
             c.exec(
                 "UPDATE automation.effects SET error = ?, failure_code = ? " +
                     "WHERE run_id = ? AND step_path = ? AND state = 'started'",

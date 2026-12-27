@@ -69,16 +69,23 @@ internal class TtrStep(
     ): Entry.Answered? =
         when (val entry = journal.enter(run, path, step, instance)) {
             is Entry.Answered -> entry
-            is Entry.Perform ->
+            is Entry.Perform -> {
+                var sends: Journal.EntrySends? = null
                 try {
-                    val call = StepCall(run, path, entry.attempt) { key -> journal.sends(run, path, step, key) }
+                    val call =
+                        StepCall(run, path, entry.attempt) { key ->
+                            journal.sends(run, path, step, key).also { sends = it }
+                        }
                     val answer = step.perform(call)
                     val outcome = journal.finish(run, path, step, entry.attempt, answer)
                     outcome?.let { Entry.Answered(it, (answer as? StepAnswer.Done)?.output) }
                 } catch (e: Exception) {
-                    runCatching { journal.broke(run, path, e) }.exceptionOrNull()?.let(e::addSuppressed)
+                    // A step that does not count its sends has made one with its entry.
+                    val lost = if (step.counted) sends?.open else entry.attempt
+                    runCatching { journal.broke(run, path, e, lost) }.exceptionOrNull()?.let(e::addSuppressed)
                     throw e
                 }
+            }
         }
 }
 

@@ -231,7 +231,9 @@ class Sends(
                     return if (sent.ofThisSend) (unknown?.after(sent.answer) ?: sent.answer).of(own) else sent.answer
                 is Sent.Again -> {
                     met = sent.otherwise
-                    if (sent.otherwise is StepAnswer.Wrote) unknown = sent.otherwise
+                    // The first loss stands, whatever a later send met.
+                    val lost = sent.otherwise as? StepAnswer.Wrote
+                    if (lost != null && (unknown == null || unknown.detail == lost.detail)) unknown = lost
                     last = unknown?.takeIf { it !== sent.otherwise }?.after(sent.otherwise) ?: sent.otherwise
                 }
             }
