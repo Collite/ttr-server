@@ -336,19 +336,19 @@ class ValueStepsSpec :
                         other.createStatement().use { it.execute("SELECT pg_advisory_xact_lock(42)") }
                         val run = r.ask("quote_parcel", """{"weight": 1, "country": "SK"}""")
                         val before =
-                            HeldProcess(dir, main = ServingProcess::class.java).use { process ->
+                            // Under the name of its successor, which then need not wait for its locks to lapse.
+                            HeldProcess(dir, r.name, ServingProcess::class.java).use { process ->
                                 process.awaiting("the engine waits with the branch") {
                                     r.rig
                                         .rows(
                                             "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
                                         ) {
                                             it.getInt(1)
-                                        }.single()
-                                        .takeIf { it > 0 }
+                                        }.firstOrNull()
                                 }
                                 row(run).also { process.kill() }
                             }
-                        before shouldStartWith "killed finished 1 "
+                        before shouldStartWith "r0 finished 1 "
                         other.rollback()
                         r.rig.engine.start()
                         val result = r.rig.sealed(run, Duration.ofSeconds(60))
@@ -436,7 +436,7 @@ class ValueStepsSpec :
 object ServingProcess {
     @JvmStatic
     fun main(args: Array<String>) {
-        val (host, port, dir) = args
+        val (host, port, dir, name) = args
         val db = HeldProcess.database(host, port)
         val service = DatabaseConnection(db).also { it.init() }.getDataSource()
         lateinit var engine: WorkflowEngine
@@ -449,7 +449,7 @@ object ServingProcess {
                 LedgerBundles(),
                 deploy = { bundle -> bundle.workflows().forEach(engine::deploy) },
             )
-        engine = WorkflowEngine(db, service, ServedWorkflows(bundles, ValuePerformers), WorkflowConfig("killed"))
+        engine = WorkflowEngine(db, service, ServedWorkflows(bundles, ValuePerformers), WorkflowConfig(name))
         runBlocking { bundles.refresh() }
         engine.start()
         Thread.sleep(Long.MAX_VALUE)
