@@ -12,6 +12,7 @@ import io.ktor.server.request.path
 import io.ktor.server.response.header
 import io.ktor.server.plugins.statuspages.StatusPagesConfig
 import io.ktor.server.response.respond
+import kotlinx.serialization.json.JsonObject
 
 /**
  * The refusals of the request API (`/automation/requests`). A catalogue of its own beside [ErrorCode]: these codes are
@@ -22,21 +23,35 @@ enum class RequestErrorCode(
     val status: HttpStatusCode,
 ) {
     CLIENT_UNKNOWN("client_unknown", HttpStatusCode.Forbidden),
+    IMPERSONATION_NOT_ALLOWED("impersonation_not_allowed", HttpStatusCode.Forbidden),
+    USER_NOT_ALLOWED("user_not_allowed", HttpStatusCode.Forbidden),
     WORKFLOW_UNKNOWN("workflow_unknown", HttpStatusCode.NotFound),
+    WORKFLOW_NOT_SUPPORTED("workflow_not_supported", HttpStatusCode.NotImplemented),
+    USER_REQUIRED("user_required", HttpStatusCode.UnprocessableEntity),
+    USER_NOT_ACCEPTED("user_not_accepted", HttpStatusCode.UnprocessableEntity),
+    NO_GRANT("no_grant", HttpStatusCode.Forbidden),
+    NOT_APPROVED("not_approved", HttpStatusCode.Conflict),
+    KEY_INVALID("key_invalid", HttpStatusCode.UnprocessableEntity),
+    CALLBACK_ADDRESS_NOT_ALLOWED("callback_address_not_allowed", HttpStatusCode.UnprocessableEntity),
     REQUEST_UNKNOWN("request_unknown", HttpStatusCode.NotFound),
     REQUEST_ID_CONFLICT("request_id_conflict", HttpStatusCode.Conflict),
+    BUNDLE_NOT_LOADED("bundle_not_loaded", HttpStatusCode.ServiceUnavailable),
     DRAINING("draining", HttpStatusCode.ServiceUnavailable),
 }
 
 class RequestRefused(
     val code: RequestErrorCode,
     message: String,
+    val detail: JsonObject? = null,
 ) : RuntimeException(message) {
-    fun envelope() = ErrorEnvelope(ErrorBody(code.code, message ?: code.code))
+    fun envelope() = ErrorEnvelope(ErrorBody(code.code, message ?: code.code, detail))
 }
 
 fun StatusPagesConfig.installRequestErrors() {
-    exception<RequestRefused> { call, e -> call.respond(e.code.status, e.envelope()) }
+    exception<RequestRefused> { call, e ->
+        if (e.code.status == HttpStatusCode.ServiceUnavailable) call.response.header(HttpHeaders.RetryAfter, "1")
+        call.respond(e.code.status, e.envelope())
+    }
 }
 
 /**

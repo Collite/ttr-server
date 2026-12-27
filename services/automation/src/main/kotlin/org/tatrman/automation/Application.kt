@@ -44,6 +44,10 @@ import org.tatrman.automation.api.followingBundle
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.refusingWhile
 import org.tatrman.automation.api.requestRoutes
+import org.tatrman.automation.workflow.Admission
+import org.tatrman.automation.workflow.AdmissionRefusals
+import org.tatrman.automation.workflow.NotBuilt
+import org.tatrman.automation.workflow.ServedAdmission
 import org.tatrman.automation.workflow.ServedWorkflows
 import org.tatrman.automation.workflow.Workflows
 import org.tatrman.automation.workflow.WorkflowEngine
@@ -108,7 +112,8 @@ fun main() = serve(ConfigFactory.load())
 
 fun serve(
     config: Config,
-    workflowsOf: (Bundles) -> Workflows = ::ServedWorkflows,
+    workflowsOf: (Bundles) -> Workflows = ::servedWorkflows,
+    admissionOf: (Admission) -> Admission = { it },
 ) {
     // Ktor's own hook closes the port first. Here it stays open until the steps in flight have ended: a client that still
     // comes is told to go to another replica, and one that waits can read its run.
@@ -117,7 +122,7 @@ fun serve(
     var running: Application? = null
     val server =
         KtorServerBootstrap.createServer(serverConfig) {
-            module(config, workflowsOf)
+            module(config, workflowsOf, admissionOf)
             running = this
         }
     Runtime.getRuntime().addShutdownHook(
@@ -148,7 +153,8 @@ val Draining = EventDefinition<Application>()
  */
 fun Application.module(
     config: Config,
-    workflowsOf: (Bundles) -> Workflows = ::ServedWorkflows,
+    workflowsOf: (Bundles) -> Workflows = ::servedWorkflows,
+    admissionOf: (Admission) -> Admission = { it },
     loaderOf: (AutomationConfig, Clock) -> BundleLoader = ::bundleLoader,
 ) {
     val automation = AutomationConfig.load(config)
@@ -270,9 +276,12 @@ fun Application.module(
         workflowEngine.drain()
     }
     workflowEngine.start()
-    val workflowRuns =
-        WorkflowRuns(workflows, workflowEngine, db.getDataSource(), automation.workflow.defaultDeadline)
     val served = { bundles.served }
+    val admission = admissionOf(ServedAdmission(served, NotBuilt, ledgerBundles, callers))
+    val workflowRuns =
+        WorkflowRuns(admission, workflowEngine, db.getDataSource(), automation.workflow.defaultDeadline)
+    val refusals = AdmissionRefusals(db.getDataSource())
+    val protocolHistory = Duration.ofDays(automation.retention.protocolDays)
     val queryStep =
         QueryStep(
             served,
@@ -302,6 +311,7 @@ fun Application.module(
                 "staged outputs" to { sweeper.sweep() },
                 "refusal locations" to { ledger.purgeExpiredRefusalLocations() },
                 "route history" to { ledger.purgeExpiredRouteHistory() },
+                "refused requests" to { refusals.purge(clock.instant().minus(protocolHistory)) },
                 "bundle files" to { ledgerBundles.deleteUnusedFiles(clock.instant().minus(BUNDLE_FILES_KEPT)) },
             ),
         ).start(this)
@@ -359,6 +369,8 @@ fun Application.module(
         }
     }
 }
+
+private fun servedWorkflows(bundles: Bundles) = ServedWorkflows(bundles)
 
 private fun bundleLoader(
     automation: AutomationConfig,

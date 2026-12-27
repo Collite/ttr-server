@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
-import com.auth0.jwt.JWT
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -9,6 +8,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.identity.Caller
@@ -35,47 +36,76 @@ data class RunView(
             }
 }
 
-/**
- * The client a verified token was issued to; null when the token names none. It is the scope of a request id: two
- * clients may use the same one.
- */
-internal fun Caller.client(): String? =
-    JWT.decode(token).let { it.getClaim("azp").asString() ?: it.getClaim("client_id").asString() }?.ifBlank { null }
-
 /** Admission and reading of workflow runs. */
 class WorkflowRuns(
-    private val workflows: Workflows,
+    private val admission: Admission,
     private val engine: WorkflowEngine,
     private val db: DataSource,
     private val defaultDeadline: Duration,
 ) {
-    /** Starts the run, or answers the one this client made with the same id. The id is never freed. */
+    private val refusals = AdmissionRefusals(db)
+
+    /**
+     * Starts the run, or answers the one this client made with the same id. The id is never freed. [body] is the request
+     * as it was sent, [onBehalfOf] the user's own token. A refusal makes no run and is recorded.
+     */
     fun request(
         caller: Caller,
-        request: RunRequest,
+        body: String,
+        onBehalfOf: String? = null,
+    ): RunView =
+        try {
+            requested(caller, body, onBehalfOf)
+        } catch (e: RequestRefused) {
+            refusals.record(caller, asked(body), e.code.code)
+            throw e
+        } catch (e: AutomationException) {
+            if (e.code != ErrorCode.UNAUTHENTICATED) refusals.record(caller, asked(body), e.code.code)
+            throw e
+        }
+
+    private fun requested(
+        caller: Caller,
+        body: String,
+        onBehalfOf: String?,
     ): RunView {
-        val client = clientOf(caller)
-        request.check()
-        val workflow =
-            request.workflow?.let(workflows::named)
-                ?: throw RequestRefused(RequestErrorCode.WORKFLOW_UNKNOWN, "no such workflow is served")
-        val hash = request.contentHash()
-        val id = UUID.randomUUID()
-        val deadline = workflow.deadline ?: defaultDeadline
-        val started =
-            engine.start(
-                workflow,
-                id,
-                deadline,
-            ) { c -> insert(c, id, client, caller, workflow, request, hash, deadline) }
-        return if (started) RunView(id, null) else known(client, request.requestId, hash)
+        val client = admission.client(caller)
+        val request = RunRequest.parse(body)
+        val user = client.user(onBehalfOf)
+        val hash = request.contentHash(user?.principal)
+        // A repetition starts nothing, so nothing is checked again for it.
+        known(client.client, request.requestId, hash)?.let { return it }
+        val admitted = client.admit(request, user)
+        val run = NewRun(UUID.randomUUID(), client.client, caller, request, hash, admitted)
+        val started = engine.start(admitted.workflow, run.id, run.deadline) { c -> insert(c, run) }
+        if (started) return RunView(run.id, null)
+        return checkNotNull(known(client.client, request.requestId, hash)) { "the request id is taken by no run" }
+    }
+
+    private inner class NewRun(
+        val id: UUID,
+        val client: String,
+        val caller: Caller,
+        val request: RunRequest,
+        val hash: String,
+        val admitted: Admitted,
+    ) {
+        val deadline: Duration = admitted.workflow.deadline ?: defaultDeadline
+    }
+
+    /** For the record of a refusal: the body may be anything. */
+    private fun asked(body: String): AdmissionRefusals.Asked {
+        val json = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull().orEmpty()
+
+        fun text(name: String) = (json[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        return AdmissionRefusals.Asked(text("requestId"), text("workflow") ?: text("recipe"))
     }
 
     fun read(
         caller: Caller,
         runId: String,
     ): RunView {
-        val client = clientOf(caller)
+        val client = caller.requireClient()
         // fromString also takes shortened forms; only the id as it was given out names a run.
         val id = runCatching { UUID.fromString(runId) }.getOrNull()?.takeIf { it.toString() == runId.lowercase() }
         return id?.let { run ->
@@ -91,11 +121,12 @@ class WorkflowRuns(
         } ?: throw RequestRefused(RequestErrorCode.REQUEST_UNKNOWN, "no such request of this client")
     }
 
+    /** The run this client made with this id; null when there is none. */
     private fun known(
         client: String,
         requestId: String,
         hash: String,
-    ): RunView =
+    ): RunView? =
         db.readCommitted { c ->
             c
                 .query(
@@ -110,11 +141,8 @@ class WorkflowRuns(
                         )
                     }
                     view(it.getObject(1, UUID::class.java), it.getString(2))
-                }.single()
+                }.singleOrNull()
         }
-
-    private fun clientOf(caller: Caller): String =
-        caller.client() ?: throw RequestRefused(RequestErrorCode.CLIENT_UNKNOWN, "the token names no client")
 
     private fun view(
         id: UUID,
@@ -127,54 +155,82 @@ class WorkflowRuns(
      */
     private fun insert(
         c: Connection,
-        id: UUID,
-        client: String,
-        caller: Caller,
-        workflow: Workflow,
-        request: RunRequest,
-        hash: String,
-        deadline: Duration,
+        run: NewRun,
     ): Boolean {
+        val admitted = run.admitted
+        val workflow = admitted.workflow
+        workflow.bundle?.let { holdFiles(c, it) }
         val inserted =
             c.exec(
-                "INSERT INTO automation.runs (id, kind, recipe, workflow, bundle_id, status, client, request_id, " +
-                    "content_hash, key, deployment, origin, callback_address, callback_correlation, " +
-                    "caller_principal, caller_roles, started_at, deadline) " +
-                    "SELECT ?, 'workflow', ?, ?, ?, 'running', ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, " +
-                    "t.at, t.at + ? * interval '1 millisecond' FROM (SELECT clock_timestamp() AS at) t " +
-                    "ON CONFLICT (client, request_id) DO NOTHING",
-                id,
+                "INSERT INTO automation.runs (id, kind, recipe, workflow, workflow_fp, bundle_id, status, client, " +
+                    "request_id, content_hash, key, deployment, mode, identity, dry_run, origin, callback_address, " +
+                    "callback_correlation, caller_principal, caller_roles, user_principal, user_roles, " +
+                    "started_at, deadline) " +
+                    "SELECT ?, 'workflow', ?, ?, ?, ?, 'running', ?, " +
+                    "?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, " +
+                    "?, ?, ?::jsonb, ?, ?::jsonb, " +
+                    " t.at, t.at + ? * interval '1 millisecond' " +
+                    "FROM (SELECT clock_timestamp() AS at) t ON CONFLICT (client, request_id) DO NOTHING",
+                run.id,
                 workflow.name,
                 workflow.name,
+                admitted.fingerprint,
                 workflow.bundle,
-                client,
-                request.requestId,
-                hash,
-                request.key.toString(),
-                request.deployment,
-                request.origin,
-                request.callback?.address,
-                request.callback?.correlation,
-                caller.principal,
-                JsonArray(caller.roles.sorted().map(::JsonPrimitive)).toString(),
-                deadline.toMillis(),
+                run.client,
+                run.request.requestId,
+                run.hash,
+                run.request.key.toString(),
+                admitted.deployment,
+                admitted.mode,
+                admitted.identity,
+                admitted.dryRun,
+                run.request.origin,
+                run.request.callback?.address,
+                run.request.callback?.correlation,
+                run.caller.principal,
+                roles(run.caller),
+                admitted.user?.principal,
+                admitted.user?.let(::roles),
+                run.deadline.toMillis(),
             ) == 1
-        if (inserted) protocol(c, id, "request", received(client, workflow, request))
+        if (inserted) protocol(c, run.id, "request", received(run))
         return inserted
     }
 
-    /** The request as it was received; the caller's token is no part of it. */
-    private fun received(
-        client: String,
-        workflow: Workflow,
-        request: RunRequest,
-    ): JsonObject =
+    /**
+     * The files the run will be performed from are there, and nobody deletes them before the run's row is: whoever does
+     * takes the bundle's row for himself first.
+     */
+    private fun holdFiles(
+        c: Connection,
+        bundle: String,
+    ) {
+        c.query("SELECT id FROM automation.bundles WHERE id = ? FOR KEY SHARE", bundle) { it.getString(1) }
+        val there =
+            c
+                .query("SELECT EXISTS (SELECT 1 FROM automation.bundle_files WHERE bundle_id = ?)", bundle) {
+                    it.getBoolean(1)
+                }.single()
+        if (!there) {
+            throw RequestRefused(
+                RequestErrorCode.BUNDLE_NOT_LOADED,
+                "the files of the bundle this replica serves are not there; send the request again",
+            )
+        }
+    }
+
+    private fun roles(person: Caller) = JsonArray(person.roles.sorted().map(::JsonPrimitive)).toString()
+
+    /** The request as it was received; no token is a part of it. */
+    private fun received(run: NewRun): JsonObject =
         buildJsonObject {
-            put("client", client)
+            val request = run.request
+            put("client", run.client)
             put("requestId", request.requestId)
-            put("workflow", workflow.name)
+            put("workflow", run.admitted.workflow.name)
             put("key", request.key)
             request.deployment?.let { put("deployment", it) }
+            run.admitted.user?.let { put("user", it.principal) }
             request.origin?.let { put("origin", it) }
             request.callback?.let { put("callback", Json.encodeToJsonElement(RunRequest.Callback.serializer(), it)) }
         }

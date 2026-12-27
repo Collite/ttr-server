@@ -118,13 +118,16 @@ class CallerVerifier(
 ) {
     fun check(authorization: String?): CallerCheck {
         val token = IdentityResolver.bearerTokenOf(authorization) ?: return CallerCheck.Refused("missing")
-        return when (val verdict = verifier.verify(token)) {
+        return checkToken(token)
+    }
+
+    fun checkToken(token: String): CallerCheck =
+        when (val verdict = verifier.verify(token)) {
             is Verification.Invalid -> CallerCheck.Refused(verdict.reason)
             Verification.Valid ->
                 Caller.of(token)?.let { CallerCheck.Verified(it) }
                     ?: CallerCheck.Refused("missing_sub")
         }
-    }
 }
 
 /** The Ktor provider name every route under `/automation` except `/automation/health` is authenticated under. */
@@ -170,12 +173,14 @@ class AutomationBearerProvider private constructor(
     }
 }
 
-private fun unauthenticated(reason: String) =
-    AutomationException(
-        ErrorCode.UNAUTHENTICATED,
-        "a verified bearer token is required",
-        buildJsonObject { put("reason", reason) },
-    )
+internal fun unauthenticated(
+    reason: String,
+    message: String = "a verified bearer token is required",
+) = AutomationException(
+    ErrorCode.UNAUTHENTICATED,
+    message,
+    buildJsonObject { put("reason", reason) },
+)
 
 /** The verified caller of an authenticated route. */
 fun ApplicationCall.caller(): Caller =

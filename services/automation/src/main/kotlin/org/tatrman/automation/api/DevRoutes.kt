@@ -65,16 +65,24 @@ internal fun approvalWorlds(
     bundle: Bundle,
     objectKind: String,
     obj: String,
-): List<WorldScope> =
-    bundle.deployments.values
-        .filter { d ->
-            when (objectKind) {
-                "deployment" -> bundle.deployments[obj] === d
-                "program" -> d.program == obj
-                else -> bundle.programs[d.program]?.recipe == obj
+): List<WorldScope> {
+    val ofPrograms =
+        bundle.deployments.values
+            .filter { d ->
+                if (objectKind == "deployment") d.qname.name == obj else bundle.programs[d.program]?.recipe == obj
+            }.mapNotNull { bundle.worldOf(it) }
+    val ofWorkflows =
+        bundle.worlds.values.filter { w ->
+            w.workflowDeployments.any { d ->
+                if (objectKind == "deployment") {
+                    d.qname.name == obj
+                } else {
+                    bundle.approvalsOf[d.workflow].orEmpty().any { it.name == obj }
+                }
             }
-        }.mapNotNull { bundle.worldOf(it) }
-        .distinctBy { it.name }
+        }
+    return (ofPrograms + ofWorkflows).distinctBy { it.name }
+}
 
 private fun requireOps(
     caller: Caller,
