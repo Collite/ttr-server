@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.core
 
+import org.apache.arrow.memory.BufferAllocator
 import org.tatrman.transfer.v1.DescribeResult
 
 /**
@@ -25,6 +26,8 @@ interface AdbcReader {
         schema: String,
         table: String,
         chunkRows: Int,
+        /** Of the move that reads; without it the reader's own. */
+        allocator: BufferAllocator? = null,
     ): Source
 
     /** Catalog-only [DescribeResult] — schema + fingerprint, no row scan

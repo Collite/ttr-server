@@ -8,7 +8,7 @@ import org.tatrman.charon.core.DbTypeMapping
 import org.tatrman.charon.core.Integrity
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
-import org.apache.arrow.memory.RootAllocator
+import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.ipc.ArrowReader
 import org.slf4j.LoggerFactory
 import org.tatrman.transfer.v1.DescribeResult
@@ -29,13 +29,14 @@ private val log = LoggerFactory.getLogger(JdbcAdbcReader::class.java)
  */
 class JdbcAdbcReader(
     private val provider: DbConnectionProvider,
-    private val parentAllocator: RootAllocator,
+    private val parentAllocator: BufferAllocator,
 ) : AdbcReader {
     override fun source(
         handle: ConnectionHandle,
         schema: String,
         table: String,
         chunkRows: Int,
+        allocator: BufferAllocator?,
     ): Source =
         object : Source {
             override fun open(): ArrowReader {
@@ -69,14 +70,14 @@ class JdbcAdbcReader(
                 val arrowSchema =
                     try {
                         DbTypeMapping.schemaFromMetadata(rs.metaData)
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         rs.close()
                         stmt.close()
                         restoreAndClose(conn, priorAutoCommit)
                         throw e
                     }
                 return try {
-                    JdbcArrowReader(parentAllocator, rs, arrowSchema, chunkRows) {
+                    JdbcArrowReader(allocator ?: parentAllocator, rs, arrowSchema, chunkRows) {
                         try {
                             stmt.close()
                         } finally {

@@ -58,6 +58,10 @@ class CharonMoveExecutor(
     private val workerGatewayFactory: WorkerGatewayFactory? = null,
     /** The server's cap for every target but Redis (`charon.move.max-bytes-default`). */
     private val maxMoveBytes: Long = 128L * 1024L * 1024L,
+    /** Shared by all moves; every move takes a share of it. */
+    private val memory: MoveMemory = MoveMemory.ofThisJvm(),
+    /** The smallest batch that is read from a table (`charon.move.min-chunk-rows`). */
+    private val minChunkRows: Int = 1_000,
 ) : MoveExecutor {
     /** Test wiring — takes a [RedisOps] mock directly. */
     constructor(
@@ -76,6 +80,8 @@ class CharonMoveExecutor(
         dbProvider: DbConnectionProvider? = null,
         workerGatewayFactory: WorkerGatewayFactory? = null,
         maxMoveBytes: Long = 128L * 1024L * 1024L,
+        memory: MoveMemory = MoveMemory.ofThisJvm(),
+        minChunkRows: Int = 1_000,
     ) : this(
         s3Client,
         LettuceRedisOps(redisConnection),
@@ -86,21 +92,13 @@ class CharonMoveExecutor(
         dbProvider,
         workerGatewayFactory,
         maxMoveBytes,
+        memory,
+        minChunkRows,
     )
 
-    // Single parent allocator shared by every per-move endpoint
-    // (source and target). Arrow's `TransferPair` requires
-    // source and destination vectors to share a root allocator;
-    // a fresh `RootAllocator()` per endpoint instance would
-    // trip the assertion. The parent outlives every move
-    // (children are closed by the endpoints at commit/discard).
-    private val parentAllocator: org.apache.arrow.memory.RootAllocator =
-        org.apache.arrow.memory
-            .RootAllocator()
+    private val redis = RedisEndpoint(redisOps, redisMaxValueBytes, redisDefaultTtlSeconds, memory.allocator)
 
-    private val redis = RedisEndpoint(redisOps, redisMaxValueBytes, redisDefaultTtlSeconds, parentAllocator)
-
-    private val dbReader: JdbcAdbcReader? = dbProvider?.let { JdbcAdbcReader(it, parentAllocator) }
+    private val dbReader: JdbcAdbcReader? = dbProvider?.let { JdbcAdbcReader(it, memory.allocator) }
     private val dbWriter: JdbcAdbcWriter? = dbProvider?.let { JdbcAdbcWriter(it) }
 
     override fun materialize(plan: Plan): Either<CharonError, MoveResult> = copyOrMaterialize(plan)
@@ -120,7 +118,7 @@ class CharonMoveExecutor(
     override fun evict(plan: Plan): Either<CharonError, EvictResult> {
         val loc = plan.source
         return when {
-            loc.hasSeaweed() -> Either.Right(SeaweedEndpoint(s3Client, parentAllocator).evict(loc.seaweed))
+            loc.hasSeaweed() -> Either.Right(SeaweedEndpoint(s3Client, memory.allocator).evict(loc.seaweed))
             loc.hasRedis() -> Either.Right(redis.evict(loc.redis))
             loc.hasWorkerDf() ->
                 when (val g = workerGatewayFor(loc)) {
@@ -139,14 +137,14 @@ class CharonMoveExecutor(
     override fun describe(plan: Plan): Either<CharonError, DescribeResult> {
         val loc = plan.source
         return when {
-            loc.hasSeaweed() -> Either.Right(SeaweedEndpoint(s3Client, parentAllocator).describe(loc.seaweed))
+            loc.hasSeaweed() -> Either.Right(SeaweedEndpoint(s3Client, memory.allocator).describe(loc.seaweed))
             loc.hasRedis() -> Either.Right(redis.describe(loc.redis))
             loc.hasDbTable() -> describeDbTable(loc.dbTable)
             loc.hasWorkerDf() ->
                 when (val g = workerGatewayFor(loc)) {
                     is Either.Left -> g
                     is Either.Right ->
-                        Either.Right(g.value.describe(loc.workerDf.sessionId, loc.workerDf.dfName, parentAllocator))
+                        Either.Right(g.value.describe(loc.workerDf.sessionId, loc.workerDf.dfName, memory.allocator))
                 }
             else -> Either.Left(CharonError.NotYetImplemented(plan.rpc))
         }
@@ -202,38 +200,10 @@ class CharonMoveExecutor(
                             .also { recordMetrics(plan.rpc, src.kind(), tgt.kind(), "same_location", started) },
                     )
                 } else {
-                    val source = SeaweedEndpoint(s3Client, parentAllocator).apply { setLocation(srcBlob) }
-                    val target = seaweedTarget(tgtBlob, plan.options)
-                    val result = pipeWithOptions(plan, src, tgt, source, target)
+                    val result = genericMove(plan, src, tgt)
                     recordMetrics(plan.rpc, src.kind(), tgt.kind(), resultLabel(result), started)
                     result
                 }
-            }
-            src.hasSeaweed() && tgt.hasRedis() -> {
-                val srcBlob = src.seaweed
-                val tgtEntry = tgt.redis
-                val source = SeaweedEndpoint(s3Client, parentAllocator).apply { setLocation(srcBlob) }
-                val target = redisTarget(tgtEntry, plan.options)
-                val result = pipeWithOptions(plan, src, tgt, source, target)
-                recordMetrics(plan.rpc, src.kind(), tgt.kind(), resultLabel(result), started)
-                result
-            }
-            src.hasRedis() && tgt.hasSeaweed() -> {
-                val srcEntry = src.redis
-                val tgtBlob = tgt.seaweed
-                val source =
-                    RedisEndpoint(
-                        redisOps,
-                        redisMaxValueBytes,
-                        redisDefaultTtlSeconds,
-                        parentAllocator,
-                    ).apply {
-                        setLocation(srcEntry)
-                    }
-                val target = seaweedTarget(tgtBlob, plan.options)
-                val result = pipeWithOptions(plan, src, tgt, source, target)
-                recordMetrics(plan.rpc, src.kind(), tgt.kind(), resultLabel(result), started)
-                result
             }
             src.hasRedis() && tgt.hasRedis() -> {
                 val srcEntry = src.redis
@@ -263,24 +233,13 @@ class CharonMoveExecutor(
                             .also { recordMetrics(plan.rpc, src.kind(), tgt.kind(), "same_location", started) },
                     )
                 } else {
-                    val source =
-                        RedisEndpoint(
-                            redisOps,
-                            redisMaxValueBytes,
-                            redisDefaultTtlSeconds,
-                            parentAllocator,
-                        ).apply {
-                            setLocation(srcEntry)
-                        }
-                    val target = redisTarget(tgtEntry, plan.options)
-                    val result = pipeWithOptions(plan, src, tgt, source, target)
+                    val result = genericMove(plan, src, tgt)
                     recordMetrics(plan.rpc, src.kind(), tgt.kind(), resultLabel(result), started)
                     result
                 }
             }
-            // Any pair involving a DB table (Phase 2) or a worker DF (Phase 3) —
-            // db extract/ingest, db→db, worker scan-out, X→worker stage-in.
-            src.hasDbTable() || tgt.hasDbTable() || src.hasWorkerDf() || tgt.hasWorkerDf() -> {
+            // Every other pair of places that a move knows.
+            isMovable(src) && isMovable(tgt) -> {
                 val result = genericMove(plan, src, tgt)
                 recordMetrics(plan.rpc, src.kind(), tgt.kind(), resultLabel(result), started)
                 result
@@ -292,8 +251,11 @@ class CharonMoveExecutor(
         }
     }
 
+    private fun isMovable(loc: Location): Boolean =
+        loc.hasSeaweed() || loc.hasRedis() || loc.hasDbTable() || loc.hasWorkerDf()
+
     /**
-     * The DB-edge move path (Stage 2.1 extract + Stage 2.2 ingest). Builds the
+     * The move path of all pairs. Builds the
      * source + target endpoints (allow-list enforced *before* any I/O), pumps
      * through [ArrowPipe], and maps the typed DB exceptions
      * ([UnmappableTypeException] → `FAILED_PRECONDITION`,
@@ -305,17 +267,53 @@ class CharonMoveExecutor(
         plan: Plan,
         src: Location,
         tgt: Location,
+    ): Either<CharonError, MoveResult> =
+        try {
+            memory.open().use { moveWith(it, plan, src, tgt) }
+        } catch (e: Throwable) {
+            if (!isOutOfMemory(e)) throw e
+            log.warn("no memory for a ${plan.rpc} from ${src.kind()} to ${tgt.kind()}: $e")
+            val othersHoldIt = e is NoRoomException || memory.reservedBytes() > 0 || memory.heldBytes() > 0
+            Either.Left(CharonError.MemoryExhausted(othersHoldIt, e.message.orEmpty()))
+        }
+
+    /** Takes the room that the move will need, as far as the source can tell, before anything is read. */
+    private fun reserve(
+        share: MoveMemory.Share,
+        source: Source,
+        src: Location,
+        tgt: Location,
+        cap: Long,
+    ) {
+        val size = source.size() ?: return
+        // A table gets its rows in small parts. For the others the value is built once more, about as large.
+        val finished = if (tgt.hasDbTable()) 0 else minOf(size + size / 64 + 4096, cap)
+        share.reserveSource(if (src.hasRedis()) size else 0, finished)
+    }
+
+    private fun moveWith(
+        share: MoveMemory.Share,
+        plan: Plan,
+        src: Location,
+        tgt: Location,
     ): Either<CharonError, MoveResult> {
+        val cap = capFor(plan.options, if (tgt.hasRedis()) redisMaxValueBytes else maxMoveBytes)
         val source =
-            when (val s = buildSource(src, plan.options.chunkRows.takeIf { it > 0 } ?: 65536)) {
+            when (val s = buildSource(src, plan.options.chunkRows, cap, share)) {
                 is Either.Left -> return s
                 is Either.Right -> s.value
             }
         val target =
-            when (val t = buildTarget(tgt, plan.options)) {
+            when (val t = buildTarget(tgt, plan.options, share)) {
                 is Either.Left -> return t
                 is Either.Right -> t.value
             }
+        try {
+            reserve(share, source, src, tgt, cap)
+        } catch (e: Exception) {
+            if (isOutOfMemory(e)) throw e
+            return Either.Left(CharonError.EndpointUnavailable(source.ref() + ": " + e.message))
+        }
         return try {
             pipeWithOptions(plan, src, tgt, source, target)
         } catch (e: InvalidIdentifierException) {
@@ -365,13 +363,15 @@ class CharonMoveExecutor(
     private fun buildSource(
         loc: Location,
         chunkRows: Int,
+        cap: Long,
+        share: MoveMemory.Share,
     ): Either<CharonError, Source> =
         when {
             loc.hasSeaweed() ->
-                Either.Right(SeaweedEndpoint(s3Client, parentAllocator).apply { setLocation(loc.seaweed) })
+                Either.Right(SeaweedEndpoint(s3Client, share.allocator).apply { setLocation(loc.seaweed) })
             loc.hasRedis() ->
                 Either.Right(
-                    RedisEndpoint(redisOps, redisMaxValueBytes, redisDefaultTtlSeconds, parentAllocator)
+                    RedisEndpoint(redisOps, redisMaxValueBytes, redisDefaultTtlSeconds, share.allocator)
                         .apply { setLocation(loc.redis) },
                 )
             loc.hasDbTable() -> {
@@ -381,7 +381,10 @@ class CharonMoveExecutor(
                     dbReader ?: return Either.Left(CharonError.EndpointUnavailable("db provider not configured"))
                 when (val auth = reg.authorize(db.connectionId, DbOp.READ, db.schema)) {
                     is Either.Left -> auth
-                    is Either.Right -> Either.Right(reader.source(auth.value, db.schema, db.table, chunkRows))
+                    is Either.Right -> {
+                        val rows = batchRows(chunkRows)
+                        Either.Right(reader.source(auth.value, db.schema, db.table, rows, share.allocator))
+                    }
                 }
             }
             loc.hasWorkerDf() ->
@@ -393,24 +396,40 @@ class CharonMoveExecutor(
                                 g.value,
                                 loc.workerDf.sessionId,
                                 loc.workerDf.dfName,
-                                parentAllocator = parentAllocator,
+                                parentAllocator = share.allocator,
+                                maxBytes = cap,
+                                // The messages, and the one stream that is made of them.
+                                reserveSource = { share.reserveSource(it, it) },
                             ),
                         )
                 }
             else -> Either.Left(CharonError.NotYetImplemented(MoveRpc.COPY))
         }
 
+    /**
+     * The rows of one batch read from a table. Every batch takes at least 32 kB for each column, so very small batches
+     * need far more memory than their rows.
+     */
+    private fun batchRows(asked: Int): Int {
+        if (asked <= 0) return 65536
+        if (asked < minChunkRows) {
+            log.info("chunk_rows {} was asked for, {} is used: the smallest batch of this charon", asked, minChunkRows)
+        }
+        return maxOf(asked, minChunkRows)
+    }
+
     /** Build a [Target] for a location (DB target enforces WRITE allow-list +
      *  carries the `db_write_mode` from the request). */
     private fun buildTarget(
         loc: Location,
         options: org.tatrman.transfer.v1.MoveOptions,
+        share: MoveMemory.Share,
     ): Either<CharonError, Target> =
         when {
             loc.hasSeaweed() ->
-                Either.Right(seaweedTarget(loc.seaweed, options))
+                Either.Right(seaweedTarget(loc.seaweed, options, share))
             loc.hasRedis() ->
-                Either.Right(redisTarget(loc.redis, options))
+                Either.Right(redisTarget(loc.redis, options, share))
             loc.hasDbTable() -> {
                 val db = loc.dbTable
                 val reg = connectionRegistry ?: return Either.Left(CharonError.UnknownConnectionId(db.connectionId))
@@ -432,7 +451,9 @@ class CharonMoveExecutor(
                                 loc.workerDf.sessionId,
                                 loc.workerDf.dfName,
                                 expectedFingerprint = options.expectedSchemaFingerprint.takeIf { it.isNotEmpty() },
-                                parentAllocator = parentAllocator,
+                                parentAllocator = share.allocator,
+                                maxBytes = capFor(options, maxMoveBytes),
+                                reserveFinished = share::reserveFinished,
                             ),
                         )
                 }
@@ -448,15 +469,23 @@ class CharonMoveExecutor(
     private fun redisTarget(
         loc: org.tatrman.transfer.v1.RedisEntry,
         options: org.tatrman.transfer.v1.MoveOptions,
+        share: MoveMemory.Share,
     ): RedisEndpoint =
-        RedisEndpoint(redisOps, capFor(options, redisMaxValueBytes), redisDefaultTtlSeconds, parentAllocator)
-            .apply { setLocation(loc) }
+        RedisEndpoint(
+            redisOps,
+            capFor(options, redisMaxValueBytes),
+            redisDefaultTtlSeconds,
+            share.allocator,
+            share::reserveFinished,
+        ).apply { setLocation(loc) }
 
     private fun seaweedTarget(
         loc: org.tatrman.transfer.v1.SeaweedBlob,
         options: org.tatrman.transfer.v1.MoveOptions,
+        share: MoveMemory.Share,
     ): SeaweedEndpoint =
-        SeaweedEndpoint(s3Client, parentAllocator, capFor(options, maxMoveBytes)).apply { setLocation(loc) }
+        SeaweedEndpoint(s3Client, share.allocator, capFor(options, maxMoveBytes), share::reserveFinished)
+            .apply { setLocation(loc) }
 
     private fun pipeWithOptions(
         plan: Plan,

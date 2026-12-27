@@ -183,6 +183,20 @@ sealed class CharonError(
                 grpcStatusCode = Code.RESOURCE_EXHAUSTED,
             )
 
+    /** Charon had no memory for the move. Nothing was written. [othersHoldIt]:
+     *  other moves hold the memory, so the same move can work later; else the
+     *  move needs more than this charon has. */
+    data class MemoryExhausted(
+        val othersHoldIt: Boolean,
+        val detail: String,
+    ) : CharonError(
+            code = "memory_exhausted",
+            humanMessage =
+                "Charon has no memory for this move, nothing was written. " +
+                    (if (othersHoldIt) "Try again later" else "Moving less data at once can help") + ": $detail",
+            grpcStatusCode = Code.RESOURCE_EXHAUSTED,
+        )
+
     /** A worker rejected the op for resource exhaustion (a workspace cap —
      *  `workspace_cap_exceeded` — or similar). Distinct from the move's own
      *  byte cap: the numbers aren't Charon's, so the worker's own message is

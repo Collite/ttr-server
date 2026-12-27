@@ -72,7 +72,7 @@ class SizeCapSpec :
 
         val worker = mockk<WorkerGateway>()
         every { worker.kind() } returns WorkerKind.METIS
-        every { worker.stageIn(any(), any(), any(), any(), any()) } answers {
+        every { worker.stageIn(any(), any(), any(), any(), any(), any(), any()) } answers {
             stored += "worker_df"
             ROWS.toLong()
         }
@@ -157,6 +157,7 @@ class SizeCapSpec :
                             override fun forKind(kind: WorkerKind): WorkerGateway = worker
                         },
                     maxMoveBytes = if (target == "redis") otherCap else cap,
+                    minChunkRows = 1,
                 )
             val moveOptions = MoveOptions.newBuilder().apply(options)
             if (target == "db_table") moveOptions.dbWriteMode = DbWriteMode.APPEND

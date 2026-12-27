@@ -7,13 +7,16 @@ import org.tatrman.charon.core.CharonMoveExecutor
 import org.tatrman.charon.core.ConnectionRegistry
 import org.tatrman.charon.core.ConnectionSecretResolver
 import org.tatrman.charon.core.HikariConnectionProvider
+import org.tatrman.charon.core.MoveMemory
 import org.tatrman.charon.core.MovePlanner
 import org.tatrman.charon.endpoints.GrpcWorkerGatewayFactory
 import org.tatrman.charon.endpoints.RedisEndpoint
 import org.tatrman.charon.grpc.CharonServiceImpl
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.application.call
 import io.ktor.server.engine.embeddedServer
@@ -25,6 +28,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.lettuce.core.RedisClient
 import io.lettuce.core.api.StatefulRedisConnection
+import io.micrometer.core.instrument.Gauge
 import io.micrometer.prometheusmetrics.PrometheusConfig
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import shared.ktor.KtorConfigFactory
@@ -130,6 +134,14 @@ fun main() {
         )
     Runtime.getRuntime().addShutdownHook(Thread { workerFactory.close() })
 
+    val memory = MoveMemory.ofThisJvm(waitMillis = config.getLong("charon.move.wait-ms"))
+    log.info("Charon memory for moves: {} bytes on the heap, {} outside", memory.heapBytes, memory.directBytes)
+    Gauge
+        .builder("charon_move_memory_reserved_bytes", memory) { it.reservedBytes().toDouble() }
+        .register(meterRegistry)
+    Gauge.builder("charon_move_memory_held_bytes", memory) { it.heldBytes().toDouble() }.register(meterRegistry)
+    Gauge.builder("charon_move_memory_lost_bytes", memory) { it.lostBytes().toDouble() }.register(meterRegistry)
+
     val executor =
         CharonMoveExecutor(
             s3Client = s3Client,
@@ -141,6 +153,8 @@ fun main() {
             dbProvider = dbProvider,
             workerGatewayFactory = workerFactory,
             maxMoveBytes = config.getLong("charon.move.max-bytes-default"),
+            memory = memory,
+            minChunkRows = config.getInt("charon.move.min-chunk-rows"),
         )
     val service =
         CharonServiceImpl(
@@ -167,7 +181,11 @@ fun main() {
         Netty,
         port = httpPort,
         host = "0.0.0.0",
-        module = { module(meterRegistry, connectionRegistry, connectionsFile, serverConfig) },
+        module = {
+            module(meterRegistry, connectionRegistry, connectionsFile, serverConfig) {
+                memory.isLost(redisMaxValueBytes)
+            }
+        },
     ).start(wait = true)
 }
 
@@ -210,11 +228,22 @@ private fun buildRedisConnection(config: Config): StatefulRedisConnection<ByteAr
     return connection
 }
 
+private suspend fun ApplicationCall.respondDown() =
+    respond(
+        HttpStatusCode.ServiceUnavailable,
+        buildJsonObject {
+            put("status", "DOWN")
+            put("reason", "memory of ended moves was not given back; only a restart helps")
+        },
+    )
+
 fun Application.module(
     meterRegistry: PrometheusMeterRegistry,
     connectionRegistry: ConnectionRegistry = ConnectionRegistry.of(emptyList()),
     connectionsFile: File? = null,
     serverConfig: KtorServerConfig = KtorConfigFactory.fromConfig(ConfigFactory.load(), "charon", 7250),
+    /** True when only a restart brings the memory for moves back ([MoveMemory.isLost]). */
+    memoryIsLost: () -> Boolean = { false },
 ) {
     // CH-D4: the shared ktor base installs ContentNegotiation(json) + CORS + CallLogging +
     // ForwardedHeaders — the 9-sibling pattern, replacing charon's hand-rolled install.
@@ -223,8 +252,11 @@ fun Application.module(
     // (HealthRoutesSpec is the regression guard). See EXAMPLES.md §2a.
     installKtorServerBase(serverConfig)
     routing {
-        get("/health") { call.respond(buildJsonObject { put("status", "UP") }) }
+        get("/health") {
+            if (memoryIsLost()) call.respondDown() else call.respond(buildJsonObject { put("status", "UP") })
+        }
         get("/ready") {
+            if (memoryIsLost()) return@get call.respondDown()
             // Lazily-validated connections: a broken DB connection does NOT
             // make the pod unready (architecture §7 / plan §4 Stage 2.3 —
             // "one broken DB ≠ unready pod"). The registered set is reported

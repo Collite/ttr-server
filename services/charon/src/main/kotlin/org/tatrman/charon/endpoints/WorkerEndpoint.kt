@@ -11,7 +11,7 @@ import org.tatrman.charon.core.WriteRefusedException
 import io.grpc.Status
 import io.grpc.StatusException
 import io.grpc.StatusRuntimeException
-import org.apache.arrow.memory.RootAllocator
+import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.ipc.ArrowReader
 import org.apache.arrow.vector.types.pojo.Schema
@@ -36,16 +36,20 @@ class WorkerEndpoint(
     private val sessionId: String,
     private val dfName: String,
     private val expectedFingerprint: String? = null,
-    parentAllocator: RootAllocator? = null,
+    parentAllocator: BufferAllocator? = null,
+    /** The most that may be sent to the worker, or read from it. */
+    private val maxBytes: Long = Long.MAX_VALUE,
+    private val reserveSource: (Long) -> Unit = {},
+    private val reserveFinished: (Long) -> Unit = {},
 ) : Source,
     Target {
-    private val parentAllocator: RootAllocator =
+    private val parentAllocator: BufferAllocator =
         parentAllocator ?: org.apache.arrow.memory
             .RootAllocator()
 
     // --- Source (scan-out) ---
 
-    override fun open(): ArrowReader? = gateway.scanOut(sessionId, dfName, parentAllocator)
+    override fun open(): ArrowReader? = gateway.scanOut(sessionId, dfName, parentAllocator, maxBytes, reserveSource)
 
     override fun kind(): LocationKind = LocationKind.WORKER_DF
 
@@ -74,7 +78,7 @@ class WorkerEndpoint(
             }
             owned.rowCount = root.rowCount
             r.pendingBatches.add(owned)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             owned.close()
             throw e
         }
@@ -83,7 +87,16 @@ class WorkerEndpoint(
     override fun commit(receipt: Any): Any {
         val r = receipt as WorkerWriteReceipt
         try {
-            val rows = gateway.stageIn(sessionId, dfName, r.schema, r.pendingBatches, expectedFingerprint)
+            val rows =
+                gateway.stageIn(
+                    sessionId,
+                    dfName,
+                    r.schema,
+                    r.pendingBatches,
+                    expectedFingerprint,
+                    maxBytes,
+                    reserveFinished,
+                )
             return WorkerCommitReceipt(ref = "${gateway.kind()}:$sessionId/$dfName", rows = rows)
         } finally {
             r.closeAll()
@@ -129,11 +142,11 @@ private val STAGE_IN_REFUSALS =
  * [handedOver] nothing can be stored, and [e] stays what it is. After that only a refusal by name proves it.
  */
 internal fun stageInFailure(
-    e: Exception,
+    e: Throwable,
     engine: WorkerKind,
     target: String,
     handedOver: Boolean,
-): Exception {
+): Throwable {
     val status = (e as? StatusException)?.status ?: (e as? StatusRuntimeException)?.status
     return when (status?.code) {
         in STAGE_IN_REFUSALS -> WriteRefusedException(target, e)

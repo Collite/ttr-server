@@ -183,10 +183,12 @@ class RedisEndpoint(
      *  is a fresh `RootAllocator` per endpoint instance —
      *  tests pass the same parent to the executor's source
      *  and target. */
-    parentAllocator: org.apache.arrow.memory.RootAllocator? = null,
+    parentAllocator: org.apache.arrow.memory.BufferAllocator? = null,
+    /** Asked for room for the finished value before it is built. */
+    private val reserveFinished: (Long) -> Unit = {},
 ) : Source,
     Target {
-    private val parentAllocator: org.apache.arrow.memory.RootAllocator =
+    private val parentAllocator: org.apache.arrow.memory.BufferAllocator =
         parentAllocator ?: org.apache.arrow.memory
             .RootAllocator()
 
@@ -214,13 +216,12 @@ class RedisEndpoint(
             value.size,
             String(fp).take(8),
         )
-        // The reader allocates under the shared parent allocator and is
-        // closed by the pipe's `use {}`. No per-move child here — a
-        // child would leak (the source has no discard hook to close it);
-        // the parent is the shared root the target's owned roots also
-        // live under, so `TransferPair` still works (review-006 R8.6).
+        // The reader allocates under the move's allocator and is closed by the pipe. No child of its own: it would
+        // leak, for a source has no discard hook to close it.
         return ArrowStreamReader(ByteArrayInputStream(value), parentAllocator)
     }
+
+    override fun size(): Long? = currentLocation?.let { ops.strlen(keyOf(it.key)) }
 
     override fun kind(): LocationKind = LocationKind.REDIS
 
@@ -269,7 +270,7 @@ class RedisEndpoint(
             }
             owned.rowCount = root.rowCount
             r.pendingBatches.add(owned)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             owned.close()
             throw e
         }
@@ -277,15 +278,16 @@ class RedisEndpoint(
 
     override fun commit(receipt: Any): Any {
         val r = receipt as RedisWriteReceipt
-        val bytes =
-            try {
-                SeaweedEndpoint.serializeBatchesToIpcStream(r.schema, r.pendingBatches, r.allocator, maxValueBytes)
-            } catch (e: Exception) {
-                r.closeAll()
-                r.allocator.close()
-                throw e
-            }
-        val fp = Integrity.fingerprint(r.schema)
+        val bytes: ByteArray
+        val fp: String
+        try {
+            bytes = finishedValue(r.schema, r.pendingBatches, maxValueBytes, reserveFinished)
+            fp = Integrity.fingerprint(r.schema)
+        } finally {
+            // Before the write: the client needs memory of its own to send the value.
+            r.closeAll()
+            r.allocator.close()
+        }
         // Value and sidecar appear together, with the same TTL, or not at all.
         // Once the command is sent, only Redis's own refusal proves that nothing
         // was set: Lettuce sends a command that waits for a lost connection later.
@@ -294,11 +296,8 @@ class RedisEndpoint(
             log.debug("commit: redis key {} ({} bytes, ttl={}s)", r.key, bytes.size, r.ttlSeconds)
         } catch (e: RedisCommandExecutionException) {
             throw WriteRefusedException(r.key, e)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             throw CommitUnknownException(r.key, e)
-        } finally {
-            r.closeAll()
-            r.allocator.close()
         }
         return CommitReceipt(key = r.key)
     }
@@ -375,9 +374,7 @@ class RedisEndpoint(
 /** Internal write-state — the receipt returned by [RedisEndpoint.begin]
  *  and threaded through `writeBatch` / `commit` / `discard`. The
  *  [allocator] backs the [pendingBatches] materialised roots
- *  (R1.2) and the writer's destination root at commit time
- *  (the [SeaweedEndpoint.serializeBatchesToIpcStream] helper is
- *  shared between S3 and Redis). */
+ *  (R1.2). */
 internal data class RedisWriteReceipt(
     val key: String,
     val ttlSeconds: Long?,

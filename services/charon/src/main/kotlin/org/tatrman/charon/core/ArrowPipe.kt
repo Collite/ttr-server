@@ -56,6 +56,7 @@ object ArrowPipe {
                 source.open()
             } catch (e: Exception) {
                 if (hasItsOwnCode(e)) throw e
+                if (e is ValueTooLargeException) return Either.Left(tooLarge(e, options))
                 return Either.Left(CharonError.EndpointUnavailable(source.ref() + ": " + e.message))
             } ?: return Either.Left(
                 CharonError.SourceNotFound(source.kind(), source.ref()),
@@ -95,6 +96,7 @@ object ArrowPipe {
                 } catch (e: WriteRefusedException) {
                     return Either.Left(CharonError.WriteRefused(e.target, e.message.orEmpty()))
                 } catch (e: Exception) {
+                    if (isOutOfMemory(e)) throw e
                     return Either.Left(
                         CharonError.EndpointUnavailable(target.ref() + ": " + e.message),
                     )
@@ -165,17 +167,20 @@ object ArrowPipe {
                 throw e
             } catch (e: ValueTooLargeException) {
                 target.discard(writeReceipt)
-                return Either.Left(CharonError.ByteCapExceeded(e.bytes, options.maxBytes, options.serverCap))
+                return Either.Left(tooLarge(e, options))
             } catch (e: WriteRefusedException) {
                 target.discard(writeReceipt)
                 return Either.Left(CharonError.WriteRefused(e.target, e.message.orEmpty()))
             } catch (e: CommitUnknownException) {
                 // Nothing is left to unwind: after a commit was sent, a rollback means nothing.
                 return Either.Left(CharonError.CommitOutcomeUnknown(e.target, e.message.orEmpty()))
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 // 5. Mid-stream / commit failure — unwind the target (no visible
-                //    partial object). The source stream is closed below.
+                //    partial object). The source stream is closed below. An Error
+                //    counts too: without the unwinding, running out of memory
+                //    once would keep the batches of this move for ever.
                 target.discard(writeReceipt)
+                if (e !is Exception || isOutOfMemory(e)) throw e
                 return Either.Left(
                     CharonError.EndpointUnavailable(
                         target.ref() + " mid-stream: " + (e.message ?: e::class.simpleName.orEmpty()),
@@ -187,9 +192,15 @@ object ArrowPipe {
         }
     }
 
+    private fun tooLarge(
+        e: ValueTooLargeException,
+        options: PipeOptions,
+    ) = CharonError.ByteCapExceeded(e.bytes, options.maxBytes, options.serverCap)
+
     /** Failures of a source that the executor maps to a code of their own. */
     private fun hasItsOwnCode(e: Exception): Boolean =
-        e is InvalidIdentifierException ||
+        isOutOfMemory(e) ||
+            e is InvalidIdentifierException ||
             e is UnmappableTypeException ||
             e is WorkerOpUnsupportedException ||
             e is WorkerDfNotFoundException ||
@@ -205,7 +216,7 @@ object ArrowPipe {
     ) {
         try {
             stream.close()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             log.warn("closing the source {} failed after the move had ended: {}", source.ref(), e.message)
         }
     }
@@ -223,6 +234,9 @@ interface Source {
      *  `ResultSet` (bounded memory, no full materialisation). Both satisfy the
      *  pipe's `vectorSchemaRoot` / `loadNextBatch` / `bytesRead` contract. */
     fun open(): ArrowReader?
+
+    /** The bytes that a move will read, asked without reading them; null if the source cannot tell. */
+    fun size(): Long? = null
 
     /** The `LocationKind` for error messages + metrics labels. */
     fun kind(): LocationKind

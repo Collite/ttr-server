@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.charon.core
+
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import io.grpc.Context
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.longs.shouldBeGreaterThan
+import io.kotest.matchers.longs.shouldBeLessThan
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import org.apache.arrow.memory.RootAllocator
+import org.apache.arrow.vector.BigIntVector
+import org.apache.arrow.vector.VectorSchemaRoot
+import org.apache.arrow.vector.ipc.ArrowStreamReader
+import org.apache.arrow.vector.ipc.ArrowStreamWriter
+import org.apache.arrow.vector.types.pojo.ArrowType
+import org.apache.arrow.vector.types.pojo.Field
+import org.apache.arrow.vector.types.pojo.FieldType
+import org.apache.arrow.vector.types.pojo.Schema
+import org.slf4j.LoggerFactory
+import org.tatrman.charon.endpoints.FixtureMetisWorker
+import org.tatrman.charon.endpoints.FixturePolarsWorker
+import org.tatrman.charon.endpoints.H2TestSupport
+import org.tatrman.charon.endpoints.MetisWorkerGateway
+import org.tatrman.charon.endpoints.PolarsWorkerGateway
+import org.tatrman.charon.endpoints.RedisOps
+import org.tatrman.charon.endpoints.finishedValue
+import org.tatrman.charon.endpoints.startInProcess
+import org.tatrman.metis.v1.MetisServiceGrpcKt
+import org.tatrman.transfer.v1.DbTable
+import org.tatrman.transfer.v1.Location
+import org.tatrman.transfer.v1.MoveOptions
+import org.tatrman.transfer.v1.MoveResult
+import org.tatrman.transfer.v1.RedisEntry
+import org.tatrman.transfer.v1.WorkerKind
+import org.tatrman.transfer.v1.WorkerSessionDf
+import org.tatrman.worker.v1.WorkerServiceGrpcKt
+import com.google.protobuf.ByteString
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.ints.shouldBeLessThan
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.flow
+import org.tatrman.metis.v1.ArrowChunk
+import org.tatrman.metis.v1.ExportRequest
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+private const val MIB = 1024L * 1024L
+
+/** Redis in the test's own memory. [onRead] and [onWrite] hear the key first. */
+private class MapRedis : RedisOps by mockk<RedisOps>() {
+    val values = ConcurrentHashMap<String, ByteArray>()
+    val reads = ConcurrentHashMap.newKeySet<String>()
+    var onWrite: (String) -> Unit = {}
+
+    override fun get(key: ByteArray): ByteArray? =
+        String(key).let {
+            reads += it
+            if (it.endsWith(":schema-fp")) "fp".toByteArray() else values[it]
+        }
+
+    override fun strlen(key: ByteArray): Long = values[String(key)]?.size?.toLong() ?: 0
+
+    override fun setBoth(
+        k1: ByteArray,
+        v1: ByteArray,
+        k2: ByteArray,
+        v2: ByteArray,
+        ttlSeconds: Long?,
+    ) {
+        onWrite(String(k1))
+        values[String(k1)] = v1
+    }
+}
+
+class MoveMemorySpec :
+    StringSpec({
+        fun entry(key: String): Location = Location.newBuilder().setRedis(RedisEntry.newBuilder().setKey(key)).build()
+
+        fun frame(
+            kind: WorkerKind,
+            name: String,
+        ): Location =
+            Location
+                .newBuilder()
+                .setWorkerDf(
+                    WorkerSessionDf
+                        .newBuilder()
+                        .setWorkerKind(kind)
+                        .setSessionId("s")
+                        .setDfName(name),
+                ).build()
+
+        fun CharonMoveExecutor.move(
+            source: Location,
+            target: Location,
+            options: MoveOptions = MoveOptions.getDefaultInstance(),
+        ): Either<CharonError, MoveResult> = copy(Plan(MoveRpc.COPY, source, target, options))
+
+        fun Either<CharonError, MoveResult>.error(): CharonError? = (this as? Either.Left)?.value
+
+        "an OutOfMemoryError gives everything back, and says that nothing was written" {
+            val redis = MapRedis().apply { values["a"] = stream(1, 100_000) }
+            val memory = MoveMemory(4 * MIB, 16 * MIB)
+            var target = 0
+            val s3 = mockk<software.amazon.awssdk.services.s3.S3Client>()
+            every {
+                s3.putObject(
+                    any<software.amazon.awssdk.services.s3.model.PutObjectRequest>(),
+                    any<software.amazon.awssdk.core.sync.RequestBody>(),
+                )
+            } answers {
+                target++
+                throw OutOfMemoryError("Java heap space")
+            }
+            every {
+                s3.deleteObject(any<software.amazon.awssdk.services.s3.model.DeleteObjectRequest>())
+            } returns
+                software.amazon.awssdk.services.s3.model.DeleteObjectResponse
+                    .builder()
+                    .build()
+            val executor = CharonMoveExecutor(s3, redis, memory = memory)
+            val blob =
+                Location
+                    .newBuilder()
+                    .setSeaweed(
+                        org.tatrman.transfer.v1.SeaweedBlob
+                            .newBuilder()
+                            .setBucket("b")
+                            .setKey("k"),
+                    ).build()
+            val error = executor.move(entry("a"), blob).error()
+            target shouldBe 1
+            error.shouldBeInstanceOf<CharonError.MemoryExhausted>()
+            error.humanMessage shouldContain "nothing was written"
+            memory.heldBytes() shouldBe 0
+            memory.reservedBytes() shouldBe 0
+            memory.lostBytes() shouldBe 0
+            executor.move(entry("a"), entry("b")).error() shouldBe null
+        }
+
+        "an OutOfMemoryError between two batches discards what was written" {
+            RootAllocator().use { allocator ->
+                val value = stream(3, 10)
+                val source =
+                    object : Source {
+                        override fun open() = ArrowStreamReader(ByteArrayInputStream(value), allocator)
+
+                        override fun kind() = LocationKind.REDIS
+
+                        override fun ref() = "a"
+                    }
+                val target = mockk<Target>(relaxed = true)
+                every { target.writeBatch(any(), any()) } returns Unit andThenThrows OutOfMemoryError("Java heap space")
+                shouldThrow<OutOfMemoryError> {
+                    ArrowPipe.pipe(MoveRpc.COPY, source, target, entry("a"), entry("b"), PipeOptions())
+                }
+                verify(exactly = 1) { target.discard(any()) }
+                verify(exactly = 0) { target.commit(any()) }
+            }
+        }
+
+        "a worker's frame is not read to its end once it is over the cap" {
+            val chunk = ByteString.copyFrom(stream(1, 1_000))
+            var sent = 0
+            val worker =
+                object : MetisServiceGrpcKt.MetisServiceCoroutineImplBase() {
+                    override fun exportDataFrame(request: ExportRequest) =
+                        flow {
+                            repeat(500) {
+                                sent++
+                                emit(ArrowChunk.newBuilder().setIpcPayload(chunk).build())
+                            }
+                        }
+                }
+            val (server, channel) = startInProcess("endless", worker)
+            try {
+                val gateway = MetisWorkerGateway(MetisServiceGrpcKt.MetisServiceCoroutineStub(channel))
+                val executor =
+                    CharonMoveExecutor(
+                        mockk(),
+                        MapRedis(),
+                        workerGatewayFactory =
+                            object : WorkerGatewayFactory {
+                                override fun forKind(kind: WorkerKind): WorkerGateway = gateway
+                            },
+                    )
+                val options = MoveOptions.newBuilder().setMaxBytes(50_000).build()
+                executor
+                    .move(frame(WorkerKind.METIS, "df"), entry("b"), options)
+                    .error()
+                    .shouldBeInstanceOf<CharonError.ByteCapExceeded>()
+                sent shouldBeLessThan 100
+            } finally {
+                channel.shutdownNow()
+                server.shutdownNow()
+            }
+        }
+
+        "an OutOfMemoryError while Redis writes leaves the outcome unknown" {
+            val redis = MapRedis().apply { values["a"] = stream(1, 1_000) }
+            redis.onWrite = { throw OutOfMemoryError("Direct buffer memory") }
+            val memory = MoveMemory(4 * MIB, 16 * MIB)
+            val error = CharonMoveExecutor(mockk(), redis, memory = memory).move(entry("a"), entry("b")).error()
+            error?.code shouldBe "commit_outcome_unknown"
+            memory.heldBytes() shouldBe 0
+        }
+
+        "a move that has to wait holds nothing and has read nothing, and then it runs" {
+            // One move needs about 1.6 MiB twice; there is room for one.
+            val redis = MapRedis()
+            redis.values["a"] = stream(1, 200_000)
+            redis.values["c"] = stream(1, 200_000)
+            val memory = MoveMemory(4 * MIB, 64 * MIB)
+            val executor = CharonMoveExecutor(mockk(), redis, memory = memory)
+            val writing = CountDownLatch(1)
+            val goOn = CountDownLatch(1)
+            redis.onWrite = {
+                if (it == "b") {
+                    writing.countDown()
+                    goOn.await(20, TimeUnit.SECONDS)
+                }
+            }
+            val pool = Executors.newFixedThreadPool(2)
+            try {
+                val first = CompletableFuture.supplyAsync({ executor.move(entry("a"), entry("b")) }, pool)
+                writing.await(20, TimeUnit.SECONDS) shouldBe true
+                val held = memory.heldBytes()
+                val reserved = memory.reservedBytes()
+                val second = CompletableFuture.supplyAsync({ executor.move(entry("c"), entry("d")) }, pool)
+                Thread.sleep(500)
+                second.isDone shouldBe false
+                memory.heldBytes() shouldBe held
+                memory.reservedBytes() shouldBe reserved
+                redis.reads.filter { it == "c" }.shouldBeEmpty()
+                goOn.countDown()
+                first.get(20, TimeUnit.SECONDS).error() shouldBe null
+                second.get(20, TimeUnit.SECONDS).error() shouldBe null
+                memory.reservedBytes() shouldBe 0
+            } finally {
+                goOn.countDown()
+                pool.shutdownNow()
+            }
+        }
+
+        "a move waits no longer than its caller" {
+            val redis = MapRedis().apply { values["a"] = stream(1, 200_000) }
+            val memory = MoveMemory(4 * MIB, 64 * MIB)
+            val executor = CharonMoveExecutor(mockk(), redis, memory = memory)
+            memory.open().use { other ->
+                other.reserveFinished(4 * MIB)
+                val timer = Executors.newSingleThreadScheduledExecutor()
+                try {
+                    val caller = Context.current().withDeadlineAfter(300, TimeUnit.MILLISECONDS, timer)
+                    val started = System.nanoTime()
+                    val error = caller.call { executor.move(entry("a"), entry("b")).error() }
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 5_000
+                    error.shouldBeInstanceOf<CharonError.MemoryExhausted>()
+                    error.humanMessage shouldContain "Try again later"
+                    redis.values["b"] shouldBe null
+                    caller.cancel(null)
+                } finally {
+                    timer.shutdownNow()
+                }
+            }
+        }
+
+        "a move that needs more than the whole budget still runs when it is alone" {
+            val redis = MapRedis().apply { values["a"] = stream(1, 200_000) }
+            val memory = MoveMemory(MIB, 64 * MIB)
+            CharonMoveExecutor(mockk(), redis, memory = memory).move(entry("a"), entry("b")).error() shouldBe null
+        }
+
+        "batches that do not fit outside the heap are refused, and given back" {
+            val redis = MapRedis().apply { values["a"] = stream(4, 200_000) }
+            val memory = MoveMemory(64 * MIB, 4 * MIB)
+            val error = CharonMoveExecutor(mockk(), redis, memory = memory).move(entry("a"), entry("b")).error()
+            error.shouldBeInstanceOf<CharonError.MemoryExhausted>()
+            error.humanMessage shouldContain "Moving less data at once can help"
+            memory.heldBytes() shouldBe 0
+        }
+
+        "only what an ended move still holds counts as lost" {
+            val memory = MoveMemory(4 * MIB, 4 * MIB)
+            val working = memory.open()
+            working.reserveFinished(4 * MIB)
+            working.allocator.buffer(4 * MIB)
+            memory.isLost(MIB) shouldBe false
+            memory.lostBytes() shouldBe 0
+            // The move ends without giving its buffer back.
+            working.close()
+            memory.lostBytes() shouldBe 4 * MIB
+            memory.isLost(MIB) shouldBe true
+            memory.reservedBytes() shouldBe 0
+        }
+
+        "the finished value is the stream that Arrow writes" {
+            RootAllocator().use { allocator ->
+                val batches = List(3) { batch(schema(), allocator, 1_000 + it) }
+                val out = ByteArrayOutputStream()
+                for (count in 0..3) {
+                    out.reset()
+                    VectorSchemaRoot.create(schema(), allocator).use { root ->
+                        ArrowStreamWriter(root, null, out).use { writer ->
+                            writer.start()
+                            val loader =
+                                org.apache.arrow.vector
+                                    .VectorLoader(root)
+                            for (one in batches.take(count)) {
+                                org.apache.arrow.vector
+                                    .VectorUnloader(one)
+                                    .recordBatch
+                                    .use(loader::load)
+                                writer.writeBatch()
+                            }
+                        }
+                    }
+                    var heard = 0L
+                    val value = finishedValue(schema(), batches.take(count)) { heard = it }
+                    value.contentEquals(out.toByteArray()) shouldBe true
+                    heard shouldBe value.size
+                }
+                batches.forEach { it.close() }
+            }
+        }
+
+        "a chunk_rows below the floor is raised to it, and the log says so" {
+            val database = HikariConnectionProvider()
+            val db = H2TestSupport.handle("floor")
+            val logger = LoggerFactory.getLogger(CharonMoveExecutor::class.java) as Logger
+            val lines = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(lines)
+            try {
+                H2TestSupport.exec(
+                    database,
+                    db,
+                    "CREATE TABLE public.source (id BIGINT)",
+                    "INSERT INTO public.source SELECT * FROM generate_series(1, 2500)",
+                )
+                val redis = MapRedis()
+                val executor =
+                    CharonMoveExecutor(
+                        mockk(),
+                        redis,
+                        connectionRegistry = ConnectionRegistry.of(listOf(db)),
+                        dbProvider = database,
+                    )
+                val table =
+                    DbTable
+                        .newBuilder()
+                        .setConnectionId("floor")
+                        .setSchema("public")
+                        .setTable("source")
+                val source = Location.newBuilder().setDbTable(table).build()
+
+                fun batchesWith(chunkRows: Int): List<Int> {
+                    val options = MoveOptions.newBuilder().setChunkRows(chunkRows).build()
+                    executor.move(source, entry("b"), options).error() shouldBe null
+                    return rowsOfBatches(redis.values.getValue("b"))
+                }
+                batchesWith(1) shouldBe listOf(1000, 1000, 500)
+                lines.list.map { it.formattedMessage } shouldContain
+                    "chunk_rows 1 was asked for, 1000 is used: the smallest batch of this charon"
+                lines.list.clear()
+                batchesWith(2000) shouldBe listOf(2000, 500)
+                lines.list.shouldBeEmpty()
+            } finally {
+                logger.detachAppender(lines)
+                database.close()
+            }
+        }
+
+        // A schema of 20 kB before each of 50 small batches: a value of about 60 kB sends more than 1 MB.
+        for (kind in listOf(WorkerKind.METIS, WorkerKind.POLARS)) {
+            "$kind: every byte that is sent to a worker counts" {
+                val name = "send-$kind"
+                val (server, channel) =
+                    startInProcess(
+                        name,
+                        if (kind == WorkerKind.METIS) FixtureMetisWorker() else FixturePolarsWorker(),
+                    )
+                try {
+                    val gateway =
+                        if (kind == WorkerKind.METIS) {
+                            MetisWorkerGateway(MetisServiceGrpcKt.MetisServiceCoroutineStub(channel))
+                        } else {
+                            PolarsWorkerGateway(WorkerServiceGrpcKt.WorkerServiceCoroutineStub(channel))
+                        }
+                    val redis = MapRedis().apply { values["a"] = stream(50, 10, schema("c".repeat(20_000))) }
+
+                    fun executor(cap: Long) =
+                        CharonMoveExecutor(
+                            mockk(),
+                            redis,
+                            workerGatewayFactory =
+                                object : WorkerGatewayFactory {
+                                    override fun forKind(kind: WorkerKind): WorkerGateway = gateway
+                                },
+                            maxMoveBytes = cap,
+                        )
+                    val error = executor(500_000).move(entry("a"), frame(kind, "df")).error()
+                    error.shouldBeInstanceOf<CharonError.ByteCapExceeded>()
+                    error.bytes shouldBeGreaterThan 500_000
+                    // The worker has no such frame.
+                    executor(500_000).move(frame(kind, "df"), entry("b")).error()?.code shouldBe "source_not_found"
+
+                    executor(5_000_000).move(entry("a"), frame(kind, "df")).error() shouldBe null
+                    executor(5_000_000).move(frame(kind, "df"), entry("b")).error() shouldBe null
+                    rowsOfBatches(redis.values.getValue("b")).sum() shouldBe 500
+
+                    // Read back, only the batches count, as in every move.
+                    val small = MoveOptions.newBuilder().setMaxBytes(5_000).build()
+                    executor(5_000_000)
+                        .move(frame(kind, "df"), entry("e"), small)
+                        .error()
+                        .shouldBeInstanceOf<CharonError.ByteCapExceeded>()
+                } finally {
+                    channel.shutdownNow()
+                    server.shutdownNow()
+                }
+            }
+        }
+    })
+
+private fun schema(column: String = "id"): Schema =
+    Schema(listOf(Field(column, FieldType.nullable(ArrowType.Int(64, true)), null)))
+
+private fun batch(
+    schema: Schema,
+    allocator: RootAllocator,
+    rows: Int,
+): VectorSchemaRoot {
+    val root = VectorSchemaRoot.create(schema, allocator)
+    val ids = root.getVector(0) as BigIntVector
+    ids.allocateNew(rows)
+    repeat(rows) { ids.set(it, it.toLong()) }
+    root.rowCount = rows
+    return root
+}
+
+private fun stream(
+    batches: Int,
+    rows: Int,
+    schema: Schema = schema(),
+): ByteArray =
+    RootAllocator().use { allocator ->
+        val all = List(batches) { batch(schema, allocator, rows) }
+        try {
+            finishedValue(schema, all)
+        } finally {
+            all.forEach { it.close() }
+        }
+    }
+
+private fun rowsOfBatches(value: ByteArray): List<Int> =
+    RootAllocator().use { allocator ->
+        ArrowStreamReader(ByteArrayInputStream(value), allocator).use { reader ->
+            generateSequence { if (reader.loadNextBatch()) reader.vectorSchemaRoot.rowCount else null }.toList()
+        }
+    }

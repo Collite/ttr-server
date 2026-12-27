@@ -35,6 +35,8 @@ interface WorkerGateway {
 
     /** Stage the buffered Arrow [batches] (already deep-copied, owned) into the
      *  session DataFrame `(sessionId, dfName)`. Returns the staged row count.
+     *  [reserve] hears the size of each message before it is made.
+     *  @throws ValueTooLargeException before more than [maxBytes] are sent; then nothing is stored.
      *  @throws WorkerOpUnsupportedException for engines without an ingest RPC. */
     fun stageIn(
         sessionId: String,
@@ -42,14 +44,19 @@ interface WorkerGateway {
         schema: Schema,
         batches: List<VectorSchemaRoot>,
         expectedFingerprint: String?,
+        maxBytes: Long = Long.MAX_VALUE,
+        reserve: (Long) -> Unit = {},
     ): Long
 
-    /** Open a streaming read of the session DataFrame `(sessionId, dfName)`.
+    /** Read the session DataFrame `(sessionId, dfName)`. [reserve] hears the bytes received so far.
+     *  @throws ValueTooLargeException as soon as its batches are over [maxBytes].
      *  @throws WorkerDfNotFoundException when the DF is absent / TTL'd out. */
     fun scanOut(
         sessionId: String,
         dfName: String,
         alloc: BufferAllocator,
+        maxBytes: Long = Long.MAX_VALUE,
+        reserve: (Long) -> Unit = {},
     ): ArrowReader
 
     /** PD-5 liveness probe: `exists` + `schema_fingerprint` (+ row count /
