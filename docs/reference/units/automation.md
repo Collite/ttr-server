@@ -204,9 +204,9 @@ caller's is, and it must be a person's: the token of a service account is refuse
 roles, never a token. A deployment that runs as its `caller` or as its `author` has no part for a user: the token is still
 checked and the user still belongs to the request's content, but the run does not use the user and keeps nothing of them.
 
-**The grant.** A client is granted through a role of its service account. With grammar 0.23 the `as` of a grant can be
-`identity.<name>` or `author` only, so a deployment that runs `on_behalf_of` or as its `caller` answers `no_grant` to
-everybody.
+**The grant.** A client is granted through a role of its service account. The `as` of a grant is `identity.<name>`, `author`,
+`caller` or `on_behalf_of`, and it opens the deployments whose `run_as` is the same, for an identity the same name, and no
+others. No deployment runs without a grant, one as its caller included.
 
 **The approvals.** Asked of are the workflow, the deployment, and everything the workflow uses, at any depth: a workflow and
 a recipe on their text and on their values, a rule set and a shared context on their fingerprint. An LLM call cannot be
@@ -299,7 +299,8 @@ A `call` performs an operation of the model. This version makes the calls of ope
 call that needs an approval, is not admitted.
 
 - **What it reads, and as whom.** The query runs through `query` with the step's values bound as parameters, never written into its
-  text. It runs as the identity the run was admitted with, and with that identity's row security. The world must route exactly
+  text. It runs as the identity the run was admitted with, or as the run's caller or user where the deployment says so, by the
+  roles they had when the run was asked for, and with the row security of whom it runs as. The world must route exactly
   one storage beside the service's own. A query that is not in SQL cannot be called. Nor can an operation whose name two
   packages have: the workflow is not admitted, and the warnings of the load name both.
 - **The answer is a set.** It is staged as one file, and the journal keeps its reference and its number of rows. No later step
