@@ -114,7 +114,8 @@ class JdbcAdbcWriter(
                     }
                     ps.addBatch()
                     r.pending++
-                    if (r.pending >= insertBatchRows) {
+                    r.pendingBytes += driverRowBytes(root.fieldVectors, row)
+                    if (r.pending >= insertBatchRows || r.pendingBytes >= DRIVER_ROWS_BYTES) {
                         insertPending(r, ref())
                     }
                 }
@@ -158,6 +159,7 @@ class JdbcAdbcWriter(
             throw beforeTheCommit(e, target)
         }
         r.pending = 0
+        r.pendingBytes = 0
     }
 
     /**
@@ -346,6 +348,7 @@ private data class DbWriteReceipt(
     val schemaName: String,
     val table: String,
     var pending: Int = 0,
+    var pendingBytes: Long = 0,
 ) {
     fun close() {
         runCatching { insert.close() }

@@ -57,6 +57,8 @@ class JdbcArrowReader(
     /** Bytes of one row that are the same for every row: numbers, offsets and the marks for empty cells. */
     private val fixedWidth: Double by lazy { vectorSchemaRoot.fieldVectors.sumOf { fixedWidth(it) } }
 
+    private val fetch = FetchSize(chunkRows)
+
     /** Bytes of one row in each column of text or binary, on average in the batch before; `null` before the first. */
     private var widths: DoubleArray? = null
 
@@ -86,6 +88,7 @@ class JdbcArrowReader(
                 used[i] += length
                 widest[i] = maxOf(widest[i], length)
             }
+            if (fetch.count(driverRowBytes(root.fieldVectors, rowIdx))) rs.fetchSize = fetch.rows
             rowIdx++
         } while (rowIdx < rows && hasRoom(texts, used, widest, rows) && rs.next())
         root.rowCount = rowIdx

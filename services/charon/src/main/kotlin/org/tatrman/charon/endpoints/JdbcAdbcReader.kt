@@ -62,8 +62,9 @@ class JdbcAdbcReader(
                     }
                     // Chunked cursor — the driver streams rather than
                     // buffering the whole result (the fetch size is the
-                    // hint, honoured best-effort by each driver).
-                    stmt.fetchSize = chunkRows
+                    // hint, honoured best-effort by each driver). The reader
+                    // changes it on the way, to follow the width of the rows.
+                    stmt.fetchSize = FetchSize(chunkRows).rows
                     val rs = stmt.executeQuery("SELECT * FROM ${DbTypeMapping.qualify(schema, table, handle.dialect)}")
                     // Build the Arrow schema from the result metadata — may throw
                     // UnmappableTypeException (→ FAILED_PRECONDITION in the executor).
