@@ -1,70 +1,65 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Exercise the actual rebuild script with malformed copies of a released manifest.
+# The rebuild script changes the committed bundles only when the right compiler has built every one of them.
 set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 probe="$(mktemp -d)"
 trap 'rm -rf "$probe"' EXIT
-resources=services/automation/src/test/resources
-mkdir -p "$probe/scripts" "$probe/gradle" "$probe/$resources/bundles"
-cp "$repo_root/scripts/rebuild-automation-fixtures.sh" "$probe/scripts/"
-cp "$repo_root/gradle/libs.versions.toml" "$probe/gradle/"
-cp -R "$repo_root/$resources/bundles/hartland" "$probe/$resources/bundles/"
-cp -R "$repo_root/$resources/approval-evidence" "$probe/$resources/"
-# review-247 N1: the probe is a git repo, so a failing run must leave `git status` clean on both fixture trees.
-git -C "$probe" init -q
-git -C "$probe" add -A
-git -C "$probe" -c user.name=selftest -c user.email=selftest@invalid commit -q -m probe
-export D3_TEST_MANIFEST="$repo_root/$resources/approval-evidence/fulfilment/release_order.bundle/manifest.json"
-export D3_TEST_VERSION
-D3_TEST_VERSION="$(awk -F '"' '/^tatrman-grammar[[:space:]]*=/ { print $2 }' "$probe/gradle/libs.versions.toml")"
-approvals="$probe/$resources/approval-evidence/fulfilment/approvals.json"
-cp "$approvals" "$probe/original.json"
-export D3_TEST_SUPERSEDED
-D3_TEST_SUPERSEDED="$(awk -F '"' '/"supersededText"/ { print $4 }' "$approvals")"
-cat > "$probe/cli" <<'CLI'
+fixtures=services/automation/src/test/resources/compiled-bundles
+sample=packages/kotlin/ttrp-graph/src/test/resources/fixtures/recipes/hero/hartland
+pin="$(awk -F '"' '/^tatrman-grammar[[:space:]]*=/ { print $2 }' "$repo_root/gradle/libs.versions.toml")"
+
+commit() { git -C "$1" -c user.name=selftest -c user.email=selftest@invalid commit -q -m probe; }
+
+server="$probe/server"
+mkdir -p "$server/scripts" "$server/gradle" "$server/$fixtures"
+cp "$repo_root/scripts/rebuild-automation-fixtures.sh" "$server/scripts/"
+cp "$repo_root/gradle/libs.versions.toml" "$server/gradle/"
+cp -R "$repo_root/$fixtures/." "$server/$fixtures/"
+git -C "$server" init -q
+git -C "$server" add -A
+commit "$server"
+
+core="$probe/core"
+mkdir -p "$core/$sample"/{model,queries,worlds,automation,workflows}
+for folder in model queries worlds automation; do echo "model probe" > "$core/$sample/$folder/probe.ttrm"; done
+echo "workflow from_the_tag {}" > "$core/$sample/workflows/from_the_tag.ttrp"
+git -C "$core" init -q
+git -C "$core" add -A
+commit "$core"
+
+cat > "$probe/ttrp" <<'CLI'
 #!/usr/bin/env bash
 set -euo pipefail
 if [ "$1" = --version ]; then
-    echo "ttrp $D3_TEST_VERSION"
+    echo "ttrp $PROBE_VERSION"
     exit 0
 fi
-recipe="$(basename "$2" .ttrp)"
-output="$4/$recipe.bundle"
-mkdir -p "$output"
-cp "$D3_TEST_MANIFEST" "$output/manifest.json"
-if [[ "$4" == */fulfilment/out ]]; then
-    case "$D3_TEST_FAILURE" in
-        text|values)
-            awk -v key="\"$D3_TEST_FAILURE\": \"sha256:" 'index($0, key) == 0' "$output/manifest.json" > "$output/changed.json"
-            mv "$output/changed.json" "$output/manifest.json"
-            ;;
-        superseded)
-            sed -E "s/(\"text\": \")sha256:[a-f0-9]+/\1$D3_TEST_SUPERSEDED/" "$output/manifest.json" > "$output/changed.json"
-            mv "$output/changed.json" "$output/manifest.json"
-            ;;
-    esac
-fi
+name="$(basename "$2" .ttrp)"
+[ "$name" != "$PROBE_BROKEN" ] || exit 1
+mkdir -p "$4/$name.bundle"
+echo "{}" > "$4/$name.bundle/manifest.json"
 CLI
-chmod +x "$probe/cli"
-for failure in text values superseded; do
-    export D3_TEST_FAILURE="$failure"
-    if bash "$probe/scripts/rebuild-automation-fixtures.sh" "$probe/cli" > "$probe/output" 2>&1; then
-        echo "FAIL: $failure fingerprint guard did not stop the rebuild" >&2
+chmod +x "$probe/ttrp"
+
+refused() {
+    if bash "$server/scripts/rebuild-automation-fixtures.sh" "$probe/ttrp" "$core" > "$probe/output" 2>&1; then
+        echo "FAIL: $1 did not stop the rebuild" >&2
         exit 1
     fi
-    cmp "$probe/original.json" "$approvals"
-    dirty="$(git -C "$probe" status --porcelain -- "$resources/bundles" "$resources/approval-evidence")"
-    [ -z "$dirty" ] || { echo "FAIL: $failure guard left the fixture trees changed:" >&2; echo "$dirty" >&2; exit 1; }
-    case "$failure" in
-        text|values) grep -q "no $failure fingerprint" "$probe/output" ;;
-        superseded) grep -q 'text fingerprint is still superseded' "$probe/output" ;;
-    esac
-    echo "PASS: $failure guard exits non-zero; approvals.json byte-identical; fixture trees untouched"
-done
-export D3_TEST_FAILURE=none
-# A positive control proves valid manifests still replace stale approval fingerprints.
-sed 's/"text": "sha256:[a-f0-9]*"/"text": "stale"/' "$probe/original.json" > "$approvals"
-bash "$probe/scripts/rebuild-automation-fixtures.sh" "$probe/cli"
-cmp "$probe/original.json" "$approvals"
-echo 'PASS: valid manifest refreshes approval fingerprints'
+    [ -z "$(git -C "$server" status --porcelain)" ] || { echo "FAIL: $1 left the bundles changed" >&2; exit 1; }
+    echo "PASS: $1 stops the rebuild, and the bundles are untouched"
+}
+
+export PROBE_VERSION="$pin" PROBE_BROKEN=
+refused "a checkout without the tag"
+git -C "$core" tag "grammar/v$pin"
+PROBE_VERSION=0.0.1 refused "another compiler"
+PROBE_BROKEN=trailing_names refused "a text that does not build"
+
+bash "$server/scripts/rebuild-automation-fixtures.sh" "$probe/ttrp" "$core"
+[ -f "$server/$fixtures/automation/from_the_tag/from_the_tag.bundle/manifest.json" ]
+[ -f "$server/$fixtures/automation/answer_only/answer_only.bundle/manifest.json" ]
+[ ! -e "$server/$fixtures/automation/release_order" ]
+[ -f "$server/$fixtures/README.md" ]
+echo "PASS: every text is built and replaces what was there"

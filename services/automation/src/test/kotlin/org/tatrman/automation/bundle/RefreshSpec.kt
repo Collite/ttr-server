@@ -72,7 +72,9 @@ class RefreshSpec :
             val before = bundles.refresh().bundle
             val sha =
                 BundleFixture.commit(repo) {
-                    edit("model/worlds/demo.ttrm") { it.replace("granularity: parts", "granularity: islands") }
+                    edit("automation/programs.json") {
+                        it.replace("\"granularity\": \"parts\"", "\"granularity\": \"islands\"")
+                    }
                 }
             val after = bundles.refresh()
             after.changed shouldBe true

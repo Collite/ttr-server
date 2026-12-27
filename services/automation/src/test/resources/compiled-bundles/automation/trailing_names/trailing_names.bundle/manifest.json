@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "trailing_names",
+  "fingerprints": {
+    "text": "sha256:55831feea430b1a76f07cb1a671df57f1431c17fbab78b6746b30709d750eac7",
+    "values": "sha256:c655b59ac6754053aaf5d78f7eeddb7c0d934e67d178388fbb933aaa8f4085d4",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_blocks_of_order",
+      "fingerprint": "sha256:73497fa6a3a5ef04865fc59dcf0a648632d8f5ef670f2597a04d9040e739ccb3"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/trailing_names.bpmn",
+      "sha256": "sha256:b26977177b25d17b6ea04622ab2f0dfb356e29c2950049975f39b3a766f0413d"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "blocks"
+      ],
+      "properties": {
+        "blocks": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/trailing_names.bpmn",
+      "sha256": "sha256:b26977177b25d17b6ea04622ab2f0dfb356e29c2950049975f39b3a766f0413d",
+      "binding": 1,
+      "processKey": "wf_trailing_names_e51fb5ef5674"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "a_",
+        "path": "a_",
+        "operation": "read_blocks_of_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "block_type"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "block_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "let",
+        "name": "b_",
+        "path": "b_",
+        "expr": "CAST((SELECT count(*) FROM \"a_\" r WHERE TRUE) AS BIGINT)",
+        "in": {
+          "a_": {
+            "ref": "a_",
+            "set": true
+          }
+        },
+        "out": {
+          "type": "integer"
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "blocks": "b_"
+        }
+      }
+    ]
+  }
+}

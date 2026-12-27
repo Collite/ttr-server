@@ -9,6 +9,7 @@ import org.tatrman.automation.identity.RoleDecl
 import org.tatrman.automation.identity.Who
 import org.tatrman.ttr.metadata.model.AutomationSchema
 import org.tatrman.ttr.metadata.model.GrantWho
+import org.tatrman.ttr.metadata.model.Model
 import org.tatrman.ttr.metadata.model.ModelDescriptor
 import org.tatrman.ttr.parser.model.AutoValue
 import org.tatrman.ttr.metadata.model.RoleMembership
@@ -54,14 +55,16 @@ import org.tatrman.automation.identity.RunAsRef as GrantRunAs
 open class BundleLoader(
     private val authorMap: AuthorMap,
     private val clock: Clock,
-    /** The longest a step's call may take; a bundle with a step that may take longer is refused. */
+    /** The longest a step's call may take; a new commit with a step that may take longer is refused. */
     longestStep: Duration,
 ) {
     private val reader = PieceReader(longestStep)
 
+    /** A [stored] bundle was judged when it was new: a lower limit since then must not strand the runs pinned to it. */
     open fun load(
         checkout: Checkout,
         kind: BundleKind,
+        stored: Boolean = false,
     ): Bundle {
         val modelRoot = checkout.root.resolve(MODEL_DIR)
         val automationRoot = checkout.root.resolve(AUTOMATION_DIR)
@@ -70,7 +73,7 @@ open class BundleLoader(
         if (!automationRoot.isDirectory()) findings += "no `$AUTOMATION_DIR/` directory at ${checkout.commit.take(12)}"
 
         val recipes = recipes(automationRoot, findings)
-        val read = reader.read(automationRoot, recipes.keys, findings, warnings)
+        val read = reader.read(automationRoot, recipes.keys, findings, warnings, limited = !stored)
         val snapshots =
             listOf(MODEL_DIR to modelRoot, AUTOMATION_DIR to automationRoot)
                 .filter { (_, root) -> root.isDirectory() }
@@ -94,7 +97,7 @@ open class BundleLoader(
                     render(e, checkout.root)
             }
         }
-        val model = result.model
+        val model = reconciled(automationRoot, result.model)
 
         val automation = model.schemas["automation"] as? AutomationSchema ?: AutomationSchema()
         val worlds = (model.schemas["world"] as? WorldSchema)?.worlds?.values.orEmpty()
@@ -199,6 +202,12 @@ open class BundleLoader(
         automationRoot: Path,
         findings: MutableList<String>,
     ): Map<String, LoadedRecipe> = emptyMap()
+
+    /** The model the bundle is made of. No text can declare a program, its deployment or its grant any more. */
+    protected open fun reconciled(
+        automationRoot: Path,
+        model: Model,
+    ): Model = model
 
     /** The definitions under [root], less those in the bundles of [names]. */
     private fun without(

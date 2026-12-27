@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+// Names that end as the compiler's own begin: the ids are a_, a___gate, b_, b___gate.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+def schema named_request { order: int }
+def schema named_answer  { blocks: int }
+
+workflow trailing_names {
+    request: named_request
+    result:  named_answer
+
+    a_ := call read_blocks_of_order(order_number: request.order)
+    let b_ := count(a_)
+    return { blocks: b_ }
+}

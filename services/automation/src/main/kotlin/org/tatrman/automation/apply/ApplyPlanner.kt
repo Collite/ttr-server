@@ -14,7 +14,6 @@ import org.tatrman.automation.runner.*
 import org.tatrman.automation.writer.RowIdentity
 import org.tatrman.ttr.metadata.model.AutomationAction
 import org.tatrman.ttr.metadata.model.Entity
-import org.tatrman.ttrp.graph.recipe.RecipeChecker
 import org.tatrman.ttrp.resolve.TargetResolution
 import org.tatrman.ttrp.resolve.AutomationScope
 import java.time.Clock
@@ -707,7 +706,7 @@ class ApplyPlanner(
     private fun assignmentNames(
         action: AutomationAction,
         names: Set<String>,
-    ): Set<String> = names - (RecipeChecker.WIRING_PROPERTIES - action.columns.map { it.name }.toSet())
+    ): Set<String> = names - (PreviewWiringValues.PROPERTIES - action.columns.map { it.name }.toSet())
 
     private fun render(
         template: String?,

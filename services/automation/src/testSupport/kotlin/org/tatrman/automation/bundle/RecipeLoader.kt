@@ -3,6 +3,7 @@ package org.tatrman.automation.bundle
 
 import kotlinx.serialization.SerializationException
 import org.tatrman.automation.identity.AuthorMap
+import org.tatrman.ttr.metadata.model.Model
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -19,6 +20,11 @@ class RecipeLoader(
     authorMap: AuthorMap,
     clock: Clock = Clock.systemUTC(),
 ) : BundleLoader(authorMap, clock, Duration.ofSeconds(120)) {
+    override fun reconciled(
+        automationRoot: Path,
+        model: Model,
+    ): Model = ProgramData.addTo(automationRoot, model)
+
     override fun recipes(
         automationRoot: Path,
         findings: MutableList<String>,

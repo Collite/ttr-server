@@ -2,7 +2,7 @@
     "served": {
         "bundle": "served:master@0123456789ab",
         "commit": "0123456789abcdef0123456789abcdef01234567",
-        "modelFp": "sha256:356f320cf0aeb8963cc4b67c10e0fbf8c9666667032d56b4e261545491643946",
+        "modelFp": "sha256:2e1c11b978c44aad125cbbc9036f0ce6d57942cb517c6257106a9ee42b63645e",
         "refreshedAt": "2026-10-19T06:00:00Z"
     },
     "latest": {
@@ -171,7 +171,7 @@
             "enabled": true,
             "stale": true,
             "granted": false,
-            "fingerprint": "sha256:34629e1529982686539339afaa3c56357e7bb697f8171f953550b30bb0dd5524"
+            "fingerprint": "sha256:82ebbbb85d64fdf0127060b3f372b692d62b6b1a39cb63338bad806aff4d3f3a"
         },
         {
             "name": "release_native_event",
@@ -186,7 +186,7 @@
             "enabled": true,
             "stale": true,
             "granted": true,
-            "fingerprint": "sha256:f799d2aba23906d1adaf5a9ab7fd768317dfba54d475637884a93e036061a331"
+            "fingerprint": "sha256:4cb76cbe8908499bce94134b75b0f11764725dc13e47a43f51af3e19fdcc4475"
         },
         {
             "name": "release_n8n",
@@ -201,7 +201,7 @@
             "enabled": true,
             "stale": true,
             "granted": true,
-            "fingerprint": "sha256:fe77871c1f0c500785aa32197843b8c13fb37e410b52280c2eb02c81eebc0b04"
+            "fingerprint": "sha256:d3b804707b8e92abcc2b0489f51f681c0c8f82d75fdbbd6e6b63094beb5b0d2d"
         },
         {
             "name": "release_py",
@@ -216,7 +216,7 @@
             "enabled": true,
             "stale": true,
             "granted": true,
-            "fingerprint": "sha256:8133d6c6963fb5fedbaa4711525d99af76f9f947261d51e271455e26080635c6"
+            "fingerprint": "sha256:b3b7b641fa9734e5896b880271f21f138252a8ae30c4b66164266ac18c17a9f2"
         },
         {
             "name": "release_bpmn",
@@ -231,7 +231,7 @@
             "enabled": true,
             "stale": true,
             "granted": true,
-            "fingerprint": "sha256:d59d7f9f7b1ac5d74d77d83d4ab37da54efe193f7b8036b6b05af5c2e54d1ee0"
+            "fingerprint": "sha256:dce00fcb18aadcf0b4ea9cff3672334a6ef85fa175dccfe622be29e23f943df2"
         },
         {
             "name": "decide_native_event",
@@ -246,7 +246,7 @@
             "enabled": true,
             "stale": true,
             "granted": false,
-            "fingerprint": "sha256:258a906ece26a4cab81a87d30e6fe5b09803b8a3fe131637a7edbaa57f2610ca"
+            "fingerprint": "sha256:6ab9f06d233a61e8b4b20f1530b5144baf4a864444b9b72b317846f2e538d236"
         },
         {
             "name": "decide_native_batch",
@@ -261,7 +261,7 @@
             "enabled": true,
             "stale": true,
             "granted": false,
-            "fingerprint": "sha256:f243c7c78e731d7067c7822b298cfee39bb1b09bb7d4417a06707faec8416fd0"
+            "fingerprint": "sha256:8f0fa6e511585a1b2f5340377a6b11695cf8ac3feab5736f465f9f5b1af9f163"
         },
         {
             "name": "inbound_native_event",
@@ -276,7 +276,7 @@
             "enabled": true,
             "stale": true,
             "granted": false,
-            "fingerprint": "sha256:c2bd0caddcc3c909092ad471d1420d675fdefe3ebe9425c9741e23563d9bccbe"
+            "fingerprint": "sha256:127c27444808d6ef9f6b6b47ac447727e395675a505acad0fe93b8b7760fc02e"
         },
         {
             "name": "inbound_native_batch",
@@ -291,7 +291,7 @@
             "enabled": true,
             "stale": true,
             "granted": false,
-            "fingerprint": "sha256:d37ebfc81bb1bc5b88ec5abb53a5b7b2a90e34ecbd523f243c72a407a0d47dfc"
+            "fingerprint": "sha256:9ffcc336ba539c73ae0a54fed551faab185b9444b626e277c66723965e780157"
         },
         {
             "name": "settle_native_event",
@@ -306,7 +306,7 @@
             "enabled": true,
             "stale": true,
             "granted": false,
-            "fingerprint": "sha256:3fda58fd8be081d88b691df25db673a33d952d9fb5736c2971aafc3520b84a09"
+            "fingerprint": "sha256:3e86588711fbd2294b6493c5f00e4460f9c2ff710fedd5f8ab2ed83b9bc4666c"
         },
         {
             "name": "settle_native_batch",
@@ -321,7 +321,7 @@
             "enabled": true,
             "stale": true,
             "granted": false,
-            "fingerprint": "sha256:9afc1b7ab60fba628d981890d7b52386f6e40a3cab4fb055037f4f3350725a7c"
+            "fingerprint": "sha256:9de0fec473589f92d1c51d7372ef80be01751aa6979825596ddd2fae119240a8"
         }
     ],
     "connectors": [],

@@ -1,18 +1,10 @@
 # Released writer approval fixtures
 
-All six evidence cases are generated with the published **ttrp 0.22.3** CLI,
-matching `gradle/libs.versions.toml`. Run the rebuild on **bp-dsk**:
+All six evidence cases are output of the published **ttrp 0.22.3** CLI. They cannot be built again: no later compiler
+reads the texts of these recipes. The fulfilment approval snapshot keeps the superseded text fingerprint for the
+stale-approval regression.
 
-```sh
-bash scripts/rebuild-automation-fixtures.sh /path/to/ttrp-cli-0.22.3/bin/ttrp-cli
-```
-
-The script rebuilds the four hero bundles and the base, unqualified, generated-ids,
-obligations, obligations/conflict and fulfilment writer bundles. It updates the
-fulfilment approval snapshot only after validating both current fingerprints and
-retains the superseded text fingerprint for the stale-approval regression.
-
-`ApprovalFixture.copyTo` and the rebuild script replace the hero ER, binding and
+`ApprovalFixture.copyTo` replaces the hero ER, binding and
 DB directories with this fixture's `model.ttrm`, `binding.ttrm` and `db.ttrm`.
 The slice maps all five order attributes to `dbo.sales_order` without hero-only
 references, and maps the customer and return-request entities used by other native

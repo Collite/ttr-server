@@ -203,7 +203,11 @@ class Bundles(
         val stored = book.stored(id) ?: return null
         val bundle =
             BundleFiles.unpacked(stored.files) { root ->
-                loader.load(Checkout(root, stored.branch, stored.commit, null, null, stored.author), stored.kind)
+                loader.load(
+                    Checkout(root, stored.branch, stored.commit, null, null, stored.author),
+                    stored.kind,
+                    stored = true,
+                )
             }
         check(bundle.id == id) { "the stored files of $id load as ${bundle.id}" }
         return bundle

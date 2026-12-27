@@ -175,7 +175,7 @@ private fun loadBinding(
         write(
             "demo/reporting/db.yaml",
             """
-            ttr: "0.22"
+            ttr: "0.23"
             package: demo.reporting
             model: db
             defs: [{kind: table, id: sale, properties: {tags: [${if (tagTable) "scope" else ""}]}}]
@@ -185,7 +185,7 @@ private fun loadBinding(
             write(
                 "demo/other/db.yaml",
                 """
-                ttr: "0.22"
+                ttr: "0.23"
                 package: demo.other
                 model: db
                 defs: [{kind: table, id: sale, properties: {}}]
@@ -195,7 +195,7 @@ private fun loadBinding(
         write(
             "demo/reporting/er.yaml",
             """
-            ttr: "0.22"
+            ttr: "0.23"
             package: demo.reporting
             model: er
             defs: [{kind: entity, id: ActiveSale, properties: {tags: [${if (tagEntity) "scope" else ""}]}}]
@@ -205,7 +205,7 @@ private fun loadBinding(
         write(
             "demo/reporting/binding.yaml",
             """
-            ttr: "0.22"
+            ttr: "0.23"
             package: demo.reporting
             model: binding
             defs:
@@ -221,13 +221,13 @@ private fun loadBinding(
 
 private fun loadDialect(): BindingFixture =
     loadYaml {
-        write("ttr.yaml", "profile: ./example.yaml\ngrammar: '>=0.22 <1.0'\n")
+        write("ttr.yaml", "profile: ./example.yaml\ngrammar: '>=0.23 <1.0'\n")
         write("model.ignore", "example.yaml\n")
         write(
             "example.yaml",
             """
         profile: example/1
-        grammar: '>=0.22 <1.0'
+        grammar: '>=0.23 <1.0'
         operations:
           - {op: package, mapping: {}, default: demo.reporting}
           - {op: kinds, at: /tables, mapping: {tables: table}}

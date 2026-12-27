@@ -144,6 +144,10 @@ internal class EngineInternals(
             context.transactionContext.addTransactionListener(TransactionState.ROLLINGBACK) { connection.rollback() }
             return connection
         }
+
+        /** [connection], when no job is being executed: the engine is then starting a run. Null outside the engine. */
+        fun starting(): Connection? =
+            Context.getCommandContext()?.let { if (it.currentJob == null) connection() else null }
     }
 }
 

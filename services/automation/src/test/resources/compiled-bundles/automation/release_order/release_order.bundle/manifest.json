@@ -1,0 +1,238 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "release_order",
+  "fingerprints": {
+    "text": "sha256:706a41d5d639802a8091e608b3184ae9470121eec4f8aa799652783c4acf65e4",
+    "values": "sha256:c655b59ac6754053aaf5d78f7eeddb7c0d934e67d178388fbb933aaa8f4085d4",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_blocks_of_order",
+      "fingerprint": "sha256:73497fa6a3a5ef04865fc59dcf0a648632d8f5ef670f2597a04d9040e739ccb3"
+    },
+    {
+      "kind": "workflow",
+      "name": "release_blocked_order",
+      "fingerprint": "sha256:acf9f6a507656ce30c84205a049638a6c605d97af1af27d2a2e4b784993c0380"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/release_order.bpmn",
+      "sha256": "sha256:b53aceeaa4c9382a8f1a710564185ddb23023958df2e8b302d46916101c214d5"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "blocks_left"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        },
+        "blocks_left": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/release_order.bpmn",
+      "sha256": "sha256:b53aceeaa4c9382a8f1a710564185ddb23023958df2e8b302d46916101c214d5",
+      "binding": 1,
+      "processKey": "wf_release_order_0d62774ffe94"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "blocks",
+        "path": "blocks",
+        "operation": "read_blocks_of_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "block_type"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "block_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "for_each",
+        "name": "per_block",
+        "path": "per_block",
+        "over": "blocks",
+        "item": "block",
+        "bodyProcessKey": "wf_release_order_0d62774ffe94__per_block",
+        "steps": [
+          {
+            "kind": "do",
+            "name": "released",
+            "path": "per_block/released",
+            "workflow": {
+              "name": "release_blocked_order",
+              "fingerprint": "sha256:acf9f6a507656ce30c84205a049638a6c605d97af1af27d2a2e4b784993c0380",
+              "processKey": "wf_release_blocked_order_21f37ff2d6fc"
+            },
+            "in": {
+              "order": {
+                "ref": "request.order",
+                "set": false
+              },
+              "block": {
+                "ref": "block.block_id",
+                "set": false
+              }
+            },
+            "out": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "outcome",
+                "message"
+              ],
+              "properties": {
+                "outcome": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "kind": "call",
+        "name": "left",
+        "path": "left",
+        "operation": "read_blocks_of_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "block_type"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "block_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "let",
+        "name": "blocks_left",
+        "path": "blocks_left",
+        "expr": "CAST((SELECT count(*) FROM \"left\" r WHERE TRUE) AS BIGINT)",
+        "in": {
+          "left": {
+            "ref": "left",
+            "set": true
+          }
+        },
+        "out": {
+          "type": "integer"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "outcome",
+        "path": "outcome",
+        "expr": "CAST(CAST(CASE WHEN EXISTS (SELECT 1 FROM \"left\" r WHERE TRUE) THEN 'blocks left' ELSE 'order free' END AS TEXT) AS TEXT)",
+        "in": {
+          "left": {
+            "ref": "left",
+            "set": true
+          }
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "outcome": "outcome",
+          "blocks_left": "blocks_left"
+        }
+      }
+    ]
+  }
+}

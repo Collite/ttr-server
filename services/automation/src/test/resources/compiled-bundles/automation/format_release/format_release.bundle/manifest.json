@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "format_release",
+  "fingerprints": {
+    "text": "sha256:7a053b068077a8eb88e872c831b49d2bbb34e92275098740b388643346f6475b",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [],
+  "files": [
+    {
+      "path": "bpmn/format_release.bpmn",
+      "sha256": "sha256:f38d5d5c0440a731b2c3da3d40574d0198d38c39cf266dd11533e8a82e87c323"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "route": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "because": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effect": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "message"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/format_release.bpmn",
+      "sha256": "sha256:f38d5d5c0440a731b2c3da3d40574d0198d38c39cf266dd11533e8a82e87c323",
+      "binding": 1,
+      "processKey": "wf_format_release_e13e620dd0d8"
+    },
+    "steps": [
+      {
+        "kind": "let",
+        "name": "outcome",
+        "path": "outcome",
+        "expr": "CAST(CAST(CASE WHEN (CAST(:request_route AS TEXT) = 'not_active') THEN 'not active' WHEN (CAST(:request_route AS TEXT) = 'keep') THEN 'not resolved' WHEN (CAST(:request_effect AS TEXT) = 'done_confirmed') THEN 'resolved' WHEN (CAST(:request_effect AS TEXT) = 'refused') THEN 'not resolved' WHEN (CAST(:request_effect AS TEXT) = 'done_not_confirmed') THEN 'not yet known' WHEN (CAST(:request_effect AS TEXT) = 'skipped') THEN 'dry run, nothing written' ELSE 'to be finished by a worker' END AS TEXT) AS TEXT)",
+        "in": {
+          "request_route": {
+            "ref": "request.route",
+            "set": false
+          },
+          "request_effect": {
+            "ref": "request.effect",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "message",
+        "path": "message",
+        "expr": "CAST(CAST(COALESCE(CAST(:request_reason AS TEXT), CAST(:request_because AS TEXT), 'no rule covers this block') AS TEXT) AS TEXT)",
+        "in": {
+          "request_reason": {
+            "ref": "request.reason",
+            "set": false
+          },
+          "request_because": {
+            "ref": "request.because",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "outcome": "outcome",
+          "message": "message"
+        }
+      }
+    ]
+  }
+}

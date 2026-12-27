@@ -1,13 +1,6 @@
 # Published calendar preview fixture
 
-Produced unchanged by the internally released **ttrp 0.18.14** distribution. The regeneration script uses
-an arbitrarily named checkout, declared packages and explicit model roots. Regenerate or verify all bytes
-and the exact file set with:
-
-```sh
-python3 regenerate.py /path/to/ttrp-cli-0.18.14/bin/ttrp-cli
-python3 regenerate.py /path/to/ttrp-cli-0.18.14/bin/ttrp-cli --check
-```
+Output of the released **ttrp 0.18.14**. It cannot be built again: no later compiler reads the text of this recipe.
 
 The candidates explicitly read the model calendar five days before pinned as-of; this records its read
 scope in the producer manifest. The action counts authored working-day flags between that staged date

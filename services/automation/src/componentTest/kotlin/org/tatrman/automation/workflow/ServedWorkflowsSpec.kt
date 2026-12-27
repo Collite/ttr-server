@@ -207,7 +207,7 @@ class ServedWorkflowsSpec :
 
 /** A replica that serves bundles: the registry over the ledger, and the engine with the bundles' workflows. */
 class BundleReplica(
-    name: String,
+    val name: String,
     source: BundleSource = BundleSource { error("$name reads no git") },
     performers: Performers? = answering(),
 ) : AutoCloseable {
