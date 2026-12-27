@@ -408,6 +408,8 @@ class CharonMoveExecutor(
                     if (mayNeedTurn(src, tgt)) OneLargeTable(t.value, share, outsideFor(cap)) else t.value
             }
         try {
+            // Before any room is taken: a move that waits for a silent Redis would keep it from the others.
+            if (src.hasRedis() || tgt.hasRedis()) redisOps.checkAnswers()
             reserve(share, source, src, tgt, cap)
         } catch (e: Exception) {
             if (isOutOfMemory(e)) throw e

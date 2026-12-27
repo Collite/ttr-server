@@ -137,22 +137,28 @@ stores nothing, and says when it was the server's cap. For object storage and Re
 the header of each batch, before it is sent. For a table it holds for the data that charon has read. For a worker every byte
 that is sent counts, the schema before each batch included.
 
-**Memory.** All moves share the memory of the pod. A move whose source is a blob asks for its size first, and waits
-until there is room before it reads anything, so it holds nothing while it waits. A worker's frame waits for a first 8
-MiB in the same way; a larger one asks for more as it is read, and is refused if there is none. The size of a table is
-not known beforehand: such a move asks for room when its value is built, and while it waits it holds its rows outside
-the heap, under a limit of their own, and the connection to its database. Waiting moves can so take every connection of
-a pool (`pool.max`); the next move on it waits up to 30 seconds for a connection and then answers
-`endpoint_unavailable`. The wait for memory ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until
-then the caller sees only a call that takes longer. A move out of a table and one into a table of the same pool can wait
-for each other, the one for memory, the other for a connection, until one of these limits ends it. Then, and when memory
-runs out all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and the text
-says whether the same move can work later or is too large for this charon. On the chart's default limits (1 GiB, a heap
-of 256 MiB) values with rows of 200 characters were moved alone up to both size caps, 64 MiB into Redis and 128 MiB into
-object storage, and three of 64 MiB asked for at once went through one after the other. Not every value fits up to the
-cap: Arrow rounds each buffer up to a power of two when it reads a value. One with a few numbers a row, in batches of
-65,536 rows as charon makes them from a table, can take twice its size, and is refused alone from about 93 MiB on. With
-a smaller heap, or a cap set higher, measure again.
+**Memory.** All moves share the memory of the pod, in two counts: one on the Java heap, for whole values, and one outside
+it, for Arrow's batches and for what the connection to Redis takes. A move whose source is a blob asks for its size first,
+and waits until there is room in both before it reads anything, so it holds nothing while it waits. A worker's frame waits
+for a first 8 MiB on the heap; a larger one asks for more as it is read, and is refused if there is none.
+
+The size of a table is not known beforehand. A table that takes up to 16 MiB outside the heap is read at once. A larger
+one, unless it goes into another table, needs a turn, and there is one turn for all. If another large table has it, the
+move gives back its rows and its connection, waits, and **reads the table again from the start**. This happens once for a
+move at most, and nothing was written before it. A table that changes between the two reads arrives as the second read saw
+it, and so do the row count and the fingerprint in the answer. The connection to the database goes back to its pool after
+the last row, before the value is built and sent.
+
+The wait for memory and for the turn ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until then the
+caller sees only a call that takes longer. A move that starts again has this time once more. Then, and when memory runs out
+all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and the text says whether
+the same move can work later or is too large for this charon. A move into a table keeps its memory while it waits for a
+connection, for up to 30 seconds.
+
+One batch of a table takes at most 16 MiB outside the heap, however many columns the table has, unless a single row is
+wider. From PostgreSQL charon fetches at most 64 MiB of rows at once; rows that are wider than that together are refused
+with `memory_exhausted`, and trying again does not help. `maxResultBuffer` in the connection's `jdbc_url` sets another
+limit.
 
 **Steady load.** Measured on the default limits, with seven or eight large moves at once for several minutes. The figures
 are the most the container took, before the image had the second of the two variables below and with it:
@@ -168,9 +174,8 @@ reached it on amd64, though it was not killed. For amd64 one run of each kind is
 out, because object storage was killed on the way and the load fell. **The figures are no upper bound:** single runs under
 other conditions went higher with the variable too, to 788 MiB on amd64 and to 998 on amd64 under emulation.
 
-**The variable changes the memory, not what is refused:** many of the large table reads still answer
-`memory_exhausted` then, and a move into Redis can answer `commit_outcome_unknown` when memory runs out while it is sent.
-Keep reads of large tables apart from other large moves.
+**The variable changes the memory, not what is refused.** Under such a load a move can still answer `memory_exhausted`
+and work when it is tried again.
 
 The image sets two variables for the C library. Without them it keeps memory outside the Java heap that moves have given
 back, and steady large moves can get the container killed. `MALLOC_ARENA_MAX=2` limits the pools it keeps.
@@ -183,13 +188,16 @@ the same limit, and charon lets its value go. If Redis has not even taken the wh
 connection, for nothing can pass on it, and the client makes a new one. All moves share this connection. When it closes,
 the client sends what is still waited for again on the new one: a read gets its own value, and a write stores the same
 value once more. If the answer to a write does not come after that either, or the repeat is refused, the move answers
-`commit_outcome_unknown`. A move that waits for a silent Redis keeps its share of the memory, so meanwhile other large
-moves, also those that do not need Redis, can be refused with `memory_exhausted`; small ones pass. When an answer of
-Redis cannot be read to its end, for example because memory ran out in the middle of it, charon closes the connection
+`commit_outcome_unknown`. When memory runs out before the whole command is written, nothing was sent, and the answer is
+`memory_exhausted`. A large move that waits for a silent Redis keeps its share of the memory until its time limit, so
+meanwhile other large moves can be refused with `memory_exhausted`; small ones pass. After that limit Redis is asked first:
+until it answers again, moves that need it get `endpoint_unavailable` within about a second and hold no memory.
+When an answer of Redis cannot be read to its end, for example because memory ran out in the middle of it, charon closes the connection
 and the client makes a new one: only the command whose answer it was fails.
 
-**Batches of a table.** `chunk_rows` below 1000 is raised to 1000, and a log line names both numbers: each batch takes at
-least 32 kB for each column, however few rows it has. It changes how the rows are packed, never the rows.
+**Batches of a table.** `chunk_rows` below 1000 is raised to 1000, and a log line names both numbers. It is the most rows
+that a batch may have: one of wide rows ends earlier, at 16 MiB, and the first one has 1,000 rows at most. It changes how
+the rows are packed, never the rows.
 
 **Named connections.** Database connections are declared in a YAML file (`CHARON_CONNECTIONS_PATH`, default
 `/etc/charon/connections.yaml`), never in a request:

@@ -26,6 +26,7 @@ internal class LentWrite(
     private var begun = false
 
     // Only the client's own thread writes commands into its buffers.
+    @Volatile
     private var whole = false
 
     fun takeBack() {

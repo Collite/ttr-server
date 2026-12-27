@@ -32,6 +32,7 @@ import org.tatrman.charon.endpoints.MetisWorkerGateway
 import org.tatrman.charon.endpoints.PolarsWorkerGateway
 import org.tatrman.charon.endpoints.RedisEndpoint
 import org.tatrman.charon.endpoints.RedisOps
+import org.tatrman.charon.endpoints.RedisSilentException
 import org.tatrman.charon.endpoints.finishedValue
 import org.tatrman.charon.endpoints.startInProcess
 import org.tatrman.metis.v1.MetisServiceGrpcKt
@@ -84,6 +85,12 @@ private class MapRedis : RedisOps by mockk<RedisOps>() {
             onRead(it)
             if (it.endsWith(":schema-fp")) "fp".toByteArray() else values[it]
         }
+
+    var silent = false
+
+    override fun checkAnswers() {
+        if (silent) throw RedisSilentException()
+    }
 
     override fun strlen(key: ByteArray): Long = values[String(key)]?.size?.toLong() ?: 0
 
@@ -141,6 +148,23 @@ class MoveMemorySpec :
             redis.values.keys shouldBe setOf("a")
             memory.reservedBytes() shouldBe 0
             memory.heldBytes() shouldBe 15 * MIB
+        }
+
+        "while Redis is silent, moves with Redis are refused before they wait for room" {
+            val redis = MapRedis().apply { values["a"] = stream(1, 250_000) }
+            val memory = MoveMemory(8 * MIB, 32 * MIB, waitMillis = 20_000)
+            val executor = CharonMoveExecutor(mockk(), redis, memory = memory)
+            memory.open().use { other ->
+                other.reserve(8 * MIB)
+                redis.silent = true
+                val started = System.nanoTime()
+                val error = executor.move(entry("a"), entry("b")).error()
+                error.shouldBeInstanceOf<CharonError.EndpointUnavailable>()
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 5_000
+                redis.values.keys shouldBe setOf("a")
+            }
+            redis.silent = false
+            executor.move(entry("a"), entry("b")).error() shouldBe null
         }
 
         "an OutOfMemoryError gives everything back, and says that nothing was written" {

@@ -58,6 +58,13 @@ private class SmallRedis(
     private val late = CopyOnWriteArrayList<String>()
     val waitingForAnswers: Int get() = late.size
 
+    /** As Redis does when it goes on by itself. */
+    fun goOn() {
+        mute = false
+        lines.last().getOutputStream().write(late.joinToString("").toByteArray())
+        late.clear()
+    }
+
     init {
         thread(isDaemon = true) {
             runCatching {
@@ -223,6 +230,28 @@ class RedisAwaySpec :
                     letGo(writes.map { it.first })
                     redis.deaf = false
                     eventually(20.seconds) { ops.get("one".toByteArray())?.let(::String) shouldBe "value of one" }
+                }
+            }
+        }
+
+        "after a silence Redis is asked first, and nothing is sent until it answers again" {
+            SmallRedis().use { redis ->
+                withClient(redis, "2s") { ops ->
+                    ops.get("one".toByteArray())
+                    redis.mute = true
+                    shouldThrow<RedisCommandTimeoutException> { ops.get("one".toByteArray()) }
+                    val waiting = redis.waitingForAnswers
+                    val started = System.nanoTime()
+                    shouldThrow<RedisSilentException> { ops.checkAnswers() }
+                    shouldThrow<RedisSilentException> {
+                        ops.setBoth("k".toByteArray(), ByteArray(1_000_000), "f".toByteArray(), ByteArray(1), null)
+                    }
+                    // A second each, and not the time limit. One question went out, no value.
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 3_500
+                    redis.waitingForAnswers shouldBe waiting + 1
+                    redis.goOn()
+                    eventually(10.seconds) { ops.get("two".toByteArray())?.let(::String) shouldBe "value of two" }
+                    ops.checkAnswers()
                 }
             }
         }

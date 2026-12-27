@@ -21,6 +21,20 @@ outside this repo could notice is in.
   tables beside other large moves, the container came to its limit of 1 GiB without the line and to 747 MiB with it. That is
   no upper bound: single runs under other conditions went higher. It does not change what is refused. A deployment that sets
   this variable itself should drop it.
+- **`charon`: large tables no longer take the memory from each other.** They are read one after the other. A table read that
+  turns out to be large while another one runs gives back its rows and its connection, waits, and **reads the table once
+  more from the start**; the target gets what the second read saw. Small tables and tables that go into another table are
+  read at once, as before. The connection goes back to its pool after the last row. More in the
+  [reference](docs/reference/units/charon.md).
+- **`charon`: tables of wide rows or of many columns are read in smaller batches**, of at most 16 MiB. A target can so get
+  more and smaller batches than `chunk_rows` asks for. One fetch from PostgreSQL is limited to 64 MiB. **Rows wider than that
+  together are now refused with `memory_exhausted`**; `maxResultBuffer` in a connection's `jdbc_url` changes the limit.
+- **`charon`: a stored value takes little more memory than its size when it is read.** One with a few numbers a row took
+  twice its size and was refused from about 93 MiB on.
+- **`charon`: a move into Redis for which memory runs out answers `memory_exhausted`** when the value was not sent, and no
+  longer `commit_outcome_unknown`.
+- **`charon`: when Redis has let a command wait for its whole time limit, later moves with Redis are refused after about a
+  second** with `endpoint_unavailable`, until it answers again. Before, each waited for the whole limit.
 - **`automation`: a workflow of `let`, `if`, `switch`, `return` and `fail` runs.** It is admitted when all of its steps are
   of these kinds and read single values. The result has the mapped values in `returned`, or the `fail`'s message. A decimal
   is rounded by the type the text gives it. More in the

@@ -15,6 +15,7 @@ import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisCommandTimeoutException
 import io.lettuce.core.RedisConnectionStateListener
 import io.lettuce.core.RedisException
+import io.lettuce.core.RedisFuture
 import io.lettuce.core.RedisURI
 import io.lettuce.core.api.StatefulRedisConnection
 import io.lettuce.core.api.sync.RedisCommands
@@ -33,6 +34,7 @@ import org.tatrman.transfer.v1.DescribeResult
 import org.tatrman.transfer.v1.EvictResult
 import org.tatrman.transfer.v1.RedisEntry
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 private val log = LoggerFactory.getLogger(RedisEndpoint::class.java)
@@ -72,7 +74,13 @@ interface RedisOps {
     fun strlen(key: ByteArray): Long
 
     fun pttl(key: ByteArray): Long
+
+    /** Fails with [RedisSilentException] while Redis lets commands wait without an answer. Costs nothing otherwise. */
+    fun checkAnswers() = Unit
 }
+
+/** Redis did not answer earlier commands in time, and does not answer now. The command was not sent. */
+class RedisSilentException : RedisException("Redis has not answered for a while, nothing was sent to it")
 
 /** Memory ran out before the command was whole, so Redis got nothing of it. */
 class NotSentException(
@@ -92,15 +100,54 @@ class LettuceRedisOps internal constructor(
      */
     private val sync: RedisCommands<ByteArray, ByteArray>
         get() {
+            checkAnswers()
             val end = System.nanoTime() + connection.timeout.toNanos()
             while (!connection.isOpen) {
                 if (System.nanoTime() - end > 0) {
+                    silent = true
                     throw RedisCommandTimeoutException("no connection to Redis for ${connection.timeout}")
                 }
                 Thread.sleep(50)
             }
             return connection.sync()
         }
+
+    /** A command has waited its whole time, and Redis has not answered since. */
+    @Volatile
+    private var silent = false
+    private var question: RedisFuture<String>? = null
+
+    /**
+     * When Redis was silent before, it is asked first, for a second at most. Otherwise every large move would wait for
+     * the whole time limit again, and hold its share of the memory while others need it. One question at a time.
+     */
+    override fun checkAnswers() {
+        if (!silent) return
+        val asked =
+            synchronized(this) {
+                question?.takeUnless { it.isDone } ?: if (connection.isOpen) {
+                    connection.async().ping().also { question = it }
+                } else {
+                    null
+                }
+            }
+        val answered =
+            asked != null &&
+                asked.await(SILENCE_CHECK_MILLIS, TimeUnit.MILLISECONDS) &&
+                !asked.toCompletableFuture().isCompletedExceptionally
+        if (!answered) throw RedisSilentException()
+        silent = false
+    }
+
+    private fun <T> watched(ask: RedisCommands<ByteArray, ByteArray>.() -> T): T {
+        val commands = sync
+        try {
+            return commands.ask()
+        } catch (e: RedisCommandTimeoutException) {
+            silent = true
+            throw e
+        }
+    }
 
     /** How often the line to Redis was lost. */
     private val lostLines = AtomicInteger()
@@ -120,7 +167,7 @@ class LettuceRedisOps internal constructor(
         )
     }
 
-    override fun get(key: ByteArray): ByteArray? = sync.get(key)
+    override fun get(key: ByteArray): ByteArray? = watched { get(key) }
 
     override fun setBoth(
         key: ByteArray,
@@ -133,7 +180,7 @@ class LettuceRedisOps internal constructor(
         val write = LentWrite(setBothScript.toByteArray(), listOf(key, otherKey), listOf(value, otherValue, ttl))
         val before = lostLines.get()
         try {
-            sync.dispatch(CommandType.EVAL, StatusOutput(ByteArrayCodec.INSTANCE), write)
+            watched { dispatch(CommandType.EVAL, StatusOutput(ByteArrayCodec.INSTANCE), write) }
         } catch (e: RedisCommandExecutionException) {
             if (lostLines.get() == before) throw e
             // Lettuce sends a write without an answer again on the next line. This refusal is the repeat's.
@@ -147,15 +194,17 @@ class LettuceRedisOps internal constructor(
         }
     }
 
-    override fun del(vararg keys: ByteArray): Long = sync.del(*keys)
+    override fun del(vararg keys: ByteArray): Long = watched { del(*keys) }
 
-    override fun exists(vararg keys: ByteArray): Long = sync.exists(*keys)
+    override fun exists(vararg keys: ByteArray): Long = watched { exists(*keys) }
 
-    override fun strlen(key: ByteArray): Long = sync.strlen(key)
+    override fun strlen(key: ByteArray): Long = watched { strlen(key) }
 
-    override fun pttl(key: ByteArray): Long = sync.pttl(key)
+    override fun pttl(key: ByteArray): Long = watched { pttl(key) }
 
     internal companion object {
+        private const val SILENCE_CHECK_MILLIS = 1_000L
+
         /**
          * One script and not MULTI: all moves share one connection, and a MULTI would take in other moves' commands.
          *
@@ -346,7 +395,7 @@ class RedisEndpoint(
             throw WriteRefusedException(r.key, e)
         } catch (e: Throwable) {
             // No room for the line: the command never went out.
-            if (!sending || e is NotSentException) throw e
+            if (!sending || e is NotSentException || e is RedisSilentException) throw e
             throw CommitUnknownException(r.key, e)
         }
         return CommitReceipt(key = r.key)
