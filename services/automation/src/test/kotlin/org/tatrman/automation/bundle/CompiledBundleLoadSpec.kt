@@ -34,6 +34,8 @@ class CompiledBundleLoadSpec :
                     "answer_only",
                     "ask_first",
                     "format_release",
+                    "pass_values",
+                    "quote_parcel",
                     "release_blocked_order",
                     "release_order",
                     "trailing_loop",

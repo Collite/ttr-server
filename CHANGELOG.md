@@ -16,8 +16,8 @@ outside this repo could notice is in.
 
 ## Unreleased
 
-- **`automation`: a workflow of `let`, `if`, `switch`, `return` and `fail` runs.** It is admitted when all of its steps, and
-  those of the workflows it runs, are of these kinds and read single values. The result has the mapped values in
+- **`automation`: a workflow of `let`, `if`, `switch`, `return` and `fail` runs.** It is admitted when all of its steps are
+  of these kinds and read single values. The result has the mapped values in
   `returned`, or the `fail`'s message. A decimal is rounded by the type the text gives it. More in the
   [reference](docs/reference/units/automation.md#values-between-steps).
 - **`automation`: outputs kept in a staging store have an expiry and a largest size.** What is written to `redis` goes by
