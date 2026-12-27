@@ -271,7 +271,8 @@ run's protocol and in the ledger (`automation.effects.error`, its code in `failu
 the policy refused, or whose database error the operation reads as a refusal, in `effects` and where the workflow reads it. A
 message about a deadline names the step that kept failing and its code. Whole are the message of a `fail`, the reason an operation
 declares for a refusal, and what the service itself says of the request's values and of the workflow. A code that is not in this
-table is shown with a general sentence. A run that ended before this version keeps its message.
+table is shown with a general sentence. A run that ended before this version keeps its message; an error that a run has when the
+service is updated to it is told as `step-broken`.
 
 <!-- failure codes -->
 | Code | What the caller reads |
