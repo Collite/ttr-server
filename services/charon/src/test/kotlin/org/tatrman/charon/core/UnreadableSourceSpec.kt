@@ -66,6 +66,7 @@ class UnreadableSourceSpec :
         val values = mutableMapOf<String, ByteArray>()
         val bodies = mutableMapOf<String, InputStream>()
         val redis = mockk<RedisOps>()
+        every { redis.checkAnswers() } returns Unit
         every { redis.get(any()) } answers {
             val key = String(firstArg<ByteArray>())
             if (key.endsWith(":schema-fp")) "fp".toByteArray() else values[key]

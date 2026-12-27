@@ -419,6 +419,7 @@ class MoveMemorySpec :
         "a value read from Redis is let go with its last byte, while its move goes on" {
             var known: WeakReference<ByteArray>? = null
             val redis = mockk<RedisOps>()
+            every { redis.checkAnswers() } returns Unit
             // Asked twice: for the value, and then for its fingerprint.
             every { redis.get(any()) } answers {
                 if (known == null) stream(1, 100_000).also { known = WeakReference(it) } else ByteArray(1)

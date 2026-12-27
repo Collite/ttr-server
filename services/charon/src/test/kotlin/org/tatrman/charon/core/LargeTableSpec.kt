@@ -33,6 +33,8 @@ private const val MIB = 1024L * 1024L
 
 /** Redis in the test's own memory. */
 private class Values : RedisOps by mockk<RedisOps>() {
+    override fun checkAnswers() = Unit
+
     val values = ConcurrentHashMap<String, ByteArray>()
     var onWrite: (String) -> Unit = {}
 
