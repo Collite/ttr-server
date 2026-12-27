@@ -10,7 +10,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import org.tatrman.automation.workflow.FailureTexts
+import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.StepAnswer
 import java.sql.Connection
 import java.util.UUID
@@ -22,9 +22,7 @@ internal data class KnownSends(
     /** What the last send met, for the protocol. */
     val met: JsonObject? = null,
     /** The code of the last send, when it is known not to have left. */
-    val code: String? = null,
-    /** The row has nothing about its sends, as every row of an older version. */
-    val silent: Boolean = false,
+    val code: FailureCode? = null,
 ) {
     fun neverLeft(attempt: Int) = attempt in told && told[attempt] == null
 
@@ -33,21 +31,21 @@ internal data class KnownSends(
         attempt: Int,
         answer: StepAnswer,
     ): KnownSends {
-        val met = answer.evaluation ?: (answer as? StepAnswer.NotSent)?.let { message(it.message) }
-        if (answer is StepAnswer.NotSent) {
-            return KnownSends(told + (attempt to null), met, answer.code)
-        }
+        val notSent = answer as? StepAnswer.NotSent
         val lost =
             (answer as? StepAnswer.Wrote)
                 ?.detail
                 ?.get("why")
                 ?.jsonPrimitive
                 ?.content
-        return KnownSends(told + (attempt to (lost ?: NO_ANSWER)), met, code)
+        val all = told + (attempt to if (notSent != null) null else lost ?: NO_ANSWER)
+        // What a later send met stays.
+        if (told.keys.any { it > attempt }) return copy(told = all)
+        return KnownSends(all, answer.evaluation ?: notSent?.let { message(it.message) }, notSent?.code)
     }
 
     /** An exception ended an entry; [lost] is the send whose answer it lost, null when none was out. */
-    fun broke(lost: Int?) = copy(told = if (lost == null) told else told + (lost to NO_ANSWER), silent = false)
+    fun broke(lost: Int?) = copy(told = if (lost == null) told else told + (lost to NO_ANSWER))
 
     /** "neverLeft" and "why" say the same to a version before this one, as far as it can read it. */
     fun json(): JsonObject =
@@ -60,19 +58,32 @@ internal data class KnownSends(
                 ?.let { put("why", it) }
             put("told", JsonObject(told.map { (attempt, why) -> "$attempt" to JsonPrimitive(why) }.toMap()))
             met?.let { put("met", it) }
-            code?.let { put("code", it) }
+            code?.let { put("code", it.value) }
         }
 
     companion object {
         const val NO_ANSWER = "no_answer"
 
-        fun of(text: String?): KnownSends {
-            val sends = text?.let { Json.parseToJsonElement(it).jsonObject } ?: return KnownSends(silent = true)
+        /**
+         * The row's [text]. Without one, an older version wrote the row: of its sends, [attempt] in number, an [error] says
+         * that the first one lost its answer.
+         */
+        fun of(
+            text: String?,
+            attempt: Int,
+            error: String?,
+        ): KnownSends {
+            if (text == null) return KnownSends(if (attempt > 0 && error != null) mapOf(1 to NO_ANSWER) else emptyMap())
+            val sends = Json.parseToJsonElement(text).jsonObject
             val told =
                 sends["told"]?.jsonObject?.entries?.associate { (attempt, why) ->
                     attempt.toInt() to why.jsonPrimitive.contentOrNull
                 } ?: before(sends)
-            return KnownSends(told, sends["met"]?.jsonObject, sends["code"]?.jsonPrimitive?.content)
+            return KnownSends(
+                told,
+                sends["met"]?.jsonObject,
+                sends["code"]?.let { FailureCode.stored(it.jsonPrimitive.content) },
+            )
         }
 
         /** What the version before this one wrote: the first sends that never left, and one reason. */
@@ -103,8 +114,7 @@ internal data class Row(
     private val lost: Int? get() = (1..attempt).firstOrNull { !sends.neverLeft(it) }
 
     /** Why the first send that may have run is not confirmed, as far as the row says it. */
-    private val told: String?
-        get() = sends.told[lost] ?: KnownSends.NO_ANSWER.takeIf { sends.silent && error != null }
+    private val told: String? get() = sends.told[lost]
 
     /** The same for an entry that finds the row: a send that nobody spoke of ended with its process. */
     val whyUnconfirmed: String get() = told ?: RESTART
@@ -116,7 +126,7 @@ internal data class Row(
                 null
             } else {
                 val message = (sends.met?.get("message") as? JsonPrimitive)?.content ?: "the call was not sent"
-                StepAnswer.NotSent(message, code = sends.code ?: FailureTexts.STEP_BROKEN)
+                StepAnswer.NotSent(message, sends.code ?: FailureCode.of(null))
             }
 
     /**
@@ -153,7 +163,7 @@ internal fun row(
                 it.getString(7),
                 it.getString(8),
                 it.getString(9)?.let { output -> Json.parseToJsonElement(output).jsonObject },
-                KnownSends.of(it.getString(10)),
+                KnownSends.of(it.getString(10), it.getInt(5), it.getString(8)),
             )
         }.firstOrNull()
 

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.workflow.Counting
+import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.automation.workflow.Leave
 import org.tatrman.automation.workflow.SoFar
@@ -227,13 +228,14 @@ class Journal(
         key: String?,
     ) = EntrySends(run, path, step, key)
 
+    /** Of a write only: a read has nothing to keep of its sends. */
     private fun keep(
         c: Connection,
         run: UUID,
         path: String,
         sends: KnownSends,
     ) = c.exec(
-        "UPDATE automation.effects SET sends = ?::jsonb WHERE run_id = ? AND step_path = ?",
+        "UPDATE automation.effects SET sends = ?::jsonb WHERE run_id = ? AND step_path = ? AND write",
         sends.json().toString(),
         run,
         path,
@@ -267,8 +269,8 @@ class Journal(
         val detail: JsonObject? = null,
         val output: JsonObject? = null,
         val error: String? = null,
-        /** Null for an [error] that is this service's own text. */
-        val code: String? = null,
+        /** Whose text the [error] is. */
+        val code: FailureCode? = null,
     )
 
     private fun end(
@@ -298,8 +300,8 @@ class Journal(
                     answer.effect,
                     answer.detail,
                     answer.output,
-                    answer.failure,
-                    answer.code,
+                    answer.failure?.message,
+                    answer.failure?.code,
                 )
             is StepAnswer.NotSent -> End("not_sent", OUTCOME_FAILED, error = answer.message, code = answer.code)
             is StepAnswer.Settled -> error("the ledger has given this step its end")
@@ -357,7 +359,7 @@ class Journal(
                     end.detail?.toString(),
                     end.output?.toString(),
                     end.error?.let(::storable),
-                    end.code?.let(::storable),
+                    end.code?.value,
                     run,
                     path,
                 )
@@ -432,9 +434,7 @@ class Journal(
         db.readCommitted { c ->
             lockRun(c, run)
             val row = row(c, run, path)
-            if (row?.state == "started") {
-                keep(c, run, path, row.sends.broke(lost))
-            }
+            if (row?.state == "started") keep(c, run, path, row.sends.broke(lost))
             c.exec(
                 "UPDATE automation.effects SET error = ?, failure_code = ? " +
                     "WHERE run_id = ? AND step_path = ? AND state = 'started'",

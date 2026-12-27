@@ -221,7 +221,7 @@ class CallSendsSpec :
                 val keyed = step(StandInDoor(), keyed = true)
                 repeat(2) { journal.enter(run, "release", keyed, "i") }
                 journal.finish(run, "release", keyed, 0, StepAnswer.Wrote("done_confirmed")) shouldBe "ok"
-                journal.finish(run, "release", keyed, 0, StepAnswer.NotSent("no worker")) shouldBe "ok"
+                journal.finish(run, "release", keyed, 0, StepAnswer.NotSent("no worker", FailureCode.OWN)) shouldBe "ok"
                 rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 0")
                 rig.rows(
                     "SELECT concat_ws(' ', payload ->> 'what', payload ->> 'state', payload ->> 'error') " +
@@ -232,10 +232,14 @@ class CallSendsSpec :
         }
 
         "an entry whose send is not the last leaves the step to the one that sent last" {
-            val refused = StepAnswer.Wrote("refused", failure = "no grant")
+            val refused = StepAnswer.Wrote("refused", failure = StepAnswer.Failed("no grant", FailureCode.OWN))
             for ((first, last, end) in listOf(
                 Triple(refused.copy(own = 1), StepAnswer.Wrote("done_confirmed"), "finished ok done_confirmed 2"),
-                Triple(StepAnswer.NotSent("no worker", own = 1), refused.copy(own = 2), "finished failed refused 2"),
+                Triple(
+                    StepAnswer.NotSent("no worker", FailureCode.OWN, own = 1),
+                    refused.copy(own = 2),
+                    "finished failed refused 2",
+                ),
                 // The target's own answer speaks of the write, whoever sent it.
                 Triple(StepAnswer.Wrote("done_confirmed"), refused.copy(own = 2), "finished ok done_confirmed 2"),
             )) {

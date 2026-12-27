@@ -251,7 +251,7 @@ class CallStepsSpec :
             }
         }
 
-        "an identity provider that cannot be reached is told by the service's own words" {
+        "an identity provider that cannot be reached is told by its code" {
             val query =
                 object : QueryRun {
                     override fun run(request: RunRequest) = error("not asked")
@@ -267,7 +267,7 @@ class CallStepsSpec :
             served(named) { b ->
                 val result = b.rig.sealed(b.ask())
                 result.getValue("failure").jsonObject.text("message") shouldBe
-                    "the step a_ was not answered: identity-unavailable: the identity provider could not be reached"
+                    "identity-unavailable: the identity provider could not be reached"
                 "$result" shouldNotContain HOST
             }
         }

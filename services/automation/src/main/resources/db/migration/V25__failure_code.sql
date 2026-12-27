@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- The code of an "error" that came from outside the service. The caller of a run reads the code and the service's own
--- sentence for it; "error" is for the operator. NULL: the text is the service's own, and the caller reads it whole.
+-- sentence for it; "error" is for the operator. "(own text)": the text is the service's own, and the caller reads it whole.
+-- NULL beside an error: nobody knows whose text it is, and the caller reads a general sentence.
 ALTER TABLE automation.effects ADD COLUMN failure_code text;
 
 -- A run that is open at the update has yet to write its result, and nobody knows whose text its errors have.

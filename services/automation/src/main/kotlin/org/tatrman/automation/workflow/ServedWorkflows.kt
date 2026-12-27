@@ -41,7 +41,7 @@ interface Performers {
 
 /** For the kinds that nothing carries out yet. */
 object NotBuilt : Performers {
-    override fun of(kind: String) = Performer { _, _, _ -> StepAnswer.Failed(notYet(kind)) }
+    override fun of(kind: String) = Performer { _, _, _ -> StepAnswer.Failed(notYet(kind), FailureCode.OWN) }
 
     override fun lacks(
         piece: LoadedPiece,

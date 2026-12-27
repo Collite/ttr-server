@@ -79,7 +79,7 @@ object ValuePerformers : Performers {
             val answer = output(value)
             StepAnswer.Done(answer, evaluation(inputs, value, answer[BRANCH]))
         } catch (e: ValueException) {
-            StepAnswer.Failed(checkNotNull(e.message), evaluation(inputs))
+            StepAnswer.Failed(checkNotNull(e.message), e.code, evaluation(inputs))
         }
     }
 

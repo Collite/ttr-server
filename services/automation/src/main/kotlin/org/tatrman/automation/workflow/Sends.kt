@@ -94,9 +94,12 @@ class Outcomes(
                         (outcome.code ?: FailureTexts.DENIED).let {
                             detail("refusedBy" to "policy", "whose" to outcome.by, "reason" to FailureTexts.of(it))
                         },
-                        failure = "the call is refused: ${outcome.reason}",
+                        failure =
+                            StepAnswer.Failed(
+                                "the call is refused: ${outcome.reason}",
+                                FailureCode.of(outcome.code ?: FailureTexts.DENIED),
+                            ),
                         evaluation = said(outcome.reason),
-                        code = outcome.code ?: FailureTexts.DENIED,
                     ),
                     ofThisSend = true,
                 )
@@ -110,13 +113,9 @@ class Outcomes(
                     ),
                 )
             is CallOutcome.NotSent ->
-                StepAnswer
-                    .NotSent(
-                        "the call was not sent: ${outcome.reason}",
-                        code = outcome.code ?: FailureTexts.STEP_BROKEN,
-                    ).let {
-                        if (outcome.again) Sent.Again(it) else Sent.Final(it, ofThisSend = true)
-                    }
+                StepAnswer.NotSent("the call was not sent: ${outcome.reason}", FailureCode.of(outcome.code)).let {
+                    if (outcome.again) Sent.Again(it) else Sent.Final(it, ofThisSend = true)
+                }
         }
 
     private fun returned(
@@ -223,7 +222,7 @@ class Sends(
                 is Leave.Over -> return StepAnswer.Settled(counted.outcome)
             }
             if (!left.isPositive) {
-                val over = StepAnswer.NotSent("the call was not sent: the step's time was over")
+                val over = StepAnswer.NotSent("the call was not sent: the step's time was over", FailureCode.OWN)
                 return standing(unknown, last ?: over).of(own)
             }
             when (val sent = send(own, left)) {

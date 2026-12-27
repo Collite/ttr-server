@@ -103,20 +103,20 @@ class QueryCall(
         } catch (e: ValueException) {
             failed("the step $path: ${e.message}", e.code)
         } catch (e: StagingRefused) {
-            val code = FailureTexts.STAGING_FAILED.takeUnless { e.tooLarge }
+            val code = if (e.tooLarge) FailureCode.OWN else FailureCode.of(FailureTexts.STAGING_FAILED)
             failed("the answer of the step $path cannot be staged: ${e.message}", code)
         } catch (e: AutomationException) {
             val code = ((e.detail as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull
             val reason = listOfNotNull(code, e.message).joinToString(": ")
-            val answer = StepAnswer.Failed("the step $path was not answered: $reason", code = code)
+            val answer = StepAnswer.Failed("the step $path was not answered: $reason", FailureCode.of(code))
             if (passing(code)) Sent.Again(answer) else Sent.Final(answer)
         }
     }
 
     private fun failed(
         message: String,
-        code: String?,
-    ) = Sent.Final(StepAnswer.Failed(message, code = code))
+        code: FailureCode,
+    ) = Sent.Final(StepAnswer.Failed(message, code))
 
     /** The door takes a number as a floating one, and another value than the one meant would read other rows. */
     private fun exact(
@@ -135,7 +135,7 @@ class QueryCall(
         return routed.filterNot { it.startsWith("automation") }.singleOrNull()
             ?: throw ValueException(
                 "which storage to read is not clear: the world $world routes ${routed.sorted()}",
-                FailureTexts.STORAGE_UNMAPPED,
+                FailureCode.of(FailureTexts.STORAGE_UNMAPPED),
             )
     }
 

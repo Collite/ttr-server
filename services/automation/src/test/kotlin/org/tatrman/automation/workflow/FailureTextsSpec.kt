@@ -34,11 +34,20 @@ class FailureTextsSpec :
             }
         }
 
-        "a text of this service is read whole, and one with a code is not" {
-            FailureTexts.read("the parcel is too heavy", null) shouldBe "the parcel is too heavy"
-            FailureTexts.read("identity-unavailable: HTTP 503", "identity-unavailable") shouldBe
-                "identity-unavailable: HTTP 503"
-            FailureTexts.read("db1.internal is away", "UNAVAILABLE") shouldBe
+        "only a text that is said to be the service's own is read whole" {
+            FailureTexts.read("the parcel is too heavy", FailureCode.OWN) shouldBe "the parcel is too heavy"
+            val broken = "step-broken: an unexpected error ended the step"
+            FailureTexts.read("db1.internal is away", FailureCode.of(null)) shouldBe broken
+            FailureTexts.read("db1.internal is away", FailureCode.stored(null)) shouldBe broken
+            // What the ledger keeps for the service's own text is no code that somebody else can send.
+            FailureCode.stored(FailureCode.OWN.value) shouldBe FailureCode.OWN
+            FailureTexts.read("db1.internal is away", FailureCode.of(FailureCode.OWN.value)) shouldBe broken
+            // The code alone does not make a text the service's own: `query` may answer with any code.
+            FailureTexts.read("db1.internal: relation erp.x", FailureCode.of("identity-refused")) shouldBe
+                "identity-refused: the identity provider gave no token"
+            FailureTexts.read("db1.internal: relation erp.x", FailureCode.of("identity-unavailable")) shouldBe
+                "identity-unavailable: the identity provider could not be reached"
+            FailureTexts.read("db1.internal is away", FailureCode.of("UNAVAILABLE")) shouldBe
                 "UNAVAILABLE: the query service could not be reached"
         }
     })

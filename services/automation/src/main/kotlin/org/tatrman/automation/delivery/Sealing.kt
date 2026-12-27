@@ -19,6 +19,7 @@ import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.journal.storable
+import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.automation.workflow.ValueException
 import java.sql.Connection
@@ -89,7 +90,7 @@ class Sealing(
                 try {
                     values = returned(c)
                 } catch (e: ValueException) {
-                    failure = Failure(step, STEP, storable(e.message.orEmpty()))
+                    failure = Failure(step, STEP, storable(FailureTexts.read(e.message.orEmpty(), e.code)))
                 }
             }
             val result = result(c, run, failure, values)
@@ -111,7 +112,7 @@ class Sealing(
         val outcome: String?,
         val heldBy: String?,
         val error: String?,
-        val code: String?,
+        val code: FailureCode,
     )
 
     /**
@@ -140,7 +141,12 @@ class Sealing(
             Cause.CANCEL -> Failure(held, cause.kind, "the run was cancelled")
             Cause.DEADLINE -> {
                 val broken = steps.lastOrNull { it.error != null && it.outcome != OUTCOME_OK }
-                val code = broken?.code?.let { ": ${FailureTexts.shown(it)}" }.orEmpty()
+                val code =
+                    broken
+                        ?.code
+                        ?.takeIf { it != FailureCode.OWN }
+                        ?.let { ": ${it.value}" }
+                        .orEmpty()
                 val failing = broken?.let { "; step ${it.path} kept failing$code" }.orEmpty()
                 Failure(broken?.path ?: held, cause.kind, "the run's deadline passed$failing")
             }
@@ -160,7 +166,15 @@ class Sealing(
             "SELECT step_path, outcome, held_by, error, failure_code FROM automation.effects WHERE run_id = ? " +
                 "ORDER BY started_at, step_path",
             run,
-        ) { StepRow(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5)) }
+        ) {
+            StepRow(
+                it.getString(1),
+                it.getString(2),
+                it.getString(3),
+                it.getString(4),
+                FailureCode.stored(it.getString(5)),
+            )
+        }
 
     /** `result/v1`. What no step can fill yet (decisions, refused candidates, rounds) is there and empty. */
     private fun result(

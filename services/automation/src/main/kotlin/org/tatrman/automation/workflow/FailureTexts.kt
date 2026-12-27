@@ -4,6 +4,29 @@ package org.tatrman.automation.workflow
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
 
 /**
+ * Whose text a failure has. Every failure says it: a text from outside has a code, and only a text that this service made of
+ * its own words is [OWN], which no code from outside can be taken for.
+ */
+@JvmInline
+value class FailureCode private constructor(
+    /** As the ledger keeps it. */
+    val value: String,
+) {
+    companion object {
+        private val plain = Regex("[A-Za-z][A-Za-z0-9_-]{0,63}")
+
+        /** The text is this service's own, and the caller reads it whole. */
+        val OWN = FailureCode("(own text)")
+
+        /** A [code] from outside; one that is missing or no plain word is not repeated. */
+        fun of(code: String?) = FailureCode(code?.takeIf(plain::matches) ?: FailureTexts.STEP_BROKEN)
+
+        /** What the ledger has beside an error. Without anything nobody knows whose text it is. */
+        fun stored(value: String?) = if (value == OWN.value) OWN else of(value)
+    }
+}
+
+/**
  * What the caller of a run reads of a failure that came from outside the service. The text of a door, a database or a store
  * can name a host or a schema, so it stays in the journal and in the protocol; a result, an effect and a workflow's own
  * values have the code and this service's sentence for it.
@@ -75,21 +98,14 @@ object FailureTexts {
             "procedure_not_decided" to "the policy gave no decision on the call",
         )
 
-    /** Their texts are this service's own, and say no more than an HTTP status. */
-    private val whole = setOf(IDENTITY_UNAVAILABLE, "identity-refused")
-    private val plain = Regex("[A-Za-z][A-Za-z0-9_-]{0,63}")
-
-    /** A [code] from outside as the caller may read it: one that is missing or no plain word is not repeated. */
-    fun shown(code: String?): String = code?.takeIf(plain::matches) ?: STEP_BROKEN
-
     fun of(code: String?): String {
-        val shown = shown(code)
+        val shown = FailureCode.of(code).value
         return "$shown: ${sentences[shown] ?: "the call failed with a code this service has no sentence for"}"
     }
 
-    /** Of a step's [error]: the whole text when it is this service's own, which has no [code]. */
+    /** Of a step's [error]: the whole text only when it is this service's own. */
     fun read(
         error: String,
-        code: String?,
-    ): String = if (code == null || code in whole) error else of(code)
+        code: FailureCode,
+    ): String = if (code == FailureCode.OWN) error else of(code.value)
 }

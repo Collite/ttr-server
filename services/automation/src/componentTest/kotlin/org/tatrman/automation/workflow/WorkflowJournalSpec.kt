@@ -273,7 +273,7 @@ class WorkflowJournalSpec :
                 StandIns(
                     linkedMapOf(
                         "a" to read(),
-                        "b" to read { StepAnswer.Failed("no such order") },
+                        "b" to read { StepAnswer.Failed("no such order", FailureCode.OWN) },
                         "c" to counted(write()),
                     ),
                 ),
@@ -373,7 +373,7 @@ class WorkflowJournalSpec :
                 journal.enter(run, "a", step, "instance") shouldBe Entry.Perform(1)
                 journal.enter(run, "a", step, "instance") shouldBe Entry.Perform(2)
                 journal.finish(run, "a", step, 2, StepAnswer.Done(JsonObject(mapOf("rows" to JsonPrimitive(3)))))
-                journal.finish(run, "a", step, 1, StepAnswer.Failed("no such order"))
+                journal.finish(run, "a", step, 1, StepAnswer.Failed("no such order", FailureCode.OWN))
                 it.journal(run) shouldContainExactly listOf("a finished ok - 2")
                 it.rows("SELECT output ->> 'rows' FROM automation.effects") { r -> r.getString(1) } shouldBe listOf("3")
                 it.sections(run) shouldContainExactly listOf("request", "step")

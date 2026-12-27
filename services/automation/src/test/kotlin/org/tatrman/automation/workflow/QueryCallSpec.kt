@@ -134,9 +134,10 @@ class QueryCallSpec :
                 100,
             ).send(bundle, operation, step, scope, order, 1, Duration.ofSeconds(7))
             val refused = (sent(IOException("redis.internal: no space")) as Sent.Final).answer as StepAnswer.Failed
-            refused.code shouldBe "staging-failed"
+            refused.code shouldBe FailureCode.of("staging-failed")
             refused.message shouldContain "redis.internal"
-            ((sent(IOException("away"), maxBytes = 10) as Sent.Final).answer as StepAnswer.Failed).code shouldBe null
+            ((sent(IOException("away"), maxBytes = 10) as Sent.Final).answer as StepAnswer.Failed).code shouldBe
+                FailureCode.OWN
             shouldThrow<StagingFailed> { sent(IllegalStateException("redis.internal is away")) }.message shouldBe
                 "redis.internal is away"
         }
@@ -192,7 +193,7 @@ class QueryCallSpec :
                 // What `query` says of every fault it has no code for, one of `dispatch` too.
                 "query_failed" to true,
             )) {
-                val answer = StepAnswer.Failed("the step blocks was not answered: $code: no", code = code)
+                val answer = StepAnswer.Failed("the step blocks was not answered: $code: no", FailureCode.of(code))
                 withClue(code) {
                     send(Asked { refuse(code) }) shouldBe if (again) Sent.Again(answer) else Sent.Final(answer)
                 }
@@ -256,7 +257,7 @@ class QueryCallSpec :
                 Sent.Again(
                     StepAnswer.Failed(
                         "the step blocks was not answered: identity-unavailable: the identity provider could not be reached",
-                        code = "identity-unavailable",
+                        FailureCode.of("identity-unavailable"),
                     ),
                 )
             (asked(IllegalStateException("HTTP 401")) is Sent.Final) shouldBe true
@@ -305,10 +306,10 @@ class QueryCallSpec :
                         sent shouldBe
                             if (status < 400 || status == 429 || status >= 500) {
                                 val why = "unavailable: the identity provider could not be reached: HTTP $status"
-                                Sent.Again(StepAnswer.Failed(said + why, code = "identity-unavailable"))
+                                Sent.Again(StepAnswer.Failed(said + why, FailureCode.of("identity-unavailable")))
                             } else {
                                 val why = "refused: the identity provider gave no token: HTTP $status"
-                                Sent.Final(StepAnswer.Failed(said + why, code = "identity-refused"))
+                                Sent.Final(StepAnswer.Failed(said + why, FailureCode.of("identity-refused")))
                             }
                     }
                 }
@@ -345,7 +346,7 @@ class QueryCallSpec :
                     Sent.Again(
                         StepAnswer.Failed(
                             "the step blocks was not answered: deadline-exceeded: the query exceeded its budget",
-                            code = "deadline-exceeded",
+                            FailureCode.of("deadline-exceeded"),
                         ),
                     )
                 (Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(10)) shouldBe true
@@ -359,7 +360,7 @@ class QueryCallSpec :
                 send(door, routes = routes).message() shouldBe
                     "the step blocks: which storage to read is not clear: the world hero routes $names"
                 ((send(door, routes = routes) as Sent.Final).answer as StepAnswer.Failed).code shouldBe
-                    "storage-unmapped"
+                    FailureCode.of("storage-unmapped")
                 door.asked shouldBe emptyList()
             }
         }

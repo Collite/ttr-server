@@ -267,9 +267,9 @@ dry run, `skipped`.
 **What the message says.** A failure that came from outside the service, from the query service, a database, the identity provider
 or the staging store, is told by its code and the service's own sentence for it, as
 `UNAVAILABLE: the query service could not be reached`. The text that came with it can name a host or a schema, so it is only in the
-run's protocol and in the ledger (`automation.effects.error`, its code in `failure_code`). The same holds for the `reason` of a write that
+run's protocol and in the ledger (`automation.effects.error`, its code in `failure_code`, which is `(own text)` for a text of the service itself). The same holds for the `reason` of a write that
 the policy refused, or whose database error the operation reads as a refusal, in `effects` and where the workflow reads it. A
-message about a deadline names the step that kept failing and its code. Whole are the message of a `fail`, the reason an operation
+message about a deadline names the step that kept failing and its code. An HTTP status of the identity provider is in the protocol only. Whole are the message of a `fail`, the reason an operation
 declares for a refusal, and what the service itself says of the request's values and of the workflow. A code that is not in this
 table is shown with a general sentence. A run that ended before this version keeps its message; an error that a run has when the
 service is updated to it is told as `step-broken`.
