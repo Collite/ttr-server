@@ -75,8 +75,10 @@ outside this repo could notice is in.
   hash tag.
 - **`charon`: an object store that asks for no key can be used. Contract change.** With `CHARON_S3_ACCESS_KEY` and
   `CHARON_S3_SECRET_KEY` both empty, requests now go unsigned. Before, the AWS SDK looked for credentials by itself, and where
-  it found none, every request to the store failed. **An installation that relies on that search (an instance's role, a
-  profile file) must set `CHARON_S3_SDK_CREDENTIALS=true`.** One key without the other now stops charon at its start.
+  it found none, every request to the store failed. **An installation that relies on that search (the variables
+  `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, a profile file, an instance's role) must set
+  `CHARON_S3_SDK_CREDENTIALS=true`.** Else its requests go unsigned; for the two variables a
+  warning at the start says so. One key without the other now stops charon at its start.
 - **`charon`, `transfer-core`: contract change, a store that refuses is no longer answered as "does not exist".** `Describe`
   answered `exists=false`, and `Evict` answered as if all was done, also when the store had refused the request or failed. They
   now answer with an error: `store_refused` (`FAILED_PRECONDITION`, new) or `endpoint_unavailable` (`UNAVAILABLE`).

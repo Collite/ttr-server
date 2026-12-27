@@ -41,6 +41,9 @@ class StoreRefusalAnswerSpec :
 
         /** The status for a request, by "METHOD" or "METHOD key"; without an entry the store does its work. */
         val answers = ConcurrentHashMap<String, Int>()
+
+        /** How many objects the store tells at once; more are told when asked again, as "LIST2". */
+        var pageSize = 1000
         val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         server.createContext("/b") { call ->
             call.use {
@@ -49,7 +52,17 @@ class StoreRefusalAnswerSpec :
                     call.requestURI.path
                         .removePrefix("/b")
                         .removePrefix("/")
-                val method = if (key.isEmpty()) "LIST" else call.requestMethod
+                val after =
+                    Regex("continuation-token=([^&]*)")
+                        .find(call.requestURI.query.orEmpty())
+                        ?.groupValues
+                        ?.get(1)
+                val method =
+                    when {
+                        key.isNotEmpty() -> call.requestMethod
+                        after == null -> "LIST"
+                        else -> "LIST2"
+                    }
                 val status = answers["$method $key"] ?: answers[method]
                 when {
                     status == CUT -> Unit // closed without an answer
@@ -63,8 +76,16 @@ class StoreRefusalAnswerSpec :
                         call.sendResponseHeaders(204, -1)
                     }
                     else -> {
-                        val found = objects.sorted().joinToString("") { "<Contents><Key>$it</Key></Contents>" }
-                        val body = "<ListBucketResult>$found</ListBucketResult>".toByteArray()
+                        val rest = objects.sorted().filter { after == null || it > after }
+                        val page = rest.take(pageSize)
+                        val found = page.joinToString("") { "<Contents><Key>$it</Key></Contents>" }
+                        val more =
+                            if (rest.size > pageSize) {
+                                "<IsTruncated>true</IsTruncated><NextContinuationToken>${page.last()}</NextContinuationToken>"
+                            } else {
+                                ""
+                            }
+                        val body = "<ListBucketResult>$more$found</ListBucketResult>".toByteArray()
                         call.sendResponseHeaders(200, body.size.toLong())
                         call.responseBody.write(body)
                     }
@@ -87,6 +108,7 @@ class StoreRefusalAnswerSpec :
         beforeTest {
             answers.clear()
             objects.clear()
+            pageSize = 1000
         }
         afterSpec {
             s3.close()
@@ -237,6 +259,32 @@ class StoreRefusalAnswerSpec :
             answers.clear()
             evict("run/") shouldBe "existed true"
             objects.shouldBeEmpty()
+        }
+
+        "Evict of a prefix: takes every page of the list" {
+            pageSize = 2
+            objects += listOf("run/a", "run/b", "run/c", "run/d", "run/e")
+            evict("run/") shouldBe "existed true"
+            objects.shouldBeEmpty()
+        }
+
+        "Evict of a prefix: a later page that cannot be listed; the answer counts what was deleted before" {
+            mapOf(403 to "FAILED_PRECONDITION [store_refused]", 503 to "UNAVAILABLE [endpoint_unavailable]")
+                .forEach { (status, answer) ->
+                    pageSize = 2
+                    objects += listOf("run/a", "run/b", "run/c")
+                    answers["LIST2"] = status
+                    withClue(status) {
+                        evict("run/") shouldBe answer
+                        said shouldContain "2 of 2 objects were deleted, and there may be more"
+                        objects shouldContainExactly setOf("run/c")
+                    }
+                }
+        }
+
+        "Evict of a prefix: a bucket that is not there has nothing under the prefix" {
+            answers["LIST"] = 404
+            evict("run/") shouldBe "existed false"
         }
 
         "an object that is gone before its removal counts as removed" {

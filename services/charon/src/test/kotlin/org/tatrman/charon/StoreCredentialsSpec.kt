@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpServer
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
@@ -13,6 +17,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import org.apache.arrow.vector.types.pojo.Schema
+import org.slf4j.LoggerFactory
 import org.tatrman.charon.endpoints.SeaweedEndpoint
 import org.tatrman.transfer.v1.SeaweedBlob
 import java.net.InetAddress
@@ -136,6 +141,41 @@ class StoreCredentialsSpec :
                 before.forEach { (name, value) ->
                     if (value == null) System.clearProperty(name) else System.setProperty(name, value)
                 }
+            }
+        }
+
+        "the SDK's own variables are there and not used: one warning names them and the setting, never a value" {
+            val id = "AWS_ACCESS_KEY_ID" to "the-id"
+            val key = "AWS_SECRET_ACCESS_KEY" to "the-secret"
+
+            fun warnings(
+                config: Config,
+                vararg environment: Pair<String, String>,
+            ): List<String> {
+                val lines = ListAppender<ILoggingEvent>().apply { start() }
+                val logger = LoggerFactory.getLogger("org.tatrman.charon.Application") as Logger
+                logger.addAppender(lines)
+                try {
+                    buildS3Client(config, mapOf(*environment)).close()
+                } finally {
+                    logger.detachAppender(lines)
+                }
+                return lines.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            }
+
+            val warning = warnings(config(), id, key).single()
+            listOf(id.first, key.first, "CHARON_S3_SDK_CREDENTIALS=true", "unsigned").forEach {
+                warning shouldContain it
+            }
+            warning shouldNotContain id.second
+            warning shouldNotContain key.second
+            warnings(config(), id).single() shouldNotContain key.first
+
+            withClue("nothing is lost: no variables, blank ones, the SDK uses them, or charon has keys of its own") {
+                warnings(config()) shouldBe emptyList()
+                warnings(config(), id.first to "", key.first to " ") shouldBe emptyList()
+                warnings(config(more = sdk), id, key) shouldBe emptyList()
+                warnings(config("own", "own"), id, key) shouldBe emptyList()
             }
         }
 

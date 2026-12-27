@@ -220,7 +220,7 @@ registers.
 | `CHARON_S3_ENDPOINT` | `http://data-seaweedfs:8333` | S3 gateway |
 | `CHARON_S3_REGION` | `us-east-1` | S3 region |
 | `CHARON_S3_ACCESS_KEY`, `CHARON_S3_SECRET_KEY` | empty | S3 credentials; set both or neither, one alone stops the start. Neither: requests go unsigned, for a store that asks for no key |
-| `CHARON_S3_SDK_CREDENTIALS` | `false` | `true`: the AWS SDK looks for the credentials itself (its environment variables, a profile file, the instance's role); only with both keys empty |
+| `CHARON_S3_SDK_CREDENTIALS` | `false` | `true`: the AWS SDK looks for the credentials itself (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, a profile file, the instance's role); only with both keys empty. `false`: those are not used, and a warning at the start says so when the two variables are there |
 | `CHARON_REDIS_URL` | `redis://data-redis:6379` | Redis |
 | `CHARON_CONNECTIONS_PATH` | `/etc/charon/connections.yaml` | the named-connection file |
 | `CHARON_PLUGIN_DIR` | empty | directory of a mounted secret-store adapter |

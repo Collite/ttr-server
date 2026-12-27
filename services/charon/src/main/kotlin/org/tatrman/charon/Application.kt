@@ -191,7 +191,10 @@ fun main() {
     ).start(wait = true)
 }
 
-internal fun buildS3Client(config: Config): S3Client {
+internal fun buildS3Client(
+    config: Config,
+    environment: Map<String, String> = System.getenv(),
+): S3Client {
     val endpoint = config.getString("charon.s3.endpoint")
     val region = config.getString("charon.s3.region")
     val accessKey =
@@ -205,7 +208,7 @@ internal fun buildS3Client(config: Config): S3Client {
             .endpointOverride(URI.create(endpoint))
             .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
     // Without a provider the SDK looks for credentials itself, and where it finds none every request fails.
-    storeCredentials(accessKey, secretKey, config.getBoolean("charon.s3.sdk-credentials"))
+    storeCredentials(accessKey, secretKey, config.getBoolean("charon.s3.sdk-credentials"), environment)
         ?.let { builder.credentialsProvider(it) }
     return builder.build()
 }
@@ -215,6 +218,7 @@ private fun storeCredentials(
     accessKey: String,
     secretKey: String,
     sdkCredentials: Boolean,
+    environment: Map<String, String>,
 ): AwsCredentialsProvider? {
     val hasKeys = accessKey.isNotBlank()
     require(hasKeys == secretKey.isNotBlank()) {
@@ -234,6 +238,15 @@ private fun storeCredentials(
         }
         else -> {
             log.info("object store credentials: none, requests go unsigned")
+            val unused =
+                listOf("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY").filter { !environment[it].isNullOrBlank() }
+            if (unused.isNotEmpty()) {
+                log.warn(
+                    "{} set but not used, requests to the object store go unsigned; " +
+                        "CHARON_S3_SDK_CREDENTIALS=true makes the AWS SDK use the credentials it finds",
+                    unused.joinToString(" and "),
+                )
+            }
             AnonymousCredentialsProvider.create()
         }
     }
