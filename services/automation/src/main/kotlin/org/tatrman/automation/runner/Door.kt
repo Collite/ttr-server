@@ -33,6 +33,7 @@ import org.tatrman.query.v1.RowWindow
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.translate.v1.Language
 import org.tatrman.worker.v1.ResultBatch
+import org.tatrman.keycloak.auth.KeycloakTokenProvider
 import java.io.IOException
 import java.time.Duration
 import java.util.UUID
@@ -252,6 +253,12 @@ class QueryDoor(
             ask()
         } catch (e: IOException) {
             refuse(IDENTITY_UNAVAILABLE, "the identity provider could not be reached")
+        } catch (e: KeycloakTokenProvider.TokenEndpointStatusException) {
+            // It, or what stands before it, is away or has no time; anything else is a mistake of the estate.
+            if (e.status in setOf(429, 502, 503, 504)) {
+                refuse(IDENTITY_UNAVAILABLE, "the identity provider could not be reached: HTTP ${e.status}")
+            }
+            refuse("identity-refused", "the identity provider gave no token: HTTP ${e.status}")
         }
 
     override suspend fun read(read: DoorRead): ReadResult {

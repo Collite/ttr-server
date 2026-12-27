@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import com.sun.net.httpserver.HttpServer
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -37,6 +38,7 @@ import org.tatrman.worker.v1.ResultBatch
 import java.math.BigDecimal
 import java.net.ConnectException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.time.Duration
@@ -195,6 +197,54 @@ class QueryCallSpec :
                     ),
                 )
             (asked(IllegalStateException("HTTP 401")) is Sent.Final) shouldBe true
+        }
+
+        "an identity provider that is away or has no time is worth another send; what it refuses is final" {
+            val query =
+                object : QueryRun {
+                    override fun run(request: RunRequest) = error("not asked")
+
+                    override suspend fun compile(request: RunRequest) = error("not asked")
+                }
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/") { exchange ->
+                exchange.requestBody.use { it.readBytes() }
+                val body = """{"error":"from the provider"}""".encodeToByteArray()
+                exchange.responseHeaders.set("Content-Type", "application/json")
+                exchange.sendResponseHeaders(
+                    exchange.requestURI.path
+                        .substringAfter('/')
+                        .toInt(),
+                    body.size.toLong(),
+                )
+                exchange.responseBody.use { it.write(body) }
+            }
+            server.start()
+            try {
+                val named = RunIdentity(caller, RunAsRef.Named("decider"), "decider", credential = "DECIDER")
+                val scoped = CallScope(run, "hero", named)
+                for (status in listOf(429, 502, 503, 504, 400, 401, 403, 500)) {
+                    val url = "http://127.0.0.1:${server.address.port}/$status"
+                    val tokens = ServiceTokens.keycloak(mapOf("DECIDER" to "id:secret"), url)
+                    val door = QueryDoor(query, mapOf("hero/erp" to "hero_world"), tokens)
+                    val sent =
+                        QueryCall(door, setOf("hero/erp"), local, 100)
+                            .send(bundle, operation, step, scoped, order, 1, Duration.ofSeconds(7))
+                    val said = "the step blocks was not answered: identity-"
+                    withClue(status) {
+                        sent shouldBe
+                            if (status in setOf(429, 502, 503, 504)) {
+                                val why = "unavailable: the identity provider could not be reached: HTTP $status"
+                                Sent.Again(StepAnswer.Failed(said + why))
+                            } else {
+                                val why = "refused: the identity provider gave no token: HTTP $status"
+                                Sent.Final(StepAnswer.Failed(said + why))
+                            }
+                    }
+                }
+            } finally {
+                server.stop(0)
+            }
         }
 
         "a silent identity provider gets no more than the time of the send" {

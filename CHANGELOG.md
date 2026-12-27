@@ -34,8 +34,11 @@ outside this repo could notice is in.
   answer is sent again, up to `retry` times or the new `calls.defaultRetry` (3), inside the step's time-out. More in the
   [reference](docs/reference/units/automation.md#calls). **Update with all replicas stopped (`Recreate`)**, or send no such
   request until the last old replica is gone: one that takes the step of such a run fails the run.
-- **`automation`: the code `identity-unavailable`** says that a query was not asked because the identity provider could not be
-  reached. Until now `POST /automation/query` said `invalid-result` for it.
+- **`automation`: the codes `identity-unavailable` and `identity-refused`** say that a query was not asked: the identity provider
+  could not be reached (HTTP 429, 502, 503 and 504 too), or it gave no token. Until now `POST /automation/query` said
+  `invalid-result` for both. The time of a query now covers the fetch of the token.
+- **`keycloak-auth`: a token endpoint that answers with an error is named by its HTTP status**, also without `strictEndpoint`, as
+  `KeycloakTokenProvider.TokenEndpointStatusException`. Until now its body was read as a token.
 - **`automation`: a request can ask for a dry run with `dryRun: true`.** Reads are made and every write is `skipped`. A
   deployment with `dry_run` stays dry whatever the request says. Until now the field was refused with `400`.
 - **`automation`: a commit with a call that is answered later (`mode: async`) is refused at the refresh**, and so is one with a

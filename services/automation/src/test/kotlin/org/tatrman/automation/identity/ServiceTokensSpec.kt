@@ -193,7 +193,7 @@ class ServiceTokensSpec :
                         .map { it.formattedMessage }
                 tokenErrors shouldBe
                     listOf(
-                        "Error fetching token from Keycloak: JsonConvertException",
+                        "Error fetching token from Keycloak: HTTP 503",
                         "Error fetching token from Keycloak: HTTP 503",
                     )
             } finally {
