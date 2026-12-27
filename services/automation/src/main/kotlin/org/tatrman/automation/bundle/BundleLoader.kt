@@ -175,9 +175,9 @@ open class BundleLoader(
                     programFps = programs.mapValues { Fingerprints.program(it.value) },
                     deploymentFps =
                         deployments.mapValues { Fingerprints.deployment(it.value) } +
-                            scopes.values.flatMap { it.workflowDeployments }.associate {
-                                it.qname.name to Fingerprints.deployment(it)
-                            },
+                            scopes.values
+                                .flatMap { w -> w.workflowDeployments.map { w.name to it } }
+                                .associate { (world, d) -> d.qname.name to Fingerprints.deployment(world, d) },
                     warnings = warnings,
                     deployedProcesses =
                         if (kind ==

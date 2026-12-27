@@ -23,6 +23,7 @@ import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.GrantMap
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.unauthenticated
+import org.tatrman.automation.identity.TokenKind
 import org.tatrman.ttr.metadata.model.WorkflowDeployment
 import org.tatrman.ttr.metadata.model.WorkflowRunAs
 import org.tatrman.ttr.metadata.model.WorldClient
@@ -111,6 +112,14 @@ class ServedAdmission(
                     is CallerCheck.Refused -> throw unauthenticated(check.reason, "the user's token is not valid")
                     is CallerCheck.Verified -> check.caller
                 }
+            // Otherwise a client could give its own token as the user's and pass for a person.
+            if (user.kind != TokenKind.PERSON) {
+                throw RequestRefused(
+                    RequestErrorCode.USER_NOT_ALLOWED,
+                    "the user's token is a service's, not a person's own",
+                    buildJsonObject { put("reason", "not_a_person") },
+                )
+            }
             if (declared.userRoles.orEmpty().none { grants.holds(user, it) }) {
                 throw RequestRefused(
                     RequestErrorCode.USER_NOT_ALLOWED,

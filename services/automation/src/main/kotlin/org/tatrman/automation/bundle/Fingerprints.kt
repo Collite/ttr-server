@@ -51,13 +51,18 @@ object Fingerprints {
         )
 
     /**
-     * The deployment of a workflow: each property it can have, always in this order, whether it is written or not; then
-     * any other one that is written, by name. The order of the text and a comment do not count.
+     * The deployment of a workflow: its [world], where the names it uses are declared; each property it can have, always
+     * in this order, whether it is written or not; then any other one that is written, by name. The order of the text and
+     * a comment do not count.
      */
-    fun deployment(d: WorkflowDeployment): String =
+    fun deployment(
+        world: String,
+        d: WorkflowDeployment,
+    ): String =
         sha256(
             listOf(
                 "deployment ${d.qname.name}",
+                "world=$world",
                 "workflow=${d.workflow}",
                 "run_as=${runAsWire(d.runAs)}",
                 "user=${if (d.userGatesWrites) "gates_writes" else null}",

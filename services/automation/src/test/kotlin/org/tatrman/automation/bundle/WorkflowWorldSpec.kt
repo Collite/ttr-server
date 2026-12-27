@@ -81,6 +81,10 @@ class WorkflowWorldSpec :
                 fingerprint(asWritten)
         }
 
+        "a deployment moved to another world has another fingerprint: a name there may be another principal's" {
+            fingerprint(load { it.replace("def world hero", "def world other") }) shouldNotBe fingerprint(asWritten)
+        }
+
         "the target, and a property this service does not know, are in a deployment's fingerprint too" {
             val written =
                 asWritten.worlds.values
@@ -93,7 +97,7 @@ class WorkflowWorldSpec :
                 written.copy(target = "engine"),
                 written.copy(target = "elsewhere"),
                 written.copy(properties = written.properties + later),
-            ).map(Fingerprints::deployment).toSet().size shouldBe 4
+            ).map { Fingerprints.deployment("hero", it) }.toSet().size shouldBe 4
         }
 
         "an approval speaks for the worlds whose deployments need it" {

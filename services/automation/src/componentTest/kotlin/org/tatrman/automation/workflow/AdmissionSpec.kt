@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import kotlinx.serialization.json.JsonNull
 import java.sql.ResultSet
 import java.nio.file.Files
 import org.tatrman.automation.journal.readCommitted
@@ -323,6 +324,7 @@ class AdmissionSpec :
             "unauthenticated before a known id" to Ask(chat, user = unknownToRealm, id = "used"),
             "user_not_allowed before a known id" to
                 Ask(chat, user = realm.person("eve", listOf("hartland-sales")), id = "used"),
+            "user_not_allowed before a known id, for a service's token" to Ask(chat, user = chat, id = "used"),
             "request_id_conflict before workflow_unknown" to Ask(chat, id = "used", workflow = "nothing"),
             "workflow_unknown before no_grant" to plain.copy(token = noRole, workflow = "nothing", key = badKey),
             "workflow_not_supported before user_not_accepted" to
@@ -411,6 +413,42 @@ class AdmissionSpec :
                 ask(asked.copy(user = realm.person("eve", listOf("hartland-sales")))).code() shouldBe "user_not_allowed"
                 ask(asked.copy(token = engine, user = maya)).code() shouldBe "impersonation_not_allowed"
                 r.nothingStarted()
+            }
+        }
+
+        "a user is a person: a service's token, the client's own included, is no user's, in every mode" {
+            served { r ->
+                val tokens = mapOf("another service's" to realm.service("reporting", desk), "the client's own" to chat)
+                for ((whose, token) in tokens) {
+                    for (asked in listOf(
+                        Ask(chat),
+                        Ask(chat, workflow = "answer_only", key = TEXTS),
+                        Ask(chat, workflow = "trailing_names", key = ORDER, more = FOR_USER),
+                        Ask(chat, workflow = "trailing_names", key = ORDER, more = AS_CALLER),
+                    )) {
+                        withClue("$whose token, for ${asked.workflow}${asked.more}") {
+                            val answer = ask(asked.copy(user = token))
+                            answer.status.value to answer.code() shouldBe (403 to "user_not_allowed")
+                            answer.error()["detail"] shouldBe NOT_A_PERSON
+                        }
+                    }
+                }
+                r.nothingStarted()
+                r.refused().map { it.last() } shouldBe List(8) { "user_not_allowed" }
+                ask(Ask(chat, user = maya, workflow = "answer_only", key = TEXTS)).status.value shouldBe 202
+            }
+        }
+
+        "whether the user is a person is asked after the token verified, and before the user's roles" {
+            served {
+                val expired = realm.service("reporting", desk, expiresAt = Instant.now().minusSeconds(600))
+                ask(Ask(chat, user = expired)).code() shouldBe "unauthenticated"
+                val withoutRole = ask(Ask(chat, user = realm.service("reporting", listOf("hartland-sales"))))
+                withoutRole.code() shouldBe "user_not_allowed"
+                withoutRole.error()["detail"] shouldBe NOT_A_PERSON
+                val person = ask(Ask(chat, user = realm.person("eve", listOf("hartland-sales"))))
+                person.code() shouldBe "user_not_allowed"
+                person.error()["detail"].let { it == null || it == JsonNull } shouldBe true
             }
         }
 
@@ -777,6 +815,7 @@ private const val WAITING =
     "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'automation.runs'::regclass"
 private const val TEXTS = """{"outcome": "a", "message": "b"}"""
 private const val ORDER = """{"order": 1}"""
+private val NOT_A_PERSON = JsonObject(mapOf("reason" to JsonPrimitive("not_a_person")))
 private const val FOR_USER = """, "deployment": "names_for_user""""
 
 private const val PLAIN_NAMES = """, "deployment": "names_plain""""

@@ -183,7 +183,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `400 bad-request` | the body is no request; `detail.problem` says why. `dryRun` and `slot` are refused too, whatever their value: this version has neither |
 | `403 impersonation_not_allowed` | there is a user, and the client has no `may_impersonate: true` |
 | `401 unauthenticated` | the user's token does not verify |
-| `403 user_not_allowed` | the user has none of the client's `user_roles`; a client without `user_roles` admits no user |
+| `403 user_not_allowed` | the user's token is a service's, the client's own included, not a person's: `detail.reason` is `not_a_person`. Or the user has none of the client's `user_roles`; a client without `user_roles` admits no user |
 | | *A request id the client has used is answered here, from the run it made; nothing below is asked again.* |
 | `404 workflow_unknown` | the workflow is not served, or the client's world has no enabled deployment of it, or several and the request names none |
 | `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks` |
@@ -196,9 +196,9 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `503 bundle_not_loaded` | the replica serves no bundle (answered before the client is looked up), or the files of the one it serves are gone; with `Retry-After` |
 
 **The user.** A client that may impersonate sends the user's own token in `X-Ttr-On-Behalf-Of`. It is verified as the
-caller's is. The run keeps the user's name and roles, never a token. A deployment that runs as its `caller` or as its
-`author` has no part for a user: the token is still checked and the user still belongs to the request's content, but the run
-does not use the user and keeps nothing of them.
+caller's is, and it must be a person's: the token of a service account is refused. The run keeps the user's name and
+roles, never a token. A deployment that runs as its `caller` or as its `author` has no part for a user: the token is still
+checked and the user still belongs to the request's content, but the run does not use the user and keeps nothing of them.
 
 **The grant.** A client is granted through a role of its service account. With grammar 0.23 the `as` of a grant can be
 `identity.<name>` or `author` only, so a deployment that runs `on_behalf_of` or as its `caller` answers `no_grant` to
@@ -206,7 +206,8 @@ everybody.
 
 **The approvals.** Asked of are the workflow, the deployment, and everything the workflow uses, at any depth: a workflow and
 a recipe on their text and on their values, a rule set and a shared context on their fingerprint. An LLM call cannot be
-approved yet, so a workflow that uses one is refused. Any change of a deployment's property needs a new approval.
+approved yet, so a workflow that uses one is refused. Any change of a deployment's property needs a new approval,
+and so does its move to another world.
 
 **What is kept.** Each refusal of a caller whose token verified leaves a row in `automation.admission_refusals`: the time, the
 client, the caller, the code, and the request id and the name asked for as far as they could be read. It is deleted after
