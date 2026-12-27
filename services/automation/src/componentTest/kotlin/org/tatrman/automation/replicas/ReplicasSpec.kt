@@ -164,6 +164,10 @@ class ReplicasSpec :
                         .firstValue("Retry-After")
                         .orElse(null)
                         .shouldNotBeNull()
+                    // Answered before the token is read, so nobody's refusal.
+                    LedgerTestDb.ready().getDataSource().readCommitted { c ->
+                        c.query("SELECT count(*) FROM automation.admission_refusals") { it.getInt(1) }
+                    } shouldBe listOf(0)
 
                     // Less than the 30 s after which the locks of a dead replica lapse.
                     waiting.forEach { b.sealed(it, Duration.ofSeconds(12)).text("status") shouldBe "done" }

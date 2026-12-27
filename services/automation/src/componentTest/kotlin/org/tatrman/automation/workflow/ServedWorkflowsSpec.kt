@@ -11,11 +11,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
-import org.tatrman.automation.api.RequestErrorCode
-import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.BundleSource
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.bundle.WorkflowBundles.editBpmn
 import org.tatrman.automation.bundle.WorkflowBundles.withNextAnswer
 import org.tatrman.automation.config.PreviewsConfig
@@ -187,14 +186,9 @@ class ServedWorkflowsSpec :
             }
         }
 
-        "as the service is built no run can be asked for, and a step of a run fails by saying so" {
-            BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers = null).use { a ->
-                a.refresh()
-                shouldThrow<RequestRefused> { a.rig.request("one", workflow = "release_order") }.code shouldBe
-                    RequestErrorCode.WORKFLOW_UNKNOWN
-            }
-            BundleReplica("r1", performers = NotBuilt).use { b ->
-                b.bundles.follow()
+        "a step that nothing performs fails its run and says so" {
+            BundleReplica("r0", { WorkflowBundles.checkout(dir) }, NotBuilt).use { b ->
+                b.refresh()
                 b.rig.engine.start()
                 val result = b.rig.sealed(b.rig.request("one", workflow = "release_order"))
                 result.text("status") shouldBe "failed"
@@ -209,7 +203,8 @@ class ServedWorkflowsSpec :
 class BundleReplica(
     val name: String,
     source: BundleSource = BundleSource { error("$name reads no git") },
-    performers: Performers? = answering(),
+    performers: Performers = answering(),
+    admissionOf: (Bundles) -> Admission = { EveryClient(ServedWorkflows(it, performers)) },
 ) : AutoCloseable {
     /** The commit the next refresh finds. */
     var commit = "0".repeat(40)
@@ -225,7 +220,12 @@ class BundleReplica(
             LedgerBundles(),
             deploy = { bundle -> bundle.workflows().forEach(engine::deploy) },
         )
-    val rig = WorkflowRig(ServedWorkflows(bundles, performers), WorkflowConfig(name)).also { engine = it.engine }
+    val rig =
+        WorkflowRig(
+            ServedWorkflows(bundles, performers),
+            WorkflowConfig(name),
+            admission = admissionOf(bundles),
+        ).also { engine = it.engine }
 
     fun refresh() = runBlocking { bundles.refresh() }.bundle
 
@@ -245,11 +245,14 @@ class BundleReplica(
     companion object {
         /** Stand-ins for the performers: every step answers at once, after [before]. */
         fun answering(before: (StepCall) -> Unit = {}) =
-            Performers {
-                Performer { _, call ->
-                    before(call)
-                    StepAnswer.Done()
-                }
+            object : Performers {
+                override fun of(kind: String) =
+                    Performer { _, call ->
+                        before(call)
+                        StepAnswer.Done()
+                    }
+
+                override fun lacks(step: WorkflowStep): String? = null
             }
     }
 }

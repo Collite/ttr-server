@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import com.auth0.jwt.JWT
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.tatrman.automation.api.RequestErrorCode
+import org.tatrman.automation.api.RequestRefused
+import org.tatrman.automation.bundle.ApprovalReader
+import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.LoadedPiece
+import org.tatrman.automation.bundle.NeededApproval
+import org.tatrman.automation.bundle.PieceManifest
+import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.bundle.WorldScope
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.CallerCheck
+import org.tatrman.automation.identity.CallerVerifier
+import org.tatrman.automation.identity.GrantMap
+import org.tatrman.automation.identity.RunAsRef
+import org.tatrman.automation.identity.unauthenticated
+import org.tatrman.automation.identity.TokenKind
+import org.tatrman.ttr.metadata.model.WorkflowDeployment
+import org.tatrman.ttr.metadata.model.WorkflowRunAs
+import org.tatrman.ttr.metadata.model.WorldClient
+
+/** Everything between a verified token and the run's row, but the claim itself. The first refusal is the answer. */
+fun interface Admission {
+    /** The client this token was issued to. What the three questions are answered from does not change between them. */
+    fun client(caller: Caller): ClientAdmission
+}
+
+interface ClientAdmission {
+    /** The client id in the realm: the scope of a request id. */
+    val client: String
+
+    /** The user the request is made for, from their own token; null when the request carries none. */
+    fun user(token: String?): Caller?
+
+    /** Not asked for a request id this client has used. */
+    fun admit(
+        request: RunRequest,
+        user: Caller?,
+    ): Admitted
+}
+
+/** What a run is started with. */
+data class Admitted(
+    val workflow: Workflow,
+    val fingerprint: String? = null,
+    val deployment: String? = null,
+    val mode: String? = null,
+    /** The named identity it runs as; null when it runs as a person or as its caller. */
+    val identity: String? = null,
+    /** The user who takes part in the run; who else the request was made for is not kept. */
+    val user: Caller? = null,
+    val dryRun: Boolean = false,
+)
+
+/**
+ * The client a verified token was issued to; null when the token names none. It is the scope of a request id: two
+ * clients may use the same one.
+ */
+internal fun Caller.client(): String? =
+    JWT.decode(token).let { it.getClaim("azp").asString() ?: it.getClaim("client_id").asString() }?.ifBlank { null }
+
+fun Caller.requireClient(): String =
+    client() ?: throw RequestRefused(RequestErrorCode.CLIENT_UNKNOWN, "the token names no client")
+
+/** Admission by what the served bundle declares. */
+class ServedAdmission(
+    private val served: () -> Bundle?,
+    private val performers: Performers,
+    private val approvals: ApprovalReader,
+    private val callers: CallerVerifier,
+) : Admission {
+    override fun client(caller: Caller): ClientAdmission {
+        val id = caller.requireClient()
+        val bundle =
+            served() ?: throw RequestRefused(RequestErrorCode.BUNDLE_NOT_LOADED, "this replica serves no bundle yet")
+        // No two worlds of a bundle name one client: the load refuses it.
+        val (world, declared) =
+            bundle.worlds.values.firstNotNullOfOrNull { w ->
+                w.clients.firstOrNull { it.keycloakClient == id }?.let { w to it }
+            } ?: throw RequestRefused(RequestErrorCode.CLIENT_UNKNOWN, "the client $id is not declared")
+        return OfClient(id, caller, bundle, world, declared)
+    }
+
+    private inner class OfClient(
+        override val client: String,
+        private val caller: Caller,
+        private val bundle: Bundle,
+        private val world: WorldScope,
+        private val declared: WorldClient,
+    ) : ClientAdmission {
+        private val grants = GrantMap(world.grants, world.identities, world.roles, world.workflowGrants)
+
+        override fun user(token: String?): Caller? {
+            if (token == null) return null
+            if (!declared.mayImpersonate) {
+                throw RequestRefused(
+                    RequestErrorCode.IMPERSONATION_NOT_ALLOWED,
+                    "the client ${declared.qname.name} may not ask on behalf of a user",
+                )
+            }
+            val user =
+                when (val check = callers.checkToken(token)) {
+                    is CallerCheck.Refused -> throw unauthenticated(check.reason, "the user's token is not valid")
+                    is CallerCheck.Verified -> check.caller
+                }
+            // Otherwise a client could give its own token as the user's and pass for a person.
+            if (user.kind != TokenKind.PERSON) {
+                throw RequestRefused(
+                    RequestErrorCode.USER_NOT_ALLOWED,
+                    "the user's token is a service's, not a person's own",
+                    buildJsonObject { put("reason", "not_a_person") },
+                )
+            }
+            if (declared.userRoles.orEmpty().none { grants.holds(user, it) }) {
+                throw RequestRefused(
+                    RequestErrorCode.USER_NOT_ALLOWED,
+                    "the user holds none of the roles the client ${declared.qname.name} asks for",
+                )
+            }
+            return user
+        }
+
+        override fun admit(
+            request: RunRequest,
+            user: Caller?,
+        ): Admitted {
+            val (piece, deployment) = deployed(request)
+            WorkflowPieces.unsupported(bundle, piece, performers)?.let { throw it }
+            val takingPart = takingPart(deployment, user)
+            val identity = granted(piece.name, deployment)
+            approved(piece, deployment)
+            checkKey(piece, request.key)
+            request.callback?.let { checkCallback(it) }
+            return Admitted(
+                workflow =
+                    checkNotNull(piece.workflow(bundle.id))
+                        .copy(deadline = deployment.deadline?.let(BundleLoader::duration)),
+                fingerprint = piece.manifest.fingerprints.text,
+                deployment = deployment.qname.name,
+                mode = mode(deployment.runAs),
+                identity = identity,
+                user = takingPart,
+                dryRun = deployment.dryRun,
+            )
+        }
+
+        private fun deployed(request: RunRequest): Pair<LoadedPiece, WorkflowDeployment> {
+            val name = request.workflow ?: unknown("no recipe is served")
+            val piece =
+                bundle.pieces[name]?.takeIf { it.manifest.kind == PieceManifest.WORKFLOW }
+                    ?: unknown("no workflow $name is served")
+            val enabled = world.workflowDeployments.filter { it.workflow == name && it.enabled }
+            val deployment =
+                if (request.deployment != null) {
+                    enabled.firstOrNull { it.qname.name == request.deployment }
+                        ?: unknown("the workflow $name has no enabled deployment ${request.deployment}")
+                } else {
+                    enabled.singleOrNull()
+                        ?: unknown(
+                            if (enabled.isEmpty()) {
+                                "the workflow $name has no enabled deployment"
+                            } else {
+                                "the workflow $name has several enabled deployments; the request must name one"
+                            },
+                        )
+                }
+            return piece to deployment
+        }
+
+        private fun unknown(message: String): Nothing = throw RequestRefused(RequestErrorCode.WORKFLOW_UNKNOWN, message)
+
+        /** The user who takes part in the run: null as well where the deployment has no part for the one there is. */
+        private fun takingPart(
+            deployment: WorkflowDeployment,
+            user: Caller?,
+        ): Caller? {
+            val name = deployment.qname.name
+            return when (deployment.runAs) {
+                WorkflowRunAs.OnBehalfOf ->
+                    user ?: throw RequestRefused(
+                        RequestErrorCode.USER_REQUIRED,
+                        "the deployment $name runs on behalf of a user, and the request names none",
+                    )
+                is WorkflowRunAs.Identity ->
+                    if (user == null || deployment.userGatesWrites) {
+                        user
+                    } else {
+                        throw RequestRefused(
+                            RequestErrorCode.USER_NOT_ACCEPTED,
+                            "the deployment $name takes no request on behalf of a user",
+                        )
+                    }
+                WorkflowRunAs.Caller, WorkflowRunAs.Author -> null
+            }
+        }
+
+        /** The identity the run gets. What runs inside the workflow needs no grant of its own. */
+        private fun granted(
+            workflow: String,
+            deployment: WorkflowDeployment,
+        ): String? {
+            val runAs = grantable(deployment)
+            if (!grants.allowsWorkflow(caller, workflow, runAs)) {
+                noGrant("no grant lets ${caller.principal} run the workflow $workflow as ${runAs.wire}")
+            }
+            if (runAs is RunAsRef.Named) return runAs.identity
+            // As the author only where the author is an identity of the world.
+            return world.identities.firstOrNull { it.principal == bundle.author }?.name
+                ?: noGrant("the author of the served bundle is no identity of the world")
+        }
+
+        /** What the `as` of a grant must be. No text can grant a run as its caller or on behalf of a user. */
+        private fun grantable(deployment: WorkflowDeployment): RunAsRef =
+            when (val runAs = deployment.runAs) {
+                is WorkflowRunAs.Identity -> RunAsRef.Named(runAs.name)
+                WorkflowRunAs.Author -> RunAsRef.Author
+                WorkflowRunAs.OnBehalfOf, WorkflowRunAs.Caller ->
+                    noGrant("no grant can be written for a deployment that runs as ${mode(runAs)}")
+            }
+
+        private fun noGrant(message: String): Nothing = throw RequestRefused(RequestErrorCode.NO_GRANT, message)
+
+        private fun approved(
+            piece: LoadedPiece,
+            deployment: WorkflowDeployment,
+        ) {
+            val asked =
+                bundle.approvalsOf.getValue(piece.name) +
+                    NeededApproval(
+                        "deployment",
+                        deployment.qname.name,
+                        bundle.deploymentFps.getValue(deployment.qname.name),
+                    )
+            val given = approvals.snapshot(asked.map { it.name }.distinct())
+            val missing =
+                asked.firstOrNull { !it.served || !given.approved(it.kind, it.name, it.fingerprint) } ?: return
+            throw RequestRefused(
+                RequestErrorCode.NOT_APPROVED,
+                if (missing.served) {
+                    "the ${missing.kind} ${missing.name} is not approved as it is served"
+                } else {
+                    "the ${missing.kind} ${missing.name} is not served as the piece that uses it names it"
+                },
+                buildJsonObject {
+                    put("kind", missing.kind)
+                    put("name", missing.name)
+                    put("fingerprint", missing.fingerprint)
+                },
+            )
+        }
+
+        private fun checkKey(
+            piece: LoadedPiece,
+            key: JsonObject,
+        ) {
+            val problems = RequestKey.problems(checkNotNull(piece.manifest.workflow).request, key)
+            if (problems.isEmpty()) return
+            throw RequestRefused(
+                RequestErrorCode.KEY_INVALID,
+                "the key does not fit the request the workflow declares: ${problems.joinToString("; ")}",
+                buildJsonObject { put("problems", JsonArray(problems.map(::JsonPrimitive))) },
+            )
+        }
+
+        private fun checkCallback(callback: RunRequest.Callback) {
+            if (declared.delivery != "callback") {
+                throw RequestRefused(
+                    RequestErrorCode.CALLBACK_ADDRESS_NOT_ALLOWED,
+                    "the client ${declared.qname.name} fetches its results; it is sent none",
+                    buildJsonObject { put("delivery", declared.delivery) },
+                )
+            }
+            if (declared.callbackAddresses.any { CallbackAddress.isUnder(callback.address, it) }) return
+            throw RequestRefused(
+                RequestErrorCode.CALLBACK_ADDRESS_NOT_ALLOWED,
+                "the callback's address is under none the client ${declared.qname.name} may use",
+            )
+        }
+    }
+
+    private companion object {
+        fun mode(runAs: WorkflowRunAs): String =
+            when (runAs) {
+                is WorkflowRunAs.Identity -> "identity"
+                WorkflowRunAs.OnBehalfOf -> "on_behalf_of"
+                WorkflowRunAs.Caller -> "caller"
+                WorkflowRunAs.Author -> "author"
+            }
+    }
+}
+
+/** A workflow together with every workflow it runs. */
+internal object WorkflowPieces {
+    /** The workflow, then those it runs, each once. The load has checked that they are there. */
+    private fun withCalled(
+        bundle: Bundle,
+        piece: LoadedPiece,
+        prefix: String = "",
+        seen: MutableSet<String> = mutableSetOf(),
+    ): List<Pair<String, LoadedPiece>> {
+        if (!seen.add(piece.name)) return emptyList()
+        return listOf(prefix to piece) +
+            piece.steps.filter { it.kind == WorkflowStep.DO }.flatMap { step ->
+                withCalled(
+                    bundle,
+                    bundle.pieces.getValue(checkNotNull(step.workflow).name),
+                    "$prefix${step.path}/",
+                    seen,
+                )
+            }
+    }
+
+    /**
+     * The refusal of a workflow with a step that cannot be performed, its own or one of a workflow it runs. A loop and a
+     * call that is answered later are not built, whatever the performers say: a loop would do its work once, and the
+     * call would be sent again when its answer comes.
+     */
+    fun unsupported(
+        bundle: Bundle,
+        piece: LoadedPiece,
+        performers: Performers,
+    ): RequestRefused? {
+        for ((prefix, p) in withCalled(bundle, piece)) {
+            for (step in p.steps) {
+                val lacks =
+                    when {
+                        step.kind == WorkflowStep.FOR_EACH -> "a loop cannot be run yet"
+                        step.mode != null && step.mode != "sync" -> "a call that is answered later cannot be made yet"
+                        else -> performers.lacks(step)
+                    } ?: continue
+                val path = prefix + (step.path ?: step.name ?: step.id)
+                return RequestRefused(
+                    RequestErrorCode.WORKFLOW_NOT_SUPPORTED,
+                    "this version of the service cannot perform the step $path: $lacks",
+                    buildJsonObject {
+                        put("step", path)
+                        put("lacks", lacks)
+                    },
+                )
+            }
+        }
+        return null
+    }
+}

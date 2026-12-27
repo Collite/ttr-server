@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import org.slf4j.LoggerFactory
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.journal.NUL
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.readCommitted
+import java.time.Instant
+import java.time.ZoneOffset
+import javax.sql.DataSource
+
+/** `automation.admission_refusals`: what a caller whose token verified was refused. */
+class AdmissionRefusals(
+    private val db: DataSource,
+) {
+    /** The caller gets its refusal also when it cannot be recorded. */
+    fun record(
+        caller: Caller,
+        asked: Asked,
+        code: String,
+    ) {
+        try {
+            db.readCommitted { c ->
+                c.exec(
+                    "INSERT INTO automation.admission_refusals (client, principal, request_id, workflow, code) " +
+                        "VALUES (?, ?, ?, ?, ?)",
+                    caller.client()?.let(::short),
+                    short(caller.principal),
+                    asked.requestId?.let(::short),
+                    asked.workflow?.let(::short),
+                    code,
+                )
+            }
+        } catch (e: Exception) {
+            log.error("automation: the refusal {} of a request could not be recorded", code, e)
+        }
+    }
+
+    /** Deletes what is older than [until]. */
+    fun purge(until: Instant): Int =
+        db.readCommitted {
+            it.exec("DELETE FROM automation.admission_refusals WHERE at <= ?", until.atOffset(ZoneOffset.UTC))
+        }
+
+    /** What could be read of a request, whether it was a good one or not. */
+    data class Asked(
+        val requestId: String? = null,
+        val workflow: String? = null,
+    )
+
+    private fun short(text: String) = text.filter { it != NUL }.take(MAX)
+
+    private companion object {
+        /** A refused request may hold a text of any length. */
+        const val MAX = 200
+        val log = LoggerFactory.getLogger(AdmissionRefusals::class.java)
+    }
+}

@@ -5,12 +5,15 @@ import com.typesafe.config.Config
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.api.RequestErrorCode
+import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
@@ -85,6 +88,28 @@ fun write(
     perform: (StepCall) -> StepAnswer = { StepAnswer.Done() },
 ) = Step("procedure", write = true, retryable = retryable, operation = "demo.orders.release", perform = perform)
 
+/** Stands for admission: every client may ask for every workflow there is, and nobody asks on behalf of a user. */
+class EveryClient(
+    private val workflows: Workflows,
+) : Admission {
+    override fun client(caller: Caller) =
+        object : ClientAdmission {
+            override val client = caller.requireClient()
+
+            override fun user(token: String?): Caller? = null
+
+            override fun admit(
+                request: RunRequest,
+                user: Caller?,
+            ) = Admitted(
+                request.workflow?.let(workflows::named)
+                    ?: throw RequestRefused(RequestErrorCode.WORKFLOW_UNKNOWN, "no such workflow"),
+            )
+        }
+}
+
+fun RunRequest.body(): String = Json.encodeToString(RunRequest.serializer(), this)
+
 /** The service's own classes on the specs' PostgreSQL, with the settings that ship unless a spec says otherwise. */
 class WorkflowRig(
     val workflows: Workflows,
@@ -93,15 +118,16 @@ class WorkflowRig(
     /** What the engine uses, when that is not what the spec looks at the database with. */
     engineDb: Config = LedgerTestDb.config,
     val service: DataSource = db,
+    admission: Admission = EveryClient(workflows),
 ) : AutoCloseable {
     val engine = WorkflowEngine(engineDb, service, workflows, config)
-    val runs = WorkflowRuns(workflows, engine, db, Duration.ofMinutes(2))
+    val runs = WorkflowRuns(admission, engine, db, Duration.ofMinutes(2))
 
     fun request(
         id: String,
         order: Int = 1,
         workflow: String = WORKFLOW,
-    ): UUID = runs.request(CALLER, RunRequest(workflow, key = key(order), requestId = id)).id
+    ): UUID = runs.request(CALLER, RunRequest(workflow, key = key(order), requestId = id).body()).id
 
     fun result(run: UUID): JsonObject? = runs.read(CALLER, run.toString()).result
 

@@ -19,6 +19,17 @@ outside this repo could notice is in.
 - **`metadata`: a slow HTTP model source is given up at its deadline.** With a source of `type = http` whose answer came slowly,
   the read could last until the answer ended, past `read-timeout-ms`, and hold the refresh for as long. One limit stays: in
   an answer with a length or in chunks, a read that began just before the deadline can last one more `read-timeout-ms`.
+- **`automation`: a request for a workflow run is checked before it starts.** The world must declare the client
+  (`def client`), a deployment and a grant, and everything the run uses must be approved. `POST /automation/requests` has new
+  answers for it, all listed in the [reference](docs/reference/units/automation.md#who-may-ask-for-a-run). A client that may
+  impersonate sends its user's token in `X-Ttr-On-Behalf-Of`. No run starts yet: a workflow that is served and deployed is
+  answered `501 workflow_not_supported`, which was `404 workflow_unknown`. `dryRun` and `slot` in a request are
+  refused with `400`; before, they were passed over.
+- **`automation`: approvals of workflows, rule sets and shared contexts.** `POST /automation/dev/approvals` takes them, and no
+  longer takes `program`; `scripts/approve-all.sh` sends none. Approvals of programs that are stored stay.
+- **`automation`: more is checked when a commit is loaded.** Refused are now: a step whose activity is of another kind, a loop
+  without its closing task, a task that waits for nothing or is of a kind no step has, one client id declared twice, two
+  deployments of one name, a deadline that cannot be read. The database gets a new table, `automation.admission_refusals`.
 - **`automation`: only bundles of version 5 are loaded.** A bundle whose `manifest.json` has `schemaVersion` 3 or 4 is passed
   over and named in the warnings of `POST /automation/refresh` (a new field of its answer), the descriptor and the log; the
   rest of the commit loads. A deployment whose program runs such a recipe is no longer served. A bundle of version 5 that is
