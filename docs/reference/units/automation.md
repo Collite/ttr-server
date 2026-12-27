@@ -307,7 +307,13 @@ that run starts**, on any replica. The answer comes at once and the run ends a l
 
 The same cancel again answers the same and changes nothing. A run that has ended answers with its result, which stays as it is; the
 protocol notes each such call in the section `addendum`. For an id this client has not used nothing is recorded, and a request
-sent later with that id runs. The cancel is answered under the pause. A replica that is stopping refuses it with `503 draining`:
+sent later with that id runs.
+
+**A `404` by request id, of the cancel or of the read, says that no run with that id was stored at that moment.** A request that is
+still being admitted is not stored yet, and its run starts afterwards. If the answer to a request was lost, send the request again,
+which starts nothing twice, and then read or cancel.
+
+The cancel is answered under the pause. A replica that is stopping refuses it with `503 draining`:
 send it again.
 
 **In the protocol.** The section `cancel` has when the cancel came and the principal that asked. The section `admission` of every run
