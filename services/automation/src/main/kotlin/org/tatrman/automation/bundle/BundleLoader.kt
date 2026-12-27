@@ -7,7 +7,10 @@ import org.tatrman.automation.identity.GrantDecl
 import org.tatrman.automation.identity.IdentityDecl
 import org.tatrman.automation.identity.RoleDecl
 import org.tatrman.automation.identity.Who
+import org.tatrman.automation.identity.WorkflowGrantDecl
+import org.tatrman.ttr.metadata.model.AutomationDuration
 import org.tatrman.ttr.metadata.model.AutomationSchema
+import org.tatrman.ttr.metadata.model.GrantObject
 import org.tatrman.ttr.metadata.model.GrantWho
 import org.tatrman.ttr.metadata.model.Model
 import org.tatrman.ttr.metadata.model.ModelDescriptor
@@ -24,6 +27,7 @@ import org.tatrman.ttr.metadata.source.LocalFsStorage
 import org.tatrman.ttr.metadata.source.ModelStorage
 import org.tatrman.ttr.metadata.source.StorageFile
 import org.tatrman.ttr.semantics.RemovedConstructs
+import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -134,6 +138,7 @@ open class BundleLoader(
                 deploymentWorlds[name] = scope.name
             }
         }
+        findings += workflowMembers(scopes.values, declared, read.pieces, warnings)
         for (p in programs.values) {
             val recipe = p.recipe
             if (recipe != null && recipe !in recipes && recipe !in read.recipeNames) {
@@ -168,7 +173,11 @@ open class BundleLoader(
                     deploymentWorlds = deploymentWorlds,
                     worlds = scopes,
                     programFps = programs.mapValues { Fingerprints.program(it.value) },
-                    deploymentFps = deployments.mapValues { Fingerprints.deployment(it.value) },
+                    deploymentFps =
+                        deployments.mapValues { Fingerprints.deployment(it.value) } +
+                            scopes.values.flatMap { it.workflowDeployments }.associate {
+                                it.qname.name to Fingerprints.deployment(it)
+                            },
                     warnings = warnings,
                     deployedProcesses =
                         if (kind ==
@@ -195,6 +204,35 @@ open class BundleLoader(
                 )
                 read.passedOver.values.forEach { why -> log.warn("automation: {}", why) }
             }
+    }
+
+    /** What is wrong with the clients and the deployments of workflows; [declared] are the deployments' names so far. */
+    private fun workflowMembers(
+        worlds: Collection<WorldScope>,
+        declared: MutableSet<String>,
+        pieces: Map<String, LoadedPiece>,
+        warnings: MutableList<String>,
+    ): List<String> {
+        val findings = mutableListOf<String>()
+        for (d in worlds.flatMap { it.workflowDeployments }) {
+            val name = d.qname.name
+            if (!declared.add(name)) findings += "deployment $name: declared twice"
+            val deadline = d.deadline
+            if (deadline != null && duration(deadline) == null) {
+                findings += "deployment $name: its deadline cannot be read here: ${deadline.amount} ${deadline.unit}"
+            }
+            if (pieces[d.workflow]?.manifest?.kind != PieceManifest.WORKFLOW) {
+                warnings += "deployment $name: the workflow ${d.workflow} is not loaded; it cannot be asked for"
+            }
+        }
+        // A token names its client by this id alone, so the id must lead to one client.
+        findings +=
+            worlds
+                .flatMap { it.clients }
+                .groupBy { it.keycloakClient }
+                .filterValues { it.size > 1 }
+                .map { (id, clients) -> "the client $id is declared twice (${clients.joinToString { it.qname.name }})" }
+        return findings
     }
 
     /** The recipes of the commit that can be evaluated. This service reads none yet. */
@@ -338,6 +376,12 @@ open class BundleLoader(
                             resolveKind = resolve?.tag,
                         )
                     },
+                clients = w.clients,
+                workflowDeployments = w.workflowDeployments,
+                workflowGrants =
+                    w.workflowGrants
+                        .filter { it.on == GrantObject.WORKFLOW }
+                        .map { WorkflowGrantDecl(who(it.who), it.name, runAs(it.runAs)) },
                 executors = w.executors.mapNotNull { x -> x.extendsRef?.let { x.qname.name to it } }.toMap(),
             )
 
@@ -351,17 +395,36 @@ open class BundleLoader(
         fun grants(w: World): List<GrantDecl> =
             w.grants.map { g ->
                 GrantDecl(
-                    who =
-                        when (val who = g.who) {
-                            is GrantWho.Role -> Who.Role(who.name)
-                            is GrantWho.User -> Who.User(who.name)
-                            is GrantWho.Identity -> Who.Identity(who.name)
-                            GrantWho.Anyone -> Who.Anyone
-                        },
+                    who = who(g.who),
                     program = g.program ?: GrantDecl.ANY_PROGRAM,
                     runAs = runAs(g.runAs),
                 )
             }
+
+        private fun who(who: GrantWho): Who =
+            when (who) {
+                is GrantWho.Role -> Who.Role(who.name)
+                is GrantWho.User -> Who.User(who.name)
+                is GrantWho.Identity -> Who.Identity(who.name)
+                GrantWho.Anyone -> Who.Anyone
+            }
+
+        /** Null for a unit this service does not know, and for no time at all. */
+        fun duration(d: AutomationDuration): Duration? {
+            val millis = MILLIS[d.unit]?.let { BigDecimal(d.amount.toString()) * it } ?: return null
+            return runCatching { Duration.ofMillis(millis.toBigInteger().longValueExact()) }
+                .getOrNull()
+                ?.takeIf { it > Duration.ZERO }
+        }
+
+        private val MILLIS =
+            mapOf(
+                "milliseconds" to BigDecimal.ONE,
+                "seconds" to BigDecimal(1_000),
+                "minutes" to BigDecimal(60_000),
+                "hours" to BigDecimal(3_600_000),
+                "days" to BigDecimal(86_400_000),
+            )
 
         fun runAs(r: RunAsRef): GrantRunAs =
             when (r) {

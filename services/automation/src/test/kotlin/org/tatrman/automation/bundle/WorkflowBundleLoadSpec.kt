@@ -223,6 +223,13 @@ class WorkflowBundleLoadSpec :
             }
         }
 
+        fun Path.withTask(
+            kind: String,
+            id: String,
+        ) = editBpmn("release_order") {
+            it.replace("<endEvent id=\"ttr_end\">", "<$kind id=\"$id\"/><endEvent id=\"ttr_end\">")
+        }
+
         "a call without a name is checked too" {
             refusal {
                 edit(manifest("release_order")) { text ->
@@ -258,9 +265,88 @@ class WorkflowBundleLoadSpec :
                 )
         }
 
+        "a step whose activity is of another kind refuses the commit" {
+            fun swapped(
+                name: String,
+                step: String,
+                from: String,
+                to: String,
+            ) = refusal {
+                editBpmn(name) { text ->
+                    val start = text.indexOf("<$from id=\"$step\"")
+                    check(start >= 0) { "$step is no $from in $text" }
+                    val tag = text.indexOf('>', start)
+                    val end = if (text[tag - 1] == '/') tag else text.indexOf("</$from>", start)
+                    text
+                        .replaceRange(
+                            end,
+                            end + (
+                                if (end ==
+                                    tag
+                                ) {
+                                    0
+                                } else {
+                                    "</$from>".length
+                                }
+                            ),
+                            if (end == tag) "" else "</$to>",
+                        ).replaceRange(start, start + "<$from".length, "<$to")
+                }
+            }
+            swapped("release_order", "read_tail", "serviceTask", "callActivity") shouldBe
+                listOf(
+                    "bundle release_order: the call read_tail has an activity of another kind in the process " +
+                        WorkflowBundles.RELEASE_ORDER,
+                )
+            swapped("settle_order", "answer", "callActivity", "serviceTask") shouldBe
+                listOf(
+                    "bundle settle_order: the do answer has an activity of another kind in the process " +
+                        WorkflowBundles.SETTLE_ORDER,
+                )
+        }
+
+        "a loop without the task after it refuses the commit" {
+            refusal { editBpmn("release_all") { it.replace("per_order__close", "per_order_close") } } shouldBe
+                listOf(
+                    "bundle release_all: the loop per_order has no task per_order__close in the process " +
+                        WorkflowBundles.RELEASE_ALL,
+                    "bundle release_all: the process ${WorkflowBundles.RELEASE_ALL} has the activity " +
+                        "per_order_close, which is no step of the manifest",
+                )
+        }
+
+        "a task that waits for no call answered later refuses the commit" {
+            for (id in listOf("extra", "extra__wait", "read_tail__wait")) {
+                refusal { withTask("receiveTask", id) } shouldBe
+                    listOf(
+                        "bundle release_order: the process ${WorkflowBundles.RELEASE_ORDER} waits at $id, " +
+                            "which belongs to no call that is answered later",
+                    )
+            }
+        }
+
+        "a task that waits for a call answered later loads" {
+            val dir = WorkflowBundles.copy()
+            dir.edit(manifest("release_order")) { it.replace("\"mode\": \"sync\"", "\"mode\": \"async\"") }
+            dir.withTask("receiveTask", "read_tail__wait")
+            WorkflowBundles.load(dir).pieces.keys shouldContain "release_order"
+        }
+
+        "every other kind of task refuses the commit, also under a step's name" {
+            for (kind in listOf("task", "userTask", "scriptTask", "sendTask", "manualTask", "businessRuleTask")) {
+                refusal { withTask(kind, "extra") } shouldBe
+                    listOf(
+                        "bundle release_order: the process ${WorkflowBundles.RELEASE_ORDER} has the task extra, " +
+                            "which is of a kind no step has",
+                    )
+            }
+        }
+
         "a task of a step is found by the end of its id, whatever the step is called" {
             val dir = WorkflowBundles.copy()
-            dir.edit(manifest("release_order")) { it.replace("\"read_tail\"", "\"a_\"") }
+            dir.edit(manifest("release_order")) {
+                it.replace("\"read_tail\"", "\"a_\"").replace("\"mode\": \"sync\"", "\"mode\": \"async\"")
+            }
             dir.editBpmn("release_order") {
                 it
                     .replace("\"read_tail\"", "\"a_\"")

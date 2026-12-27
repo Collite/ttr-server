@@ -9,7 +9,7 @@
 # (tests/) answers `409 golden-required` and stays unapproved — its deployments stay stale, as they should.
 # Never a production tool: production approvals are the ops console's (P4).
 #
-# Per served recipe: one `recipe` and one `values` approval; per program and per deployment: one approval of its fp.
+# Per served recipe: one `recipe` and one `values` approval; per deployment: one approval of its fp.
 # Re-running is harmless (an identical approval is answered as is).
 #
 # Usage:
@@ -60,7 +60,6 @@ bodies=$(jq -c --arg note "$note" '
     | {objectKind: "recipe", object: .name, fps: {text: .fingerprints.text, values: .fingerprints.values}} as $r
     | ($r + {kind: "recipe"}), ($r + {kind: "values"})
   ),
-  ((.programs // [])[] | {objectKind: "program", object: .name, kind: "program", fps: {fp: .fingerprint}}),
   ((.deployments // [])[] | {objectKind: "deployment", object: .name, kind: "deployment", fps: {fp: .fingerprint}})
   | . + {note: $note}' <<<"$desc") || {
   echo "approve-all: the descriptor is not the GET /automation/ shape" >&2

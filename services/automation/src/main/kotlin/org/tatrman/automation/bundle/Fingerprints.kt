@@ -4,6 +4,8 @@ package org.tatrman.automation.bundle
 import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.ttr.metadata.model.AutomationProgram
 import org.tatrman.ttr.metadata.model.RunAsRef
+import org.tatrman.ttr.metadata.model.WorkflowDeployment
+import org.tatrman.ttr.metadata.model.WorkflowRunAs
 import org.tatrman.ttr.metadata.model.WorldDeployment
 import org.tatrman.ttr.parser.model.AutoValue
 import java.security.MessageDigest
@@ -47,6 +49,37 @@ object Fingerprints {
                 "{" + entries(d.properties) + "}",
             ).joinToString("\n"),
         )
+
+    /**
+     * The deployment of a workflow: each property it can have, always in this order, whether it is written or not; then
+     * any other one that is written, by name. The order of the text and a comment do not count.
+     */
+    fun deployment(d: WorkflowDeployment): String =
+        sha256(
+            listOf(
+                "deployment ${d.qname.name}",
+                "workflow=${d.workflow}",
+                "run_as=${runAsWire(d.runAs)}",
+                "user=${if (d.userGatesWrites) "gates_writes" else null}",
+                "deadline=${d.deadline?.let { "${number(it.amount)} ${it.unit}" }}",
+                "enabled=${d.enabled}",
+                "dry_run=${d.dryRun}",
+                "review={${d.review.toSortedMap().entries.joinToString(", ") { "${it.key}: ${it.value}" }}}",
+                "target=${d.target}",
+                "{" + entries(d.properties.filter { it.first !in OF_A_WORKFLOW }.sortedBy { it.first }) + "}",
+            ).joinToString("\n"),
+        )
+
+    private val OF_A_WORKFLOW =
+        setOf("workflow", "run_as", "user", "deadline", "enabled", "dry_run", "review", "target")
+
+    private fun runAsWire(r: WorkflowRunAs): String =
+        when (r) {
+            is WorkflowRunAs.Identity -> "identity.${r.name}"
+            WorkflowRunAs.OnBehalfOf -> "on_behalf_of"
+            WorkflowRunAs.Caller -> "caller"
+            WorkflowRunAs.Author -> "author"
+        }
 
     fun runAsWire(r: RunAsRef): String =
         when (r) {

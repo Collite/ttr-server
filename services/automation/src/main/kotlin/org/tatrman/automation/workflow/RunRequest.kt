@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -63,13 +64,41 @@ data class RunRequest(
     }
 
     companion object {
+        private val JSON = Json { ignoreUnknownKeys = true }
+
+        /** Fields of the contract that this version does not take: passed over, a dry run would write. */
+        private val NOT_YET = listOf("dryRun", "slot")
+
+        /** A body as it was sent; refused with 400 unless it is a request. */
+        fun parse(body: String): RunRequest {
+            val request =
+                try {
+                    val json = JSON.parseToJsonElement(body) as? JsonObject ?: refuse("the body must be a JSON object")
+                    NOT_YET.firstOrNull { it in json }?.let {
+                        refuse(
+                            "$it is not taken by this version of the service",
+                        )
+                    }
+                    JSON.decodeFromJsonElement(serializer(), json)
+                } catch (e: IllegalArgumentException) {
+                    refuse("the body is not a request: ${e.message?.lineSequence()?.first()}")
+                }
+            request.check()
+            return request
+        }
+
         private const val MAX_REQUEST_ID = 200
         private const val MAX_ORIGIN = 500
 
         /** The length a number may have, and the size of its exponent: far inside what the ledger's jsonb holds. */
         private const val MAX_DIGITS = 1000
 
-        private fun refuse(message: String): Nothing = throw AutomationException(ErrorCode.BAD_REQUEST, message)
+        private fun refuse(message: String): Nothing =
+            throw AutomationException(
+                ErrorCode.BAD_REQUEST,
+                message,
+                JsonObject(mapOf("problem" to JsonPrimitive(message))),
+            )
 
         private fun texts(value: JsonElement): Sequence<String> =
             when (value) {

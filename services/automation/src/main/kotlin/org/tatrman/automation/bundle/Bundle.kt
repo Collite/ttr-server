@@ -4,8 +4,11 @@ package org.tatrman.automation.bundle
 import org.tatrman.automation.identity.GrantDecl
 import org.tatrman.automation.identity.IdentityDecl
 import org.tatrman.automation.identity.RoleDecl
+import org.tatrman.automation.identity.WorkflowGrantDecl
 import org.tatrman.ttr.metadata.model.AutomationProgram
 import org.tatrman.ttr.metadata.model.Model
+import org.tatrman.ttr.metadata.model.WorkflowDeployment
+import org.tatrman.ttr.metadata.model.WorldClient
 import org.tatrman.ttr.metadata.model.WorldDeployment
 import java.nio.file.Path
 import java.time.Instant
@@ -76,6 +79,10 @@ data class WorldScope(
     val grants: List<GrantDecl>,
     val executors: Map<String, String>,
     val roles: List<RoleDecl>,
+    /** The applications that may ask for runs. */
+    val clients: List<WorldClient> = emptyList(),
+    val workflowDeployments: List<WorkflowDeployment> = emptyList(),
+    val workflowGrants: List<WorkflowGrantDecl> = emptyList(),
 )
 
 /**
@@ -128,6 +135,12 @@ data class Bundle(
             BundlePreparation(model, packages, loadedAt)
         }
     }
+
+    /** What must be approved for a run of each workflow, beside its deployment. */
+    val approvalsOf: Map<String, List<NeededApproval>> =
+        pieces
+            .filterValues { it.manifest.kind == PieceManifest.WORKFLOW }
+            .mapValues { NeededApprovals.of(it.value, pieces) }
 
     internal fun withSharedPreparation(): Bundle = copy(preparation = prepared)
 
