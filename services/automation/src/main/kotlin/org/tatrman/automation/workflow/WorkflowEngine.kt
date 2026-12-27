@@ -30,7 +30,7 @@ class WorkflowEngine(
     service: DataSource,
     private val workflows: Workflows,
     private val config: WorkflowConfig,
-    pause: Pause = Pause(service),
+    pause: Pause,
     sessionSql: String = NO_TIMEOUTS,
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(WorkflowEngine::class.java)

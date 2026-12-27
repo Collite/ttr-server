@@ -70,7 +70,7 @@ class WriteGateSpec :
             block: (WorkflowRig, Journal, UUID) -> Unit,
         ) = WorkflowRig.rig(StandIns(mapOf("release" to step)), start = false) { rig ->
             rig.workflows.all().forEach(rig.engine::deploy)
-            block(rig, Journal(rig.db, "replica-0"), rig.request("r", dry = dry))
+            block(rig, Journal(rig.db, "replica-0", rig.pause), rig.request("r", dry = dry))
         }
 
         for (cause in Holds.entries) {

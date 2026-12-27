@@ -86,7 +86,7 @@ internal fun protocol(
 class Journal(
     private val db: DataSource,
     private val replica: String,
-    pause: Pause = Pause(db),
+    pause: Pause,
 ) {
     private val log = LoggerFactory.getLogger(Journal::class.java)
     private val gate = Gate(pause)

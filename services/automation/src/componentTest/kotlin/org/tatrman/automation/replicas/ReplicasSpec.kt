@@ -257,6 +257,31 @@ class ReplicasSpec :
             }
         }
 
+        "a replica that its installation has paused sends no write and refuses requests" {
+            Replica("r0", dir, realm, "automation.engine.threads = 1").use { a ->
+                a.ready()
+                val runs = (1..4).map { a.request("static-$it") }
+                val inFlight = await("a write is in flight") { runs.singleOrNull(a::entered) }
+                val waiting = runs - inFlight
+                Replica("r1", dir, realm, "automation.paused = true").use { b ->
+                    b.ready().open()
+                    // The runs in its queue go to the other replica.
+                    a.terminate()
+                    for (run in waiting) {
+                        val result = b.sealed(run, Duration.ofSeconds(20))
+                        result.getValue("failure").jsonObject.text("kind") shouldBe "paused"
+                        b.entered(run) shouldBe false
+                    }
+                    val refused = b.post("/automation/requests", "not read")
+                    refused.statusCode() shouldBe 503
+                    refused.body() shouldContain "\"paused\""
+                    json(b.get("/automation/health").body()).text("paused") shouldBe "true"
+                    a.open()
+                    b.sealed(inFlight, Duration.ofSeconds(20)).text("status") shouldBe "done"
+                }
+            }
+        }
+
         "a replica whose staging is a directory of its own does not start beside others" {
             Replica("r0", dir, realm, "automation.replicas = 2").use { a ->
                 withClue("it must not go on") { a.ended(Duration.ofSeconds(60)) shouldBe true }

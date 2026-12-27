@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.runner.CallOutcome
 import org.tatrman.ttr.metadata.model.OperationReturn
 import shared.libs.db.common.DatabaseConnection
@@ -142,7 +143,7 @@ object KilledCalls {
         val db = HeldProcess.database(host, port)
         val service = DatabaseConnection(db).also { it.init() }.getDataSource()
         val workflows = Calls.valueOf(calls).workflows(Path.of(dir), stay = true)
-        WorkflowEngine(db, service, workflows, WorkflowConfig("replica-0")).start()
+        WorkflowEngine(db, service, workflows, WorkflowConfig("replica-0"), Pause(service)).start()
         Thread.sleep(Long.MAX_VALUE)
     }
 }
