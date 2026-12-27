@@ -87,7 +87,7 @@ class ServicePerformers(
                     val scope = RunScopes.read(c, call.run, bundle)
                     val limit = step.timeout?.duration() ?: defaults.timeout
                     Sends(step.sends ?: defaults.retry, limit, repeatable = true, write = false)
-                        .perform({ limit, so -> call.leave(null, limit, so) }) { attempt, rest ->
+                        .perform(call.sends(null)) { attempt, rest ->
                             queries.send(bundle, operation, step, scope, arguments, attempt, rest)
                         }
                 } catch (e: ValueException) {

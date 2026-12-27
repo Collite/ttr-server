@@ -14,6 +14,7 @@ import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.Journal
+import org.tatrman.automation.journal.Pause
 import java.sql.Connection
 import java.time.Duration
 import java.util.UUID
@@ -29,6 +30,7 @@ class WorkflowEngine(
     service: DataSource,
     private val workflows: Workflows,
     private val config: WorkflowConfig,
+    pause: Pause = Pause(service),
     sessionSql: String = NO_TIMEOUTS,
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(WorkflowEngine::class.java)
@@ -81,7 +83,7 @@ class WorkflowEngine(
             isJobExecutorActivate = false
             beans =
                 mapOf<Any, Any>(
-                    "ttrStep" to TtrStep(workflows, Journal(service, config.replica), internals),
+                    "ttrStep" to TtrStep(workflows, Journal(service, config.replica, pause), internals),
                     "ttrRuns" to TtrRuns(workflows, sealing),
                     "ttrRound" to TtrRound(sealing),
                 )

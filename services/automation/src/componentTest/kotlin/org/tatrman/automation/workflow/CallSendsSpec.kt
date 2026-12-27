@@ -44,7 +44,7 @@ class CallSendsSpec :
             val key = "${call.run}/${call.path}"
             val outcomes = Outcomes(mapOf("0" to OperationReturn.Done), null)
             Sends(3, Duration.ofSeconds(20), keyed, write = true)
-                .perform({ limit, so -> call.leave(key.takeIf { keyed }, limit, so) }) { _, rest ->
+                .perform(call.sends(key.takeIf { keyed })) { _, rest ->
                     val args = if (keyed) listOf(NamedValue("action_id", "text", key)) else emptyList()
                     outcomes.sent(runBlocking { door.call(doorCall(key, args, rest)) }) { JsonObject(emptyMap()) }
                 }
@@ -226,7 +226,7 @@ class CallSendsSpec :
                         counted = true,
                     ) { call ->
                         Sends(3, Duration.ofSeconds(60), repeatable = true, write = true)
-                            .perform({ limit, so -> call.leave("k", limit, so) }) { attempt, _ ->
+                            .perform(call.sends("k")) { attempt, _ ->
                                 val outcome =
                                     if (attempt == 1) {
                                         firstLeft.countDown()

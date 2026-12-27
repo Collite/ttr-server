@@ -224,8 +224,10 @@ class SendsSpec :
                 listOf(
                     SoFar(),
                     SoFar(1, met = json("""{"message": "no worker"}""")),
-                    SoFar(2, json("""{"why": "no_answer"}"""), json("""{"message": "cut"}""")),
+                    SoFar(2, json("""{"message": "cut"}""")),
                 )
+            // Before each wait the ledger has what became of the send before it.
+            rig.kept shouldContainExactly listOf(1 to NOT_SENT.otherwise, 2 to LOST.otherwise)
         }
 
         "an answer says which send it speaks of, and the target's own answer speaks of the write" {
@@ -315,6 +317,7 @@ private class Rig(
     val sent = mutableListOf<Int>()
     val rests = mutableListOf<Duration>()
     val told = mutableListOf<SoFar>()
+    val kept = mutableListOf<Pair<Int, StepAnswer>>()
 
     /** The number the last answer carries, when it speaks only of this entry's sends. */
     var own: Int? = null
@@ -325,14 +328,26 @@ private class Rig(
     fun perform(vararg script: Sent): StepAnswer {
         val left = script.toMutableList()
         val counting =
-            Counting { limit, so ->
-                told += so
-                clock += Duration.ofSeconds(slow).toNanos()
-                while (before + 1 in others) before++
-                when {
-                    before + 1 == overAt -> Leave.Over("failed")
-                    limit != null && before >= limit -> Leave.NoneLeft(before, "restart")
-                    else -> Leave.Go(++before, "restart", runRest)
+            object : Counting {
+                override fun leave(
+                    limit: Int?,
+                    so: SoFar,
+                ): Leave {
+                    told += so
+                    clock += Duration.ofSeconds(slow).toNanos()
+                    while (before + 1 in others) before++
+                    return when {
+                        before + 1 == overAt -> Leave.Over("failed")
+                        limit != null && before >= limit -> Leave.NoneLeft(before, "restart")
+                        else -> Leave.Go(++before, "restart", runRest)
+                    }
+                }
+
+                override fun met(
+                    attempt: Int,
+                    answer: StepAnswer,
+                ) {
+                    kept += attempt to answer
                 }
             }
         val answer =

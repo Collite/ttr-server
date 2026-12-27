@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.delivery.Sealing
+import org.tatrman.automation.identity.RunAsRef
+import org.tatrman.automation.identity.RunIdentity
+import org.tatrman.automation.journal.Entry
+import org.tatrman.automation.journal.Journal
+import org.tatrman.automation.journal.Pause
+import org.tatrman.automation.runner.CallOutcome
+import org.tatrman.automation.runner.DoorCall
+import org.tatrman.automation.runner.NamedValue
+import org.tatrman.automation.runner.StandInDoor
+import org.tatrman.automation.runner.StandInDoor.Meets
+import org.tatrman.ttr.metadata.model.OperationReturn
+import java.sql.SQLException
+import java.time.Duration
+import java.util.UUID
+
+/** The one check before a step and before each send of a write. The door shows that nothing left. */
+class WriteGateSpec :
+    StringSpec({
+        val done = CallOutcome.Returned(0, emptyMap())
+        val lost = Meets.LostAnswer(done)
+        val noWorker = Meets.Answer(CallOutcome.NotSent("no worker", again = true))
+
+        fun release(
+            door: StandInDoor,
+            keyed: Boolean = true,
+            between: (UUID) -> Unit = {},
+        ) = Step("call", write = true, retryable = keyed, operation = "demo.orders.release", counted = true) { call ->
+            val key = "${call.run}/${call.path}".takeIf { keyed }
+            val outcomes = Outcomes(mapOf("0" to OperationReturn.Done), null)
+            Sends(3, Duration.ofSeconds(20), keyed, write = true, pause = { between(call.run) })
+                .perform(call.sends(key)) { _, rest ->
+                    outcomes.sent(runBlocking { door.call(callOf(key, rest)) }) { JsonObject(emptyMap()) }
+                }
+        }
+
+        fun door(vararg meets: Meets) = StandInDoor("action_id").apply { script(*meets) }
+
+        fun JsonObject.effects() = (getValue("effects") as JsonArray).map { it.jsonObject - "step" - "operation" }
+
+        fun JsonObject.failure() = getValue("failure").jsonObject.let { listOf(it["step"], it["kind"]) }
+
+        fun failure(
+            step: String?,
+            kind: String,
+        ) = listOf(step?.let(::JsonPrimitive) ?: JsonNull, JsonPrimitive(kind))
+
+        fun notConfirmed(why: String): List<Map<String, JsonElement>> =
+            listOf(mapOf("effect" to JsonPrimitive("done_not_confirmed"), "why" to JsonPrimitive(why)))
+
+        /** A run of [step] alone whose engine does not run yet: the spec makes the entries itself. */
+        fun byHand(
+            step: Step,
+            dry: Boolean = false,
+            block: (WorkflowRig, Journal, UUID) -> Unit,
+        ) = WorkflowRig.rig(StandIns(mapOf("release" to step)), start = false) { rig ->
+            rig.workflows.all().forEach(rig.engine::deploy)
+            block(rig, Journal(rig.db, "replica-0"), rig.request("r", dry = dry))
+        }
+
+        for (cause in Holds.entries) {
+            "${cause.heldBy}: a write that is not started is held, and nothing leaves" {
+                val door = door(Meets.Answer(done))
+                lateinit var hold: (UUID) -> Unit
+                val before =
+                    read {
+                        hold(it.run)
+                        StepAnswer.Done()
+                    }
+                WorkflowRig.rig(StandIns(linkedMapOf("before" to before, "release" to release(door)))) { rig ->
+                    hold = { cause.set(rig, it) }
+                    val run = rig.request("r")
+                    val result = rig.sealed(run)
+                    result.text("status") shouldBe "failed"
+                    result.failure() shouldBe failure("release", cause.kind)
+                    result.getValue("failure").jsonObject.text("message") shouldBe cause.message
+                    result.effects() shouldBe emptyList()
+                    door.sends.size shouldBe 0
+                    rig.journal(run) shouldContainExactly listOf("before finished ok - 1", "release held failed - 0")
+                    rig.protocol(run).last().text("heldBy") shouldBe cause.heldBy
+                }
+            }
+
+            "${cause.heldBy}: a write whose first send lost its answer is not sent again" {
+                val door = door(lost, Meets.Answer(done))
+                WorkflowRig.rig(StandIns(mapOf("release" to release(door)))) { rig ->
+                    door.onSend = { cause.set(rig, UUID.fromString(it.key!!.substringBefore('/'))) }
+                    val run = rig.request("r")
+                    val result = rig.sealed(run)
+                    result.failure() shouldBe failure("release", cause.kind)
+                    result.effects() shouldBe notConfirmed("no_answer")
+                    door.sends.size shouldBe 1
+                    rig.journal(run) shouldContainExactly listOf("release not_confirmed failed done_not_confirmed 1")
+                }
+            }
+
+            "${cause.heldBy}: a write whose first send never left is held" {
+                val door = door(noWorker, Meets.Answer(done))
+                WorkflowRig.rig(StandIns(mapOf("release" to release(door)))) { rig ->
+                    door.onSend = { cause.set(rig, UUID.fromString(it.key!!.substringBefore('/'))) }
+                    val run = rig.request("r")
+                    val result = rig.sealed(run)
+                    result.failure() shouldBe failure("release", cause.kind)
+                    result.effects() shouldBe emptyList()
+                    door.sends.size shouldBe 1
+                    rig.journal(run) shouldContainExactly listOf("release held failed - 1")
+                }
+            }
+
+            "${cause.heldBy}: it holds between the entry and the first send" {
+                val step = release(door())
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i") shouldBe Entry.Perform(0)
+                    cause.set(rig, run)
+                    journal.leave(run, "release", step, "k", 3, SoFar()) shouldBe Leave.Over("failed")
+                    rig.journal(run) shouldContainExactly listOf("release held failed - 0")
+                }
+            }
+
+            "${cause.heldBy}: a keyed write that was sent before a restart is not sent again" {
+                val door = door(Meets.Answer(done))
+                val step = release(door)
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i")
+                    journal.leave(run, "release", step, "$run/release", 3, SoFar())
+                    cause.set(rig, run)
+                    rig.engine.start()
+                    val result = rig.sealed(run)
+                    result.failure() shouldBe failure("release", cause.kind)
+                    result.effects() shouldBe notConfirmed("restart")
+                    door.sends.size shouldBe 0
+                }
+            }
+
+            "${cause.heldBy}: a dry run's write is held as its real run's would be" {
+                val door = door(Meets.Answer(done))
+                byHand(release(door), dry = true) { rig, _, run ->
+                    cause.set(rig, run)
+                    rig.engine.start()
+                    val result = rig.sealed(run)
+                    result.failure() shouldBe failure("release", cause.kind)
+                    result.effects() shouldBe emptyList()
+                    door.sends.size shouldBe 0
+                }
+            }
+        }
+
+        "a write that does not count its sends is held the same way" {
+            val step = write(retryable = true)
+            byHand(step) { rig, journal, run ->
+                journal.enter(run, "release", step, "i") shouldBe Entry.Perform(1)
+                rig.pause.set(true, null, "maya")
+                journal.enter(run, "release", step, "i") shouldBe Entry.Answered("failed")
+                rig.journal(run) shouldContainExactly listOf("release not_confirmed failed done_not_confirmed 1")
+            }
+        }
+
+        "the pause holds no step that writes nothing; after a cancel no step is entered, and the one in flight ends" {
+            for (cause in listOf(Holds.PAUSE, Holds.CANCEL)) {
+                lateinit var hold: (UUID) -> Unit
+                val first =
+                    read {
+                        hold(it.run)
+                        StepAnswer.Done()
+                    }
+                WorkflowRig.rig(StandIns(linkedMapOf("first" to first, "second" to read()))) { rig ->
+                    hold = { cause.set(rig, it) }
+                    val run = rig.request("r")
+                    val result = rig.sealed(run)
+                    if (cause == Holds.PAUSE) {
+                        result.text("status") shouldBe "done"
+                        rig.journal(run) shouldContainExactly listOf("first finished ok - 1", "second finished ok - 1")
+                    } else {
+                        result.failure() shouldBe failure("second", "cancelled")
+                        rig.journal(run) shouldContainExactly listOf("first finished ok - 1", "second held failed - 1")
+                    }
+                }
+            }
+        }
+
+        "a read between two sends goes on under the pause, and stops at a cancel" {
+            for ((cause, sends) in listOf(Holds.PAUSE to 2, Holds.CANCEL to 1)) {
+                var sent = 0
+                lateinit var hold: (UUID) -> Unit
+                val step =
+                    Step("call", write = false, counted = true) { call ->
+                        Sends(
+                            3,
+                            Duration.ofSeconds(20),
+                            repeatable = true,
+                            write = false,
+                        ).perform(call.sends(null)) { n, _ ->
+                            sent++
+                            hold(call.run)
+                            if (n == 1) Sent.Again(StepAnswer.Failed("no worker")) else Sent.Final(StepAnswer.Done())
+                        }
+                    }
+                WorkflowRig.rig(StandIns(mapOf("lines" to step))) { rig ->
+                    hold = { cause.set(rig, it) }
+                    val result = rig.sealed(rig.request("r"))
+                    sent shouldBe sends
+                    result.text("status") shouldBe if (cause == Holds.PAUSE) "done" else "failed"
+                    if (cause == Holds.CANCEL) result.failure() shouldBe failure("lines", "cancelled")
+                }
+            }
+        }
+
+        "under the pause a write that would not leave again anyway ends as without it, and the run goes on" {
+            for (keyed in listOf(true, false)) {
+                val door = door(Meets.Answer(done))
+                val step = release(door, keyed)
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i")
+                    repeat(if (keyed) 3 else 1) { journal.leave(run, "release", step, "k", 3, SoFar()) }
+                    rig.pause.set(true, null, "maya")
+                    rig.engine.start()
+                    val result = rig.sealed(run)
+                    result.text("status") shouldBe "done"
+                    result.effects() shouldBe notConfirmed("restart")
+                    door.sends.size shouldBe 0
+                }
+            }
+        }
+
+        "a cancelled run ends cancelled, whatever ends it" {
+            val step = read()
+            for ((kind, at) in listOf("fail" to "refuse", "deadline" to null, "step" to "release", null to null)) {
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i")
+                    rig.cancel(run)
+                    // The step in flight ends by itself, and its own error stays in the protocol.
+                    journal.finish(run, "release", step, 1, StepAnswer.Failed("no such table"))
+                    if (kind == "deadline") rig.expire(run)
+                    Sealing(rig.db).seal(run, kind, at, message = "the order is closed")
+                    withClue("$kind") { rig.result(run)!!.failure() shouldBe failure(null, "cancelled") }
+                    rig.protocol(run).single().text("error") shouldBe "no such table"
+                }
+            }
+        }
+
+        "a write in flight when the timer seals a cancelled run is not confirmed for the deadline's sake" {
+            val step = release(door())
+            byHand(step) { rig, journal, run ->
+                journal.enter(run, "release", step, "i")
+                journal.leave(run, "release", step, "k", 3, SoFar())
+                rig.cancel(run)
+                rig.expire(run)
+                Sealing(rig.db).seal(run, "deadline", null)
+                rig.result(run)!!.failure() shouldBe failure(null, "cancelled")
+                rig.result(run)!!.effects() shouldBe notConfirmed("deadline")
+            }
+        }
+
+        "when several causes hold, the cancel counts before the deadline, and the deadline before the pause" {
+            val step = release(door())
+            for ((causes, first) in listOf(
+                Holds.entries.toList() to Holds.CANCEL,
+                listOf(Holds.PAUSE, Holds.DEADLINE) to Holds.DEADLINE,
+            )) {
+                byHand(step) { rig, journal, run ->
+                    causes.forEach { it.set(rig, run) }
+                    journal.enter(run, "release", step, "i") shouldBe Entry.Answered("failed")
+                    rig.protocol(run).single().text("heldBy") shouldBe first.heldBy
+                    Sealing(rig.db).seal(run, "step", "release")
+                    rig.result(run)!!.failure() shouldBe failure("release", first.kind)
+                }
+            }
+        }
+
+        "when the deadline's timer seals the run between two sends, the row says what became of them" {
+            for ((meets, effects, state) in listOf(
+                Triple(noWorker, emptyList(), "release held failed - 2"),
+                Triple(lost, notConfirmed("no_answer"), "release not_confirmed done_not_confirmed 2"),
+            )) {
+                val door = door(meets, meets, Meets.Answer(done))
+                lateinit var between: (UUID) -> Unit
+                WorkflowRig.rig(StandIns(mapOf("release" to release(door) { between(it) }))) { rig ->
+                    between = {
+                        if (door.sends.size == 2) {
+                            rig.due(it)
+                            rig.sealed(it)
+                        }
+                    }
+                    val run = rig.request("r")
+                    val result = rig.sealed(run)
+                    result.failure()[1] shouldBe JsonPrimitive("deadline")
+                    result.effects() shouldBe effects
+                    door.sends.size shouldBe 2
+                    rig.journal(run) shouldContainExactly listOf(state)
+                    val record = rig.protocol(run).single()
+                    record.text("attempt") shouldBe "2"
+                    record.text("message") shouldBe
+                        if (meets == lost) "the answer was lost" else "the call was not sent: no worker"
+                }
+            }
+        }
+
+        "the seal says of each write what is known of its sends" {
+            val never = StepAnswer.NotSent("no worker")
+            val gone = StepAnswer.Wrote("done_not_confirmed", JsonObject(mapOf("why" to JsonPrimitive("no_answer"))))
+            val step = release(door())
+            for ((met, why) in listOf(
+                listOf(never, null) to "deadline",
+                listOf(gone, null) to "no_answer",
+                listOf(gone, never) to "no_answer",
+                listOf(never, gone) to "no_answer",
+                // The first send has not said yet what it met.
+                listOf(null, never) to "deadline",
+                listOf(never, never) to null,
+            )) {
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i")
+                    repeat(2) { journal.leave(run, "release", step, "k", 3, SoFar()) }
+                    met.forEachIndexed { i, answer -> answer?.let { journal.met(run, "release", step, i + 1, it) } }
+                    rig.expire(run)
+                    Sealing(rig.db).seal(run, "deadline", null)
+                    withClue("$met") {
+                        rig.result(run)!!.effects() shouldBe (why?.let(::notConfirmed) ?: emptyList())
+                        rig.result(run)!!.failure() shouldBe failure("release".takeIf { why == null }, "deadline")
+                    }
+                }
+            }
+        }
+
+        "a row that a version before this one left says nothing of its sends: what was counted may have run" {
+            val door = door(Meets.Answer(done))
+            val step = release(door)
+            for ((attempt, effects) in listOf(0 to emptyList(), 2 to notConfirmed("deadline"))) {
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i")
+                    rig.execute("UPDATE automation.effects SET attempt = ?, sends = NULL", attempt)
+                    rig.expire(run)
+                    Sealing(rig.db).seal(run, "deadline", null)
+                    rig.result(run)!!.effects() shouldBe effects
+                }
+            }
+            byHand(step) { rig, journal, run ->
+                journal.enter(run, "release", step, "i")
+                rig.execute("UPDATE automation.effects SET attempt = 2, sends = NULL")
+                rig.engine.start()
+                rig.sealed(run).text("status") shouldBe "done"
+                door.sends.size shouldBe 1
+                rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 3")
+            }
+        }
+
+        "what a send met after its run was sealed is kept beside the result" {
+            val step = release(door())
+            byHand(step) { rig, journal, run ->
+                journal.enter(run, "release", step, "i")
+                journal.leave(run, "release", step, "k", 3, SoFar())
+                rig.expire(run)
+                Sealing(rig.db).seal(run, "deadline", null)
+                val result = rig.result(run)!!
+                journal.met(run, "release", step, 1, StepAnswer.NotSent("no worker"))
+                rig.result(run) shouldBe result
+                result.effects() shouldBe notConfirmed("deadline")
+                val late = rig.protocol(run, "addendum").single()
+                listOf("what", "state", "error").map(late::text) shouldBe listOf("late_answer", "not_sent", "no worker")
+            }
+        }
+
+        "a run that the pause ended is not taken up when the pause ends" {
+            val door = door(Meets.Answer(done))
+            WorkflowRig.rig(StandIns(mapOf("release" to release(door)))) { rig ->
+                rig.pause.set(true, "stocktaking", "maya")
+                val run = rig.request("held")
+                val result = rig.sealed(run)
+                result.failure() shouldBe failure("release", "paused")
+                rig.pause.set(false, null, "maya")
+                rig.sealed(rig.request("next")).text("status") shouldBe "done"
+                rig.result(run) shouldBe result
+                door.sends.size shouldBe 1
+            }
+        }
+
+        "the installation's own switch holds a write without a row in the ledger" {
+            val step = release(door())
+            byHand(step) { rig, _, run ->
+                Journal(rig.db, "replica-0", Pause(rig.db, static = true)).enter(run, "release", step, "i") shouldBe
+                    Entry.Answered("failed")
+                rig.journal(run) shouldContainExactly listOf("release held failed - 0")
+            }
+        }
+
+        "a gate that cannot read the switch lets nothing leave" {
+            val step = release(door())
+            byHand(step) { rig, journal, run ->
+                rig.execute("ALTER TABLE automation.switches RENAME TO switches_away")
+                try {
+                    shouldThrow<SQLException> { journal.enter(run, "release", step, "i") }
+                    rig.journal(run) shouldBe emptyList()
+                } finally {
+                    rig.execute("ALTER TABLE automation.switches_away RENAME TO switches")
+                }
+            }
+        }
+    })
+
+/** The three causes, as a client, the clock or an operator sets them. */
+private enum class Holds(
+    val heldBy: String,
+    val kind: String,
+    val message: String,
+    val set: (WorkflowRig, UUID) -> Unit,
+) {
+    CANCEL("cancel", "cancelled", "the run was cancelled", { rig, run -> rig.cancel(run) }),
+    DEADLINE("deadline", "deadline", "the run's deadline passed", { rig, run -> rig.expire(run) }),
+    PAUSE(
+        "pause",
+        "paused",
+        "the service was paused when the run reached a write",
+        { rig, _ -> rig.pause.set(true, "stocktaking", "maya") },
+    ),
+}
+
+private fun callOf(
+    key: String?,
+    rest: Duration,
+) = DoorCall(
+    identity = RunIdentity(WorkflowRig.CALLER, RunAsRef.Caller, WorkflowRig.CALLER.principal, credential = null),
+    connection = "erp",
+    procedure = "erp.release_order",
+    args = listOfNotNull(key?.let { NamedValue("action_id", "text", it) }),
+    outs = emptyList(),
+    checkOnly = false,
+    correlationId = key ?: "none",
+    timeout = rest,
+)
