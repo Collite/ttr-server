@@ -8,13 +8,24 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.config.PreviewsConfig
+import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.ledger.LedgerBundles
+import shared.libs.db.common.DatabaseConnection
 import java.nio.file.Path
+import java.time.Duration
 import java.util.UUID
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /** Compiled workflows of nothing but values, carried out by what the service itself has. */
 class ValueStepsSpec :
@@ -160,6 +171,85 @@ class ValueStepsSpec :
             }
         }
 
+        "a float is computed with and given back, and a case is taken by its value, not by how it is written" {
+            val cases =
+                listOf(
+                    // The compiler writes the case 1.50 as 1.5, and the database gives 1.50.
+                    """{"rate": 0.5, "amount": 1.5}""" to
+                        """{"rate": 0.5, "inverse": 2, "by_rate": "half", "by_amount": "exact"}""",
+                    """{"rate": 5E-1, "amount": 1.500}""" to
+                        """{"rate": 0.5, "inverse": 2, "by_rate": "half", "by_amount": "exact"}""",
+                    """{"rate": 3, "amount": 1.51}""" to
+                        """{"rate": 3, "inverse": 0.3333333333333333, "by_rate": "other", "by_amount": "near"}""",
+                )
+            served { r ->
+                for ((i, case) in cases.withIndex()) {
+                    val (key, returned) = case
+                    val result = r.sealed("rate_parcel", key, "case-$i")
+                    withClue("$key: $result") {
+                        val got = result.getValue("returned").jsonObject
+                        val expected = json(returned)
+                        got.keys shouldBe expected.keys
+                        for (number in listOf("rate", "inverse")) {
+                            got.text(number).toBigDecimal().compareTo(expected.text(number).toBigDecimal()) shouldBe 0
+                        }
+                        (got - "rate" - "inverse") shouldBe (expected - "rate" - "inverse")
+                    }
+                }
+            }
+        }
+
+        "a float that leaves the range of floats fails its step" {
+            served { r ->
+                val result = r.sealed("rate_parcel", """{"rate": 1e37}""")
+                result.text("status") shouldBe "failed"
+                val failure = result.getValue("failure").jsonObject
+                failure.text("step") to failure.text("kind") shouldBe ("ninth" to "step")
+                failure.text("message") shouldBe "the expression gives Infinity, which is no number"
+            }
+        }
+
+        "a value of another type than the declared result fails the run at its return" {
+            dir.resolve(WorkflowBundles.manifest("quote_parcel")).let { file ->
+                val text = file.readText()
+                val zone = Regex("""("zone": \{\s*"type": )"string"""")
+                zone.findAll(text).count() shouldBe 1
+                file.writeText(text.replace(zone, "$1\"integer\""))
+            }
+            served { r ->
+                val result = r.sealed("quote_parcel", """{"weight": 1, "country": "CZ"}""")
+                result.text("status") shouldBe "failed"
+                result.getValue("failure") shouldBe
+                    json(
+                        """{"step": "ttr_return_2", "kind": "step",
+                            "message": "what is returned does not fit the declared result: zone must be integer"}""",
+                    )
+                ("returned" in result) shouldBe false
+            }
+        }
+
+        "a return that is reached after the deadline and lacks a value reads deadline" {
+            served { r ->
+                // The deadline passes with the last step's answer, before the end; the engine's timer stands where it was.
+                r.rig.execute(
+                    "CREATE FUNCTION automation.late() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN " +
+                        "UPDATE automation.runs SET deadline = clock_timestamp() - interval ''1 second'' WHERE id = NEW.run_id; RETURN NEW; END'",
+                )
+                r.rig.execute(
+                    "CREATE TRIGGER late AFTER UPDATE ON automation.effects FOR EACH ROW " +
+                        "WHEN (NEW.step_path = 'remark' AND NEW.state = 'finished') EXECUTE FUNCTION automation.late()",
+                )
+                try {
+                    val result = r.sealed("pass_values", given(remark = "null"))
+                    result.text("status") shouldBe "failed"
+                    result.getValue("failure").jsonObject.text("kind") shouldBe "deadline"
+                    ("returned" in result) shouldBe false
+                } finally {
+                    r.rig.execute("DROP FUNCTION automation.late() CASCADE")
+                }
+            }
+        }
+
         "a value that is missing where the result requires one fails the run at its return" {
             served { r ->
                 val result = r.sealed("pass_values", given(remark = "null"))
@@ -220,6 +310,57 @@ class ValueStepsSpec :
             }
         }
 
+        "a process is killed when the journal has the branch: the next one takes the same, and nothing twice" {
+            // Not started: until the kill only the other process works.
+            served(start = false) { r ->
+                r.rig.execute(
+                    "CREATE FUNCTION automation.hang() RETURNS trigger LANGUAGE plpgsql AS " +
+                        "'BEGIN PERFORM pg_advisory_xact_lock(42); RETURN NEW; END'",
+                )
+                r.rig.execute(
+                    "CREATE TRIGGER hang BEFORE INSERT ON engine.act_ru_variable FOR EACH ROW " +
+                        "WHEN (NEW.name_ = 'ttr_by_country_branch') EXECUTE FUNCTION automation.hang()",
+                )
+
+                fun row(run: UUID) =
+                    r.rig
+                        .rows(
+                            "SELECT concat_ws(' ', replica, state, attempt, finished_at, output::text) " +
+                                "FROM automation.effects WHERE run_id = ? AND step_path = 'by_country'",
+                            run,
+                        ) { it.getString(1) }
+                        .single()
+                try {
+                    LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { other ->
+                        other.autoCommit = false
+                        other.createStatement().use { it.execute("SELECT pg_advisory_xact_lock(42)") }
+                        val run = r.ask("quote_parcel", """{"weight": 1, "country": "SK"}""")
+                        val before =
+                            HeldProcess(dir, main = ServingProcess::class.java).use { process ->
+                                process.awaiting("the engine waits with the branch") {
+                                    r.rig
+                                        .rows(
+                                            "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+                                        ) {
+                                            it.getInt(1)
+                                        }.single()
+                                        .takeIf { it > 0 }
+                                }
+                                row(run).also { process.kill() }
+                            }
+                        before shouldStartWith "killed finished 1 "
+                        other.rollback()
+                        r.rig.engine.start()
+                        val result = r.rig.sealed(run, Duration.ofSeconds(60))
+                        result.getValue("returned").jsonObject.text("zone") shouldBe "near"
+                        row(run) shouldBe before
+                    }
+                } finally {
+                    r.rig.execute("DROP FUNCTION automation.hang() CASCADE")
+                }
+            }
+        }
+
         "no value of the request or of a step is a variable of the engine" {
             served { r ->
                 r.rig.execute("CREATE TABLE automation.seen AS SELECT * FROM engine.act_ru_variable WITH NO DATA")
@@ -272,7 +413,48 @@ class ValueStepsSpec :
                 zone.text("value") shouldBe "home"
             }
         }
+
+        "the protocol has the inputs of a step that failed" {
+            served { r ->
+                val run = r.ask("pass_values", given(amount = "99999999999999999999"))
+                r.rig.sealed(run).text("status") shouldBe "failed"
+                val failed =
+                    r.rig
+                        .rows(
+                            "SELECT payload::text FROM automation.run_protocol WHERE run = ? AND section = 'step'",
+                            run,
+                        ) { json(it.getString(1)) }
+                        .single { it.text("step") == "amount" }
+                failed.text("outcome") shouldBe "failed"
+                failed.getValue("inputs") shouldBe json("""{"request_amount": 99999999999999999999}""")
+                ("value" in failed) shouldBe false
+            }
+        }
     })
+
+/** The service's own classes over the bundles of a directory, in a process that a spec kills. */
+object ServingProcess {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val (host, port, dir) = args
+        val db = HeldProcess.database(host, port)
+        val service = DatabaseConnection(db).also { it.init() }.getDataSource()
+        lateinit var engine: WorkflowEngine
+        val bundles =
+            Bundles(
+                "master",
+                PreviewsConfig(emptyList(), 24),
+                { WorkflowBundles.checkout(Path.of(dir)).copy(commit = "0".repeat(40)) },
+                WorkflowBundles.loader(),
+                LedgerBundles(),
+                deploy = { bundle -> bundle.workflows().forEach(engine::deploy) },
+            )
+        engine = WorkflowEngine(db, service, ServedWorkflows(bundles, ValuePerformers), WorkflowConfig("killed"))
+        runBlocking { bundles.refresh() }
+        engine.start()
+        Thread.sleep(Long.MAX_VALUE)
+    }
+}
 
 private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
