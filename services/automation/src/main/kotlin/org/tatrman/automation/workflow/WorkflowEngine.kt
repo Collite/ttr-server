@@ -40,7 +40,7 @@ class WorkflowEngine(
     // One thread renews every lock; it must be free again before they lapse.
     private val locks = pool(db, "engine-locks", 2, sessionSql, config.lockRenew)
     private val internals = EngineInternals(locks, config.replica, config.lockTime, config.lockRenew)
-    private val sealing = Sealing(service)
+    private val sealing = Sealing(service, EngineInternals::starting)
     private val drained = AtomicBoolean()
 
     private val executor =

@@ -254,8 +254,13 @@ class ProgramManifestSpec :
         "(d) a program whose recipe has no bundle: 404 manifest-unavailable (bundle-missing), descriptor link null" {
             // An undeployed program may name a recipe whose bundle is not built yet (a load warning, not a refusal).
             val root = BundleFixture.copy()
-            root.edit("automation/programs.ttrm") {
-                it + "\ndef program ghost_daily { recipe: ghost_recipe, port: none, mode: batch, as_of: run }\n"
+            root.edit("automation/programs.json") {
+                it.replaceFirst(
+                    "\"programs\": {",
+                    "\"programs\": {\n" +
+                        "        \"ghost_daily\": { \"recipe\": \"ghost_recipe\", \"port\": \"none\", " +
+                        "\"mode\": \"batch\", \"as_of\": \"run\" },",
+                )
             }
             testApplication {
                 val bundles = registry(served = root)

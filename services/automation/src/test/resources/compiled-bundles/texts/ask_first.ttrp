@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+// Its first step runs another workflow, which has no step.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+def schema first_answer { outcome: text, message: text }
+
+workflow ask_first {
+    request: first_answer
+    result:  release_answer
+
+    answer := do answer_only(outcome: request.outcome, message: request.message)
+    return { outcome: answer.outcome, message: answer.message }
+}

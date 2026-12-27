@@ -1,4 +1,4 @@
-// Server fixture: the 0.22 world shape, retaining the existing deployment names and writer placements.
+// Server fixture: the world of the Hartland sample.
 package hartland.worlds
 model world
 
@@ -17,23 +17,4 @@ def world demo {
     def executor n8n   { extends: n8n_l1,   url: "https://n8n.hartland.example",  connection: n8n_hartland }
     def executor bpmn  { extends: camunda_8 }
     def executor py    { extends: python_client }
-
-    def grant { who: role.ops,           program: *,                    as: identity.automation_decider }
-    def grant { who: role.sales_manager, program: release_on_placement, as: identity.automation_decider }
-    def grant { who: role.process_owner, program: *,                    as: identity.automation_decider }
-    def grant { who: *,                  program: decide_on_request,    as: author }
-
-    def deployment release_native_morning { program: morning_release,      target: native, run_as: identity.automation_decider }
-    def deployment release_native_event   { program: release_on_placement, target: native, run_as: identity.automation_decider }
-    def deployment release_n8n            { program: release_on_placement, target: n8n,    run_as: identity.automation_decider, granularity: parts }
-    def deployment release_py             { program: release_on_placement, target: py,     run_as: identity.automation_decider }
-    def deployment release_bpmn           { program: release_on_placement, target: bpmn,   run_as: identity.automation_decider }
-
-    def deployment decide_native_event    { program: decide_on_request,   target: native, run_as: identity.automation_decider }
-    def deployment decide_native_batch    { program: decide_catch_up,     target: native, run_as: identity.automation_decider }
-    def deployment inbound_native_event   { program: inbound_on_receipt,  target: native, run_as: identity.automation_decider }
-    def deployment inbound_native_batch   { program: inbound_daily,       target: native, run_as: identity.automation_decider }
-    def deployment settle_native_event    { program: settle_on_document,  target: native, run_as: identity.automation_decider }
-    def deployment settle_native_batch    { program: settle_daily,        target: native, run_as: identity.automation_decider }
-
 }

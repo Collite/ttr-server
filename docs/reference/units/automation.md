@@ -75,7 +75,7 @@ require the bearer. `{id}` is a run UUID.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. |
+| POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
 
 The steps of a workflow cannot be performed yet, so no run can be asked for: `POST` answers `404 workflow_unknown`, also for a workflow of the served bundle. See [Workflow runs](#workflow-runs).
@@ -88,7 +88,7 @@ The steps of a workflow cannot be performed yet, so no run can be asked for: `PO
 | GET | `/automation/queries` | The served bundle's `def query` objects and their parameters. |
 | GET | `/automation/runs` | The caller's runs, newest first. `status` (default `closed`; `any` for all), `kind` (`recipe`, `query`, `perform`, `answer`, `import`), `deployment`, `since` (ISO-8601), `limit` (default 100), `cursor`. |
 | GET | `/automation/templates/{target}` | Engine templates for `camunda-7`, `camunda-8` or `n8n`. Not served yet: answers a `templates` error naming the reason. |
-| POST | `/automation/runs/import` | Import offline (ungoverned) run evidence from a service subject allowed by `ops.importDeployments`. JSON body up to 1 MiB, at most 64 runs. |
+| POST | `/automation/runs/import` | Import offline (ungoverned) run evidence from a service subject allowed by `ops.importDeployments`. JSON body up to 1 MiB, at most 64 runs. Since 0.12.0 it refuses every run: an import names a program, and a model can no longer declare one. |
 
 ### Ad hoc attempt observations
 
@@ -234,9 +234,8 @@ A commit has one bundle per named piece, `automation/<name>/<name>.bundle/`. The
 `manifest.json`: of every kind the common fields, and every file against its `sha256`; of `kind: workflow` also the steps.
 
 A bundle of **another version is passed over**, and the rest of the commit loads. The warnings of the refresh's answer, the
-descriptor and the log name the bundle and its version. Nothing of it is served, and a deployment whose program runs it is
-passed over with it: it is answered as an unknown one. A bundle of a `kind` the service does not know is named and passed
-over too. A deployment on a recipe of version 5 is served with a warning: this version cannot evaluate recipes yet.
+descriptor and the log name the bundle and its version. Nothing of it is served. A bundle of a `kind` the service does not
+know is named and passed over too.
 
 A bundle of version 5 that is wrong **refuses the whole commit**, and the served one stays:
 
@@ -251,10 +250,16 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | the steps and the file do not agree | a step without a name, twice or of an unknown kind; a step without its activity, a `return` or `fail` without its end event; an activity that is no step |
 | a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |
 | a step's time-out is above `engine.longestStepSeconds` | or in a unit the service does not know |
+| a text of the model uses what the grammar has cut | since 0.12.0 also `def program`, `program:` of a grant or a deployment, and `def approval program`; the finding names what replaces it |
 | two bundles have a process of one key | |
 | the engine refuses the process file | |
 
 Every replica gives the engine the process files of a bundle before it serves the bundle; the same file is deployed once.
+
+**A lower `engine.longestStepSeconds`** judges the commits that are loaded for the first time from then on. A bundle that is
+stored is served as before, and the runs started with it go on. On a stop, a step of it that takes longer than the new value
+is left to the other replicas, and a write among them ends as `done_not_confirmed` unless it may be repeated. A statement of
+the database is cut off by the new value too.
 
 ## Configuration
 
