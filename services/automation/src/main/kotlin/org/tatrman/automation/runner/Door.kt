@@ -344,29 +344,30 @@ class QueryDoor(
             val world =
                 routes["${query.world}/${query.storage}"]
                     ?: refuse("storage-unmapped", "no door route for ${query.world}/${query.storage}")
-            val context =
-                PipelineContext
-                    .newBuilder()
-                    .setCorrelationId("${query.run}/${query.label}")
-                    .setUserId(query.identity.principal)
-                    .addAllAuthRoles(reached { roles(query.identity) })
-                    .setModelVersion(query.modelFp)
-                    .addAllParameters(query.bindings.map { (name, binding) -> parameter(name, binding) })
-                    .build()
-            val request =
-                RunRequest
-                    .newBuilder()
-                    .setSource(query.sql)
-                    .setSourceLanguage(Language.SQL)
-                    .setSourceSchema(SchemaCode.ER)
-                    .setContext(context)
-                    .setWorld(world)
-                    // One row past the limit tells a complete answer from a cut one.
-                    .setRowWindow(RowWindow.newBuilder().setLimit(query.limit.toLong() + 1))
-                    .build()
             val streams = mutableListOf<ByteArray>()
             val warnings = linkedSetOf<String>()
+            // The identity provider is asked within the time too.
             kotlinx.coroutines.withTimeout(query.timeout.toMillis()) {
+                val context =
+                    PipelineContext
+                        .newBuilder()
+                        .setCorrelationId("${query.run}/${query.label}")
+                        .setUserId(query.identity.principal)
+                        .addAllAuthRoles(reached { roles(query.identity) })
+                        .setModelVersion(query.modelFp)
+                        .addAllParameters(query.bindings.map { (name, binding) -> parameter(name, binding) })
+                        .build()
+                val request =
+                    RunRequest
+                        .newBuilder()
+                        .setSource(query.sql)
+                        .setSourceLanguage(Language.SQL)
+                        .setSourceSchema(SchemaCode.ER)
+                        .setContext(context)
+                        .setWorld(world)
+                        // One row past the limit tells a complete answer from a cut one.
+                        .setRowWindow(RowWindow.newBuilder().setLimit(query.limit.toLong() + 1))
+                        .build()
                 // The validator's verdict on the statement (translate → validate [RLS]) is the caller's to read.
                 this@QueryDoor
                     .query

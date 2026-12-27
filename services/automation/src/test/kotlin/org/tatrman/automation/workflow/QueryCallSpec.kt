@@ -36,6 +36,8 @@ import org.tatrman.query.v1.RunRequest
 import org.tatrman.worker.v1.ResultBatch
 import java.math.BigDecimal
 import java.net.ConnectException
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.time.Duration
 import java.util.UUID
@@ -123,7 +125,8 @@ class QueryCallSpec :
                 "PERMISSION_DENIED" to false,
                 "identity-unmapped" to false,
                 "invalid-result" to false,
-                "query_failed" to false,
+                // What `query` says of every fault it has no code for, one of `dispatch` too.
+                "query_failed" to true,
             )) {
                 val answer = StepAnswer.Failed("the step blocks was not answered: $code: no")
                 withClue(code) {
@@ -192,6 +195,39 @@ class QueryCallSpec :
                     ),
                 )
             (asked(IllegalStateException("HTTP 401")) is Sent.Final) shouldBe true
+        }
+
+        "a silent identity provider gets no more than the time of the send" {
+            val query =
+                object : QueryRun {
+                    override fun run(request: RunRequest) = error("not asked")
+
+                    override suspend fun compile(request: RunRequest) = error("not asked")
+                }
+            // It takes the connection and never answers.
+            ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { silent ->
+                val url = "http://127.0.0.1:${silent.localPort}/token"
+                val tokens = ServiceTokens.keycloak(mapOf("DECIDER" to "id:secret"), url)
+                val door = QueryDoor(query, mapOf("hero/erp" to "hero_world"), tokens)
+                val named = RunIdentity(caller, RunAsRef.Named("decider"), "decider", credential = "DECIDER")
+                val started = System.nanoTime()
+                QueryCall(door, setOf("hero/erp"), local, 100)
+                    .send(
+                        bundle,
+                        operation,
+                        step,
+                        CallScope(run, "hero", named),
+                        order,
+                        1,
+                        Duration.ofSeconds(1),
+                    ) shouldBe
+                    Sent.Again(
+                        StepAnswer.Failed(
+                            "the step blocks was not answered: deadline-exceeded: the query exceeded its budget",
+                        ),
+                    )
+                (Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(10)) shouldBe true
+            }
         }
 
         "a world with no storage of its own, or with two, is no guess" {

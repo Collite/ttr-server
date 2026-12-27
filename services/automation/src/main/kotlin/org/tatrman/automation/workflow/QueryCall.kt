@@ -174,7 +174,8 @@ class QueryCall(
     private companion object {
         /**
          * What may be gone by the next send: `query` was not reached (a status), the worker was lost or none is there yet
-         * (what `dispatch` answers), a service behind `query` was not reached, or the identity provider was not.
+         * (what `dispatch` answers), a service behind `query` or the identity provider was not reached. `query_failed` is
+         * what `query` says of every other fault: `dispatch` not reached, but also a statement that fails each time.
          */
         val PASSING =
             setOf(
@@ -182,6 +183,7 @@ class QueryCall(
                 "ABORTED",
                 "DEADLINE_EXCEEDED",
                 "deadline-exceeded",
+                "query_failed",
                 "worker_stream_failed",
                 "no_worker_for_connection",
                 "no_stateful_worker_available",
