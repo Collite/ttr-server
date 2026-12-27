@@ -207,6 +207,11 @@ class NoSuchRun(
     val runId: UUID,
 ) : RuntimeException("no run `$runId`")
 
+/** The run is a workflow's, whose protocol the route does not serve yet. */
+class WorkflowRunProtocol(
+    val runId: UUID,
+) : RuntimeException("the protocol of the workflow run $runId is not served")
+
 class NoRunBatch(
     val runId: UUID,
 ) : RuntimeException("run has no batch")
@@ -2394,15 +2399,19 @@ class Ledger(
         }
     }
 
-    /** Whether the GET may no longer hand the protocol out; read before it is loaded. The route has asked the role. */
+    /**
+     * Whether the GET may no longer hand the protocol out; read before it is loaded. The route has asked the role. A
+     * workflow run is refused here: its sections have names that a [ProtocolDocument] does not know, and would read as none.
+     */
     internal fun isProtocolGetExpired(runId: UUID): Boolean {
         outermost("isProtocolGetExpired")
         return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
             val row =
                 Runs
-                    .select(Runs.status, Runs.endedAt)
+                    .select(Runs.status, Runs.endedAt, Runs.kind)
                     .where { Runs.id eq runId }
                     .firstOrNull() ?: throw NoSuchRun(runId)
+            if (row[Runs.kind] == RUN_KIND_WORKFLOW) throw WorkflowRunProtocol(runId)
             val endedAt = row[Runs.endedAt]?.toInstant()
             val now = clock.instant()
             RunStatus.of(row[Runs.status]).terminal && endedAt != null && !now.isBefore(endedAt.plus(protocolHistory))

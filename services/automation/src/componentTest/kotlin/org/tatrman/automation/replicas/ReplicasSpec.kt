@@ -209,6 +209,7 @@ class ReplicasSpec :
 
                     val protocol = { a.get("/automation/runs/$inFlight/protocol", operator).statusCode() }
                     val before = protocol()
+                    before shouldBe 501
 
                     val state = b.pause("""{"paused": true, "reason": "stocktaking"}""")
                     listOf("paused", "reason", "by", "static").map(state::text) shouldBe

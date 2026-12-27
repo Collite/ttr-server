@@ -9,10 +9,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.EncodeDefault
 import org.tatrman.automation.api.scalar
 import kotlinx.serialization.json.JsonElement
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.protocolNotAvailable
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.RunOutput
+import org.tatrman.automation.ledger.WorkflowRunProtocol
 import org.tatrman.automation.runner.BoundValue
 import java.util.UUID
 
@@ -95,6 +98,11 @@ class ProtocolRecorder(
             } catch (_: NoSuchRun) {
                 // The same answer as to a caller without the role.
                 throw protocolNotAvailable()
+            } catch (_: WorkflowRunProtocol) {
+                throw AutomationException(
+                    ErrorCode.PROTOCOL_NOT_SERVED,
+                    "the protocol of a workflow run is not served yet",
+                )
             }
         }
 

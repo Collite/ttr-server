@@ -14,6 +14,7 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.ktor.util.toMap
 import io.mockk.*
 import kotlinx.serialization.json.*
 import org.tatrman.automation.api.installAutomationErrors
@@ -22,6 +23,7 @@ import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.ProtocolSection
+import org.tatrman.automation.ledger.WorkflowRunProtocol
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
@@ -50,10 +52,12 @@ class ProtocolRoutesSpec :
                         }
                 },
             )
+        val workflow = UUID.randomUUID()
         val ledger = mockk<Ledger>()
         beforeEach {
             clearMocks(ledger)
             every { ledger.isProtocolGetExpired(any()) } answers {
+                if (firstArg<UUID>() == workflow) throw WorkflowRunProtocol(workflow)
                 if (firstArg<UUID>() != id) throw NoSuchRun(firstArg())
                 false
             }
@@ -117,12 +121,14 @@ class ProtocolRoutesSpec :
         "everybody without the role gets one answer, asked before the run is looked up" {
             api {
                 val hidden = mutableListOf<String>()
+                val headers = mutableListOf<Map<String, List<String>>>()
                 for (bearer in listOf(starter, realm.person(username = "other"), realm.service("starter"))) {
-                    for (run in listOf(id, UUID.randomUUID())) {
+                    for (run in listOf(id, workflow, UUID.randomUUID())) {
                         for (query in listOf("", "?render=raw", "?render=pt", "?render=unknown")) {
                             val response = client.get("/automation/runs/$run/protocol$query") { bearerAuth(bearer) }
                             response.status shouldBe HttpStatusCode.Forbidden
                             hidden += response.bodyAsText()
+                            headers += response.headers.toMap()
                         }
                     }
                 }
@@ -131,6 +137,8 @@ class ProtocolRoutesSpec :
                 val unknown = client.get("/automation/runs/${UUID.randomUUID()}/protocol") { bearerAuth(token) }
                 unknown.status shouldBe HttpStatusCode.Forbidden
                 hidden += unknown.bodyAsText()
+                headers += unknown.headers.toMap()
+                headers.distinct().size shouldBe 1
                 hidden.distinct().single().let(Json::parseToJsonElement) shouldBe
                     Json.parseToJsonElement(
                         """{"error":{"code":"identity","message":"the protocol is not available to this caller","detail":null}}""",
@@ -149,6 +157,21 @@ class ProtocolRoutesSpec :
                         HttpStatusCode.Forbidden
                 }
             }
+        }
+
+        "a workflow run's protocol is refused to an operator, with a code of its own" {
+            api {
+                for (query in listOf("", "?render=raw", "?render=pt")) {
+                    val response = client.get("/automation/runs/$workflow/protocol$query") { bearerAuth(token) }
+                    response.status shouldBe HttpStatusCode.NotImplemented
+                    Json.parseToJsonElement(response.bodyAsText()) shouldBe
+                        Json.parseToJsonElement(
+                            """{"error":{"code":"protocol-not-served",
+                                "message":"the protocol of a workflow run is not served yet","detail":null}}""",
+                        )
+                }
+            }
+            verify(exactly = 0) { ledger.readProtocol(any()) }
         }
 
         "raw rendering works, PT refuses explicitly until configured and unknown rendering is a client error" {
