@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "decide_typed",
+  "fingerprints": {
+    "text": "sha256:26a51473617cf01a7c2ab809e039c0919b2bed38858465e245a97a3ac455f23f",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "recipe",
+      "name": "release_comment_block",
+      "fingerprint": "sha256:d494670fe4288c7c6fb4eef1db5e6208a4f7b038d2f3ba37d9bc97e871575706"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/decide_typed.bpmn",
+      "sha256": "sha256:966678e0e0db0733fe4f494b4c86396802cab453b70d4d2e8d81616e53c04fa8"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "route": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "because": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/decide_typed.bpmn",
+      "sha256": "sha256:966678e0e0db0733fe4f494b4c86396802cab453b70d4d2e8d81616e53c04fa8",
+      "binding": 1,
+      "processKey": "wf_decide_typed_657608ae577c"
+    },
+    "steps": [
+      {
+        "kind": "decide",
+        "name": "verdict",
+        "path": "verdict",
+        "recipe": {
+          "name": "release_comment_block",
+          "fingerprint": "sha256:d494670fe4288c7c6fb4eef1db5e6208a4f7b038d2f3ba37d9bc97e871575706"
+        },
+        "key": {
+          "block_id": "request.block"
+        },
+        "given": {},
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "because": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "remarks_read": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": false
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "route": "verdict.route",
+          "because": "verdict.because"
+        }
+      }
+    ]
+  }
+}

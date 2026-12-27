@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// One line, which the rules may refuse.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow decide_line {
+    request: line_asked
+    result:  block_decided
+
+    verdict := decide line_fits(line_id: request.line)
+    return { route: verdict.route, because: verdict.because }
+}

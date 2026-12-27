@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// One block with a parameter, a shared context and a value of the verdict.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow decide_payment {
+    request: block_asked
+    result:  payment_decided
+
+    verdict := decide release_payment_block(block_id: request.block)
+    return { route: verdict.route, because: verdict.because, owed: verdict.amount_owed }
+}

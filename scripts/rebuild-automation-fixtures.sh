@@ -37,6 +37,8 @@ git -C "$core" archive "refs/tags/$tag" "$sample" | tar -x -C "$scratch"
 mv "$scratch/$sample" "$texts"
 cp "$target/texts/"*.ttrp "$texts/workflows/"
 cp "$target/texts/"*.ttrm "$texts/automation/"
+cp "$target/texts/recipes/"*.ttrp "$texts/recipes/"
+cp "$target/texts/rules/"*.ttrp "$texts/rules/"
 printf '[ttrp]\nworld = "hartland.worlds.hero"\n' > "$project/modeler.toml"
 
 # As a commit of a model repository has them.
@@ -44,7 +46,7 @@ cp "$texts/model/"*.ttrm "$commit/model/"
 cp "$texts/queries/"*.ttrm "$commit/model/queries/"
 cp "$texts/worlds/"*.ttrm "$commit/model/worlds/"
 cp "$texts/automation/"*.ttrm "$commit/automation/"
-for text in "$texts/workflows/"*.ttrp; do
+for text in "$texts/recipes/"*.ttrp "$texts/workflows/"*.ttrp; do
     name="$(basename "$text" .ttrp)"
     "$cli" build "$text" --out "$scratch/out/$name"
     mkdir "$commit/automation/$name"

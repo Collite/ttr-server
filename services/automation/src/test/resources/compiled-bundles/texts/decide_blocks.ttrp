@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// Every block the recipe finds. No step can read the set of verdicts yet.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow decide_blocks {
+    request: order_asked
+    result:  order_seen
+
+    verdicts := decide release_stock_block()
+    return { order: request.order }
+}

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// By a recipe that is given a set.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow decide_given {
+    request: order_asked
+    result:  order_seen
+
+    lines := call read_missing_lines(order_number: request.order)
+    verdicts := decide missing_given(missing: lines)
+    return { order: request.order }
+}

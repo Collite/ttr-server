@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// By a recipe with an LLM call.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow decide_typed {
+    request: block_asked
+    result:  block_decided
+
+    verdict := decide release_comment_block(block_id: request.block)
+    return { route: verdict.route, because: verdict.because }
+}

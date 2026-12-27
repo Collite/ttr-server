@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+// Every row that matches gives a verdict of its own.
+rules block_notices(state: text, order_number: int) {
+    switch state; order_number {
+        mode: all
+        case -; > 0        : desk      because "order {order_number} is held"
+        case "active"      : warehouse because "the block is active" set urgent := true
+        case -; > 90000    : export    because "an export order"
+    }
+}

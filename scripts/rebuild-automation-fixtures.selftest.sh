@@ -21,9 +21,11 @@ git -C "$server" add -A
 commit "$server"
 
 core="$probe/core"
-mkdir -p "$core/$sample"/{model,queries,worlds,automation,workflows}
+mkdir -p "$core/$sample"/{model,queries,worlds,automation,workflows,recipes,rules}
 for folder in model queries worlds automation; do echo "model probe" > "$core/$sample/$folder/probe.ttrm"; done
 echo "workflow from_the_tag {}" > "$core/$sample/workflows/from_the_tag.ttrp"
+echo "recipe {}" > "$core/$sample/recipes/recipe_of_the_tag.ttrp"
+echo "rules of_the_tag() {}" > "$core/$sample/rules/of_the_tag.ttrp"
 git -C "$core" init -q
 git -C "$core" add -A
 commit "$core"
@@ -37,6 +39,8 @@ if [ "$1" = --version ]; then
 fi
 name="$(basename "$2" .ttrp)"
 [ "$name" != "$PROBE_BROKEN" ] || exit 1
+# A recipe is compiled with the rule sets beside it: those of the tag and those of the texts.
+[ -f "$(dirname "$2")/../rules/of_the_tag.ttrp" ] && [ -f "$(dirname "$2")/../rules/line_band.ttrp" ] || exit 1
 mkdir -p "$4/$name.bundle"
 echo "{}" > "$4/$name.bundle/manifest.json"
 CLI
@@ -56,10 +60,13 @@ refused "a checkout without the tag"
 git -C "$core" tag "grammar/v$pin"
 PROBE_VERSION=0.0.1 refused "another compiler"
 PROBE_BROKEN=trailing_names refused "a text that does not build"
+PROBE_BROKEN=line_fits refused "a recipe that does not build"
 
 bash "$server/scripts/rebuild-automation-fixtures.sh" "$probe/ttrp" "$core"
 [ -f "$server/$fixtures/automation/from_the_tag/from_the_tag.bundle/manifest.json" ]
 [ -f "$server/$fixtures/automation/answer_only/answer_only.bundle/manifest.json" ]
+[ -f "$server/$fixtures/automation/recipe_of_the_tag/recipe_of_the_tag.bundle/manifest.json" ]
+[ -f "$server/$fixtures/automation/line_fits/line_fits.bundle/manifest.json" ]
 [ ! -e "$server/$fixtures/automation/release_order" ]
 [ -f "$server/$fixtures/README.md" ]
 echo "PASS: every text is built and replaces what was there"

@@ -1,0 +1,264 @@
+{
+  "schemaVersion": 5,
+  "kind": "recipe",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "switch_block",
+  "fingerprints": {
+    "text": "sha256:218b31588344e2c5af7ab07f0ad8fcc10d52db188d3fe51bdf95501bcee5bdd1",
+    "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+    "labels": "sha256:0d29614f341c36eb1aaa311d3088a5a5def222e01b754f124108d0a8932e3eb4"
+  },
+  "uses": [],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "sha256:56ba8273143b2340d756bb89e0e762ef6e52f9f8f56c95cc4432f7d7d531694e"
+    },
+    {
+      "path": "catalog/switch_block.ttrm",
+      "sha256": "sha256:3e136f08e82a04a9148c8a445e51b5983888b235ff1b45587d8282cd5db28bce"
+    },
+    {
+      "path": "catalog/switch_block_verdict.ttrm",
+      "sha256": "sha256:b88d14dddb7167ede0a84dad61ee5f79cd37383fde00d0d3eb38ba760b95f030"
+    },
+    {
+      "path": "islands/blocks.blocks.sql",
+      "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9"
+    },
+    {
+      "path": "islands/way.active.sql",
+      "sha256": "sha256:43ec0a64d2f5df8a5e9c9d64b1683902dd951c4b2cb376457e53b20261b73be1"
+    },
+    {
+      "path": "islands/way.not_active.sql",
+      "sha256": "sha256:39e5e81426630b6d922bd375ecb1bae9c3bf22025ee14e53cdf00ead867b738c"
+    }
+  ],
+  "tests": [],
+  "program": "switch_block.ttrp",
+  "islands": [
+    {
+      "name": "blocks",
+      "engine": "erp",
+      "executor": "native",
+      "invocation": "sql-text",
+      "file": "islands/blocks.blocks.sql",
+      "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "blocks",
+          "file": "islands/blocks.blocks.sql",
+          "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "order_number",
+              "type": "int"
+            },
+            {
+              "name": "state",
+              "type": "varchar"
+            }
+          ],
+          "keyed": true,
+          "storage": "erp_db"
+        }
+      ],
+      "schema": "er"
+    },
+    {
+      "name": "way",
+      "engine": "erp",
+      "executor": "native",
+      "invocation": "sql-text",
+      "file": "islands/way.active.sql",
+      "sha256": "sha256:43ec0a64d2f5df8a5e9c9d64b1683902dd951c4b2cb376457e53b20261b73be1",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "active",
+          "file": "islands/way.active.sql",
+          "sha256": "sha256:43ec0a64d2f5df8a5e9c9d64b1683902dd951c4b2cb376457e53b20261b73be1",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "order_number",
+              "type": "int"
+            },
+            {
+              "name": "state",
+              "type": "varchar"
+            },
+            {
+              "name": "route",
+              "type": "text"
+            },
+            {
+              "name": "verdict_reason",
+              "type": "text"
+            }
+          ],
+          "keyed": true,
+          "storage": "erp_db"
+        },
+        {
+          "port": "not_active",
+          "file": "islands/way.not_active.sql",
+          "sha256": "sha256:39e5e81426630b6d922bd375ecb1bae9c3bf22025ee14e53cdf00ead867b738c",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "order_number",
+              "type": "int"
+            },
+            {
+              "name": "state",
+              "type": "varchar"
+            },
+            {
+              "name": "route",
+              "type": "text"
+            },
+            {
+              "name": "verdict_reason",
+              "type": "text"
+            }
+          ],
+          "keyed": true,
+          "storage": "erp_db"
+        }
+      ],
+      "schema": "er"
+    }
+  ],
+  "transfers": [],
+  "waves": [
+    [
+      "blocks"
+    ],
+    [
+      "way"
+    ]
+  ],
+  "connections": [
+    "TTR_CONN_ERP"
+  ],
+  "displays": [],
+  "rejectSites": [],
+  "recipe": {
+    "name": "switch_block",
+    "key": [
+      "order_block.block_id"
+    ],
+    "asOf": "now",
+    "parameters": [],
+    "bindings": [
+      {
+        "name": "as_of",
+        "type": "datetime",
+        "source": "run"
+      }
+    ],
+    "roles": {
+      "candidates": "blocks",
+      "contexts": [],
+      "decision": "way",
+      "routes": [
+        {
+          "name": "active",
+          "because": "the block is active",
+          "detail": [],
+          "turnFed": false
+        },
+        {
+          "name": "not_active",
+          "because": "the block is gone",
+          "detail": [],
+          "turnFed": false
+        }
+      ],
+      "switchMode": "exclusive",
+      "elseRoute": "not_active"
+    },
+    "kinds": [
+      "sql"
+    ],
+    "mode": "per-candidate",
+    "windows": [],
+    "verdictSchema": {
+      "entity": "switch_block_verdict",
+      "columns": [
+        {
+          "name": "run",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
+        },
+        {
+          "name": "block_id",
+          "type": "int"
+        },
+        {
+          "name": "route",
+          "type": "text"
+        },
+        {
+          "name": "verdict_reason",
+          "type": "text"
+        },
+        {
+          "name": "parameters_fp",
+          "type": "text"
+        },
+        {
+          "name": "run_as",
+          "type": "text"
+        },
+        {
+          "name": "written_at",
+          "type": "timestamp"
+        }
+      ],
+      "detail": "switch_block_verdict_detail",
+      "current": "switch_block_verdict_current"
+    },
+    "objectsRead": [
+      "er.entity.order_block"
+    ],
+    "fingerprints": {
+      "text": "sha256:218b31588344e2c5af7ab07f0ad8fcc10d52db188d3fe51bdf95501bcee5bdd1",
+      "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+      "labels": "sha256:0d29614f341c36eb1aaa311d3088a5a5def222e01b754f124108d0a8932e3eb4"
+    },
+    "protocol": "always",
+    "decision": {
+      "ruleSets": [],
+      "explain": false,
+      "mode": {
+        "way": "exclusive"
+      }
+    }
+  }
+}

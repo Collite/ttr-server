@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// The missing lines are handed to it.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+import hartland.model.*
+
+recipe {
+    key: order_block.block_id
+
+    candidates blocks(out blocks) target erp """sql
+        SELECT b.block_id, o.substitute_agreed
+        FROM   er.entity.order_block b JOIN er.entity.customer_order o ON o.order_number = b.order_number
+    """
+
+    context missing(out rows) given schema missing_lines
+
+    decision verdict(in blocks, in missing) {
+        rules goods_not_in_stock(missing: missing, substitute_agreed: blocks.substitute_agreed)
+    }
+}
