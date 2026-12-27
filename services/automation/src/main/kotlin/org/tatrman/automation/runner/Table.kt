@@ -8,6 +8,7 @@ import java.sql.Types
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import org.tatrman.automation.workflow.ValueException
 
 /** Immutable, typed rows. The schema exists even for zero rows and all-null columns. */
 data class Table(
@@ -27,6 +28,24 @@ data class BoundValue(
 
 fun quoted(name: String): String = "\"" + name.replace("\"", "\"\"") + "\""
 
+/** What the database's numbers can hold. Its driver binds one with more digits as a null, without a word. */
+internal const val MAX_DIGITS = 38
+
+/** This number as it can be bound; one with too many digits is refused, by the name of [what] it is. */
+internal fun BigDecimal.bindable(what: String): BigDecimal {
+    if (wholeDigits + scale().coerceAtLeast(0) > MAX_DIGITS) {
+        throw ValueException("$what has more than $MAX_DIGITS digits")
+    }
+    return written
+}
+
+/** The digits before the point. Counted, and not written out: a short text can stand for a number of any length. */
+private val BigDecimal.wholeDigits: Long
+    get() = if (signum() == 0) 0 else (precision().toLong() - scale()).coerceAtLeast(0)
+
+/** The same number without a power of ten, which the driver does not take. */
+private val BigDecimal.written: BigDecimal get() = if (scale() < 0) setScale(0) else this
+
 /** Prepared JDBC only; no values are interpolated into SQL. */
 object JdbcTables {
     fun query(
@@ -38,7 +57,7 @@ object JdbcTables {
         val prepared =
             SqlParameters.rewrite(sql) { name ->
                 val value = requireNotNull(bindings[name]) { "unbound parameter $name" }
-                values += value.value
+                values += (value.value as? BigDecimal)?.bindable("the parameter $name") ?: value.value
                 "?"
             }
         connection.prepareStatement(prepared).use { st ->
@@ -113,13 +132,11 @@ class DuckDbCombiner : AutoCloseable {
                     when (c.type.lowercase()) {
                         "int", "integer", "bigint" -> "BIGINT"
                         "decimal", "numeric" -> {
-                            val scale =
-                                table.rows
-                                    .mapNotNull { (it[i] as? BigDecimal)?.scale() }
-                                    .maxOrNull()
-                                    ?.coerceAtLeast(0) ?: 0
-                            require(scale <= 38) { "decimal scale exceeds DuckDB precision" }
-                            "DECIMAL(38,$scale)"
+                            "DECIMAL($MAX_DIGITS,${scale(
+                                name,
+                                c.name,
+                                table.rows.mapNotNull { it[i] as? BigDecimal },
+                            )})"
                         }
                         "float", "double", "real" -> "DOUBLE"
                         "bool", "boolean" -> "BOOLEAN"
@@ -134,11 +151,25 @@ class DuckDbCombiner : AutoCloseable {
         val insert = "INSERT INTO ${quoted(name)} VALUES (${table.columns.joinToString { "?" }})"
         connection.prepareStatement(insert).use { st ->
             table.rows.forEach { row ->
-                row.forEachIndexed { i, v -> st.setObject(i + 1, v) }
+                row.forEachIndexed { i, v -> st.setObject(i + 1, (v as? BigDecimal)?.written ?: v) }
                 st.addBatch()
             }
             st.executeBatch()
         }
+    }
+
+    /** The digits after the point that all of [numbers] need; their column has one type for all. */
+    private fun scale(
+        table: String,
+        column: String,
+        numbers: List<BigDecimal>,
+    ): Int {
+        val scale = numbers.maxOfOrNull { it.scale().coerceAtLeast(0) } ?: 0
+        val whole = numbers.maxOfOrNull { it.wholeDigits } ?: 0
+        if (whole + scale > MAX_DIGITS) {
+            throw ValueException("the column $column of $table needs numbers of more than $MAX_DIGITS digits")
+        }
+        return scale
     }
 
     @Synchronized fun query(

@@ -11,9 +11,11 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.JdbcTables
+import org.tatrman.automation.runner.bindable
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.DriverManager
@@ -52,7 +54,7 @@ internal enum class ValueType(
         return try {
             when (this) {
                 INTEGER -> BigDecimal(content).longValueExact()
-                NUMBER -> decimal(content)
+                NUMBER -> BigDecimal(content).bindable("it")
                 BOOLEAN -> value.boolean
                 TEXT -> content
                 DATE -> LocalDate.parse(content)
@@ -65,18 +67,7 @@ internal enum class ValueType(
         }
     }
 
-    /** The database's driver binds a number with more digits as a null, without a word. */
-    private fun decimal(content: String): BigDecimal {
-        val number = BigDecimal(content).let { if (it.scale() < 0) it.setScale(0) else it }
-        if (maxOf(number.precision(), number.scale()) > MAX_DIGITS) {
-            throw ValueException("it has more than $MAX_DIGITS digits")
-        }
-        return number
-    }
-
     companion object {
-        private const val MAX_DIGITS = 38
-
         /** Null for a schema that is not one of a single value. */
         fun of(schema: JsonElement?): ValueType? {
             if (schema !is JsonObject) return null
@@ -176,6 +167,32 @@ internal object RunValues {
     private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 }
 
+/** A value of the database as JSON has it. */
+internal object Values {
+    /** [giver] is who gave it, for the message about a value that no text has. */
+    fun json(
+        value: Any?,
+        giver: String = "it",
+    ): JsonElement =
+        when (value) {
+            null -> JsonNull
+            is Boolean -> JsonPrimitive(value)
+            is Long -> JsonPrimitive(value)
+            is BigDecimal -> Json.parseToJsonElement(value.toPlainString())
+            // A float of the text. JSON has no word for the two infinities and for what is no number.
+            is Double ->
+                if (value.isFinite()) {
+                    JsonPrimitive(value)
+                } else {
+                    throw ValueException("$giver gives $value, which is no number")
+                }
+            is LocalDate -> JsonPrimitive(value.toString())
+            is LocalDateTime -> JsonPrimitive(value.toInstant(ZoneOffset.UTC).toString())
+            is String -> JsonPrimitive(value.filter { it != NUL })
+            else -> throw ValueException("$giver gives a value of a type that no text has")
+        }
+}
+
 /**
  * One value from one expression. The SQL is the compiler's and runs as it is; each evaluation has a database of its own,
  * in memory, that reaches no file and loads no extension.
@@ -194,26 +211,7 @@ internal object Expressions {
                     // Behind an empty line the database repeats the statement.
                     throw ValueException(e.message.orEmpty().substringBefore("\n\n"))
                 }
-            json(answer.rows.single().single())
-        }
-
-    private fun json(value: Any?): JsonElement =
-        when (value) {
-            null -> JsonNull
-            is Boolean -> JsonPrimitive(value)
-            is Long -> JsonPrimitive(value)
-            is BigDecimal -> Json.parseToJsonElement(value.toPlainString())
-            // A float of the text. JSON has no word for the two infinities and for what is no number.
-            is Double ->
-                if (value.isFinite()) {
-                    JsonPrimitive(value)
-                } else {
-                    throw ValueException("the expression gives $value, which is no number")
-                }
-            is LocalDate -> JsonPrimitive(value.toString())
-            is LocalDateTime -> JsonPrimitive(value.toInstant(ZoneOffset.UTC).toString())
-            is String -> JsonPrimitive(value)
-            else -> throw ValueException("the expression gives a value of a type that no text has")
+            Values.json(answer.rows.single().single(), "the expression")
         }
 
     private val ONE_THREAD = Properties().apply { setProperty("threads", "1") }
