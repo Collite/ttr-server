@@ -3,12 +3,13 @@ package org.tatrman.resolver
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.google.protobuf.util.JsonFormat
-import io.grpc.ServerBuilder
 import io.grpc.Status
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking
 import org.tatrman.common.v1.ResponseMessage
 import org.tatrman.common.v1.Severity
@@ -491,8 +492,8 @@ class ScanSeamTest :
         ) {
             val kernel = Kernel(f, failure)
             val server =
-                ServerBuilder
-                    .forPort(0)
+                NettyServerBuilder
+                    .forAddress(InetSocketAddress("127.0.0.1", 0))
                     .addService(kernel)
                     .build()
                     .start()
