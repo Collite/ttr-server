@@ -383,6 +383,16 @@ class DecisionsSpec :
             door.asked.size shouldBe 0
         }
 
+        "a part that the compiler does not mark for the key is read whole" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active"), listOf(2L, 20L, "removed")))
+            val decided =
+                decide(door, "still_blocked", mapOf("block_id" to 1L)) { recipe ->
+                    recipe.copy(parts = recipe.parts.map { it.copy(keyed = false) })
+                }
+            door.asked.single().bindings shouldBe emptyMap()
+            decided.said() shouldBe listOf("1 active: the block is active")
+        }
+
         "at most four parts are read at once" {
             val open = AtomicInteger()
             val most = AtomicInteger()
