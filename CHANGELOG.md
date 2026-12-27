@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`charon`: the image gives back more of the memory that large moves have used.** It now also sets
+  `MALLOC_MMAP_THRESHOLD_=131072`. In two runs of ten minutes on amd64 that differ in nothing else, with reads of large
+  tables beside other large moves, the container came to its limit of 1 GiB without the line and to 747 MiB with it. That is
+  no upper bound: single runs under other conditions went higher. It does not change what is refused. A deployment that sets
+  this variable itself should drop it.
 - **`automation`: a workflow of `let`, `if`, `switch`, `return` and `fail` runs.** It is admitted when all of its steps are
   of these kinds and read single values. The result has the mapped values in `returned`, or the `fail`'s message. A decimal
   is rounded by the type the text gives it. More in the
@@ -163,7 +168,8 @@ outside this repo could notice is in.
   - Values with rows of 200 characters now move into object storage up to the cap of 128 MiB on the chart's default limits;
     before, 72 MiB failed. Not solved: one with a few numbers a row, as charon makes it from a table, is refused from about
     93 MiB on, because Arrow rounds its buffers up when it reads it.
-  - Not solved: reads of large tables beside other large moves can still bring the container to its limit.
+  - Not solved: reads of large tables beside other large moves are often refused with `memory_exhausted`. How much memory
+    the container takes then is in the entry on the image above.
   - A value that object storage refused is let go when the move ends. Before, the thread that had sent it kept it.
   - When memory runs out in the middle of an answer of Redis, charon makes a new connection. Before, every later move from
     or into Redis failed until a restart.
