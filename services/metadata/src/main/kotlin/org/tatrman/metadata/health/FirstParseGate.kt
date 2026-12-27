@@ -26,7 +26,10 @@ class FirstParseGate(
     private var opened = false
     private var openedUnparsed = false
 
-    /** Whether the gate is open for [snapshot], the model of every source. Both `/ready` and `/status` ask. */
+    /**
+     * Whether the gate is open for [snapshot]. Both `/ready` and `/status` ask, and only when nothing else holds the
+     * service back: a yes is remembered, so that `/ready` never takes it back, and the first no starts the limit.
+     */
     @Synchronized
     fun isOpen(snapshot: RegistrySnapshot): Boolean {
         if (opened) return true

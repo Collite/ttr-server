@@ -199,6 +199,9 @@ class StringRepository(
     private var memberMisses: Int = 0
 
     @Volatile
+    private var servesLoadedLayer: Boolean = false
+
+    @Volatile
     private var memberFailingSince: Instant? = null
 
     @Volatile
@@ -288,6 +291,12 @@ class StringRepository(
         )
     }
 
+    /**
+     * Whether a published catalog has ever held a loaded layer: the member vocabularies or the lexicon archive, also one
+     * without an entry. A layer that a refresh has read but not published yet does not count.
+     */
+    fun servesLoadedLayer(): Boolean = servesLoadedLayer
+
     /** How many targets the declared layer has words for. */
     fun declaredTargets(): Int = declaredCache.size
 
@@ -368,8 +377,10 @@ class StringRepository(
         memberVersions = nextMemberVersions
         narrowingCategories = nextNarrowing
         version = computeVersion(nextCache, declaredHash, loadedAtMs)
-        isCatalogReady.set(true)
         rebuildIndices()
+        // Last, so that nobody is told "ready" before the indices answer.
+        if (memberLoaded || declaredHash.isNotEmpty()) servesLoadedLayer = true
+        isCatalogReady.set(true)
     }
 
     private suspend fun refreshDeclaredIfChanged() {

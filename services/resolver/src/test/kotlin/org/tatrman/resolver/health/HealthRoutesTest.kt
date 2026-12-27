@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -154,7 +155,7 @@ class HealthRoutesTest :
                     client.lexicon().text("state") shouldBe "loaded"
                     client.lexicon().text("entity_types") shouldBe "1"
                 }
-                job.join() // it ends with the first load
+                withTimeout(10.seconds) { job.join() } // it ends with the first load
             } finally {
                 scope.cancel()
             }

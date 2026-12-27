@@ -19,6 +19,7 @@ import org.tatrman.metadata.cn.notReadyReason
 import org.tatrman.metadata.cn.statusJson
 import org.tatrman.ttr.metadata.model.CnSchema
 import org.tatrman.ttr.metadata.registry.MetadataRegistry
+import org.tatrman.ttr.metadata.registry.RegistrySnapshot
 import org.tatrman.metadata.read.templateCatalogs
 import org.tatrman.metadata.read.servedLexicons
 import org.tatrman.metadata.refresh.diagnostic
@@ -61,10 +62,8 @@ fun Route.modelHealthRoutes(
 ) {
     get("/ready") {
         val (snap, ready) = synchronized(registry) { registry.read().let { it to board.isReady(it?.swappedAt) } }
-        val parsed = snap == null || firstParse?.isOpen(snap) != false
-        val store = cn?.notReadyReason()
-        val open = ready && parsed && store == null
-        if (snap != null && open) {
+        val reason = notReadyReason(snap, ready, board, firstParse, cn)
+        if (snap != null && reason == null) {
             call.respondJson(
                 buildJsonObject {
                     put("status", "UP")
@@ -75,14 +74,7 @@ fun Route.modelHealthRoutes(
             call.respondJson(
                 buildJsonObject {
                     put("status", "NOT_READY")
-                    put(
-                        "reason",
-                        when {
-                            snap == null || !ready -> notReadyReason(board)
-                            !parsed -> PARSING
-                            else -> store.orEmpty()
-                        },
-                    )
+                    put("reason", reason)
                 },
                 HttpStatusCode.ServiceUnavailable,
             )
@@ -145,10 +137,7 @@ fun Route.modelHealthRoutes(
                 }
                 put("service", "metadata")
                 put("strict_swap", board.strictSwap)
-                put(
-                    "ready",
-                    ready && (snap == null || firstParse?.isOpen(snap) != false) && cn?.notReadyReason() == null,
-                )
+                put("ready", notReadyReason(snap, ready, board, firstParse, cn) == null)
                 put("ready_note", snap?.let { firstParse?.note(it) }.orEmpty())
                 put("model_loaded", snap != null)
                 put("model_version", snap?.model?.version?.value ?: "")
@@ -181,6 +170,23 @@ private suspend fun ApplicationCall.respondJson(
     body: JsonObject,
     status: HttpStatusCode = HttpStatusCode.OK,
 ) = respondText(body.toString(), ContentType.Application.Json, status)
+
+/**
+ * Why the service is not ready; null when it is. The first-parse gate is asked last: it opens once and for good, so it
+ * may only see the model that would be served now. A missing source brings another model, and so does the candidate
+ * store when it comes back.
+ */
+private fun notReadyReason(
+    snapshot: RegistrySnapshot?,
+    loaded: Boolean,
+    board: SourceLoadBoard,
+    firstParse: FirstParseGate?,
+    cn: CnSetup?,
+): String? =
+    when {
+        snapshot == null || !loaded -> notReadyReason(board)
+        else -> cn?.notReadyReason() ?: PARSING.takeIf { firstParse?.isOpen(snapshot) == false }
+    }
 
 private fun notReadyReason(board: SourceLoadBoard): String {
     val pending = board.states().filter { !it.loadedOnce }

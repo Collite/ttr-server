@@ -119,6 +119,15 @@ class StoreHealthSpec :
             }
         }
 
+        "an address in the store's error is shown without its password" {
+            val store =
+                PostgresCandidateStore(
+                    Down { SQLException("no route to jdbc:postgresql://u:s3cret-word@h/x", "08001") },
+                )
+            shouldThrow<Exception> { store.vocabularyVersions() }
+            store.health.lastError shouldBe "no route to jdbc:postgresql://***@h/x"
+        }
+
         "an answer ends the failure and keeps its time" {
             val at = Instant.parse("2026-12-27T10:00:00Z")
             val failed = StoreHealth().failed(at, "a").failed(at.plusSeconds(5), "b")

@@ -93,7 +93,7 @@ The effective values are logged at startup, and the version is echoed in `FuzzyS
 
 `/ready` answers 200 after the first refresh, also when one of the two layers is missing: each is served without the other.
 There is one exception. With an archive configured, and neither an archive nor the member vocabularies ever loaded, there
-is nothing to serve, and it stays 503 until one of them loads. After that a failed refresh never closes it. With
+is nothing to serve, and it stays 503 until one of them has loaded and its words are served. After that a failed refresh never closes it. With
 `FUZZY_REFRESH_INTERVAL_SECONDS=0` the service reads nothing by itself: the pod answers 503 until the first `POST /refresh`,
 which must go to the pod itself because its Service sends an unready pod nothing. That first refresh then opens it, also with
 nothing loaded, because nothing would try again.

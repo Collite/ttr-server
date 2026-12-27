@@ -15,6 +15,12 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -27,6 +33,8 @@ import org.tatrman.fuzzy.config.NlpConfig
 import org.tatrman.fuzzy.config.TokenBasedConfig
 import org.tatrman.fuzzy.core.Candidate
 import org.tatrman.fuzzy.core.LoaderWarningInfo
+import org.tatrman.fuzzy.core.NoopOverlayStore
+import org.tatrman.fuzzy.core.OverlayStore
 import org.tatrman.fuzzy.core.StringRepository
 import org.tatrman.fuzzy.loader.LexiconArchiveSource
 import org.tatrman.fuzzy.loader.LoaderSource
@@ -45,6 +53,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.writeBytes
+import kotlin.time.Duration.Companion.seconds
 
 /** Each layer is served without the other, so `/ready` does not wait for one; `/status` names what is missing. */
 class HealthRoutesTest :
@@ -102,6 +111,7 @@ class HealthRoutesTest :
         fun repository(
             members: LoaderSource,
             lexicon: LexiconArchiveSource?,
+            overlay: OverlayStore = NoopOverlayStore,
         ) = StringRepository(
             AppConfig(
                 serverPort = 7104,
@@ -115,6 +125,7 @@ class HealthRoutesTest :
             ),
             members,
             snapshotSource = lexicon,
+            overlayStore = overlay,
         )
 
         fun ApplicationTestBuilder.serve(
@@ -238,6 +249,57 @@ class HealthRoutesTest :
                         client.get("/ready").status shouldBe HttpStatusCode.OK
                     }
                 }
+            }
+        }
+
+        "a layer that is read but not yet served does not open it" {
+            for (first in listOf("archive", "members")) {
+                withClue(first) {
+                    var hold = false
+                    val read = CompletableDeferred<Unit>()
+                    val publish = CompletableDeferred<Unit>()
+                    // The overlay is read last, after both layers and before the catalog is published.
+                    val overlay =
+                        object : OverlayStore by NoopOverlayStore {
+                            override fun hash(): String {
+                                if (hold) {
+                                    read.complete(Unit)
+                                    runBlocking { publish.await() }
+                                }
+                                return ""
+                            }
+                        }
+                    val members = Members(up = false)
+                    val path = file("l.tar.zst")
+                    val lexicon = LexiconArchiveSource(path)
+                    val repo = repository(members, lexicon, overlay).also { it.forceRefresh() }
+                    testApplication {
+                        serve(repo, lexicon)
+                        if (first == "archive") path.writeBytes(archive("er.entity.order")) else members.up = true
+                        hold = true
+                        val refresh = CoroutineScope(Dispatchers.IO).launch { repo.forceRefresh() }
+                        try {
+                            withTimeout(10.seconds) { read.await() }
+                            repo.knownCategories() shouldBe emptySet()
+                            client.get("/ready").status shouldBe HttpStatusCode.ServiceUnavailable
+                            client.status().text("ready") shouldBe "false"
+                        } finally {
+                            publish.complete(Unit)
+                        }
+                        withTimeout(10.seconds) { refresh.join() }
+                        repo.knownCategories().size shouldBe 1
+                        client.get("/ready").status shouldBe HttpStatusCode.OK
+                    }
+                }
+            }
+        }
+
+        "an archive without an entry opens it, as a loaded layer" {
+            val lexicon = LexiconArchiveSource(file("l.tar.zst", archive()))
+            val repo = repository(Members(up = false), lexicon).also { it.forceRefresh() }
+            testApplication {
+                serve(repo, lexicon)
+                client.get("/ready").status shouldBe HttpStatusCode.OK
             }
         }
 

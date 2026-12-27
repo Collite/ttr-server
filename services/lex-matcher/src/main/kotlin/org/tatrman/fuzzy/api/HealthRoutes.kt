@@ -18,9 +18,10 @@ import org.tatrman.lexicon.transport.LexiconStatus
  * `/health`, `/ready` and `/status`.
  *
  * `/ready` opens with the first catalog that a refresh publishes, also when the member vocabularies or the lexicon
- * archives are missing from it: each layer is served without the other. With an archive configured and neither layer ever
- * loaded there is nothing to serve, so it stays closed while the refresh loop tries again ([nothingToServe]). A later
- * failure keeps what was loaded and never closes it. `/status` says what is missing, since when and why. All three read memory only. [lexicon] is null when no archive is configured.
+ * archives are missing from it: each layer is served without the other. With an archive configured and neither layer
+ * published yet there is nothing to serve, so it stays closed while the refresh loop tries again ([nothingToServe]). A
+ * later failure keeps what was loaded and never closes it. `/status` says what is missing, since when and why. All three
+ * read memory only. [lexicon] is null when no archive is configured.
  */
 fun Route.healthRoutes(
     repository: StringRepository,
@@ -32,8 +33,7 @@ fun Route.healthRoutes(
     fun nothingToServe(): Boolean =
         refreshIntervalSeconds > 0 &&
             lexicon != null &&
-            !lexicon().loaded &&
-            repository.memberLayerStatus().loadedAt == null
+            !repository.servesLoadedLayer()
 
     fun notReadyReason(): String? =
         when {

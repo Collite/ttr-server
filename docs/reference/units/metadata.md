@@ -41,7 +41,7 @@ serialized path. `METADATA_STRICT_SWAP=false` restores partial publication for d
 **No bundled model.** With no content source configured, startup exits non-zero with `no_model_source_configured`.
 With a source that cannot load, the service starts unready: `/ready` answers 503 until every configured source has
 loaded once, and a never-loaded source is retried every 5 s, backing off to 60 s. It also stays unready until the stored
-queries of that first model are parsed, for at most 120 s; ready after the limit, `/status` says why in `ready_note`.
+queries of the model that it would then serve first are parsed, for at most 120 s; ready after the limit, `/status` says why in `ready_note`.
 Once a source has loaded, a later failure keeps the last good model and readiness stays up. A later model does not take
 the service out of readiness while its queries are parsed; `queries_unparsed` on `/status` counts them. An offline fallback is opt-in:
 `METADATA_GIT_FALLBACK=local-model` with `METADATA_TTR_ROOT=<dir>` serves that directory while the repository is
