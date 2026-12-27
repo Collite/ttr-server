@@ -738,6 +738,8 @@ spec:
               value: "72"
             - name: AUTOMATION_STAGING_MAX_OUTPUT_BYTES
               value: "16777216"
+            - name: AUTOMATION_VERDICTS_SINK
+              value: "door"
             - name: AUTOMATION_PAUSED
               value: "false"
             - name: TTR_CONN_AUTOMATION

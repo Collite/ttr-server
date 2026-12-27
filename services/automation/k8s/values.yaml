@@ -32,6 +32,11 @@ staging:
   # The largest output a step may stage, in every kind of store: 16 MiB. A step with a larger one fails.
   maxOutputBytes: 16777216
 
+# Where the verdicts of a workflow's decisions are written. `direct`: into the service's own ledger. `door`: into the
+# model's verdict tables through `query`, which is not built yet: a workflow with a `decide` is refused.
+verdicts:
+  sink: door
+
 image:
   repository: ghcr.io/collite/automation
   # Defaults to .Chart.appVersion when empty.
