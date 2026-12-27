@@ -110,7 +110,7 @@ import org.tatrman.testkit.containers.withMemoryLimit
 class PipelineFlowSpec :
     StringSpec({
         val pg = PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine")).withMemoryLimit()
-        val store = WireMockServer(options().dynamicPort())
+        val store = WireMockServer(options().bindAddress("127.0.0.1").dynamicPort())
         val http = pipelineHttpClient() // main's client: compile's gateway client refuses one without HttpTimeout
         val n = AtomicInteger()
         // sheet-001 cuts into 8 sections (the PX golden): a DOCUMENT root at local -1, sections at -2 … -9

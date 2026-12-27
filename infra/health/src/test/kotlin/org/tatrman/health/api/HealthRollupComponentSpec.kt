@@ -32,7 +32,7 @@ class HealthRollupComponentSpec :
     StringSpec({
 
         fun startWiremock(): WireMockServer =
-            WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort()).also { it.start() }
 
         fun serviceWith(upUrl: String): HealthCheckService =
             HealthCheckService(

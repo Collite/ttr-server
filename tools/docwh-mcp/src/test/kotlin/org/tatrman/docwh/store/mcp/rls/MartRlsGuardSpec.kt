@@ -40,7 +40,10 @@ class MartRlsGuardSpec :
 
         fun args(json: String) = Json.parseToJsonElement(json) as JsonObject
 
-        fun wiremock() = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+        fun wiremock() =
+            WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort()).also {
+                it.start()
+            }
 
         fun guard(wm: WireMockServer) = MartRlsGuard(LibraryForwarder(HttpClient(CIO), "http://localhost:${wm.port()}"))
 

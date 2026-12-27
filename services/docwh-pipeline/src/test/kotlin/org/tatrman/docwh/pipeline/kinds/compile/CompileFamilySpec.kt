@@ -259,7 +259,7 @@ class CompileFamilySpec :
         }
 
         "main's compile kind takes docwh.pipeline.llmgateway.request-timeout from its config" {
-            val wm = WireMockServer(options().dynamicPort()).apply { start() }
+            val wm = WireMockServer(options().bindAddress("127.0.0.1").dynamicPort()).apply { start() }
             val http = pipelineHttpClient()
             try {
                 val page = """[{\"kind\":\"SUMMARY\",\"title\":\"S\",\"contentMd\":\"Kůň.\"}]"""

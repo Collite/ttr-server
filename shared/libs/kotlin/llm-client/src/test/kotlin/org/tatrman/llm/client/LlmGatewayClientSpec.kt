@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
  */
 class LlmGatewayClientSpec :
     StringSpec({
-        val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
+        val wm = WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort())
         lateinit var client: LlmGatewayClient
         val headers = listOf("X-Turn-Ref", "X-Call-Purpose", "X-End-User-Subject", "X-Agent-Id")
 

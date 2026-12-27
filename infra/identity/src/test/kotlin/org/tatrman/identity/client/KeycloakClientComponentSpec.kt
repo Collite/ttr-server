@@ -27,7 +27,7 @@ class KeycloakClientComponentSpec :
             }
 
         fun startWiremock(): WireMockServer =
-            WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort()).also { it.start() }
 
         fun client(wm: WireMockServer): KeycloakClient =
             KeycloakClient(baseUrl = "http://localhost:${wm.port()}", realm = realm, tokenProvider = staticToken)
