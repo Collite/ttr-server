@@ -152,12 +152,20 @@ of 256 MiB) values with rows of 200 characters were moved alone up to both size 
 object storage, and three of 64 MiB asked for at once went through one after the other. Not every value fits up to the
 cap: Arrow rounds each buffer up to a power of two when it reads a value. One with a few numbers a row, in batches of
 65,536 rows as charon makes them from a table, can take twice its size, and is refused alone from about 93 MiB on. With
-a smaller heap, or a cap set higher, measure again. Steady load, seven or eight large moves at once for some minutes,
-was measured on arm64, and on amd64 under emulation, not on a real amd64 machine. Between object storage and Redis the
-container stayed below its 1 GiB on both. **With reads of large tables beside them it came within 32 MiB of the limit on
-arm64, and under emulation it was killed:** their rows wait outside the heap. Give the container more memory before such
-moves run together, and measure. The image sets `MALLOC_ARENA_MAX=2`: without it the C library keeps memory outside the
-Java heap that moves have given back, and steady large moves get the container killed. Do not override it.
+a smaller heap, or a cap set higher, measure again.
+
+**Steady load.** Measured on the default limits, with seven or eight large moves at once for several minutes, one run each
+on amd64. Between object storage and Redis the container took at most 833 MiB on amd64 before the image had its second
+line, and 669 with it. **With reads of large tables beside them it came to its limit of 1 GiB without that line:** 1,003 MiB
+on arm64, and on amd64 the limit itself, though it was not killed. With the line the most was 739 MiB on arm64 and 747 on
+amd64. **The line changes the memory, not what is refused:** many of the large table reads still answer
+`memory_exhausted` then, and a move into Redis can answer `commit_outcome_unknown` when memory runs out while it is sent.
+Keep reads of large tables apart from other large moves.
+
+The image sets two variables for the C library. Without them it keeps memory outside the Java heap that moves have given
+back, and steady large moves can get the container killed. `MALLOC_ARENA_MAX=2` limits the pools it keeps.
+`MALLOC_MMAP_THRESHOLD_=131072` lets every block from 128 KiB on go back to the system when it is freed; the underscore at
+the end belongs to the name. Do not override them.
 
 While the connection to Redis is down, a move that needs it waits for it up to the client's time limit of one minute,
 and then fails as after any command without an answer. When Redis keeps the connection and says nothing, a move fails at

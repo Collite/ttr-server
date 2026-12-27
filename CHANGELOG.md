@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`charon`: the image gives back more of the memory that large moves have used.** It now also sets
+  `MALLOC_MMAP_THRESHOLD_=131072`. With reads of large tables beside other large moves the container came to its limit of
+  1 GiB; with the line the most measured was 747 MiB. It does not change what is refused: large table reads can still answer
+  `memory_exhausted`. A deployment that sets this variable itself should drop it.
 - **`automation`: a workflow of `let`, `if`, `switch`, `return` and `fail` runs.** It is admitted when all of its steps are
   of these kinds and read single values. The result has the mapped values in `returned`, or the `fail`'s message. A decimal
   is rounded by the type the text gives it. More in the

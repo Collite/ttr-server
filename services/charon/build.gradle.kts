@@ -29,7 +29,9 @@ jib {
         ports = listOf("7250", "7251")
         // Batches come and go outside the Java heap. With glibc's many pools that memory is not given back, and a
         // container of 1 GiB was killed after a few seconds of large moves, while Java stayed inside its own limits.
-        environment = mapOf("MALLOC_ARENA_MAX" to "2")
+        // glibc also raises, by itself, the size from which a block goes back to the system when it is freed, up to
+        // 32 MiB: it then keeps the blocks of large batches. A fixed 128 KiB, its own first value, ends that.
+        environment = mapOf("MALLOC_ARENA_MAX" to "2", "MALLOC_MMAP_THRESHOLD_" to "131072")
         jvmFlags =
             listOf(
                 "--add-opens=java.base/java.nio=ALL-UNNAMED",
@@ -63,6 +65,12 @@ tasks.test {
         "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
     )
     systemProperty("file.encoding", "UTF-8")
+    // What the image will carry, for ImageEnvironmentSpec.
+    systemProperty(
+        "charon.image.environment",
+        jib.container.environment.entries
+            .joinToString("\n") { (name, value) -> "$name=$value" },
+    )
 }
 
 // Charon move-core micro-bench. The bench lives on the test classpath
