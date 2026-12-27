@@ -23,6 +23,9 @@ import java.sql.SQLException
 
 private val log = LoggerFactory.getLogger(CharonMoveExecutor::class.java)
 
+/** What a worker's frame takes on the heap before it is read. */
+private const val FRAME_START_BYTES = 8L * 1024L * 1024L
+
 /**
  * The Stage 1.3 real executor — Seaweed (Stage 1.2) + Redis (Stage 1.3)
  * wired into the planner's `Either.Left/Right` shape.
@@ -285,6 +288,12 @@ class CharonMoveExecutor(
         tgt: Location,
         cap: Long,
     ) {
+        if (src.hasWorkerDf()) {
+            // Its size is not known, and its messages lie on the heap. Enough for a small frame, before it is read;
+            // a larger one asks for more as it comes in.
+            share.reserveSource(0, minOf(FRAME_START_BYTES, 3 * cap))
+            return
+        }
         val size = source.size() ?: return
         // A table gets its rows in small parts. For the others the value is built once more, about as large.
         val finished = if (tgt.hasDbTable()) 0 else minOf(size + size / 64 + 4096, cap)

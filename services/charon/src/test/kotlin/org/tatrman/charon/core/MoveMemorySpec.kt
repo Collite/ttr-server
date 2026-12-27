@@ -255,6 +255,29 @@ class MoveMemorySpec :
             }
         }
 
+        "a worker's frame is not asked for before there is room, and a refused one was never read" {
+            val gateway = mockk<WorkerGateway>()
+            every { gateway.kind() } returns WorkerKind.METIS
+            val memory = MoveMemory(16 * MIB, 16 * MIB, waitMillis = 300)
+            val executor =
+                CharonMoveExecutor(
+                    mockk(),
+                    MapRedis(),
+                    workerGatewayFactory =
+                        object : WorkerGatewayFactory {
+                            override fun forKind(kind: WorkerKind): WorkerGateway = gateway
+                        },
+                    memory = memory,
+                )
+            memory.open().use { other ->
+                other.reserveFinished(12 * MIB)
+                val error = executor.move(frame(WorkerKind.METIS, "df"), entry("b")).error()
+                error.shouldBeInstanceOf<CharonError.MemoryExhausted>()
+                verify(exactly = 0) { gateway.scanOut(any(), any(), any(), any(), any()) }
+                memory.heldBytes() shouldBe 0
+            }
+        }
+
         "a move waits no longer than its caller" {
             val redis = MapRedis().apply { values["a"] = stream(1, 200_000) }
             val memory = MoveMemory(4 * MIB, 64 * MIB)
