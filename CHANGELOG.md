@@ -92,6 +92,8 @@ outside this repo could notice is in.
   service says of the request or the workflow stay whole; the text from outside is in the run's protocol. A run past its deadline
   now always ends with the kind `deadline` when one of its steps failed. The update brings one migration, `V25`, which changes
   `automation.effects`: **stay on `Recreate`**.
+- **`automation`: a redirect of the token endpoint is `identity-unavailable`**, and the read is sent again. The redirect is still never
+  followed. Until now it was `identity-refused`, which is final; that is now a 4xx other than 429 only.
 - **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
   first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
   itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and

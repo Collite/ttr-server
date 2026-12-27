@@ -262,7 +262,7 @@ class QueryCallSpec :
             (asked(IllegalStateException("HTTP 401")) is Sent.Final) shouldBe true
         }
 
-        "an identity provider that is away or has no time is worth another send; what it refuses is final" {
+        "an identity provider that is away, busy or points elsewhere is worth another send; what it refuses is final" {
             val query =
                 object : QueryRun {
                     override fun run(request: RunRequest) = error("not asked")
@@ -293,7 +293,7 @@ class QueryCallSpec :
             try {
                 val named = RunIdentity(caller, RunAsRef.Named("decider"), "decider", credential = "DECIDER")
                 val scoped = CallScope(run, "hero", named)
-                for (status in listOf(429, 500, 502, 503, 504, 400, 401, 403)) {
+                for (status in listOf(301, 302, 303, 307, 308, 429, 500, 502, 503, 504, 400, 401, 403)) {
                     val url = "http://127.0.0.1:${server.address.port}/$status"
                     val tokens = ServiceTokens.keycloak(mapOf("DECIDER" to "id:secret"), url)
                     val door = QueryDoor(query, mapOf("hero/erp" to "hero_world"), tokens)

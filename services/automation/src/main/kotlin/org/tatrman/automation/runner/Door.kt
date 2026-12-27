@@ -256,8 +256,8 @@ class QueryDoor(
         } catch (e: IOException) {
             refuse(IDENTITY_UNAVAILABLE, "the identity provider could not be reached")
         } catch (e: KeycloakTokenProvider.TokenEndpointStatusException) {
-            // It, or what stands before it, is at fault or has no time; anything else is a mistake of the estate.
-            if (e.status == 429 || e.status in 500..599) {
+            // Only a 4xx is its answer to us, and 429 says that it has no time. A redirect is not followed.
+            if (e.status == 429 || e.status !in 400..499) {
                 refuse(IDENTITY_UNAVAILABLE, "the identity provider could not be reached: HTTP ${e.status}")
             }
             refuse("identity-refused", "the identity provider gave no token: HTTP ${e.status}")
