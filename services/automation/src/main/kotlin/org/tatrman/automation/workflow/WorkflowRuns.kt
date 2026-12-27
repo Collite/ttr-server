@@ -13,11 +13,14 @@ import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.lockRun
 import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import java.sql.Connection
+import java.sql.ResultSet
 import java.time.Duration
 import java.util.UUID
 import javax.sql.DataSource
@@ -26,6 +29,8 @@ import javax.sql.DataSource
 data class RunView(
     val id: UUID,
     val result: JsonObject?,
+    /** Its cancel was answered, and it has not ended yet. */
+    val cancelled: Boolean = false,
 ) {
     val sealed: Boolean get() = result != null
     val body: JsonObject
@@ -33,10 +38,24 @@ data class RunView(
             result ?: buildJsonObject {
                 put("runId", id.toString())
                 put("status", "running")
+                if (cancelled) put("cancelled", true)
             }
 }
 
-/** Admission and reading of workflow runs. */
+/** How a client names one of its runs. */
+sealed interface RunRef {
+    /** By the id the service gave it. */
+    data class ByRun(
+        val id: String,
+    ) : RunRef
+
+    /** By the client's own request id. */
+    data class ByRequest(
+        val id: String,
+    ) : RunRef
+}
+
+/** Admission, reading and cancelling of workflow runs. */
 class WorkflowRuns(
     private val admission: Admission,
     private val engine: WorkflowEngine,
@@ -103,23 +122,87 @@ class WorkflowRuns(
 
     fun read(
         caller: Caller,
-        runId: String,
+        ref: RunRef,
     ): RunView {
         val client = caller.requireClient()
-        // fromString also takes shortened forms; only the id as it was given out names a run.
-        val id = runCatching { UUID.fromString(runId) }.getOrNull()?.takeIf { it.toString() == runId.lowercase() }
-        return id?.let { run ->
-            db.readCommitted { c ->
-                c
-                    .query(
-                        "SELECT result::text FROM automation.runs WHERE id = ? AND client = ? AND kind = 'workflow'",
+        return db.readCommitted { c -> view(c, find(c, client, ref)) }
+    }
+
+    /**
+     * Asks for the run's end. Once this has returned no write of the run starts: the mark is set under the lock that the gate
+     * takes before each. The engine is not called; the run ends at its next step, or at its seal. A run that has ended stays
+     * as it is, and that somebody asked is kept beside its result.
+     */
+    fun cancel(
+        caller: Caller,
+        ref: RunRef,
+    ): RunView {
+        val client = caller.requireClient()
+        return db.readCommitted { c ->
+            val run = find(c, client, ref)
+            val state = lockRun(c, run)
+            when {
+                state.sealed ->
+                    protocol(
+                        c,
                         run,
-                        client,
-                    ) { view(run, it.getString(1)) }
-                    .firstOrNull()
+                        "addendum",
+                        buildJsonObject {
+                            put("what", "cancel")
+                            put("principal", caller.principal)
+                        },
+                    )
+                !state.cancelled -> {
+                    c.exec(
+                        "UPDATE automation.runs SET cancel_requested_at = clock_timestamp(), cancel_by = ? WHERE id = ?",
+                        caller.principal,
+                        run,
+                    )
+                    protocol(c, run, "cancel", buildJsonObject { put("principal", caller.principal) })
+                }
             }
+            view(c, run)
+        }
+    }
+
+    /** The run of this client; to any other it is as unknown as one that nobody made. */
+    private fun find(
+        c: Connection,
+        client: String,
+        ref: RunRef,
+    ): UUID {
+        val (column, id) =
+            when (ref) {
+                // fromString also takes shortened forms; only the id as it was given out names a run.
+                is RunRef.ByRun ->
+                    "id" to
+                        runCatching { UUID.fromString(ref.id) }
+                            .getOrNull()
+                            ?.takeIf { it.toString() == ref.id.lowercase() }
+                // The ledger cannot be asked for a text it cannot hold.
+                is RunRef.ByRequest -> "request_id" to ref.id.takeUnless { NUL in it }
+            }
+        return id?.let {
+            c
+                .query(
+                    "SELECT id FROM automation.runs WHERE $column = ? AND client = ? AND kind = 'workflow'",
+                    it,
+                    client,
+                ) { row -> row.getObject(1, UUID::class.java) }
+                .singleOrNull()
         } ?: throw RequestRefused(RequestErrorCode.REQUEST_UNKNOWN, "no such request of this client")
     }
+
+    private fun view(
+        c: Connection,
+        run: UUID,
+    ): RunView =
+        c
+            .query(
+                "SELECT id, result::text, cancel_requested_at IS NOT NULL FROM automation.runs WHERE id = ?",
+                run,
+                read = ::view,
+            ).single()
 
     /** The run this client made with this id; null when there is none. */
     private fun known(
@@ -130,24 +213,27 @@ class WorkflowRuns(
         db.readCommitted { c ->
             c
                 .query(
-                    "SELECT id, result::text, content_hash FROM automation.runs WHERE client = ? AND request_id = ?",
+                    // Asked again it is answered as it was at first; that it was cancelled is what the reads say.
+                    "SELECT id, result::text, false, content_hash FROM automation.runs " +
+                        "WHERE client = ? AND request_id = ?",
                     client,
                     requestId,
                 ) {
-                    if (it.getString(3) != hash) {
+                    if (it.getString(4) != hash) {
                         throw RequestRefused(
                             RequestErrorCode.REQUEST_ID_CONFLICT,
                             "this request id was used with another content",
                         )
                     }
-                    view(it.getObject(1, UUID::class.java), it.getString(2))
+                    view(it)
                 }.singleOrNull()
         }
 
-    private fun view(
-        id: UUID,
-        result: String?,
-    ) = RunView(id, result?.let { Json.parseToJsonElement(it).jsonObject })
+    /** A row of the run's id, its result, and whether it was cancelled. */
+    private fun view(row: ResultSet): RunView {
+        val result = row.getString(2)?.let { Json.parseToJsonElement(it).jsonObject }
+        return RunView(row.getObject(1, UUID::class.java), result, cancelled = result == null && row.getBoolean(3))
+    }
 
     /**
      * On the engine's connection. False when the client's id is taken; a claim racing this one waits here until the
