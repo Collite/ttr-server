@@ -84,6 +84,9 @@ outside this repo could notice is in.
   - Steady large moves got the container killed, although Java stayed inside its limits. The image now sets
     `MALLOC_ARENA_MAX=2`, and a value read from Redis is let go before the finished one is built.
   - While Redis is away, charon no longer keeps the values of writes that wait; it waits for the connection first.
+  - A value that object storage refused is let go when the move ends. Before, the thread that had sent it kept it.
+  - When memory runs out in the middle of an answer of Redis, charon makes a new connection. Before, every later move from
+    or into Redis failed until a restart.
 - **`charon`: a move with the write mode `CREATE` works on PostgreSQL.** When the table did not exist, the move failed with
   `endpoint_unavailable` and "current transaction is aborted": the look for the table had failed inside the transaction, and
   PostgreSQL refused the `CREATE TABLE` after it. The table is now made and filled. A `CREATE` into an existing table is

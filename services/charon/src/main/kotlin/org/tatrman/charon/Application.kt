@@ -224,7 +224,12 @@ private fun buildRedisConnection(config: Config): StatefulRedisConnection<ByteAr
             io.lettuce.core.codec
                 .ByteArrayCodec(),
         )
-    Runtime.getRuntime().addShutdownHook(Thread { client.shutdown() })
+    Runtime.getRuntime().addShutdownHook(
+        Thread {
+            client.shutdown()
+            client.resources.shutdown()
+        },
+    )
     return connection
 }
 

@@ -17,6 +17,9 @@ import io.lettuce.core.RedisURI
 import io.lettuce.core.ScriptOutputType
 import io.lettuce.core.api.StatefulRedisConnection
 import io.lettuce.core.api.sync.RedisCommands
+import io.lettuce.core.resource.ClientResources
+import io.lettuce.core.resource.NettyCustomizer
+import io.netty.channel.Channel
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.ipc.ArrowStreamReader
@@ -374,8 +377,15 @@ class RedisEndpoint(
 
         /** Build a Lettuce [RedisClient] from a `redis://` URL (charon/contracts.md §8). */
         fun clientFromUrl(url: String): RedisClient {
-            val uri = RedisURI.create(url)
-            return RedisClient.create(uri)
+            val resources =
+                ClientResources
+                    .builder()
+                    .nettyCustomizer(
+                        object : NettyCustomizer {
+                            override fun afterChannelInitialized(channel: Channel) = ReplyGuard.addTo(channel)
+                        },
+                    ).build()
+            return RedisClient.create(resources, RedisURI.create(url))
         }
 
         /** The sidecar key for a value's schema fingerprint. */

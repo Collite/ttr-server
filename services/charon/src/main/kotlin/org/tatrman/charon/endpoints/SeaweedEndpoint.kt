@@ -16,7 +16,6 @@ import org.slf4j.LoggerFactory
 import org.tatrman.transfer.v1.DescribeResult
 import org.tatrman.transfer.v1.EvictResult
 import org.tatrman.transfer.v1.SeaweedBlob
-import software.amazon.awssdk.core.sync.RequestBody
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest
@@ -30,7 +29,6 @@ import software.amazon.awssdk.services.s3.model.S3Exception
 import software.amazon.awssdk.services.s3.model.Tag
 import software.amazon.awssdk.services.s3.model.Tagging
 import software.amazon.awssdk.services.s3.model.TaggingDirective
-import java.io.ByteArrayInputStream
 import java.util.UUID
 
 private val log = LoggerFactory.getLogger(SeaweedEndpoint::class.java)
@@ -201,7 +199,7 @@ class SeaweedEndpoint(
             // Upload to the temp key with the schema fingerprint in
             // user-metadata; copy to the real key; delete the temp.
             try {
-                client.putObject(
+                client.putValue(
                     PutObjectRequest
                         .builder()
                         .bucket(r.realBucket)
@@ -209,7 +207,7 @@ class SeaweedEndpoint(
                         .contentType("application/vnd.apache.arrow.stream")
                         .metadata(mapOf(SCHEMA_FP_METADATA_KEY to r.fingerprint()))
                         .build(),
-                    RequestBody.fromInputStream(ByteArrayInputStream(bytes), bytes.size.toLong()),
+                    bytes,
                 )
             } catch (e: S3Exception) {
                 throw if (refuses(e)) WriteRefusedException(r.target(), e) else e

@@ -135,7 +135,9 @@ of 64 MiB asked for at once went through one after the other. With a smaller hea
 large moves get the container killed. Do not override it.
 
 While Redis is away, a move that needs it waits for the connection up to the client's time limit of one minute, and then
-fails as after any command without an answer.
+fails as after any command without an answer. When an answer of Redis cannot be read to its end, for example because memory
+ran out in the middle of it, charon closes the connection and the client makes a new one: only the command whose answer it
+was fails.
 
 **Batches of a table.** `chunk_rows` below 1000 is raised to 1000, and a log line names both numbers: each batch takes at
 least 32 kB for each column, however few rows it has. It changes how the rows are packed, never the rows.
