@@ -321,7 +321,8 @@ internal object WorkflowPieces {
     }
 
     /**
-     * The refusal of a workflow with a step that cannot be performed, its own or one of a workflow it runs. A loop and a
+     * The refusal of a workflow with a value whose type cannot be read, for a run would find it out after its writes, or
+     * with a step that cannot be performed: its own, or one of a workflow it runs. A loop and a
      * call that is answered later are not built, whatever the performers say: a loop would do its work once, and the
      * call would be sent again when its answer comes.
      */
@@ -331,6 +332,16 @@ internal object WorkflowPieces {
         performers: Performers,
     ): RequestRefused? {
         for ((prefix, p) in withCalled(bundle, piece)) {
+            p.unreadable.firstOrNull()?.let { value ->
+                return RequestRefused(
+                    RequestErrorCode.WORKFLOW_NOT_SUPPORTED,
+                    "this version of the service cannot read how the workflow ${p.name} declares $value",
+                    buildJsonObject {
+                        put("workflow", p.name)
+                        put("field", value)
+                    },
+                )
+            }
             for (step in p.steps) {
                 val lacks =
                     when {

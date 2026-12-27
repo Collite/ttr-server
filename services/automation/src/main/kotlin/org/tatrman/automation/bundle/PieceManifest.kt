@@ -212,6 +212,9 @@ class LoadedPiece(
 
     val steps: List<WorkflowStep> = stepsOf.values.flatten()
 
+    /** The values the manifest types in a way this service cannot read, as `request.weight`; none may be run. */
+    val unreadable: List<String> = manifest.workflow?.let { DeclaredValues.unreadable(it, steps) }.orEmpty()
+
     /** The step an activity of the file belongs to: its id is the step's name, or that and a suffix of the binding. */
     fun stepAt(
         processKey: String,
