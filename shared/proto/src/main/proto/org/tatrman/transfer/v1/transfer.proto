@@ -109,7 +109,9 @@ message MoveOptions {
   // Per-move cap override (≤ server cap). Exceeding it → `RESOURCE_EXHAUSTED`.
   optional int64 max_bytes = 3;
   // Streaming chunk override (rows per Arrow IPC message). Default from
-  // server config (`charon.move.chunk-rows`, default 65536).
+  // server config (`charon.move.chunk-rows`, default 65536). A smaller number
+  // than the server's floor (`charon.move.min-chunk-rows`, default 1000) is
+  // raised to it.
   optional int32 chunk_rows = 4;
 }
 

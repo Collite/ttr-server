@@ -21,15 +21,13 @@ cat >"$work/descriptor.json" <<'EOF'
 }
 EOF
 
-# 1. --dry-run: two approvals per recipe (recipe + values), one per program and deployment; nothing sent.
+# 1. --dry-run: two approvals per recipe (recipe + values), one per deployment, none per program; nothing sent.
 dry=$(bash "$script" --dry-run --descriptor "$work/descriptor.json" --note seed)
-[ "$(wc -l <<<"$dry" | tr -d ' ')" = 6 ] || fail "dry run: expected 6 bodies, got: $dry"
+[ "$(wc -l <<<"$dry" | tr -d ' ')" = 5 ] || fail "dry run: expected 5 bodies, got: $dry"
 grep -qx '{"objectKind":"recipe","object":"release_order","fps":{"text":"t1","values":"v1"},"kind":"recipe","note":"seed"}' <<<"$dry" ||
   fail "dry run: recipe body"
 grep -qx '{"objectKind":"recipe","object":"release_order","fps":{"text":"t1","values":"v1"},"kind":"values","note":"seed"}' <<<"$dry" ||
   fail "dry run: values body"
-grep -qx '{"objectKind":"program","object":"release_on_placement","kind":"program","fps":{"fp":"p1"},"note":"seed"}' <<<"$dry" ||
-  fail "dry run: program body"
 grep -qx '{"objectKind":"deployment","object":"release_native_event","kind":"deployment","fps":{"fp":"d1"},"note":"seed"}' <<<"$dry" ||
   fail "dry run: deployment body"
 
@@ -63,15 +61,15 @@ chmod +x "$work/bin/curl"
 export FAKE_DESCRIPTOR="$work/descriptor.json" FAKE_LOG="$work/posts.log"
 export AUTOMATION_URL="https://automation.test/" AUTOMATION_TOKEN="tok"
 
-# 2. Live: five approved, `no_golden`'s recipe approval refused 409 golden-required; exit 1 lists it.
+# 2. Live: four approved, `no_golden`'s recipe approval refused 409 golden-required; exit 1 lists it.
 : >"$FAKE_LOG"
 set +e
 out=$(PATH="$work/bin:$PATH" bash "$script" 2>&1)
 rc=$?
 set -e
 [ "$rc" = 1 ] || fail "golden-required: expected exit 1, got $rc: $out"
-[ "$(wc -l <"$FAKE_LOG" | tr -d ' ')" = 6 ] || fail "golden-required: expected 6 POSTs"
-grep -q 'approve-all: 5 approved, 1 refused' <<<"$out" || fail "golden-required: summary: $out"
+[ "$(wc -l <"$FAKE_LOG" | tr -d ' ')" = 5 ] || fail "golden-required: expected 5 POSTs"
+grep -q 'approve-all: 4 approved, 1 refused' <<<"$out" || fail "golden-required: summary: $out"
 grep -q 'recipe no_golden (recipe): 409 golden-required' <<<"$out" || fail "golden-required: refusal line: $out"
 
 # 3. Dev routes off: the first 404 stops the run (one POST), exit 1, and says why.

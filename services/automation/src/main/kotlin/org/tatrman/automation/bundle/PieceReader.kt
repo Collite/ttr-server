@@ -160,9 +160,15 @@ internal class PieceReader(
 
     /** What a process of the file has that a step can be. */
     private class FileProcess(
-        val activities: Set<String>,
+        val services: Set<String>,
+        val calls: Set<String>,
+        val waits: Set<String>,
+        /** Every other element the engine would take for a task. */
+        val others: Set<String>,
         val ends: Set<String>,
-    )
+    ) {
+        val activities: Set<String> = services + calls
+    }
 
     private fun processProblems(
         piece: LoadedPiece,
@@ -203,12 +209,42 @@ internal class PieceReader(
                     "the ${it.kind} ${it.id} has no end event in the process $key"
                 it.kind in WorkflowStep.ACTIVITIES && it.name !in process.activities ->
                     "step ${it.name} has no activity in the process $key"
+                it.kind in WorkflowStep.ACTIVITIES && (it.kind in WorkflowStep.CALLING) != (it.name in process.calls) ->
+                    "the ${it.kind} ${it.name} has an activity of another kind in the process $key"
+                it.kind == WorkflowStep.FOR_EACH && "${it.name}$CLOSE" !in process.services ->
+                    "the loop ${it.name} has no task ${it.name}$CLOSE in the process $key"
                 else -> null
             }
         } +
-            process.activities.filter { piece.stepAt(key, it) == null }.map {
+            process.activities.filterNot { belongs(piece, key, it, it in process.calls) }.map {
                 "the process $key has the activity $it, which is no step of the manifest"
-            }
+            } +
+            // Nobody would send what it waits for, and the run would stand still until its deadline.
+            process.waits.filterNot { waitsForStep(piece, key, it) }.map {
+                "the process $key waits at $it, which belongs to no call that is answered later"
+            } +
+            process.others.map { "the process $key has the task $it, which is of a kind no step has" }
+
+    /** An activity is a step, the task after a loop, or the one after the wait of a call. */
+    private fun belongs(
+        piece: LoadedPiece,
+        key: String,
+        activity: String,
+        calls: Boolean,
+    ): Boolean {
+        if (piece.processes[key]?.containsKey(activity) == true) return true
+        val step = piece.stepAt(key, activity) ?: return false
+        return !calls && (if (activity.endsWith(CLOSE)) step.kind == WorkflowStep.FOR_EACH else step.mode == "async")
+    }
+
+    private fun waitsForStep(
+        piece: LoadedPiece,
+        key: String,
+        task: String,
+    ): Boolean {
+        val step = piece.processes[key]?.get(task.removeSuffix(WAIT)) ?: return false
+        return task.endsWith(WAIT) && step.kind == WorkflowStep.CALL && step.mode == "async"
+    }
 
     private fun processes(bpmn: String): Map<String, FileProcess>? =
         try {
@@ -225,7 +261,13 @@ internal class PieceReader(
                     .documentElement
             root.all("process").associate {
                 it.getAttribute("id") to
-                    FileProcess(it.ids("serviceTask") + it.ids("callActivity"), it.ids("endEvent"))
+                    FileProcess(
+                        services = it.ids("serviceTask"),
+                        calls = it.ids("callActivity"),
+                        waits = it.ids("receiveTask"),
+                        others = OTHER_TASKS.flatMap { task -> it.ids(task) }.toSet(),
+                        ends = it.ids("endEvent"),
+                    )
             }
         } catch (_: org.xml.sax.SAXException) {
             null
@@ -297,6 +339,12 @@ internal class PieceReader(
 
     private companion object {
         const val BPMN = "http://www.omg.org/spec/BPMN/20100524/MODEL"
+
+        /** The task after a loop, and the one that waits for the answer of a call. */
+        const val CLOSE = "__close"
+        const val WAIT = "__wait"
+        val OTHER_TASKS =
+            listOf("task", "userTask", "scriptTask", "sendTask", "manualTask", "businessRuleTask")
         val LENIENT =
             Json {
                 ignoreUnknownKeys = true

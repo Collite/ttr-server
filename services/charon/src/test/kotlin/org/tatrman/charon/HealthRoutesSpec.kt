@@ -46,6 +46,20 @@ class HealthRoutesSpec :
             }
         }
 
+        "/health and /ready answer 503 once the memory for moves is lost" {
+            testApplication {
+                var lost = false
+                application { module(meter()) { lost } }
+                for (path in listOf("/health", "/ready")) client.get(path).status shouldBe HttpStatusCode.OK
+                lost = true
+                for (path in listOf("/health", "/ready")) {
+                    val res = client.get(path)
+                    res.status shouldBe HttpStatusCode.ServiceUnavailable
+                    res.bodyAsText().replace(Regex("\\s"), "") shouldContain "\"status\":\"DOWN\""
+                }
+            }
+        }
+
         "/status serves 200 JSON (not 406)" {
             testApplication {
                 application { module(meter()) }

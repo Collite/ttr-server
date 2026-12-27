@@ -5,6 +5,7 @@ import com.typesafe.config.ConfigFactory
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.serve
+import org.tatrman.automation.workflow.EveryClient
 import org.tatrman.automation.workflow.StandIns
 import org.tatrman.automation.workflow.StepAnswer
 import org.tatrman.automation.workflow.await
@@ -156,16 +157,18 @@ object ReplicaProcess {
                 while (!Replica.gate(dir, name).exists()) Thread.sleep(50)
                 StepAnswer.Done()
             }
+        val workflows =
+            StandIns(
+                linkedMapOf("read_type" to read(), "release" to release, "read_tail" to read()),
+                Duration.ofMinutes(5),
+            )
         serve(
             ConfigFactory
                 .parseFile(File(config))
                 .withFallback(ConfigFactory.parseResources("application.conf"))
                 .resolve(),
-        ) {
-            StandIns(
-                linkedMapOf("read_type" to read(), "release" to release, "read_tail" to read()),
-                Duration.ofMinutes(5),
-            )
-        }
+            { workflows },
+            { EveryClient(workflows) },
+        )
     }
 }

@@ -76,30 +76,29 @@ class Approver(
         val bundle = served() ?: throw AutomationException(ErrorCode.RECIPE, "no bundle is served")
         val current: ApprovalFps =
             when (objectKind) {
-                "recipe" -> {
-                    val recipe =
-                        bundle.recipes[obj]?.recipe
-                            ?: throw AutomationException(ErrorCode.RECIPE, "no recipe $obj is served")
-                    if (kind == "recipe" && recipe.tests.isEmpty()) {
-                        throw AutomationException(
-                            ErrorCode.GOLDEN_REQUIRED,
-                            "recipe $obj has no golden case (tests/); a recipe approval needs at least one (D-89)",
-                            buildJsonObject { put("recipe", obj) },
-                        )
-                    }
-                    ApprovalFps(recipe.fingerprints.text, recipe.fingerprints.values)
+                "recipe" -> recipe(bundle, obj, kind)
+                "workflow" -> {
+                    val fps =
+                        (
+                            piece(
+                                bundle,
+                                obj,
+                                PieceManifest.WORKFLOW,
+                            ) ?: bad("no workflow $obj is served")
+                        ).fingerprints
+                    ApprovalFps(fps.text, fps.values, fps.text)
                 }
-                "program" -> ApprovalFps(fp = bundle.programFps[obj] ?: bad("no program $obj is served"))
-                else ->
+                "deployment" ->
                     ApprovalFps(
                         fp =
                             bundle.deploymentFps[obj]
                                 ?: throw AutomationException(ErrorCode.DEPLOYMENT, "no deployment $obj is served"),
                     )
+                else -> ApprovalFps(fp = used(bundle, objectKind, obj))
             }
         val judged =
             when (kind) {
-                "recipe" -> "text" to (fps.text to current.text)
+                "recipe", "workflow" -> "text" to (fps.text to current.text)
                 "values" -> "values" to (fps.values to current.values)
                 else -> kind to (fps.fp to current.fp)
             }
@@ -107,11 +106,7 @@ class Approver(
         val (supplied, served) = pair
         if (supplied != served) {
             val code =
-                when (objectKind) {
-                    "recipe" -> ErrorCode.RECIPE_STALE
-                    "program" -> ErrorCode.PROGRAM_STALE
-                    else -> ErrorCode.DEPLOYMENT_STALE
-                }
+                if (objectKind == "deployment") ErrorCode.DEPLOYMENT_STALE else ErrorCode.RECIPE_STALE
             throw AutomationException(
                 code,
                 "the $dimension fingerprint supplied is not the one served; nothing was approved",
@@ -137,8 +132,49 @@ class Approver(
         )
     }
 
+    private fun recipe(
+        bundle: Bundle,
+        name: String,
+        kind: String,
+    ): ApprovalFps {
+        val loaded = bundle.recipes[name]?.recipe
+        val piece = piece(bundle, name, PieceManifest.RECIPE)
+        if (loaded == null && piece == null) throw AutomationException(ErrorCode.RECIPE, "no recipe $name is served")
+        if (kind == "recipe" && (loaded?.tests ?: piece?.tests).isNullOrEmpty()) {
+            throw AutomationException(
+                ErrorCode.GOLDEN_REQUIRED,
+                "recipe $name has no golden case (tests/); a recipe approval needs at least one",
+                buildJsonObject { put("recipe", name) },
+            )
+        }
+        val fps = checkNotNull(loaded?.fingerprints ?: piece?.fingerprints)
+        return ApprovalFps(fps.text, fps.values)
+    }
+
+    private fun piece(
+        bundle: Bundle,
+        name: String,
+        kind: String,
+    ): PieceManifest? = bundle.pieces[name]?.manifest?.takeIf { it.kind == kind }
+
+    /** A rule set and a shared context have no bundle of their own: the pieces that use them say what they are. */
+    private fun used(
+        bundle: Bundle,
+        kind: String,
+        name: String,
+    ): String =
+        bundle.pieces.values
+            .flatMap { it.manifest.uses }
+            .filter { it.kind == kind && it.name == name }
+            .map { it.fingerprint }
+            .distinct()
+            .let {
+                it.singleOrNull()
+                    ?: bad(if (it.isEmpty()) "no $kind $name is served" else "$kind $name is served twice")
+            }
+
     /**
-     * D-185: the toolchain a recipe (or a program's / deployment's recipe) was compiled with, from its served manifest.
+     * The toolchain the object (or a deployment's recipe or workflow) was compiled with, from its served manifest.
      * Only a recipe's `text` is judged by it (`rebuild`); the others record it for the history.
      */
     private fun toolchain(
@@ -146,23 +182,31 @@ class Approver(
         objectKind: String,
         obj: String,
     ): String? {
-        val recipe =
+        val piece =
             when (objectKind) {
-                "recipe" -> obj
-                "program" -> bundle.programs[obj]?.recipe
-                else -> bundle.deployments[obj]?.let { bundle.programs[it.program]?.recipe }
-            }
-        return recipe?.let { bundle.recipes[it]?.manifest?.toolchain }?.ifBlank { null }
+                "deployment" ->
+                    bundle.deployments[obj]?.let { bundle.programs[it.program]?.recipe }
+                        ?: bundle.worlds.values
+                            .flatMap { it.workflowDeployments }
+                            .firstOrNull { it.qname.name == obj }
+                            ?.workflow
+                else -> obj
+            } ?: return null
+        return (bundle.recipes[piece]?.manifest?.toolchain ?: bundle.pieces[piece]?.manifest?.toolchain)?.ifBlank {
+            null
+        }
     }
 
     private fun bad(message: String): Nothing = throw AutomationException(ErrorCode.BAD_REQUEST, message)
 
     companion object {
-        /** D-60's four kinds by object; `personal` (D-13's personal approvals) is not written by the Server in v1. */
+        /** The kinds by object; `personal` is not written by the Server. */
         val KINDS =
             mapOf(
                 "recipe" to setOf("recipe", "values"),
-                "program" to setOf("program"),
+                "workflow" to setOf("workflow", "values"),
+                "rule_set" to setOf("rule_set"),
+                "context" to setOf("context"),
                 "deployment" to setOf("deployment"),
             )
     }

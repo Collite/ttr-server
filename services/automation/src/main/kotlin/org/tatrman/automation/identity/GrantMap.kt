@@ -85,6 +85,13 @@ data class RoleDecl(
     val resolveKind: String? = null,
 )
 
+/** `def grant { who, workflow, as }`; a null [workflow] is every workflow. */
+data class WorkflowGrantDecl(
+    val who: Who,
+    val workflow: String?,
+    val runAs: RunAsRef,
+)
+
 /** `def grant { who, program, as }` — [program] `*` is every program. */
 data class GrantDecl(
     val who: Who,
@@ -105,6 +112,7 @@ class GrantMap(
     private val grants: List<GrantDecl>,
     identities: Collection<IdentityDecl>,
     roles: Collection<RoleDecl>,
+    private val workflowGrants: List<WorkflowGrantDecl> = emptyList(),
 ) {
     private val roles = roles.associateBy { it.name }
     private val identities = identities.associateBy { it.name }
@@ -119,6 +127,24 @@ class GrantMap(
                 (grant.program == GrantDecl.ANY_PROGRAM || grant.program == program) &&
                 matches(grant.who, caller)
         }
+
+    /** May this caller ask for this workflow, run as that identity. */
+    fun allowsWorkflow(
+        caller: Caller,
+        workflow: String,
+        runAs: RunAsRef,
+    ): Boolean =
+        workflowGrants.any { grant ->
+            grant.runAs == runAs &&
+                (grant.workflow == null || grant.workflow == workflow) &&
+                matches(grant.who, caller)
+        }
+
+    /** Whether [caller] holds the model's role [role]. */
+    fun holds(
+        caller: Caller,
+        role: String,
+    ): Boolean = matches(Who.Role(role), caller)
 
     private fun matches(
         who: Who,

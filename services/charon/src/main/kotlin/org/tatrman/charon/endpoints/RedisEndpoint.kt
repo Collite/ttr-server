@@ -10,11 +10,18 @@ import org.tatrman.charon.core.WriteRefusedException
 import io.lettuce.core.RedisChannelHandler
 import io.lettuce.core.RedisClient
 import io.lettuce.core.RedisCommandExecutionException
+import io.lettuce.core.RedisCommandTimeoutException
 import io.lettuce.core.RedisConnectionStateListener
 import io.lettuce.core.RedisException
 import io.lettuce.core.RedisURI
-import io.lettuce.core.ScriptOutputType
 import io.lettuce.core.api.StatefulRedisConnection
+import io.lettuce.core.api.sync.RedisCommands
+import io.lettuce.core.codec.ByteArrayCodec
+import io.lettuce.core.output.StatusOutput
+import io.lettuce.core.protocol.CommandType
+import io.lettuce.core.resource.ClientResources
+import io.lettuce.core.resource.NettyCustomizer
+import io.netty.channel.Channel
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.ipc.ArrowStreamReader
@@ -23,7 +30,6 @@ import org.slf4j.LoggerFactory
 import org.tatrman.transfer.v1.DescribeResult
 import org.tatrman.transfer.v1.EvictResult
 import org.tatrman.transfer.v1.RedisEntry
-import java.io.ByteArrayInputStream
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -73,7 +79,21 @@ class LettuceRedisOps internal constructor(
 ) : RedisOps {
     constructor(connection: StatefulRedisConnection<ByteArray, ByteArray>) : this(connection, SET_BOTH)
 
-    private val sync get() = connection.sync()
+    /**
+     * Waits for a lost line as long as a command would. Lettuce itself takes commands without a line too, and keeps each
+     * with its whole value until Redis is back, also after its time has run out: a few large ones fill the heap.
+     */
+    private val sync: RedisCommands<ByteArray, ByteArray>
+        get() {
+            val end = System.nanoTime() + connection.timeout.toNanos()
+            while (!connection.isOpen) {
+                if (System.nanoTime() - end > 0) {
+                    throw RedisCommandTimeoutException("no connection to Redis for ${connection.timeout}")
+                }
+                Thread.sleep(50)
+            }
+            return connection.sync()
+        }
 
     /** How often the line to Redis was lost. */
     private val lostLines = AtomicInteger()
@@ -98,13 +118,16 @@ class LettuceRedisOps internal constructor(
         ttlSeconds: Long?,
     ) {
         val ttl = ttlSeconds?.toString().orEmpty().toByteArray(Charsets.UTF_8)
+        val write = LentWrite(setBothScript.toByteArray(), listOf(key, otherKey), listOf(value, otherValue, ttl))
         val before = lostLines.get()
         try {
-            sync.eval<String>(setBothScript, ScriptOutputType.STATUS, arrayOf(key, otherKey), value, otherValue, ttl)
+            sync.dispatch(CommandType.EVAL, StatusOutput(ByteArrayCodec.INSTANCE), write)
         } catch (e: RedisCommandExecutionException) {
             if (lostLines.get() == before) throw e
             // Lettuce sends a write without an answer again on the next line. This refusal is the repeat's.
             throw RedisException("the connection was lost during the write, the repeat was refused: ${e.message}", e)
+        } finally {
+            write.takeBack()
         }
     }
 
@@ -183,10 +206,12 @@ class RedisEndpoint(
      *  is a fresh `RootAllocator` per endpoint instance —
      *  tests pass the same parent to the executor's source
      *  and target. */
-    parentAllocator: org.apache.arrow.memory.RootAllocator? = null,
+    parentAllocator: org.apache.arrow.memory.BufferAllocator? = null,
+    /** Asked for room for the finished value before it is built. */
+    private val reserveFinished: (Long) -> Unit = {},
 ) : Source,
     Target {
-    private val parentAllocator: org.apache.arrow.memory.RootAllocator =
+    private val parentAllocator: org.apache.arrow.memory.BufferAllocator =
         parentAllocator ?: org.apache.arrow.memory
             .RootAllocator()
 
@@ -214,13 +239,12 @@ class RedisEndpoint(
             value.size,
             String(fp).take(8),
         )
-        // The reader allocates under the shared parent allocator and is
-        // closed by the pipe's `use {}`. No per-move child here — a
-        // child would leak (the source has no discard hook to close it);
-        // the parent is the shared root the target's owned roots also
-        // live under, so `TransferPair` still works (review-006 R8.6).
-        return ArrowStreamReader(ByteArrayInputStream(value), parentAllocator)
+        // The reader allocates under the move's allocator and is closed by the pipe. No child of its own: it would
+        // leak, for a source has no discard hook to close it.
+        return ArrowStreamReader(ReadOnce(value), parentAllocator)
     }
+
+    override fun size(): Long? = currentLocation?.let { ops.strlen(keyOf(it.key)) }
 
     override fun kind(): LocationKind = LocationKind.REDIS
 
@@ -269,7 +293,7 @@ class RedisEndpoint(
             }
             owned.rowCount = root.rowCount
             r.pendingBatches.add(owned)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             owned.close()
             throw e
         }
@@ -277,15 +301,16 @@ class RedisEndpoint(
 
     override fun commit(receipt: Any): Any {
         val r = receipt as RedisWriteReceipt
-        val bytes =
-            try {
-                SeaweedEndpoint.serializeBatchesToIpcStream(r.schema, r.pendingBatches, r.allocator, maxValueBytes)
-            } catch (e: Exception) {
-                r.closeAll()
-                r.allocator.close()
-                throw e
-            }
-        val fp = Integrity.fingerprint(r.schema)
+        val bytes: ByteArray
+        val fp: String
+        try {
+            bytes = finishedValue(r.schema, r.pendingBatches, maxValueBytes, reserveFinished)
+            fp = Integrity.fingerprint(r.schema)
+        } finally {
+            // Before the write: the client needs memory of its own to send the value.
+            r.closeAll()
+            r.allocator.close()
+        }
         // Value and sidecar appear together, with the same TTL, or not at all.
         // Once the command is sent, only Redis's own refusal proves that nothing
         // was set: Lettuce sends a command that waits for a lost connection later.
@@ -294,11 +319,8 @@ class RedisEndpoint(
             log.debug("commit: redis key {} ({} bytes, ttl={}s)", r.key, bytes.size, r.ttlSeconds)
         } catch (e: RedisCommandExecutionException) {
             throw WriteRefusedException(r.key, e)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             throw CommitUnknownException(r.key, e)
-        } finally {
-            r.closeAll()
-            r.allocator.close()
         }
         return CommitReceipt(key = r.key)
     }
@@ -360,8 +382,15 @@ class RedisEndpoint(
 
         /** Build a Lettuce [RedisClient] from a `redis://` URL (charon/contracts.md §8). */
         fun clientFromUrl(url: String): RedisClient {
-            val uri = RedisURI.create(url)
-            return RedisClient.create(uri)
+            val resources =
+                ClientResources
+                    .builder()
+                    .nettyCustomizer(
+                        object : NettyCustomizer {
+                            override fun afterChannelInitialized(channel: Channel) = ReplyGuard.addTo(channel)
+                        },
+                    ).build()
+            return RedisClient.create(resources, RedisURI.create(url))
         }
 
         /** The sidecar key for a value's schema fingerprint. */
@@ -375,9 +404,7 @@ class RedisEndpoint(
 /** Internal write-state — the receipt returned by [RedisEndpoint.begin]
  *  and threaded through `writeBatch` / `commit` / `discard`. The
  *  [allocator] backs the [pendingBatches] materialised roots
- *  (R1.2) and the writer's destination root at commit time
- *  (the [SeaweedEndpoint.serializeBatchesToIpcStream] helper is
- *  shared between S3 and Redis). */
+ *  (R1.2). */
 internal data class RedisWriteReceipt(
     val key: String,
     val ttlSeconds: Long?,

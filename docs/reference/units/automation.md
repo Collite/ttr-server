@@ -78,7 +78,7 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
 
-The steps of a workflow cannot be performed yet, so no run can be asked for: `POST` answers `404 workflow_unknown`, also for a workflow of the served bundle. See [Workflow runs](#workflow-runs).
+The steps of a workflow cannot be performed yet, so no run starts: `POST` answers `501 workflow_not_supported` for a workflow that is served and deployed. See [Who may ask for a run](#who-may-ask-for-a-run).
 
 **Queries and lists**
 
@@ -120,7 +120,7 @@ Both need a role in `ops.roles`, or a service token whose subject is in `ops.rea
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/automation/dev/approvals` | Record one approval of a served object's current fingerprints. |
+| POST | `/automation/dev/approvals` | Record one approval of a served object's current fingerprints. `objectKind`: `recipe` and `workflow` (each with the kinds of its own name and `values`), `rule_set`, `context`, `deployment`. `program` is refused with `400`. |
 
 ### No longer served
 
@@ -163,15 +163,55 @@ A workflow is a process the service takes through its steps by itself, with the 
 same process. A caller asks for a run and reads one result. The caller's own `requestId` makes a repeated request
 harmless:
 
-- An id belongs to the client the token was issued to (`azp`, else `client_id`). A token that names no client is
-  refused with `403 client_unknown`. Another client's run is `404 request_unknown`.
-- The same id with the same content is the same run. The content is the workflow, the key and the deployment; the order
+- An id belongs to the client the token was issued to (`azp`, else `client_id`). Another client's run is `404 request_unknown`.
+- The same id with the same content is the same run. The content is the workflow, the key, the deployment and the user; the order
   of names and the spelling of a number (`1`, `1.0`) do not matter. A word or number that JSON does not have, such as
   `TRUE` or `01`, is `400 bad-request`. The callback and the origin are not part of it.
 - The same id with another content is `409 request_id_conflict`. An id is never freed, also not by a failed run: another
   try is a new request with a new id.
 
 `callback` is recorded and not called yet.
+
+### Who may ask for a run
+
+A request is checked in this order, and the first refusal is the answer. A refusal makes no run.
+
+| Status, code | When |
+|---|---|
+| `401 unauthenticated` | the caller's token does not verify |
+| `403 client_unknown` | no `def client` of the served world has the token's client as its `keycloak_client` |
+| `400 bad-request` | the body is no request; `detail.problem` says why. `dryRun` and `slot` are refused too, whatever their value: this version has neither |
+| `403 impersonation_not_allowed` | there is a user, and the client has no `may_impersonate: true` |
+| `401 unauthenticated` | the user's token does not verify |
+| `403 user_not_allowed` | the user's token is a service's, the client's own included, not a person's: `detail.reason` is `not_a_person`. Or the user has none of the client's `user_roles`; a client without `user_roles` admits no user |
+| | *A request id the client has used is answered here, from the run it made; nothing below is asked again.* |
+| `404 workflow_unknown` | the workflow is not served, or the client's world has no enabled deployment of it, or several and the request names none |
+| `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks` |
+| `422 user_required` | the deployment runs `on_behalf_of`, and there is no user |
+| `422 user_not_accepted` | there is a user, and the deployment runs as a named identity without `user: gates_writes` |
+| `403 no_grant` | no `def grant` on the workflow (or `*`) matches the caller with the deployment's `run_as` as its `as` |
+| `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint` |
+| `422 key_invalid` | the key does not fit the workflow's declared request; `detail.problems` lists why |
+| `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port), or the client's `delivery` is `poll` |
+| `503 bundle_not_loaded` | the replica serves no bundle (answered before the client is looked up), or the files of the one it serves are gone; with `Retry-After` |
+
+**The user.** A client that may impersonate sends the user's own token in `X-Ttr-On-Behalf-Of`. It is verified as the
+caller's is, and it must be a person's: the token of a service account is refused. The run keeps the user's name and
+roles, never a token. A deployment that runs as its `caller` or as its `author` has no part for a user: the token is still
+checked and the user still belongs to the request's content, but the run does not use the user and keeps nothing of them.
+
+**The grant.** A client is granted through a role of its service account. With grammar 0.23 the `as` of a grant can be
+`identity.<name>` or `author` only, so a deployment that runs `on_behalf_of` or as its `caller` answers `no_grant` to
+everybody.
+
+**The approvals.** Asked of are the workflow, the deployment, and everything the workflow uses, at any depth: a workflow and
+a recipe on their text and on their values, a rule set and a shared context on their fingerprint. An LLM call cannot be
+approved yet, so a workflow that uses one is refused. Any change of a deployment's property needs a new approval,
+and so does its move to another world.
+
+**What is kept.** Each refusal of a caller whose token verified leaves a row in `automation.admission_refusals`: the time, the
+client, the caller, the code, and the request id and the name asked for as far as they could be read. It is deleted after
+`retention.protocolDays`. A `401` and `503 draining` leave none.
 
 **A replica that stops.** From the stop signal on, every call that is not a read is answered `503 draining` with
 `Retry-After`, before its token is looked at; send it again and another replica takes it. The steps in flight end, for up to
@@ -247,7 +287,9 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | a `call` does not say `write`, or names no `operation` | a write taken for a read could be sent twice |
 | `binding` is not 1 | the agreement between the process file and this service |
 | the processes of the file are not those the manifest names | the process of the workflow, and one per loop |
-| the steps and the file do not agree | a step without a name, twice or of an unknown kind; a step without its activity, a `return` or `fail` without its end event; an activity that is no step |
+| the steps and the file do not agree | a step without a name, twice or of an unknown kind; a step without its activity or with one of another kind, a loop without its closing task, a `return` or `fail` without its end event; an activity that is no step, a waiting task that belongs to no asynchronous call, any other kind of task |
+| two clients with one `keycloak_client`, or two deployments of one name | also in two worlds |
+| a deployment's `deadline` is not above zero | or in a unit the service does not know |
 | a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |
 | a step's time-out is above `engine.longestStepSeconds` | or in a unit the service does not know |
 | a text of the model uses what the grammar has cut | since 0.12.0 also `def program`, `program:` of a grant or a deployment, and `def approval program`; the finding names what replaces it |
@@ -311,7 +353,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
-| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end. |
+| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
 | `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
 | `AUTOMATION_PAUSED` (`paused`) | `false` | `true` answers queries `503 paused`. |

@@ -6,8 +6,10 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 
@@ -95,6 +97,30 @@ class RunRequestSpec :
             )) {
                 withClue(good) { request("""{"n": $good}""").check() }
             }
+        }
+
+        "a body that is no request is refused, and what is wrong is named" {
+            for ((body, word) in listOf(
+                "" to "",
+                "[]" to "object",
+                "{" to "",
+                """{"workflow": "w", "key": {"n": 1}}""" to "requestId",
+                """{"workflow": "w", "requestId": "r", "key": 1}""" to "",
+                """{"workflow": "w", "requestId": "r", "key": {}, "dryRun": false}""" to "dryRun",
+                """{"workflow": "w", "requestId": "r", "key": {}, "slot": null}""" to "slot",
+                """{workflow: "w", "requestId": "r", "key": {}}""" to "",
+                """{"requestId": "r", "key": {}}""" to "workflow",
+            )) {
+                withClue(body) {
+                    val refused = shouldThrow<AutomationException> { RunRequest.parse(body) }
+                    refused.code shouldBe ErrorCode.BAD_REQUEST
+                    refused.detail!!
+                        .jsonObject
+                        .getValue("problem")
+                        .jsonPrimitive.content shouldContain word
+                }
+            }
+            RunRequest.parse("""{"workflow": "w", "requestId": "r", "key": {}, "later": 1}""").workflow shouldBe "w"
         }
 
         "numbers keep every digit" {

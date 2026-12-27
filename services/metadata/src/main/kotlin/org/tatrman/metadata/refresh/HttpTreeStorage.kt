@@ -16,7 +16,7 @@ import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A GET produces one immutable in-memory tree; list/read never revisit the network or extract files.
@@ -61,17 +61,27 @@ internal class HttpTreeStorage(
     override fun fetchVersion(): String {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeoutMs.toLong())
         val connection = openConnection(uri)
-        val expired = AtomicBoolean(false)
+        // Once the response is asked for, exactly one thread closes the connection. Two at once can meet the JDK's
+        // Keep-Alive-SocketCleaner between them: it takes the stream's lock and reads the rest of a slow body, and the
+        // second closer waits for its end.
+        val closer = AtomicReference<Closer?>()
+        var asked = false
         var received = false
 
         fun checkDeadline() {
-            check(!expired.get() && System.nanoTime() < deadline) { "http_source_timeout" }
+            check(closer.get() != Closer.WATCHDOG && System.nanoTime() < deadline) { "http_source_timeout" }
         }
         val watchdog =
             deadlines.schedule({
-                expired.set(true)
-                connection.disconnect()
+                if (closer.compareAndSet(null, Closer.WATCHDOG)) connection.disconnect()
             }, maxOf(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)
+
+        /** From here on only the reader closes, and it checks the deadline itself between its reads. */
+        fun handOver() {
+            closer.compareAndSet(null, Closer.READER)
+            check(closer.get() == Closer.READER) { "http_source_timeout" }
+            watchdog.cancel(false)
+        }
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         connection.connectTimeout = connectTimeoutMs
@@ -88,7 +98,9 @@ internal class HttpTreeStorage(
                 minOf(connectTimeoutMs, maxOf(1L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())).toInt())
             connection.connect()
             checkDeadline()
+            asked = true
             val status = connection.responseCode
+            if (readerClosesBody(connection)) handOver()
             checkDeadline()
             when (status) {
                 304 -> return tree?.version ?: error("http_source_304_without_cache")
@@ -96,7 +108,7 @@ internal class HttpTreeStorage(
                     val body =
                         connection.inputStream.use { input ->
                             readBounded(input, maxBytes, ::checkDeadline).also {
-                                watchdog.cancel(false)
+                                handOver()
                                 received = true
                             }
                         }
@@ -117,7 +129,11 @@ internal class HttpTreeStorage(
             // Neither URL/query, bearer, upstream body nor archive names enter exception diagnostics.
             throw IllegalStateException(
                 if (!received &&
-                    (e is java.net.SocketTimeoutException || expired.get() || System.nanoTime() >= deadline)
+                    (
+                        e is java.net.SocketTimeoutException ||
+                            closer.get() == Closer.WATCHDOG ||
+                            System.nanoTime() >= deadline
+                    )
                 ) {
                     "http_source_timeout"
                 } else {
@@ -127,9 +143,24 @@ internal class HttpTreeStorage(
             )
         } finally {
             watchdog.cancel(false)
-            connection.disconnect()
+            closer.compareAndSet(null, Closer.READER)
+            // While the connection was being made the watchdog may have found nothing to close. There is no stream yet
+            // then, so closing twice is harmless.
+            if (!asked || closer.get() == Closer.READER) connection.disconnect()
         }
     }
+
+    /**
+     * Whether the watchdog must leave this body alone. The JDK's stream for a body with a length or in chunks holds a
+     * lock while it reads: a close from another thread waits for that read, so it cannot cut it, and with a length it
+     * can also set off the cleaner. A body with neither ends with the connection; its stream closes without a lock, so
+     * there the watchdog cuts a read right at the deadline.
+     */
+    private fun readerClosesBody(connection: HttpURLConnection): Boolean =
+        connection.contentLengthLong >= 0 ||
+            connection.getHeaderField("Transfer-Encoding").equals("chunked", ignoreCase = true)
+
+    private enum class Closer { READER, WATCHDOG }
 
     companion object {
         private val deadlines =

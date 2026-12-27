@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
-import com.google.protobuf.ByteString
+import org.tatrman.charon.core.ValueTooLargeException
 import org.tatrman.charon.core.Integrity
 import org.tatrman.charon.core.WorkerDfNotFoundException
 import org.tatrman.charon.core.WorkerGateway
+import org.tatrman.charon.core.isOutOfMemory
 import io.grpc.Status
 import io.grpc.StatusException
 import io.grpc.StatusRuntimeException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
@@ -26,6 +26,7 @@ import org.tatrman.transfer.v1.DescribeResult
 import org.tatrman.transfer.v1.EvictResult
 import org.tatrman.transfer.v1.WorkerKind
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The METIS worker gateway (charon/plan.md §5 Stage 3.1 T7) over
@@ -53,11 +54,12 @@ class MetisWorkerGateway(
         schema: Schema,
         batches: List<VectorSchemaRoot>,
         expectedFingerprint: String?,
+        maxBytes: Long,
+        reserve: (Long) -> Unit,
     ): Long {
-        val alloc =
-            org.apache.arrow.memory
-                .RootAllocator()
         val handedOver = AtomicBoolean()
+        // gRPC reports a stream that breaks off as cancelled; this is why it did.
+        val brokeOff = AtomicReference<Throwable>()
         return try {
             val chunks: Flow<ArrowChunk> =
                 flow {
@@ -68,29 +70,21 @@ class MetisWorkerGateway(
                             .setDfName(dfName)
                             .apply { if (expectedFingerprint != null) expectedSchemaFingerprint = expectedFingerprint }
                             .build()
-                    if (batches.isEmpty()) {
-                        emit(
-                            ArrowChunk
-                                .newBuilder()
-                                .setHeader(header)
-                                .setIpcPayload(ByteString.copyFrom(WorkerArrowCodec.schemaOnlyChunk(schema, alloc)))
-                                .build(),
-                        )
-                    } else {
-                        batches.forEachIndexed { i, batch ->
-                            val payload = ByteString.copyFrom(WorkerArrowCodec.batchToChunk(schema, batch))
+                    try {
+                        WorkerArrowCodec.chunks(schema, batches, maxBytes, reserve).forEachIndexed { i, payload ->
                             val b = ArrowChunk.newBuilder().setIpcPayload(payload)
                             if (i == 0) b.header = header
                             emit(b.build())
                         }
+                    } catch (e: Throwable) {
+                        if (e is ValueTooLargeException || isOutOfMemory(e)) brokeOff.set(e)
+                        throw e
                     }
                     handedOver.set(true)
                 }
             runBlocking { stub.importDataFrame(chunks) }.rows
-        } catch (e: Exception) {
-            throw stageInFailure(e, kind(), "${kind()}:$sessionId/$dfName", handedOver.get())
-        } finally {
-            alloc.close()
+        } catch (e: Throwable) {
+            throw brokeOff.get() ?: stageInFailure(e, kind(), "${kind()}:$sessionId/$dfName", handedOver.get())
         }
     }
 
@@ -98,26 +92,27 @@ class MetisWorkerGateway(
         sessionId: String,
         dfName: String,
         alloc: BufferAllocator,
+        maxBytes: Long,
+        reserve: (Long) -> Unit,
     ): ArrowReader {
-        val payloads =
-            try {
-                runBlocking {
-                    stub
-                        .exportDataFrame(
-                            ExportRequest
-                                .newBuilder()
-                                .setSessionId(sessionId)
-                                .setDfName(dfName)
-                                .build(),
-                        ).toList()
-                        .map { it.ipcPayload.toByteArray() }
-                }
-            } catch (e: StatusException) {
-                throw notFoundOrRethrow(e.status, "$sessionId/$dfName", e)
-            } catch (e: StatusRuntimeException) {
-                throw notFoundOrRethrow(e.status, "$sessionId/$dfName", e)
+        val collected = WorkerArrowCodec.Collected(maxBytes, reserve)
+        try {
+            runBlocking {
+                stub
+                    .exportDataFrame(
+                        ExportRequest
+                            .newBuilder()
+                            .setSessionId(sessionId)
+                            .setDfName(dfName)
+                            .build(),
+                    ).collect { collected.add(it.ipcPayload) }
             }
-        return WorkerArrowCodec.payloadsToReader(payloads, alloc)
+        } catch (e: StatusException) {
+            throw notFoundOrRethrow(e.status, "$sessionId/$dfName", e)
+        } catch (e: StatusRuntimeException) {
+            throw notFoundOrRethrow(e.status, "$sessionId/$dfName", e)
+        }
+        return WorkerArrowCodec.payloadsToReader(collected.chunks, alloc)
             ?: throw WorkerDfNotFoundException("$sessionId/$dfName")
     }
 

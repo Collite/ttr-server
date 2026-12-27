@@ -8,7 +8,7 @@ import org.tatrman.charon.core.MoveRpc
 import org.tatrman.charon.core.PipeOptions
 import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
-import org.tatrman.charon.endpoints.SeaweedEndpoint
+import org.tatrman.charon.endpoints.finishedValue
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.BigIntVector
 import org.apache.arrow.vector.Float8Vector
@@ -29,7 +29,7 @@ import java.io.ByteArrayOutputStream
 /**
  * Charon move-core micro-bench (Stage 3.2 T4). Pumps N-row Arrow reference sets
  * through the real [ArrowPipe] (in-memory source → buffering target using the
- * production `serializeBatchesToIpcStream`), printing rows/s + MB/s — the
+ * production `finishedValue`), printing rows/s + MB/s — the
  * network-free floor every legal pair is bounded by. NOT a CI unit test; run via
  * `./gradlew :services:charon:bench`. See `services/charon/bench/README.md`.
  */
@@ -130,7 +130,7 @@ private fun buildMultiBatchIpc(
 }
 
 /** A target mirroring the Seaweed write shape: buffer owned batches, serialize
- *  via the production `serializeBatchesToIpcStream` at commit. */
+ *  via the production `finishedValue` at commit. */
 private class BenchTarget(
     private val out: ByteArrayOutputStream,
     private val alloc: RootAllocator,
@@ -155,7 +155,7 @@ private class BenchTarget(
     }
 
     override fun commit(receipt: Any): Any {
-        out.write(SeaweedEndpoint.serializeBatchesToIpcStream(schema, batches, alloc))
+        out.write(finishedValue(schema, batches))
         batches.forEach { it.close() }
         batches.clear()
         return Unit

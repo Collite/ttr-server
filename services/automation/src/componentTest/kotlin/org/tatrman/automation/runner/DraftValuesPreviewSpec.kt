@@ -51,6 +51,7 @@ import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.time.Instant
 import java.time.Duration
+import java.util.UUID
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -240,12 +241,16 @@ class DraftValuesPreviewSpec :
             val fps = ApprovalFps(text = servedRecipe.fingerprints.text, values = servedRecipe.fingerprints.values)
             approver.approve("recipe", RECIPE, fps, "recipe", "approver")
             approver.approve("recipe", RECIPE, fps, "values", "approver")
-            approver.approve(
-                "program",
-                program,
-                ApprovalFps(fp = served.programFps.getValue(program)),
-                "program",
-                "approver",
+            book.approve(
+                ApprovalRecord(
+                    UUID.randomUUID().toString(),
+                    "program",
+                    program,
+                    "program",
+                    ApprovalFps(fp = served.programFps.getValue(program)),
+                    "approver",
+                    Instant.now().toString(),
+                ),
             )
             approver.approve(
                 "deployment",

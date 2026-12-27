@@ -95,7 +95,7 @@ class JdbcAdbcWriter(
                     }
                     val insert = prepareInsert(conn, qualified, arrowSchema, handle.dialect)
                     return DbWriteReceipt(conn, insert, arrowSchema, schema, table)
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     runCatching { conn.rollback() }
                     runCatching { conn.close() }
                     throw if (e is SQLException) beforeTheCommit(e, ref()) else e
@@ -191,6 +191,8 @@ class JdbcAdbcWriter(
                 generateSequence(conn.warnings) { it.nextWarning }.toList()
             } catch (e: Exception) {
                 throw if (provesRefusal(e)) WriteRefusedException(target, e) else CommitUnknownException(target, e)
+            } catch (e: Error) {
+                throw CommitUnknownException(target, e)
             }
         val noTransaction = warnings.firstOrNull { it.sqlState == NO_TRANSACTION } ?: return
         val routine = (noTransaction as? PSQLWarning)?.serverErrorMessage?.routine

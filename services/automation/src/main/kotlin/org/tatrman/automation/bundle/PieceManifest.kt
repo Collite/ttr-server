@@ -116,6 +116,9 @@ data class WorkflowStep(
         const val DO = "do"
         const val FOR_EACH = "for_each"
 
+        /** The kinds whose activity calls another process. */
+        val CALLING = setOf(DO, FOR_EACH)
+
         /** The kinds that have an activity in the file, and those that are an end of it. */
         val ACTIVITIES = setOf(CALL, "decide", DO, FOR_EACH, "let", "if", "switch")
         val ENDS = setOf("return", "fail")

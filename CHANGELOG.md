@@ -30,6 +30,20 @@ outside this repo could notice is in.
   database is down now leaves no model until the database is back**, and a `resolver` that reads its archives from
   `metadata` waits with it. After the first answer, and with the store off, nothing changes.
 - **`metadata`: `/status` has a new field `candidate_store`:** off, never asked, ready or unavailable, since when and why.
+- **`metadata`: a slow HTTP model source is given up at its deadline.** With a source of `type = http` whose answer came slowly,
+  the read could last until the answer ended, past `read-timeout-ms`, and hold the refresh for as long. One limit stays: in
+  an answer with a length or in chunks, a read that began just before the deadline can last one more `read-timeout-ms`.
+- **`automation`: a request for a workflow run is checked before it starts.** The world must declare the client
+  (`def client`), a deployment and a grant, and everything the run uses must be approved. `POST /automation/requests` has new
+  answers for it, all listed in the [reference](docs/reference/units/automation.md#who-may-ask-for-a-run). A client that may
+  impersonate sends its user's token in `X-Ttr-On-Behalf-Of`. No run starts yet: a workflow that is served and deployed is
+  answered `501 workflow_not_supported`, which was `404 workflow_unknown`. `dryRun` and `slot` in a request are
+  refused with `400`; before, they were passed over.
+- **`automation`: approvals of workflows, rule sets and shared contexts.** `POST /automation/dev/approvals` takes them, and no
+  longer takes `program`; `scripts/approve-all.sh` sends none. Approvals of programs that are stored stay.
+- **`automation`: more is checked when a commit is loaded.** Refused are now: a step whose activity is of another kind, a loop
+  without its closing task, a task that waits for nothing or is of a kind no step has, one client id declared twice, two
+  deployments of one name, a deadline that cannot be read. The database gets a new table, `automation.admission_refusals`.
 - **`automation`: only bundles of version 5 are loaded.** A bundle whose `manifest.json` has `schemaVersion` 3 or 4 is passed
   over and named in the warnings of `POST /automation/refresh` (a new field of its answer), the descriptor and the log; the
   rest of the commit loads. A deployment whose program runs such a recipe is no longer served. A bundle of version 5 that is
@@ -94,6 +108,30 @@ outside this repo could notice is in.
   - `charon.move.max-bytes-default` is read now. It was in the configuration without effect, and the cap was always 128 MiB.
   - In Kotlin, `CharonError.ByteCapExceeded` has a third value, `serverCap`, by default `false`.
 
+- **`charon`, `transfer-core`: large moves at the same time no longer use up charon's memory for good.** After three moves of
+  58 MiB at once, every large move failed until a restart, while the probes said that all was well. All moves now share one
+  budget, and a move waits for its room, up to 30 seconds and no longer than its caller.
+  - New code `memory_exhausted` (`RESOURCE_EXHAUSTED`): there was no room, nothing was written, and the text says whether
+    trying again later can help. In Kotlin, `CharonError` has the variant `MemoryExhausted`, so an exhaustive `when` over it
+    needs one more branch.
+  - `chunk_rows` below 1000 is raised to 1000 (`charon.move.min-chunk-rows`). Every batch takes at least 32 kB for each
+    column, so 20,000 batches of one row took all memory. The rows stay the same.
+  - What is sent to a worker is held to the size cap with the schema that every batch repeats, and reading a worker's
+    frame stops at the cap. Before, a frame of 900 kB could send 502 MB.
+  - `/health` and `/ready` answer 503 when memory is lost that only a restart brings back. Load alone never does that.
+  - Steady large moves between object storage and Redis got the container killed, although Java stayed inside its limits.
+    The image now sets `MALLOC_ARENA_MAX=2`, and a value read from Redis is let go before the finished one is built.
+  - While Redis is away or silent, charon no longer keeps the values of writes that have failed. It waits for the connection
+    before it hands a value over, and lets a sent one go at the time limit. A connection that takes nothing for that long
+    is made anew.
+  - A table read during whose start memory runs out gives its database connection back.
+  - Values with rows of 200 characters now move into object storage up to the cap of 128 MiB on the chart's default limits;
+    before, 72 MiB failed. Not solved: one with a few numbers a row, as charon makes it from a table, is refused from about
+    93 MiB on, because Arrow rounds its buffers up when it reads it.
+  - Not solved: reads of large tables beside other large moves can still bring the container to its limit.
+  - A value that object storage refused is let go when the move ends. Before, the thread that had sent it kept it.
+  - When memory runs out in the middle of an answer of Redis, charon makes a new connection. Before, every later move from
+    or into Redis failed until a restart.
 - **`charon`: a move with the write mode `CREATE` works on PostgreSQL.** When the table did not exist, the move failed with
   `endpoint_unavailable` and "current transaction is aborted": the look for the table had failed inside the transaction, and
   PostgreSQL refused the `CREATE TABLE` after it. The table is now made and filled. A `CREATE` into an existing table is

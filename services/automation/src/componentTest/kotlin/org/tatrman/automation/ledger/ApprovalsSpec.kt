@@ -18,6 +18,7 @@ import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.ApprovalDependencies
 import org.tatrman.automation.bundle.ApprovalFixture
 import org.tatrman.automation.bundle.ApprovalFps
+import org.tatrman.automation.bundle.ApprovalRecord
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleKind
@@ -119,7 +120,22 @@ class ApprovalsSpec :
             if (except != "recipe") a.approve("recipe", recipe, ApprovalFps(f.text, f.values), "recipe", "po")
             if (except != "values") a.approve("recipe", recipe, ApprovalFps(f.text, f.values), "values", "po")
             if (except != "program") {
-                a.approve("program", program, ApprovalFps(fp = bundle.programFps.getValue(program)), "program", "po")
+                // No route writes this kind any more; the rows that are there still count.
+                book.approve(
+                    ApprovalRecord(
+                        UUID.randomUUID().toString(),
+                        "program",
+                        program,
+                        "program",
+                        ApprovalFps(fp = bundle.programFps.getValue(program)),
+                        "po",
+                        now.toString(),
+                        toolchain =
+                            bundle.recipes
+                                .getValue(recipe)
+                                .manifest.toolchain,
+                    ),
+                )
             }
             if (except != "deployment") {
                 a.approve(

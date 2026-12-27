@@ -16,28 +16,33 @@ fun interface Performer {
     ): StepAnswer
 }
 
-/** Who carries out the steps of a [kind][WorkflowStep.kind]. */
-fun interface Performers {
+/** Who carries out the steps of a workflow. */
+interface Performers {
+    /** For the steps of a [kind][WorkflowStep.kind]. */
     fun of(kind: String): Performer
+
+    /**
+     * What is missing to carry out this one step; null when nothing is. Asked before a run is started, also for a `do`
+     * and for a `return` or `fail`.
+     */
+    fun lacks(step: WorkflowStep): String?
 }
 
 /** No kind of step can be carried out yet. */
 object NotBuilt : Performers {
-    override fun of(kind: String) =
-        Performer { _, _ -> StepAnswer.Failed("a step of the kind $kind cannot be performed yet") }
+    override fun of(kind: String) = Performer { _, _ -> StepAnswer.Failed(notYet(kind)) }
+
+    override fun lacks(step: WorkflowStep) = notYet(step.kind)
+
+    private fun notYet(kind: String) = "a step of the kind $kind cannot be performed yet"
 }
 
-/**
- * The workflows of the served bundle, and the steps of the bundle each run is pinned to. Without [performers] no run can be
- * asked for.
- */
+/** The workflows of the served bundle, and the steps of the bundle each run is pinned to. */
 class ServedWorkflows(
     private val bundles: Bundles,
-    private val performers: Performers? = null,
+    private val performers: Performers = NotBuilt,
 ) : Workflows {
     override fun all(): List<Workflow> = bundles.served?.workflows().orEmpty()
-
-    override fun named(name: String): Workflow? = if (performers == null) null else super.named(name)
 
     override fun step(
         run: UUID,
@@ -45,7 +50,7 @@ class ServedWorkflows(
         activity: String,
     ): Step? {
         val step = pinned(run).stepAt(processKey, activity) ?: return null
-        val performer = (performers ?: NotBuilt).of(step.kind)
+        val performer = performers.of(step.kind)
         // The load refuses a call that does not say it; should one come here, it is not repeated.
         val write = step.writes ?: (step.kind == WorkflowStep.CALL)
         return Step(
@@ -82,7 +87,8 @@ class ServedWorkflows(
 /** What the engine is given of a bundle. */
 fun Bundle.workflows(): List<Workflow> = pieces.values.mapNotNull { it.workflow(id) }
 
-private fun LoadedPiece.workflow(bundle: String): Workflow? {
+/** Null for a piece that is no workflow. */
+internal fun LoadedPiece.workflow(bundle: String): Workflow? {
     val file = bpmn ?: return null
     val key = manifest.workflow?.bpmn?.processKey ?: return null
     return Workflow(name, key, file, bundle = bundle)

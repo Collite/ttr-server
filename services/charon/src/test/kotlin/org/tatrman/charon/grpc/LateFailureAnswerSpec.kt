@@ -14,6 +14,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisCommandTimeoutException
+import io.lettuce.core.RedisException
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
@@ -77,8 +78,8 @@ import java.io.ByteArrayOutputStream
 class LateFailureAnswerSpec :
     StringSpec({
         // Each target does its work first and then fails with what is entered here, or refuses beforehand.
-        val lost = mutableMapOf<String, Exception>()
-        val refused = mutableMapOf<String, Exception>()
+        val lost = mutableMapOf<String, Throwable>()
+        val refused = mutableMapOf<String, Throwable>()
 
         fun <T> step(
             name: String,
@@ -268,6 +269,19 @@ class LateFailureAnswerSpec :
             objects.keys.count { it == "t" } shouldBe 1
         }
 
+        "object storage: memory that runs out in the clean-up does not hide that the object is stored" {
+            refused["delete"] = OutOfMemoryError("Java heap space")
+            move(blob("t")) shouldBe "rows 2"
+            objects.keys.count { it == "t" } shouldBe 1
+        }
+
+        "object storage: memory that runs out in the clean-up after a copy without an answer leaves it unknown" {
+            lost["copy"] = connectionLost
+            refused["delete"] = OutOfMemoryError("Java heap space")
+            move(blob("t")) shouldBe unknown
+            objects.keys.count { it == "t" } shouldBe 1
+        }
+
         "object storage: the object and its retention tag appear in one step" {
             move(blob("t", tag = "30 d+a=b")) shouldBe "rows 2"
             copyTags["t"] shouldBe "retention=30%20d%2Ba%3Db"
@@ -298,6 +312,15 @@ class LateFailureAnswerSpec :
             lost["set k"] = timeout
             move(entry()) shouldBe unknown
             redis.values.keys shouldBe setOf("k", "k:schema-fp")
+        }
+
+        "memory that runs out after a write was sent does not turn into nothing written" {
+            lost["set k"] = RedisException(OutOfMemoryError("Java heap space"))
+            move(entry()) shouldBe unknown
+            redis.values.keys shouldBe setOf("k", "k:schema-fp")
+            lost["copy"] = SdkClientException.create("no answer", OutOfMemoryError("Java heap space"))
+            move(blob("t")) shouldBe unknown
+            objects.keys shouldBe setOf("source", "t")
         }
 
         "redis: a write that is lost on its way is unknown, and the older value stays" {
