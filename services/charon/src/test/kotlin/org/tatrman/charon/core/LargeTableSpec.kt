@@ -274,12 +274,13 @@ class LargeTableSpec :
                 s.table("large", 24_000)
                 val order = ConcurrentLinkedQueue<String>()
                 s.redis.onWrite = { order.add(it) }
+                // 51 MiB stay free. The first table may need 77 and waits; the later ones may need 32 and would fit.
                 val other = s.memory.open()
-                other.tryOutside(Long.MAX_VALUE) shouldBe true
+                other.tryOutside(40 * MIB) shouldBe true
                 val moves =
                     List(3) { i ->
                         CompletableFuture
-                            .supplyAsync { s.move("large", "t$i") }
+                            .supplyAsync { s.move("large", "t$i", if (i == 0) 0 else 25 * MIB) }
                             .also {
                                 // Read for the first time, and given back.
                                 eventually(15.seconds) {
@@ -292,7 +293,8 @@ class LargeTableSpec :
                     }
                 other.close()
                 moves.mapNotNull { it.get(30, TimeUnit.SECONDS).error() }.shouldBeEmpty()
-                order.toList() shouldBe listOf("t0", "t1", "t2")
+                // The later two have room beside each other, so their order is open.
+                order.first() shouldBe "t0"
                 s.nothingHeld()
             }
         }
