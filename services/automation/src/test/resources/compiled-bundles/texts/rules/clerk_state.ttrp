@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+rules clerk_state(state: text, clerk: text, since: date) {
+    switch state {
+        case "active" : active     because "{clerk} since {since}"
+        else          : not_active because "not for {clerk}"
+    }
+}

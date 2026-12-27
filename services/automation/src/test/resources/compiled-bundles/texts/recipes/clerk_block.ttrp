@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+// Parameters that are no numbers.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+import hartland.model.*
+
+recipe {
+    key: order_block.block_id
+    parameters: [clerk, decided_from]
+
+    candidates blocks(out blocks) target erp """sql
+        SELECT b.block_id, b.order_number, b.state
+        FROM   er.entity.order_block b
+    """
+
+    decision verdict(in blocks) {
+        rules clerk_state(state: blocks.state, clerk: :clerk, since: :decided_from)
+    }
+}

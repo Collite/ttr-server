@@ -213,6 +213,42 @@ class DecisionsSpec :
             decide(both, "block_before", mapOf("block_id" to 9L)).found shouldBe false
         }
 
+        "a text and a date are given to the decision as the compiler writes them" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            val decided = decide(door, "clerk_block", mapOf("block_id" to 1L))
+            decided.said() shouldBe listOf("1 active: a:b 'c' since 2026-01-31")
+            decided.record.getValue("parameters") shouldBe
+                Json.parseToJsonElement("""{"clerk": "a:b 'c'", "decided_from": "2026-01-31"}""")
+        }
+
+        "a parameter that cannot be read fails the decision by its name, without its value" {
+            val door = PartsDoor(BLOCKS to emptyList())
+            for ((type, value) in listOf(
+                "timestamp" to "S3CRET",
+                "int" to "S3CRET",
+                "colour" to "S3CRET",
+                "int" to null,
+            )) {
+                val failed =
+                    failure {
+                        decide(door, "clerk_block") { recipe ->
+                            val wrong = recipe.parameters.map { it.copy(type = type, value = value) }.take(1)
+                            recipe.copy(parameters = wrong)
+                        }
+                    }
+                failed.message shouldBe "the recipe clerk_block: the parameter clerk cannot be read as $type"
+                failed.record.toString() shouldNotContain "S3CRET"
+            }
+            door.asked.size shouldBe 0
+        }
+
+        "a manifest the decision cannot be performed by fails it too" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            // The statement asks for the parameters, and there are none.
+            val failed = failure { decide(door, "clerk_block") { it.copy(parameters = emptyList()) } }
+            failed.message shouldBe "the recipe clerk_block cannot be performed as its manifest has it"
+        }
+
         "the record has the reads, the instant, the parameters and the rows; for a key the whole explanation" {
             val door =
                 PartsDoor(

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import java.time.DateTimeException
 import java.time.OffsetDateTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -96,6 +98,12 @@ class Decisions(
             throw evaluation.failed(e.message.orEmpty())
         } catch (e: TimeoutCancellationException) {
             throw evaluation.failed("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            throw evaluation.broken(e)
+        } catch (e: IllegalStateException) {
+            throw evaluation.broken(e)
         }
     }
 
@@ -106,11 +114,9 @@ class Decisions(
         private val island: DecisionIsland = checkNotNull(ask.recipe.decision) { "the recipe has no rule set" }
         private val end = System.nanoTime() + ask.timeout.toNanos()
         private val reads = ConcurrentHashMap<String, JsonObject>()
-        private val bindings: Map<String, BoundValue> =
-            RecipeBindings.resolve(
-                ManifestRecipe(ask.name, parameters = recipe.parameters, bindings = recipe.bindings),
-                ask.asOf,
-            )
+
+        /** The parameters, and what the run gives a statement; none until they are read. */
+        private var bindings: Map<String, BoundValue> = emptyMap()
 
         /** What a door, a transport or a database said: for the protocol, not for the caller. */
         @Volatile
@@ -118,7 +124,30 @@ class Decisions(
 
         fun failed(message: String) = NotDecided(message, record(emptyMap()))
 
+        /** Entered again, it would break the same way. */
+        fun broken(e: Exception): NotDecided {
+            cause = e.message
+            return failed("the recipe ${ask.name} cannot be performed as its manifest has it")
+        }
+
+        private fun bind() {
+            val read = ManifestRecipe(ask.name, parameters = recipe.parameters, bindings = recipe.bindings)
+            bindings =
+                try {
+                    RecipeBindings.resolve(read, ask.asOf)
+                } catch (e: IllegalArgumentException) {
+                    throw ValueException("the recipe ${ask.name}: ${e.message}")
+                } catch (e: IllegalStateException) {
+                    throw ValueException("the recipe ${ask.name}: ${e.message}")
+                } catch (_: ArithmeticException) {
+                    throw ValueException("the recipe ${ask.name}: a time it derives cannot be computed")
+                } catch (_: DateTimeException) {
+                    throw ValueException("the recipe ${ask.name}: a time it derives cannot be computed")
+                }
+        }
+
         fun run(): Decided {
+            bind()
             val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
             val answer =
                 try {

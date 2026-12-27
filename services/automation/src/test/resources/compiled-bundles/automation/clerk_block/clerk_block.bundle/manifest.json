@@ -1,0 +1,303 @@
+{
+  "schemaVersion": 5,
+  "kind": "recipe",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "clerk_block",
+  "fingerprints": {
+    "text": "sha256:8cab4c4d991a2bf92c57f0e694ab95fe0d471148b0229beb24d70ffb32180c74",
+    "values": "sha256:baac9c64cb19f19277a1b86d54bf3d2fd617eea79d799fd2edff63ee69e517ca",
+    "labels": "sha256:cf09d796362e6c26a9dee40dc6e31711ef2e7474b232c8dc80399ba592ddcaf4"
+  },
+  "uses": [
+    {
+      "kind": "rule_set",
+      "name": "clerk_state",
+      "fingerprint": "sha256:f180ddc014f560a9aebee1a5473cda0d72a6e1799157df82ffc9c9c922c2d8cf"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "sha256:d1e8ebaa08f89d2388b2f6efe6097dde2ece6f6e2750734d634ed958166224e7"
+    },
+    {
+      "path": "catalog/clerk_block.ttrm",
+      "sha256": "sha256:7236ff626931fee7dd45a47f71b6f05c31d67109760ddd0783882630aab30232"
+    },
+    {
+      "path": "catalog/clerk_block_verdict.ttrm",
+      "sha256": "sha256:0598a36c59add1d82a508fcac2e1fd822c98c77b03ef5c8c910520b3947aa5f8"
+    },
+    {
+      "path": "islands/blocks.blocks.sql",
+      "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9"
+    },
+    {
+      "path": "islands/verdict.verdict.duckdb.sql",
+      "sha256": "sha256:78be32a7606c4408e76a69c5463a3e2b70b7e33cbd49cfa167de190e1989fa5a"
+    },
+    {
+      "path": "parts/p_4f798033.sql",
+      "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9"
+    }
+  ],
+  "tests": [],
+  "program": "clerk_block.ttrp",
+  "islands": [
+    {
+      "name": "blocks",
+      "engine": "erp",
+      "executor": "native",
+      "invocation": "sql-text",
+      "file": "islands/blocks.blocks.sql",
+      "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "blocks",
+          "file": "islands/blocks.blocks.sql",
+          "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "order_number",
+              "type": "int"
+            },
+            {
+              "name": "state",
+              "type": "varchar"
+            }
+          ],
+          "keyed": true,
+          "storage": "erp_db"
+        }
+      ],
+      "schema": "er"
+    },
+    {
+      "name": "verdict",
+      "engine": "duckdb",
+      "executor": "native",
+      "invocation": "duckdb",
+      "file": "islands/verdict.verdict.duckdb.sql",
+      "sha256": "sha256:78be32a7606c4408e76a69c5463a3e2b70b7e33cbd49cfa167de190e1989fa5a",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "params": [
+        "clerk",
+        "decided_from"
+      ],
+      "outputs": [
+        {
+          "port": "verdict",
+          "file": "islands/verdict.verdict.duckdb.sql",
+          "sha256": "sha256:78be32a7606c4408e76a69c5463a3e2b70b7e33cbd49cfa167de190e1989fa5a",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "route",
+              "type": "text"
+            },
+            {
+              "name": "because",
+              "type": "text"
+            },
+            {
+              "name": "ttr_refused",
+              "type": "text"
+            },
+            {
+              "name": "ttr_refused_names",
+              "type": "text"
+            },
+            {
+              "name": "ttr_explain",
+              "type": "text"
+            }
+          ],
+          "params": [
+            "clerk",
+            "decided_from"
+          ],
+          "keyed": true,
+          "combine": {
+            "file": "islands/verdict.verdict.duckdb.sql",
+            "sha256": "sha256:78be32a7606c4408e76a69c5463a3e2b70b7e33cbd49cfa167de190e1989fa5a",
+            "parts": [
+              "p_4f798033"
+            ],
+            "params": [
+              "clerk",
+              "decided_from"
+            ],
+            "engine": "duckdb",
+            "dialect": "duckdb"
+          }
+        }
+      ],
+      "schema": "db"
+    }
+  ],
+  "transfers": [],
+  "waves": [
+    [
+      "blocks"
+    ],
+    [
+      "verdict"
+    ]
+  ],
+  "connections": [
+    "TTR_CONN_ERP"
+  ],
+  "displays": [],
+  "rejectSites": [],
+  "recipe": {
+    "name": "clerk_block",
+    "key": [
+      "order_block.block_id"
+    ],
+    "asOf": "now",
+    "parameters": [
+      {
+        "name": "clerk",
+        "type": "text",
+        "value": "a:b 'c'"
+      },
+      {
+        "name": "decided_from",
+        "type": "date",
+        "value": "2026-01-31"
+      }
+    ],
+    "bindings": [
+      {
+        "name": "as_of",
+        "type": "datetime",
+        "source": "run"
+      }
+    ],
+    "roles": {
+      "candidates": "blocks",
+      "contexts": [],
+      "decision": "verdict",
+      "routes": [
+        {
+          "name": "active",
+          "detail": [],
+          "turnFed": false
+        },
+        {
+          "name": "not_active",
+          "detail": [],
+          "turnFed": false
+        }
+      ]
+    },
+    "kinds": [
+      "sql"
+    ],
+    "mode": "per-candidate",
+    "windows": [],
+    "verdictSchema": {
+      "entity": "clerk_block_verdict",
+      "columns": [
+        {
+          "name": "run",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
+        },
+        {
+          "name": "block_id",
+          "type": "int"
+        },
+        {
+          "name": "route",
+          "type": "text"
+        },
+        {
+          "name": "verdict_reason",
+          "type": "text"
+        },
+        {
+          "name": "parameters_fp",
+          "type": "text"
+        },
+        {
+          "name": "run_as",
+          "type": "text"
+        },
+        {
+          "name": "written_at",
+          "type": "timestamp"
+        }
+      ],
+      "detail": "clerk_block_verdict_detail",
+      "current": "clerk_block_verdict_current"
+    },
+    "objectsRead": [
+      "er.entity.order_block"
+    ],
+    "fingerprints": {
+      "text": "sha256:8cab4c4d991a2bf92c57f0e694ab95fe0d471148b0229beb24d70ffb32180c74",
+      "values": "sha256:baac9c64cb19f19277a1b86d54bf3d2fd617eea79d799fd2edff63ee69e517ca",
+      "labels": "sha256:cf09d796362e6c26a9dee40dc6e31711ef2e7474b232c8dc80399ba592ddcaf4"
+    },
+    "protocol": "always",
+    "parts": [
+      {
+        "name": "p_4f798033",
+        "storage": "erp_db",
+        "engine": "erp",
+        "file": "parts/p_4f798033.sql",
+        "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9",
+        "columns": [
+          {
+            "name": "block_id",
+            "type": "int"
+          },
+          {
+            "name": "order_number",
+            "type": "int"
+          },
+          {
+            "name": "state",
+            "type": "varchar"
+          }
+        ],
+        "params": [],
+        "keyed": true
+      }
+    ],
+    "decision": {
+      "ruleSets": [
+        {
+          "name": "clerk_state",
+          "fingerprint": "sha256:f180ddc014f560a9aebee1a5473cda0d72a6e1799157df82ffc9c9c922c2d8cf"
+        }
+      ],
+      "engine": "duckdb",
+      "explain": true,
+      "mode": {
+        "clerk_state": "exclusive"
+      }
+    }
+  }
+}
