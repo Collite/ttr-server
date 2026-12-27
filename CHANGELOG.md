@@ -43,7 +43,9 @@ outside this repo could notice is in.
   or for all of them. The result has the `decisions` and the `refused` candidates, with a new status `partial` for a run that has
   some refused. **It needs the new `verdicts.sink: direct`** (chart: `automation.verdicts.sink`); with the default, `door`, such
   a workflow is refused with `501` as before. The verdicts are kept in the service's database. More in the
-  [reference](docs/reference/units/automation.md#decisions).
+  [reference](docs/reference/units/automation.md#decisions). The update brings the migration `V24`, which changes a table of
+  the journal: **update with `Recreate`**, so that no older replica runs. With `RollingUpdate` the migration and a step in
+  flight can wait for each other, and a write whose end was lost by it can read `done_not_confirmed` although it was done.
 - **`automation`: a commit with a wrong recipe bundle is refused at the refresh**: a statement that is missing or does not
   match its checksum, a manifest without its islands or its decision. Until now the statements of a recipe were not looked at.
 - **`automation`: a run keeps what it was performed from**, in the new section `pins` of its protocol: the bundle, the release

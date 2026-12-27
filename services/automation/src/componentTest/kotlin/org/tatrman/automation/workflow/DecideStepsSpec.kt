@@ -8,6 +8,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -16,10 +17,14 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.RunAsRef
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.query
+import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.staging.LocalStagingStore
@@ -41,6 +46,8 @@ class DecideStepsSpec :
         }
         afterEach { dir.toFile().deleteRecursively() }
 
+        fun ledger(sql: String) = LedgerTestDb.ready().getDataSource().readCommitted { it.exec(sql) }
+
         /** Every run is, as admission leaves it, one of a deployment that runs as its caller. */
         fun served(
             door: PartsDoor,
@@ -48,22 +55,23 @@ class DecideStepsSpec :
         ) {
             val decide = DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60))
             val performers = ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
-            BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers).use {
-                it.refresh()
-                it.rig.execute(
-                    "CREATE OR REPLACE FUNCTION automation.as_caller() RETURNS trigger LANGUAGE plpgsql AS " +
-                        "'BEGIN NEW.deployment := ''release_blocked_order''; NEW.mode := ''caller''; RETURN NEW; END'",
-                )
-                it.rig.execute(
-                    "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
-                        "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
-                )
-                try {
+            ledger(
+                "CREATE OR REPLACE FUNCTION automation.as_caller() RETURNS trigger LANGUAGE plpgsql AS " +
+                    "'BEGIN NEW.deployment := ''release_blocked_order''; NEW.mode := ''caller''; RETURN NEW; END'",
+            )
+            ledger(
+                "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
+                    "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
+            )
+            try {
+                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers).use {
+                    it.refresh()
                     it.rig.engine.start()
                     block(it)
-                } finally {
-                    it.rig.execute("DROP FUNCTION automation.as_caller() CASCADE")
                 }
+            } finally {
+                // After the engine is closed: a step in flight would wait for the table behind this, and this for the step.
+                ledger("DROP FUNCTION automation.as_caller() CASCADE")
             }
         }
 
@@ -218,7 +226,7 @@ class DecideStepsSpec :
                 b.partial(run) shouldBe true
                 b.rig
                     .rows("SELECT status FROM automation.runs WHERE id = ?", run) { it.getString(1) }
-                    .single() shouldBe "done"
+                    .single() shouldBe "closed"
                 b.verdicts(run).size shouldBe 2
                 val output =
                     b.rig
@@ -315,22 +323,29 @@ class DecideStepsSpec :
             val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
             val asked = CountDownLatch(1)
             val go = CountDownLatch(1)
+            val answered = CountDownLatch(1)
             door.onRead = {
                 asked.countDown()
-                go.await()
+                go.await(30, TimeUnit.SECONDS)
+                answered.countDown()
             }
+            lateinit var sealed: JsonObject
             served(door) { b ->
                 val run = b.ask("decide_state", """{"block": 1}""")
-                asked.await()
+                asked.await(30, TimeUnit.SECONDS) shouldBe true
                 b.rig.due(run)
-                val result = b.rig.sealed(run)
+                sealed = b.rig.sealed(run)
                 go.countDown()
-                result.getValue("failure").jsonObject.text("kind") shouldBe "deadline"
-                result.getValue("decisions") shouldBe json("[]")
-                b.rig.engineIsEmpty()
-                b.verdicts(run).shouldBeEmpty()
-                b.rig.result(run) shouldBe result
+                answered.await(30, TimeUnit.SECONDS) shouldBe true
             }
+            // The engine is closed, so the step has ended with its late answer.
+            sealed.getValue("failure").jsonObject.text("kind") shouldBe "deadline"
+            sealed.getValue("decisions") shouldBe json("[]")
+
+            fun count(sql: String) =
+                LedgerTestDb.ready().getDataSource().readCommitted { c -> c.query(sql) { it.getInt(1) }.single() }
+            count("SELECT count(*) FROM automation.verdict_rows") shouldBe 0
+            count("SELECT count(*) FROM automation.effects WHERE verdicts IS NOT NULL OR state = 'finished'") shouldBe 0
         }
 
         "what the door said is in the protocol, and not in the result" {
