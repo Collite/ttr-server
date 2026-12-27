@@ -70,6 +70,7 @@ import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Path
 import java.time.Instant
+import java.util.UUID
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -454,6 +455,73 @@ class AdmissionSpec :
                 kept(names.copy(id = "c", more = FOR_USER, user = maya)) shouldBe
                     listOf("on_behalf_of", null, "chat", "maya", """["hartland-order-desk"]""")
                 ask(names.copy(id = "d", more = FOR_USER)).code() shouldBe "user_required"
+            }
+        }
+
+        "the protocol of a run says who was admitted, by which grant and under which settings, in every mode" {
+            dir.world { it.replaceFirst("    def grant {", "$PERSONAL\n    def grant {") }
+            served { r ->
+                val order = Ask(chat, workflow = "trailing_names", key = ORDER)
+                val roles = """["hartland-order-desk"]"""
+                val chats = """"caller": {"principal": "chat", "roles": $roles}"""
+                val mayas = """"user": {"principal": "maya", "roles": $roles}"""
+
+                fun expected(
+                    who: String,
+                    mode: String,
+                    identity: String?,
+                    workflow: String,
+                    runAs: String,
+                    deployment: String,
+                    dry: Boolean = false,
+                ) = Json.parseToJsonElement(
+                    """{$who, "mode": "$mode", ${identity?.let { """"identity": "$it", """ }.orEmpty()}
+                        "grant": {"who": "role.order_desk", "workflow": "$workflow", "as": "$runAs"},
+                        "deployment": {"name": "$deployment", "runAs": "$runAs", "userGatesWrites": false,
+                                       "dryRun": $dry},
+                        "deadline": "PT2M", "dryRun": $dry}""",
+                )
+                val decider = "identity.automation_decider"
+                for ((asked, section) in listOf(
+                    plain to
+                        expected(
+                            """"caller": {"principal": "process-engine", "roles": $roles}""",
+                            "identity",
+                            "automation_decider",
+                            "format_release",
+                            decider,
+                            "format_plain",
+                            dry = true,
+                        ),
+                    order.copy(id = "a", more = AS_CALLER, user = maya) to
+                        expected(chats, "caller", null, "trailing_names", "caller", "names_as_caller"),
+                    order.copy(id = "b", more = FOR_USER, user = maya) to
+                        expected(
+                            "$chats, $mayas",
+                            "on_behalf_of",
+                            null,
+                            "trailing_names",
+                            "on_behalf_of",
+                            "names_for_user",
+                        ),
+                    order.copy(id = "c", more = AS_AUTHOR) to
+                        expected(chats, "author", "owner", "trailing_names", "author", "names_as_author"),
+                )) {
+                    val run = ask(asked).json().text("runId")
+                    withClue(asked.more) {
+                        r.rig.protocol(UUID.fromString(run), "admission") shouldBe listOf(section)
+                    }
+                }
+                val gated = Ask(chat, maya, "release_blocked_order", """{"order": 1, "block": 2}""", "d")
+                val settings =
+                    r.rig
+                        .protocol(UUID.fromString(ask(gated).json().text("runId")), "admission")
+                        .single()
+                        .getValue("deployment")
+                        .jsonObject
+                settings["userGatesWrites"] shouldBe JsonPrimitive(true)
+                settings["deadline"] shouldBe JsonPrimitive("PT10M")
+                settings["review"] shouldBe Json.parseToJsonElement("""{"released": "released_sample"}""")
             }
         }
 

@@ -8,10 +8,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
+import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.exec
@@ -19,6 +21,7 @@ import org.tatrman.automation.journal.lockRun
 import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
+import org.tatrman.ttr.metadata.model.WorkflowDeployment
 import java.sql.Connection
 import java.sql.ResultSet
 import java.time.Duration
@@ -279,7 +282,10 @@ class WorkflowRuns(
                 admitted.user?.let(::roles),
                 run.deadline.toMillis(),
             ) == 1
-        if (inserted) protocol(c, run.id, "request", received(run))
+        if (inserted) {
+            protocol(c, run.id, "request", received(run))
+            protocol(c, run.id, "admission", admission(run))
+        }
         return inserted
     }
 
@@ -306,6 +312,46 @@ class WorkflowRuns(
     }
 
     private fun roles(person: Caller) = JsonArray(person.roles.sorted().map(::JsonPrimitive)).toString()
+
+    /** Who was admitted, by what, and to a run of which settings; no token and no other claim of one is a part of it. */
+    private fun admission(run: NewRun): JsonObject =
+        buildJsonObject {
+            val admitted = run.admitted
+            put("caller", person(run.caller))
+            admitted.user?.let { put("user", person(it)) }
+            admitted.mode?.let { put("mode", it) }
+            admitted.identity?.let { put("identity", it) }
+            admitted.grant?.let { grant ->
+                putJsonObject("grant") {
+                    put("who", grant.who.wire)
+                    put("workflow", grant.workflow ?: "*")
+                    put("as", grant.runAs.wire)
+                }
+            }
+            admitted.settings?.let { put("deployment", settings(it)) }
+            put("deadline", run.deadline.toString())
+            put("dryRun", admitted.dryRun)
+        }
+
+    private fun person(who: Caller): JsonObject =
+        buildJsonObject {
+            put("principal", who.principal)
+            put("roles", JsonArray(who.roles.sorted().map(::JsonPrimitive)))
+        }
+
+    /** The deployment as the model declares it; what it leaves out is not there. */
+    private fun settings(deployment: WorkflowDeployment): JsonObject =
+        buildJsonObject {
+            put("name", deployment.qname.name)
+            put("runAs", BundleLoader.runAs(deployment.runAs).wire)
+            put("userGatesWrites", deployment.userGatesWrites)
+            put("dryRun", deployment.dryRun)
+            deployment.deadline?.let { put("deadline", BundleLoader.duration(it).toString()) }
+            deployment.target?.let { put("target", it) }
+            if (deployment.review.isNotEmpty()) {
+                putJsonObject("review") { deployment.review.forEach { (route, share) -> put(route, share) } }
+            }
+        }
 
     /** The request as it was received; no token is a part of it. */
     private fun received(run: NewRun): JsonObject =
