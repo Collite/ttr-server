@@ -241,7 +241,7 @@ class RedisEndpoint(
         )
         // The reader allocates under the move's allocator and is closed by the pipe. No child of its own: it would
         // leak, for a source has no discard hook to close it.
-        return ArrowStreamReader(ReadOnce(value), parentAllocator)
+        return ArrowStreamReader(StoredStream(ReadOnce(value), value.size.toLong()), parentAllocator)
     }
 
     override fun size(): Long? = currentLocation?.let { ops.strlen(keyOf(it.key)) }

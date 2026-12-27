@@ -96,7 +96,7 @@ class SeaweedEndpoint(
         // root the target's owned roots also live under, so
         // `TransferPair` still works.
         return try {
-            ArrowStreamReader(resp, parentAllocator)
+            ArrowStreamReader(StoredStream(resp, resp.response().contentLength()), parentAllocator)
         } catch (e: Throwable) {
             // If reader construction fails (OOM, etc.) the open S3 response
             // stream would otherwise leak — the pipe never gets a reader to

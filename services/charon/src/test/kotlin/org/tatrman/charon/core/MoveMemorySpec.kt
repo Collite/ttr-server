@@ -411,6 +411,8 @@ class MoveMemorySpec :
             try {
                 CharonMoveExecutor(mockk(), redis, memory = memory).move(entry("a"), entry("b")).error() shouldBe null
                 redis.values.keys shouldBe setOf("a", "b")
+                memory.reservedBytes() shouldBe 0
+                memory.lostBytes() shouldBeGreaterThan 0
             } finally {
                 logger.detachAppender(full)
             }

@@ -105,22 +105,24 @@ class MoveMemory(
         }
 
         override fun close() {
-            val left = allocator.allocatedMemory
-            if (left > 0) {
-                log.error(
-                    "{} has ended and still holds {} bytes outside the heap; {} lost",
-                    name,
-                    left,
-                    lost.addAndGet(left),
-                )
-            }
             try {
+                val left = allocator.allocatedMemory
+                if (left > 0) {
+                    log.error(
+                        "{} has ended and still holds {} bytes outside the heap; {} lost",
+                        name,
+                        left,
+                        lost.addAndGet(left),
+                    )
+                }
                 allocator.close()
             } catch (e: IllegalStateException) {
                 log.debug("the allocator of {} was not empty", name, e)
+            } finally {
+                // Also when the lines above fail, for lack of memory for example: other moves wait for this room.
+                room.release(held)
+                held = 0
             }
-            room.release(held)
-            held = 0
         }
     }
 
