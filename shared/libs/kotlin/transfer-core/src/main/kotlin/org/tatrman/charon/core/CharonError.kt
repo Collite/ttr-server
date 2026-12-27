@@ -210,13 +210,30 @@ sealed class CharonError(
         )
 
     /** Underlying endpoint unreachable (S3 5xx, Redis dead, worker pod down,
-     *  DB JDBC connect timeout). The move never started. */
-    data class EndpointUnavailable(
-        val endpoint: String,
+     *  DB JDBC connect timeout). [outcome] says what that means for the request:
+     *  a move never started. */
+    data class EndpointUnavailable
+        @JvmOverloads
+        constructor(
+            val endpoint: String,
+            val outcome: String = "move not started",
+        ) : CharonError(
+                code = "endpoint_unavailable",
+                humanMessage = "Endpoint '$endpoint' is unavailable; $outcome",
+                grpcStatusCode = Code.UNAVAILABLE,
+            )
+
+    /** The object store refused to look at an object or to delete it, which says
+     *  nothing about whether the object exists. [outcome] says what is known. The
+     *  same request will usually be refused again, so it is no `UNAVAILABLE`. */
+    data class StoreRefused(
+        val ref: String,
+        val outcome: String,
+        val detail: String,
     ) : CharonError(
-            code = "endpoint_unavailable",
-            humanMessage = "Endpoint '$endpoint' is unavailable; move not started",
-            grpcStatusCode = Code.UNAVAILABLE,
+            code = "store_refused",
+            humanMessage = "The object store refused the request for '$ref'; $outcome: $detail",
+            grpcStatusCode = Code.FAILED_PRECONDITION,
         )
 
     /** The target (a database, a store or a worker) refused the write or its

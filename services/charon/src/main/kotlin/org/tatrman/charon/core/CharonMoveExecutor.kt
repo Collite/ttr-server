@@ -121,7 +121,7 @@ class CharonMoveExecutor(
     override fun evict(plan: Plan): Either<CharonError, EvictResult> {
         val loc = plan.source
         return when {
-            loc.hasSeaweed() -> Either.Right(SeaweedEndpoint(s3Client, memory.allocator).evict(loc.seaweed))
+            loc.hasSeaweed() -> SeaweedEndpoint(s3Client, memory.allocator).evict(loc.seaweed)
             loc.hasRedis() -> Either.Right(redis.evict(loc.redis))
             loc.hasWorkerDf() ->
                 when (val g = workerGatewayFor(loc)) {
@@ -140,7 +140,7 @@ class CharonMoveExecutor(
     override fun describe(plan: Plan): Either<CharonError, DescribeResult> {
         val loc = plan.source
         return when {
-            loc.hasSeaweed() -> Either.Right(SeaweedEndpoint(s3Client, memory.allocator).describe(loc.seaweed))
+            loc.hasSeaweed() -> SeaweedEndpoint(s3Client, memory.allocator).describe(loc.seaweed)
             loc.hasRedis() -> Either.Right(redis.describe(loc.redis))
             loc.hasDbTable() -> describeDbTable(loc.dbTable)
             loc.hasWorkerDf() ->
@@ -188,20 +188,10 @@ class CharonMoveExecutor(
                 val tgtBlob = tgt.seaweed
                 // Same-location no-op: identical bucket + key.
                 if (srcBlob.bucket == tgtBlob.bucket && srcBlob.key == tgtBlob.key) {
-                    val head = s3Client.headObject { it.bucket(srcBlob.bucket).key(srcBlob.key) }
-                    val fp = head.metadata()?.get(SeaweedEndpoint.SCHEMA_FP_METADATA_KEY).orEmpty()
-                    Either.Right(
-                        MoveResult
-                            .newBuilder()
-                            .setTarget(tgt)
-                            .setSchemaFingerprint(fp)
-                            .setSchemaJson("")
-                            .setRowCount(-1L)
-                            .setSizeBytes(head.contentLength())
-                            .setDurationMs(0)
-                            .build()
-                            .also { recordMetrics(plan.rpc, src.kind(), tgt.kind(), "same_location", started) },
-                    )
+                    val result = sameBlob(tgt)
+                    val label = if (result is Either.Right) "same_location" else resultLabel(result)
+                    recordMetrics(plan.rpc, src.kind(), tgt.kind(), label, started)
+                    result
                 } else {
                     val result = genericMove(plan, src, tgt)
                     recordMetrics(plan.rpc, src.kind(), tgt.kind(), resultLabel(result), started)
@@ -252,6 +242,30 @@ class CharonMoveExecutor(
                 Either.Left(CharonError.NotYetImplemented(plan.rpc))
             }
         }
+    }
+
+    /** The answer to a move of an object onto itself: nothing is written, but the object must be there. */
+    private fun sameBlob(place: Location): Either<CharonError, MoveResult> {
+        val blob = place.seaweed
+        val there =
+            when (val described = SeaweedEndpoint(s3Client, memory.allocator).describe(blob)) {
+                is Either.Left -> return described
+                is Either.Right -> described.value
+            }
+        if (!there.exists) {
+            return Either.Left(CharonError.SourceNotFound(LocationKind.SEAWEED, "${blob.bucket}/${blob.key}"))
+        }
+        return Either.Right(
+            MoveResult
+                .newBuilder()
+                .setTarget(place)
+                .setSchemaFingerprint(there.schemaFingerprint)
+                .setSchemaJson("")
+                .setRowCount(-1L)
+                .setSizeBytes(there.sizeBytes)
+                .setDurationMs(0)
+                .build(),
+        )
     }
 
     private fun isMovable(loc: Location): Boolean =

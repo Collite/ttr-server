@@ -39,7 +39,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.slf4j.LoggerFactory
+import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.s3.S3Client
@@ -189,7 +191,7 @@ fun main() {
     ).start(wait = true)
 }
 
-private fun buildS3Client(config: Config): S3Client {
+internal fun buildS3Client(config: Config): S3Client {
     val endpoint = config.getString("charon.s3.endpoint")
     val region = config.getString("charon.s3.region")
     val accessKey =
@@ -202,12 +204,39 @@ private fun buildS3Client(config: Config): S3Client {
             .region(Region.of(region))
             .endpointOverride(URI.create(endpoint))
             .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
-    if (accessKey.isNotBlank() && secretKey.isNotBlank()) {
-        builder.credentialsProvider(
-            StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey)),
-        )
-    }
+    // Without a provider the SDK looks for credentials itself, and where it finds none every request fails.
+    storeCredentials(accessKey, secretKey, config.getBoolean("charon.s3.sdk-credentials"))
+        ?.let { builder.credentialsProvider(it) }
     return builder.build()
+}
+
+/** Null when the AWS SDK is to look for the credentials itself. */
+private fun storeCredentials(
+    accessKey: String,
+    secretKey: String,
+    sdkCredentials: Boolean,
+): AwsCredentialsProvider? {
+    val hasKeys = accessKey.isNotBlank()
+    require(hasKeys == secretKey.isNotBlank()) {
+        "object store: one of CHARON_S3_ACCESS_KEY and CHARON_S3_SECRET_KEY is empty; set both, or neither"
+    }
+    require(!(hasKeys && sdkCredentials)) {
+        "object store: CHARON_S3_SDK_CREDENTIALS=true and keys are both set; set one or the other"
+    }
+    return when {
+        hasKeys -> {
+            log.info("object store credentials: the configured key")
+            StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey))
+        }
+        sdkCredentials -> {
+            log.info("object store credentials: looked for by the AWS SDK")
+            null
+        }
+        else -> {
+            log.info("object store credentials: none, requests go unsigned")
+            AnonymousCredentialsProvider.create()
+        }
+    }
 }
 
 private fun buildRedisConnection(config: Config): StatefulRedisConnection<ByteArray, ByteArray> {
