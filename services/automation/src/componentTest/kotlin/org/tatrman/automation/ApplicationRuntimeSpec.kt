@@ -8,7 +8,7 @@ import com.sun.net.httpserver.HttpServer
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
 import com.typesafe.config.ConfigFactory
-import io.grpc.ServerBuilder
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.assertions.withClue
@@ -866,8 +866,9 @@ private class ApplicationRuntimeFixture(
     private val commit: String
     val bundle: Bundle
     private val server =
-        ServerBuilder
-            .forPort(0)
+        // Not forPort(0): macOS can hand out a port that is held on 127.0.0.1, and that process answers then.
+        NettyServerBuilder
+            .forAddress(InetSocketAddress("127.0.0.1", 0))
             .addService(
                 object : QueryServiceGrpcKt.QueryServiceCoroutineImplBase() {
                     override suspend fun compile(request: RunRequest): CompileResponse =
