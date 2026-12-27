@@ -23,6 +23,7 @@ import java.io.ByteArrayInputStream
 import java.sql.Connection
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -34,6 +35,11 @@ private const val MIB = 1024L * 1024L
 private class Values : RedisOps by mockk<RedisOps>() {
     val values = ConcurrentHashMap<String, ByteArray>()
     var onWrite: (String) -> Unit = {}
+
+    override fun get(key: ByteArray): ByteArray? =
+        String(key).let { if (it.endsWith(":schema-fp")) "fp".toByteArray() else values[it] }
+
+    override fun strlen(key: ByteArray): Long = values[String(key)]?.size?.toLong() ?: 0
 
     override fun setBoth(
         key: ByteArray,
@@ -54,7 +60,11 @@ private class Counting(
     val taken = AtomicInteger()
     val out = AtomicInteger()
 
+    /** Hears before each connection how many were taken so far. */
+    var onOpen: (Int) -> Unit = {}
+
     override fun open(handle: ConnectionHandle): Connection {
+        onOpen(taken.get())
         val connection = database.open(handle)
         taken.incrementAndGet()
         out.incrementAndGet()
@@ -98,8 +108,8 @@ private class Setup(
     fun move(
         table: String,
         key: String = "t",
-    ): Either<CharonError, MoveResult> {
-        val source =
+    ): Either<CharonError, MoveResult> =
+        moveFrom(
             Location
                 .newBuilder()
                 .setDbTable(
@@ -108,7 +118,19 @@ private class Setup(
                         .setConnectionId("tables")
                         .setSchema("public")
                         .setTable(table),
-                ).build()
+                ).build(),
+            key,
+        )
+
+    fun moveStored(
+        from: String,
+        key: String,
+    ) = moveFrom(Location.newBuilder().setRedis(RedisEntry.newBuilder().setKey(from)).build(), key)
+
+    private fun moveFrom(
+        source: Location,
+        key: String,
+    ): Either<CharonError, MoveResult> {
         val target = Location.newBuilder().setRedis(RedisEntry.newBuilder().setKey(key)).build()
         return executor.copy(Plan(MoveRpc.COPY, source, target, MoveOptions.getDefaultInstance()))
     }
@@ -160,6 +182,41 @@ class LargeTableSpec :
                 result.rowCount shouldBe 20_000
                 rowsOf(s.redis.values.getValue("t")) shouldBe 20_000
                 s.provider.taken.get() shouldBe 2
+                s.nothingHeld()
+            }
+        }
+
+        "while a large table is read for the second time, another value still finds room on the heap" {
+            Setup().use { s ->
+                s.table("medium", 5_000)
+                s.move("medium", "stored").error() shouldBe null
+                s.table("large", 24_000)
+                val secondRead = CountDownLatch(1)
+                val goOn = CountDownLatch(1)
+                val before = s.provider.taken.get()
+                s.provider.onOpen = {
+                    if (it == before + 1) {
+                        secondRead.countDown()
+                        goOn.await(30, TimeUnit.SECONDS)
+                    }
+                }
+                val other = s.memory.open()
+                other.tryTurn(MIB) shouldBe true
+                val large = CompletableFuture.supplyAsync { s.move("large") }
+                eventually(15.seconds) {
+                    s.provider.taken.get() shouldBe before + 1
+                    s.provider.out.get() shouldBe 0
+                }
+                other.close()
+                secondRead.await(15, TimeUnit.SECONDS) shouldBe true
+                // The table has the turn and is about to be read. 5 MB from Redis to Redis go past it.
+                val stored = CompletableFuture.supplyAsync { s.moveStored("stored", "copy") }
+                try {
+                    stored.get(5, TimeUnit.SECONDS).error() shouldBe null
+                } finally {
+                    goOn.countDown()
+                }
+                large.get(30, TimeUnit.SECONDS).error() shouldBe null
                 s.nothingHeld()
             }
         }
