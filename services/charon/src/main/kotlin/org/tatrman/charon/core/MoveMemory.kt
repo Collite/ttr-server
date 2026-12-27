@@ -83,6 +83,24 @@ class MoveMemory(
         // Of the call that asked for the move; the move may go on in other threads.
         private val caller = Context.current()
 
+        private val opened = System.nanoTime()
+        private var turnWait = 0L
+        private var outsideWait = 0L
+        private var heapWait = 0L
+        private var heapAsked = 0L
+
+        /** Where the time went. For a table everything is read before the heap is asked for, and sent after it. */
+        fun times(): String {
+            val now = System.nanoTime()
+            val asked = if (heapAsked == 0L) now else heapAsked
+            val before = asked - opened - turnWait - outsideWait
+            val after = if (heapAsked == 0L) 0L else now - heapAsked - heapWait
+
+            fun ms(nanos: Long) = nanos / 1_000_000
+            return "waited for the turn ${ms(turnWait)}, outside ${ms(outsideWait)}, heap ${ms(heapWait)}; " +
+                "before the heap ${ms(before)}, after it ${ms(after)} ms"
+        }
+
         // All waits of this move together.
         private var waitLeft = TimeUnit.MILLISECONDS.toNanos(waitMillis)
 
@@ -140,6 +158,8 @@ class MoveMemory(
             more: Int,
             wait: Boolean,
         ) {
+            val asked = System.nanoTime()
+            if (from === room && heapAsked == 0L) heapAsked = asked
             val got =
                 when {
                     !wait -> from.tryAcquire(more)
@@ -147,6 +167,12 @@ class MoveMemory(
                     from !== turn && more <= SMALL_UNITS && from.tryAcquire(more) -> true
                     else -> waitFor(from, more)
                 }
+            val waited = System.nanoTime() - asked
+            when {
+                from === turn -> turnWait += waited
+                from === outside -> outsideWait += waited
+                else -> heapWait += waited
+            }
             if (!got) {
                 throw NoRoomException(
                     if (from === turn) {

@@ -316,8 +316,20 @@ class CharonMoveExecutor(
 
         fun once(prepare: (MoveMemory.Share) -> Unit = {}) =
             memory.open().use { share ->
-                prepare(share)
-                moveWith(share, plan, src, tgt).also { answer = it }
+                try {
+                    prepare(share)
+                    moveWith(share, plan, src, tgt).also { answer = it }
+                } finally {
+                    if (log.isDebugEnabled) {
+                        log.debug(
+                            "{} from {} to {}: {}",
+                            plan.rpc,
+                            src.kind(),
+                            tgt.kind(),
+                            share.times(),
+                        )
+                    }
+                }
             }
         return try {
             try {

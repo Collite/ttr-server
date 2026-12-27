@@ -167,6 +167,30 @@ class MoveMemorySpec :
             executor.move(entry("a"), entry("b")).error() shouldBe null
         }
 
+        "a move can say what it waited for" {
+            val memory = MoveMemory(8 * MIB, 70 * MIB)
+            val other = memory.open()
+            other.reserve(8 * MIB)
+            val times =
+                CompletableFuture.supplyAsync {
+                    memory.open().use {
+                        it.reserveOutside(2 * MIB)
+                        it.reserve(2 * MIB)
+                        it.times()
+                    }
+                }
+            Thread.sleep(300)
+            other.close()
+            val waits =
+                Regex("outside (\\d+), heap (\\d+);")
+                    .find(times.get(10, TimeUnit.SECONDS))!!
+                    .groupValues
+                    .drop(1)
+                    .map { it.toInt() }
+            waits[0] shouldBeLessThan 100
+            (waits[1] >= 100) shouldBe true
+        }
+
         "an OutOfMemoryError gives everything back, and says that nothing was written" {
             val redis = MapRedis().apply { values["a"] = stream(1, 100_000) }
             val memory = MoveMemory(4 * MIB, 16 * MIB)
@@ -658,7 +682,7 @@ class MoveMemorySpec :
                 lines.list.clear()
                 // The first batch is small, to learn how wide the rows are.
                 batchesWith(2000) shouldBe listOf(1000, 1500)
-                lines.list.shouldBeEmpty()
+                lines.list.filter { it.formattedMessage.startsWith("chunk_rows") }.shouldBeEmpty()
             } finally {
                 logger.detachAppender(lines)
                 database.close()
