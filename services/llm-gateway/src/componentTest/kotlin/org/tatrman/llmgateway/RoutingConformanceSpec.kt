@@ -33,7 +33,7 @@ class RoutingConformanceSpec :
     StringSpec({
 
         val key = "ttrk-routing-conf-key-00000000000000000"
-        val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
+        val wm = WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort())
 
         beforeSpec { wm.start() }
         afterSpec { wm.stop() }

@@ -24,7 +24,7 @@ import io.kotest.matchers.types.shouldBeInstanceOf
  */
 class LlmGatewayClientCompatSpec :
     StringSpec({
-        val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
+        val wm = WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort())
         lateinit var client: LlmGatewayClient
 
         beforeSpec {

@@ -40,7 +40,7 @@ class AnthropicConformanceSpec :
     StringSpec({
 
         val key = "ttrk-anthropic-conf-key-0000000000000000"
-        val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
+        val wm = WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort())
 
         beforeSpec { wm.start() }
         afterSpec { wm.stop() }

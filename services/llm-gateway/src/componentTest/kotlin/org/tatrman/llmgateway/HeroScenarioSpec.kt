@@ -61,7 +61,7 @@ class HeroScenarioSpec :
                 .withUsername("tatrman")
                 .withPassword("tatrman")
         val redisC = GenericContainer("redis:7-alpine").withMemoryLimit().apply { withExposedPorts(6379) }
-        val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
+        val wm = WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort())
         val exporter = InMemorySpanExporter.create()
         val sdk =
             OpenTelemetrySdk

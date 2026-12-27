@@ -8,6 +8,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import java.math.BigDecimal
 import java.net.URI
 import java.time.DateTimeException
 import java.time.LocalDate
@@ -15,26 +17,43 @@ import java.time.OffsetDateTime
 
 /**
  * A request's key against the request a workflow declares, and what a run returns against its declared result.
- * The declaration is the JSON schema the compiler writes: one
- * object of single values, each `integer`, `number`, `boolean` or `string` (with the format `date` or `date-time`), or
- * one of these and `null`. Whatever else a schema says is not understood here, and then no key fits.
+ * The declaration is the JSON schema the compiler writes: one object of single values, each `integer`, `number`,
+ * `boolean` or `string` (with the format `date` or `date-time`), or one of these and `null`. A `number` may have a
+ * `precision` and a `scale`: then a value with more digits does not fit a request, and is not rounded. A key that is not
+ * known here is passed over; another `type` or `format` is not understood, and then no key fits.
  */
 internal object RequestKey {
     fun problems(
         schema: JsonObject,
         key: JsonObject,
+    ): List<String> = problems(schema, key, digits = true)
+
+    /** The digits of a decimal are not among them: a run does not fail at its return, after its writes, for those. */
+    fun resultProblems(
+        schema: JsonObject,
+        returned: JsonObject,
+    ): List<String> = problems(schema, returned, digits = false)
+
+    /** The keys of a declaration that are passed over, each with the field it stands at, or null for the object. */
+    fun unknownKeys(schema: JsonObject): List<Pair<String?, String>> =
+        (schema.keys - OF_OBJECT).map { null to it } +
+            (schema["properties"] as? JsonObject).orEmpty().flatMap { (name, declared) ->
+                ((declared as? JsonObject)?.keys.orEmpty() - OF_VALUE).map { name to it }
+            }
+
+    private fun problems(
+        schema: JsonObject,
+        key: JsonObject,
+        digits: Boolean,
     ): List<String> {
-        val unread = schema.keys - OF_OBJECT
-        if (unread.isNotEmpty() || schema["type"].text() != "object") {
-            return listOf("the declaration cannot be read here")
-        }
+        if (schema["type"].text() != "object") return listOf("the declaration cannot be read here")
         val properties = (schema["properties"] as? JsonObject).orEmpty()
         val open = (schema["additionalProperties"] as? JsonPrimitive)?.booleanOrNull != false
         return required(schema).filterNot { it in key }.map { "$it is missing" } +
             key.mapNotNull { (name, value) ->
                 val declared = properties[name]
                 when {
-                    declared != null -> problem(declared, value)?.let { "$name $it" }
+                    declared != null -> problem(declared, value, digits)?.let { "$name $it" }
                     open -> null
                     else -> "$name is not declared"
                 }
@@ -47,9 +66,10 @@ internal object RequestKey {
     private fun problem(
         declared: JsonElement,
         value: JsonElement,
+        digits: Boolean,
     ): String? {
         val unread = "is declared in a way that cannot be read here"
-        if (declared !is JsonObject || (declared.keys - OF_VALUE).isNotEmpty()) return unread
+        if (declared !is JsonObject) return unread
         val types =
             when (val type = declared["type"]) {
                 is JsonArray -> type.map { it.text() }
@@ -57,8 +77,51 @@ internal object RequestKey {
             }
         val format = declared["format"]?.let { it.text() ?: return unread }
         if (types.isEmpty() || types.any { it !in TYPES } || (format != null && format !in FORMATS)) return unread
-        if (types.any { fits(it, format, value) }) return null
-        return "must be ${types.joinToString(" or ")}" + format?.let { " ($it)" }.orEmpty()
+        val hasDigits = "precision" in declared || "scale" in declared
+        val allowed = if (hasDigits) Digits.of(declared, types) ?: return unread else null
+        if (types.none { fits(it, format, value) }) {
+            return "must be ${types.joinToString(" or ")}" + format?.let { " ($it)" }.orEmpty()
+        }
+        if (!digits || value == JsonNull) return null
+        return allowed?.problem(BigDecimal((value as JsonPrimitive).content))
+    }
+
+    /** The most digits a decimal has [before] and [after] the point. */
+    private class Digits(
+        private val before: Int,
+        private val after: Int,
+    ) {
+        /** By the value: zeros at the end after the point do not count, and zero has no digit before it. */
+        fun problem(value: BigDecimal): String? {
+            // An exponent can make the difference larger than an Int.
+            val long = value.signum() != 0 && value.precision().toLong() - value.scale() > before
+            // Zeros are taken off only behind the point: off a huge exponent it would throw.
+            val fine = value.scale() > after && value.stripTrailingZeros().scale() > after
+            return when {
+                long && fine -> "must have at most $before digits before the point and at most $after after it"
+                long -> "must have at most $before digits before the point"
+                fine -> "must have at most $after digits after the point"
+                else -> null
+            }
+        }
+
+        companion object {
+            private const val MAX_PRECISION = 38
+
+            /** Null when the two do not say how many digits a number has. */
+            fun of(
+                declared: JsonObject,
+                types: List<String?>,
+            ): Digits? {
+                if ((types - "null").singleOrNull() != "number") return null
+                val precision = declared.whole("precision")?.takeIf { it in 1..MAX_PRECISION } ?: return null
+                val scale = declared.whole("scale")?.takeIf { it in 0..precision } ?: return null
+                return Digits(precision - scale, scale)
+            }
+
+            private fun JsonObject.whole(name: String): Int? =
+                (get(name) as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+        }
     }
 
     private fun fits(
@@ -95,8 +158,8 @@ internal object RequestKey {
 
     private fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
+    private val OF_VALUE = setOf("type", "format", "precision", "scale")
     private val OF_OBJECT = setOf("type", "additionalProperties", "required", "properties")
-    private val OF_VALUE = setOf("type", "format")
     private val TYPES = setOf("integer", "number", "boolean", "string", "null")
     private val FORMATS = setOf("date", "date-time")
 }

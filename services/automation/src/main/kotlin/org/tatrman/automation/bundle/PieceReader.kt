@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
+import org.tatrman.automation.workflow.RequestKey
 import org.w3c.dom.Element
 import org.xml.sax.helpers.DefaultHandler
 import java.math.BigDecimal
@@ -68,6 +69,7 @@ internal class PieceReader(
                 val piece = piece(dir.name, bundle, limited)
                 if (piece.manifest.kind in PieceManifest.KINDS) {
                     pieces[dir.name] = piece
+                    warnings += passedOverKeys(piece.manifest)
                 } else {
                     warnings += "bundle ${dir.name}: kind ${piece.manifest.kind} is not known; it is not loaded"
                 }
@@ -81,6 +83,17 @@ internal class PieceReader(
         warnings += passedOver.values
         findings += callsWithoutProcess(pieces, broken) + sharedKeys(pieces)
         return PiecesRead(pieces, passedOver)
+    }
+
+    /** What a later compiler says of a request or a result, and this service does not know. */
+    private fun passedOverKeys(manifest: PieceManifest): List<String> {
+        val workflow = manifest.workflow ?: return emptyList()
+        return listOf("request" to workflow.request, "result" to workflow.result).flatMap { (part, declared) ->
+            RequestKey.unknownKeys(declared).map { (field, key) ->
+                "workflow ${manifest.name}: ${listOfNotNull(part, field).joinToString(".")} has the key $key, " +
+                    "which is not known here and is passed over"
+            }
+        }
     }
 
     private class OtherVersion(

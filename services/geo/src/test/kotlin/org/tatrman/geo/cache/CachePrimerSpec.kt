@@ -23,7 +23,10 @@ import org.tatrman.geo.resolve.PlaceResolution
  */
 class CachePrimerSpec :
     StringSpec({
-        val wm = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+        val wm =
+            WireMockServer(
+                WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort(),
+            ).also { it.start() }
         afterSpec { wm.stop() }
 
         wm.stubFor(

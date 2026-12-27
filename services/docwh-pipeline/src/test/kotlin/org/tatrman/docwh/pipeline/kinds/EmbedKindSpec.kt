@@ -42,8 +42,8 @@ import org.tatrman.dx.protocol.WorkItem
  */
 class EmbedKindSpec :
     StringSpec({
-        val store = WireMockServer(options().dynamicPort())
-        val gateway = WireMockServer(options().dynamicPort())
+        val store = WireMockServer(options().bindAddress("127.0.0.1").dynamicPort())
+        val gateway = WireMockServer(options().bindAddress("127.0.0.1").dynamicPort())
         val http = HttpClient(CIO)
         beforeSpec {
             store.start()

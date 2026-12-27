@@ -41,7 +41,7 @@ class SseConformanceSpec :
     StringSpec({
 
         val key = "ttrk-sse-conf-key-000000000000000000000000"
-        val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
+        val wm = WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort())
 
         beforeSpec { wm.start() }
         afterSpec { wm.stop() }

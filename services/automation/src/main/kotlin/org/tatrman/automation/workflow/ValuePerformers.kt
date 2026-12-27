@@ -142,7 +142,7 @@ internal object Returns {
         if (missing.isNotEmpty()) {
             throw ValueException("the result requires ${missing.joinToString(" and ")}, and there is no value for it")
         }
-        val problems = RequestKey.problems(result, returned)
+        val problems = RequestKey.resultProblems(result, returned)
         if (problems.isNotEmpty()) {
             throw ValueException("what is returned does not fit the declared result: ${problems.joinToString("; ")}")
         }

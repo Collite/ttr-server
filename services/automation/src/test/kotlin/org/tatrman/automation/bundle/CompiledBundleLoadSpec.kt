@@ -5,11 +5,14 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.WorkflowBundles.declare
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.identity.AuthorMap
 import java.time.Clock
@@ -49,6 +52,29 @@ class CompiledBundleLoadSpec :
                     .filter { it.kind == "decide" }
             decides.map { it.name } shouldBe listOf("comment", "payment", "stock")
             decides.map { it.out?.get("set") } shouldBe List(3) { JsonPrimitive(false) }
+        }
+
+        "a key of a request or a result that is not known here is named once, and the workflow loads" {
+            val dir = WorkflowBundles.compiled()
+            dir.declare("quote_parcel", "request.properties.weight", """{"unit": "kg", "step": 1}""")
+            dir.declare("quote_parcel", "result.properties.price", """{"unit": "EUR"}""")
+            dir.declare("quote_parcel", "result", """{"minProperties": 1}""")
+            val b = WorkflowBundles.load(dir)
+            b.warnings shouldContainExactly
+                listOf(
+                    "workflow quote_parcel: request.weight has the key unit, which is not known here and is passed over",
+                    "workflow quote_parcel: request.weight has the key step, which is not known here and is passed over",
+                    "workflow quote_parcel: result has the key minProperties, which is not known here and is passed over",
+                    "workflow quote_parcel: result.price has the key unit, which is not known here and is passed over",
+                )
+            b.pieces.keys shouldContain "quote_parcel"
+        }
+
+        "a decimal's precision and scale give no warning" {
+            val dir = WorkflowBundles.compiled()
+            dir.declare("quote_parcel", "request.properties.weight", """{"precision": 19, "scale": 2}""")
+            dir.declare("quote_parcel", "result.properties.price", """{"precision": 19, "scale": 2}""")
+            WorkflowBundles.load(dir).warnings.shouldBeEmpty()
         }
 
         "a suffix is taken off the end of an activity's id, also behind a name that ends with an underscore" {
