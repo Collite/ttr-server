@@ -217,7 +217,7 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `automation.replicaCount` | int | `1` | Above 1 only with a shared `staging.kind`; the render fails otherwise. The service gets it as `AUTOMATION_REPLICAS`, so change it here, not with `kubectl scale` or an autoscaler. |
-| `automation.strategy.type` | string | `Recreate` | `RollingUpdate` only with a shared `staging.kind`; the render fails otherwise. With `Recreate` the service is away for a short time at every update. |
+| `automation.strategy.type` | string | `Recreate` | Stay on `Recreate`, with several replicas too: the service is then away for a short time at every update. `RollingUpdate` is not supported yet, though it renders with a shared `staging.kind`. |
 | `automation.terminationGracePeriodSeconds` | int | `150` | On a stop the service waits for the steps in flight. Less than `engine.longestStepSeconds` and 30 more fails the render. |
 | `automation.engine.longestStepSeconds` | int | `120` | The longest a workflow step's call may take. A commit with a longer step is refused when it is first loaded; a bundle that is stored already stays served. |
 | `automation.staging.kind` | string | `local` | `local` (the pod's own disk), `redis` or `seaweed` (S3). A kind set through `extraEnv` or `configFragment` is not seen by the render's checks. |

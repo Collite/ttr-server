@@ -19,12 +19,13 @@ a ledger (PostgreSQL) with a sealed protocol, and past runs stay readable. What 
 | Image | `ghcr.io/collite/automation` |
 | Helm value key | `automation` (opt-in: off by default in the umbrella chart) |
 
-The chart runs one replica with the `Recreate` strategy by default. More replicas, and `RollingUpdate`, need a staging
-store they share (`staging.kind` `redis` or `seaweed`); the chart does not render otherwise. With `Recreate` the service is
-away for a short time at every update. A workflow run goes on in any replica.
+The chart runs one replica with the `Recreate` strategy by default. More replicas need a staging store they share
+(`staging.kind` `redis` or `seaweed`); the chart does not render otherwise. With `Recreate` the service is away for a short time
+at every update. A workflow run goes on in any replica.
 
-Use `Recreate` for the update from a version before 0.12.0: a rolling one runs the old and the new version side by side for a
-short time, and the old one still opens runs that it takes with it when it stops.
+**Stay on `Recreate`, with several replicas too.** The chart accepts `RollingUpdate` with a shared staging store, but this version does
+not support it: the old and the new version then run side by side. A migration can wait behind a workflow step that is in flight
+on the old one, and a write that was done can read `done_not_confirmed`. The changelog will say when a rolling update is supported.
 
 The service learns the count from the chart's `replicaCount` (`AUTOMATION_REPLICAS`), so a change of it replaces the pods.
 `kubectl scale` and an autoscaler change the count without telling the service; do not use them. The clocks of the machines
