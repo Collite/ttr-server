@@ -261,7 +261,7 @@ class Decisions(
                         cause = e.message
                         throw ValueException("a read of the recipe ${ask.name} was refused: $code")
                     }
-                return complete(part, answer)
+                return complete(part, statement.bindings, answer)
             }
         }
 
@@ -302,12 +302,28 @@ class Decisions(
 
         private fun complete(
             part: ManifestPart,
+            given: Map<String, BoundValue>,
             answer: ReadResult,
         ): Table {
             reads[part.name] =
                 buildJsonObject {
                     put("part", part.name)
                     put("storage", part.storage)
+                    // Its text is in the bundle the run is pinned to.
+                    put("statement", part.file)
+                    put("sha256", part.sha256)
+                    put(
+                        "parameters",
+                        JsonArray(
+                            given.map { (name, bound) ->
+                                buildJsonObject {
+                                    put("name", name)
+                                    put("type", bound.type)
+                                    put("value", recorded(bound.value))
+                                }
+                            },
+                        ),
+                    )
                     put("rows", answer.table.rows.size)
                     if (answer.warnings.isNotEmpty()) put("warnings", texts(answer.warnings.sorted()))
                 }

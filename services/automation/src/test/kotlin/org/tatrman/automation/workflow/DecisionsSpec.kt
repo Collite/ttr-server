@@ -374,7 +374,19 @@ class DecisionsSpec :
             record.text("asOf") shouldBe "2026-01-02T03:04:05Z"
             record.getValue("key") shouldBe Json.parseToJsonElement("""{"block_id": 1}""")
             record.getValue("parameters") shouldBe Json.parseToJsonElement("""{"invoice_tolerance": 50.00}""")
-            record.getValue("reads").jsonArray.map { it.jsonObject.text("rows") } shouldBe listOf("1", "1")
+            val parts =
+                bundle.pieces
+                    .getValue("release_payment_block")
+                    .recipe!!
+                    .recipe.parts
+            record.getValue("reads").jsonArray shouldContainExactlyInAnyOrder
+                parts.map { part ->
+                    Json.parseToJsonElement(
+                        """{"part": "${part.name}", "storage": "erp_db", "statement": "${part.file}",
+                            "sha256": "${part.sha256}", "rows": 1,
+                            "parameters": [{"name": "_au_port_0_0", "type": "int", "value": 1}]}""",
+                    )
+                }
             val inputs =
                 record
                     .getValue("inputs")
