@@ -26,6 +26,11 @@ staging:
     name: ""
     key: url
   bucket: ""
+  # With `redis`: every output goes by itself after this time. Longer than the service's `retention.stagingHours` (24), or it
+  # does not start.
+  expiryHours: 72
+  # The largest output a step may stage, in every kind of store: 16 MiB. A step with a larger one fails.
+  maxOutputBytes: 16777216
 
 image:
   repository: ghcr.io/collite/automation

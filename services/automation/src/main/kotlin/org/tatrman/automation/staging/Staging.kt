@@ -163,7 +163,11 @@ class Staging private constructor(
             val path = "runs/$run/$island.$port.arrow"
             val bytes = ArrowTables.encode(table)
             currentCoroutineContext().ensureActive()
-            store.putIfAbsent(path, bytes)
+            try {
+                store.putIfAbsent(path, bytes)
+            } catch (e: StagingRefused) {
+                throw StagingRefused("the output of step $island cannot be staged: ${e.message}", e)
+            }
             currentCoroutineContext().ensureActive()
             val output = RunOutput(run, island, port, table.rows.size.toLong(), bytes.size.toLong(), path, hash(bytes))
             // On a journal failure leave the blob for retention. Another claimant may already reference it;

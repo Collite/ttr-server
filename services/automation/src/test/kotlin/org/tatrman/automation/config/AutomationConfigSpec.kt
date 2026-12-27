@@ -339,6 +339,24 @@ class AutomationConfigSpec :
             s3.staging.anonymous shouldBe true
         }
 
+        "what is staged in redis outlives the service's own clean-up, and an output has a largest size" {
+            val c = load(required)
+            c.staging.expiryHours shouldBe 72
+            c.staging.maxOutputBytes shouldBe 16 * 1024 * 1024
+            val redis = "\nautomation.staging { kind = redis, url = \"redis://redis:6379/0\" }"
+            val refused =
+                shouldThrow<IllegalArgumentException> { load("$required$redis\nautomation.staging.expiryHours = 24") }
+            refused.message shouldBe
+                "automation.staging.expiryHours (24) must be longer than automation.retention.stagingHours (24)"
+            load("$required$redis\nautomation.staging.expiryHours = 25").staging.expiryHours shouldBe 25
+            // Nothing expires in another store.
+            load("$required\nautomation.staging.expiryHours = 1").staging.kind shouldBe "local"
+            for (key in listOf("expiryHours", "maxOutputBytes")) {
+                shouldThrow<IllegalArgumentException> { load("$required\nautomation.staging.$key = 0") }
+                    .message shouldBe "automation.staging.$key must be positive"
+            }
+        }
+
         "invalid staging kinds and unsafe namespaces fail before storage IO" {
             for (kind in listOf("s3", "Redis", "")) {
                 shouldThrow<IllegalArgumentException> { StagingConfig(kind, "/tmp", null) }

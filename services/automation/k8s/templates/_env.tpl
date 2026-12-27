@@ -86,6 +86,11 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
       fieldPath: metadata.name
 - name: AUTOMATION_ENGINE_LONGEST_STEP_SECONDS
   value: {{ .Values.engine.longestStepSeconds | quote }}
+{{- /* int64: Helm reads a number as a float, and would write a large one as 1.6777216e+07. */}}
+- name: AUTOMATION_STAGING_EXPIRY_HOURS
+  value: {{ .Values.staging.expiryHours | int64 | quote }}
+- name: AUTOMATION_STAGING_MAX_OUTPUT_BYTES
+  value: {{ .Values.staging.maxOutputBytes | int64 | quote }}
 {{- if ne .Values.staging.kind "local" }}
 - name: AUTOMATION_STAGING_KIND
   value: {{ .Values.staging.kind | quote }}
