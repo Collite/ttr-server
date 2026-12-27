@@ -117,8 +117,7 @@ internal object WorkerArrowCodec {
                 }
             }
             val finalSchema = schema ?: return null
-            val bytes = finishedValue(finalSchema, ownedBatches)
-            return ArrowStreamReader(ByteArrayInputStream(bytes), alloc)
+            return ArrowStreamReader(ReadOnce(finishedValue(finalSchema, ownedBatches)), alloc)
         } finally {
             ownedBatches.forEach { it.close() }
         }

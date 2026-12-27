@@ -10,11 +10,13 @@ import org.tatrman.charon.core.WriteRefusedException
 import io.lettuce.core.RedisChannelHandler
 import io.lettuce.core.RedisClient
 import io.lettuce.core.RedisCommandExecutionException
+import io.lettuce.core.RedisCommandTimeoutException
 import io.lettuce.core.RedisConnectionStateListener
 import io.lettuce.core.RedisException
 import io.lettuce.core.RedisURI
 import io.lettuce.core.ScriptOutputType
 import io.lettuce.core.api.StatefulRedisConnection
+import io.lettuce.core.api.sync.RedisCommands
 import org.apache.arrow.memory.RootAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.ipc.ArrowStreamReader
@@ -23,7 +25,6 @@ import org.slf4j.LoggerFactory
 import org.tatrman.transfer.v1.DescribeResult
 import org.tatrman.transfer.v1.EvictResult
 import org.tatrman.transfer.v1.RedisEntry
-import java.io.ByteArrayInputStream
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -73,7 +74,21 @@ class LettuceRedisOps internal constructor(
 ) : RedisOps {
     constructor(connection: StatefulRedisConnection<ByteArray, ByteArray>) : this(connection, SET_BOTH)
 
-    private val sync get() = connection.sync()
+    /**
+     * Waits for a lost line as long as a command would. Lettuce itself takes commands without a line too, and keeps each
+     * with its whole value until Redis is back, also after its time has run out: a few large ones fill the heap.
+     */
+    private val sync: RedisCommands<ByteArray, ByteArray>
+        get() {
+            val end = System.nanoTime() + connection.timeout.toNanos()
+            while (!connection.isOpen) {
+                if (System.nanoTime() - end > 0) {
+                    throw RedisCommandTimeoutException("no connection to Redis for ${connection.timeout}")
+                }
+                Thread.sleep(50)
+            }
+            return connection.sync()
+        }
 
     /** How often the line to Redis was lost. */
     private val lostLines = AtomicInteger()
@@ -218,7 +233,7 @@ class RedisEndpoint(
         )
         // The reader allocates under the move's allocator and is closed by the pipe. No child of its own: it would
         // leak, for a source has no discard hook to close it.
-        return ArrowStreamReader(ByteArrayInputStream(value), parentAllocator)
+        return ArrowStreamReader(ReadOnce(value), parentAllocator)
     }
 
     override fun size(): Long? = currentLocation?.let { ops.strlen(keyOf(it.key)) }

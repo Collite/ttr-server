@@ -122,14 +122,17 @@ the header of each batch, before it is sent. For a table and a worker it holds f
 For a worker every byte that is sent counts, the schema before each batch included.
 
 **Memory.** All moves share the memory of the pod. A move whose source is a blob asks for its size first, and waits until
-there is room before it reads anything, so it holds nothing while it waits. The size of a table or of a worker's frame is
-not known beforehand: such a move asks for room when its value is built, and while it waits it holds its rows outside the
-heap, under a limit of their own, and the connection to its database. Waiting moves can so take every connection of a pool
+there is room before it reads anything, so it holds nothing while it waits. A worker's frame waits for a first 8 MiB in the
+same way; a larger one asks for more as it is read, and is refused if there is none. The size of a table is not known
+beforehand: such a move asks for room when its value is built, and while it waits it holds its rows outside the heap, under
+a limit of their own, and the connection to its database. Waiting moves can so take every connection of a pool
 (`pool.max`); the next move on it waits up to 30 seconds for a connection and then answers `endpoint_unavailable`. The wait
 for memory ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until then the caller sees only a call
 that takes longer. Then,
 and when memory runs out all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and
-the text says whether the same move can work later or is too large for this charon. @@FIGURE@@
+the text says whether the same move can work later or is too large for this charon. On the chart's default limits (1 GiB, a heap of
+256 MiB) values up to both size caps were moved alone, 64 MiB into Redis and 128 MiB into object storage, and three values
+of 64 MiB asked for at once went through one after the other. With a smaller heap, or a cap set higher, measure again.
 
 **Batches of a table.** `chunk_rows` below 1000 is raised to 1000, and a log line names both numbers: each batch takes at
 least 32 kB for each column, however few rows it has. It changes how the rows are packed, never the rows.

@@ -291,13 +291,14 @@ class CharonMoveExecutor(
         if (src.hasWorkerDf()) {
             // Its size is not known, and its messages lie on the heap. Enough for a small frame, before it is read;
             // a larger one asks for more as it comes in.
-            share.reserveSource(0, minOf(FRAME_START_BYTES, 3 * cap))
+            share.reserve(minOf(FRAME_START_BYTES, 2 * cap))
             return
         }
         val size = source.size() ?: return
         // A table gets its rows in small parts. For the others the value is built once more, about as large.
         val finished = if (tgt.hasDbTable()) 0 else minOf(size + size / 64 + 4096, cap)
-        share.reserveSource(if (src.hasRedis()) size else 0, finished)
+        // The value read from Redis is let go before the finished one is built.
+        share.reserve(maxOf(if (src.hasRedis()) size else 0, finished))
     }
 
     private fun moveWith(
@@ -408,7 +409,7 @@ class CharonMoveExecutor(
                                 parentAllocator = share.allocator,
                                 maxBytes = cap,
                                 // The messages, and the one stream that is made of them.
-                                reserveSource = { share.reserveSource(it, it) },
+                                reserveSource = { share.reserve(2 * it) },
                             ),
                         )
                 }
@@ -462,7 +463,7 @@ class CharonMoveExecutor(
                                 expectedFingerprint = options.expectedSchemaFingerprint.takeIf { it.isNotEmpty() },
                                 parentAllocator = share.allocator,
                                 maxBytes = capFor(options, maxMoveBytes),
-                                reserveFinished = share::reserveFinished,
+                                reserveFinished = share::reserve,
                             ),
                         )
                 }
@@ -485,7 +486,7 @@ class CharonMoveExecutor(
             capFor(options, redisMaxValueBytes),
             redisDefaultTtlSeconds,
             share.allocator,
-            share::reserveFinished,
+            share::reserve,
         ).apply { setLocation(loc) }
 
     private fun seaweedTarget(
@@ -493,7 +494,7 @@ class CharonMoveExecutor(
         options: org.tatrman.transfer.v1.MoveOptions,
         share: MoveMemory.Share,
     ): SeaweedEndpoint =
-        SeaweedEndpoint(s3Client, share.allocator, capFor(options, maxMoveBytes), share::reserveFinished)
+        SeaweedEndpoint(s3Client, share.allocator, capFor(options, maxMoveBytes), share::reserve)
             .apply { setLocation(loc) }
 
     private fun pipeWithOptions(

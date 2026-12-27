@@ -68,27 +68,12 @@ class MoveMemory(
         // Of the call that asked for the move; the move may go on in other threads.
         private val caller = Context.current()
 
-        /** The bytes of the source's value that lie on the heap until the move ends. */
-        private var source = 0L
-
-        /** Room for the source's value and, if the size of the finished one is known, for that too. */
-        fun reserveSource(
-            bytes: Long,
-            finished: Long = 0,
-        ) {
-            source = bytes
-            reserve(bytes + finished)
-        }
-
-        /** Room for the finished value beside the source's. */
-        fun reserveFinished(bytes: Long) = reserve(source + bytes)
-
         /**
          * Raises what this move holds to [bytes]. A move that holds nothing yet waits for its turn; one that holds
          * something does not, or two of them could wait for each other for ever. A move that needs more than there is
          * for all takes everything, so it runs alone.
          */
-        private fun reserve(bytes: Long) {
+        fun reserve(bytes: Long) {
             val wanted = units(bytes).coerceAtMost(allUnits)
             val more = wanted - held
             if (more <= 0) return
@@ -143,7 +128,7 @@ class MoveMemory(
 
         /** A part of what this Java has, on the heap and outside. */
         fun ofThisJvm(
-            heapShare: Double = 0.6,
+            heapShare: Double = 0.4,
             directShare: Double = 0.75,
             waitMillis: Long = 30_000,
         ): MoveMemory {

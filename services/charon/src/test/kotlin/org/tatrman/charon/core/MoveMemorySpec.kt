@@ -219,11 +219,11 @@ class MoveMemorySpec :
         }
 
         "a move that has to wait holds nothing and has read nothing, and then it runs" {
-            // One move needs about 1.6 MiB twice; there is room for one.
+            // One move needs about 1.6 MiB; there is room for one.
             val redis = MapRedis()
             redis.values["a"] = stream(1, 200_000)
             redis.values["c"] = stream(1, 200_000)
-            val memory = MoveMemory(4 * MIB, 64 * MIB)
+            val memory = MoveMemory(2 * MIB, 64 * MIB)
             val executor = CharonMoveExecutor(mockk(), redis, memory = memory)
             val writing = CountDownLatch(1)
             val goOn = CountDownLatch(1)
@@ -270,7 +270,7 @@ class MoveMemorySpec :
                     memory = memory,
                 )
             memory.open().use { other ->
-                other.reserveFinished(12 * MIB)
+                other.reserve(12 * MIB)
                 val error = executor.move(frame(WorkerKind.METIS, "df"), entry("b")).error()
                 error.shouldBeInstanceOf<CharonError.MemoryExhausted>()
                 verify(exactly = 0) { gateway.scanOut(any(), any(), any(), any(), any()) }
@@ -283,7 +283,7 @@ class MoveMemorySpec :
             val memory = MoveMemory(4 * MIB, 64 * MIB)
             val executor = CharonMoveExecutor(mockk(), redis, memory = memory)
             memory.open().use { other ->
-                other.reserveFinished(4 * MIB)
+                other.reserve(4 * MIB)
                 val timer = Executors.newSingleThreadScheduledExecutor()
                 try {
                     val caller = Context.current().withDeadlineAfter(300, TimeUnit.MILLISECONDS, timer)
@@ -336,7 +336,7 @@ class MoveMemorySpec :
                         .setTable("source")
                 val source = Location.newBuilder().setDbTable(table).build()
                 val large = memory.open()
-                large.reserveFinished(4 * MIB)
+                large.reserve(4 * MIB)
                 val moves =
                     List(12) {
                         CompletableFuture.supplyAsync({ executor.move(source, entry("t$it")).error() }, pool)
@@ -376,7 +376,7 @@ class MoveMemorySpec :
         "only what an ended move still holds counts as lost" {
             val memory = MoveMemory(4 * MIB, 4 * MIB)
             val working = memory.open()
-            working.reserveFinished(4 * MIB)
+            working.reserve(4 * MIB)
             working.allocator.buffer(4 * MIB)
             memory.isLost(MIB) shouldBe false
             memory.lostBytes() shouldBe 0
