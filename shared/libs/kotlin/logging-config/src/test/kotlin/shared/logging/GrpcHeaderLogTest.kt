@@ -13,11 +13,11 @@ import io.grpc.ClientInterceptor
 import io.grpc.ManagedChannelBuilder
 import io.grpc.Metadata
 import io.grpc.MethodDescriptor
-import io.grpc.ServerBuilder
 import io.grpc.ServerServiceDefinition
 import io.grpc.kotlin.ClientCalls
 import io.grpc.kotlin.ServerCalls
 import io.grpc.stub.MetadataUtils
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainAll
@@ -26,6 +26,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.slf4j.LoggerFactory
+import java.net.InetSocketAddress
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
@@ -142,8 +143,8 @@ class GrpcHeaderLogTest :
 
         private suspend fun exchange(onChannel: List<ClientInterceptor>) {
             val server =
-                ServerBuilder
-                    .forPort(0)
+                NettyServerBuilder
+                    .forAddress(InetSocketAddress("127.0.0.1", 0))
                     .addService(
                         ServerServiceDefinition
                             .builder("test.Headers")

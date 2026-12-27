@@ -7,6 +7,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.tatrman.health.config.HealthConfig
 import org.tatrman.health.config.TechnologyConfig
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.time.Clock
 import java.time.Duration
@@ -31,7 +32,7 @@ class HealthSnapshotTest :
 
         "one fan-out serves every caller within the TTL, concurrent ones included; the next one after it" {
             val accepted = AtomicInteger()
-            ServerSocket(0).use { server ->
+            ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { server ->
                 val acceptor =
                     Thread {
                         runCatching { while (true) server.accept().use { accepted.incrementAndGet() } }

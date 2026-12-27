@@ -24,7 +24,7 @@ class BlockingTest :
         }
 
         "a TCP check of a closed port is unhealthy with the reason, not an exception" {
-            val port = java.net.ServerSocket(0).use { it.localPort }
+            val port = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
             val result = TcpHealthChecker("db", "127.0.0.1", port, timeout = 1_000).check()
 
             result.status shouldBe "unhealthy"

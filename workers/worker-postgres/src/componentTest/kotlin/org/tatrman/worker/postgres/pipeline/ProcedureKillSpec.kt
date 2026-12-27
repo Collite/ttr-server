@@ -22,6 +22,7 @@ import org.tatrman.worker.v1.GetCapabilitiesRequest
 import org.tatrman.worker.v1.ResultBatch
 import org.tatrman.worker.v1.WorkerServiceGrpcKt.WorkerServiceCoroutineStub
 import java.io.File
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.TimeUnit
@@ -136,7 +137,7 @@ private fun ProcedureFixture.terminate(what: String) =
 private class WorkerProcess(
     db: ProcedureFixture,
 ) : AutoCloseable {
-    private val grpcPort = freePort()
+    private val grpcPort = freePort(InetAddress.getLoopbackAddress())
     private val output = File.createTempFile("worker-postgres-", ".log").apply { deleteOnExit() }
     private val process: Process =
         ProcessBuilder(
@@ -154,7 +155,7 @@ private class WorkerProcess(
         ).apply {
             environment()["CLASSPATH"] = System.getProperty("java.class.path")
             environment()["POSTGRES_USE_FIXTURE"] = "true" // no translate here, and a call needs none
-            environment()["POSTGRES_SERVER_PORT"] = freePort().toString()
+            environment()["POSTGRES_SERVER_PORT"] = freePort(null).toString()
             environment()["POSTGRES_SERVER_GRPC_PORT"] = grpcPort.toString()
             environment()["POSTGRES_SERVER_GRPC_BIND_ADDRESS"] = "127.0.0.1"
         }.redirectErrorStream(true)
@@ -188,6 +189,7 @@ private class WorkerProcess(
     }
 
     private companion object {
-        fun freePort(): Int = ServerSocket(0).use { it.localPort }
+        /** Free on [address], where the worker will listen; null is all interfaces. */
+        fun freePort(address: InetAddress?): Int = ServerSocket(0, 1, address).use { it.localPort }
     }
 }
