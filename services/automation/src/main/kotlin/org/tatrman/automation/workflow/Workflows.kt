@@ -38,6 +38,28 @@ sealed interface StepAnswer {
         val message: String,
         override val evaluation: JsonObject? = null,
     ) : StepAnswer
+
+    /** A write reached its end with an [effect]. With a [failure] the step fails nevertheless. */
+    data class Wrote(
+        val effect: String,
+        val detail: JsonObject = JsonObject(emptyMap()),
+        val output: JsonObject? = null,
+        val failure: String? = null,
+        override val evaluation: JsonObject? = null,
+    ) : StepAnswer
+
+    /** Nothing of a write was started: the step fails, and there is no effect. */
+    data class NotSent(
+        val message: String,
+        override val evaluation: JsonObject? = null,
+    ) : StepAnswer
+
+    /** The ledger has given the step its end meanwhile, by the run's seal or its deadline; nothing is left to write. */
+    data class Settled(
+        val outcome: String,
+    ) : StepAnswer {
+        override val evaluation: JsonObject? get() = null
+    }
 }
 
 /** What the text says of an end: the `return` or the `fail` behind it. */

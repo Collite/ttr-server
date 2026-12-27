@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.runner.CallOutcome
+import org.tatrman.ttr.metadata.model.OperationReturn
+import java.time.Duration
+
+/** What an outcome of a write means, and how often and how long a step sends. Times are made up; nothing waits. */
+class SendsSpec :
+    StringSpec({
+        val outcomes =
+            Outcomes(mapOf("0" to OperationReturn.Done, "1" to OperationReturn.Refused("already released")), null)
+        val strict = Outcomes(emptyMap(), "refused")
+
+        fun Outcomes.of(outcome: CallOutcome) =
+            sent(outcome) { outs -> JsonObject(outs.mapValues { JsonPrimitive(it.value as Long) }) }
+
+        val back = mapOf("lines" to 4L)
+        val lines = json("""{"lines": 4}""")
+
+        "a declared success is confirmed and has its outputs" {
+            outcomes.of(CallOutcome.Returned(0, back)) shouldBe
+                Sent.Final(StepAnswer.Wrote("done_confirmed", json("""{"code": "0"}"""), lines))
+        }
+
+        "a declared refusal of the target has its reason; what came back is for the protocol only" {
+            outcomes.of(CallOutcome.Returned(1, back)) shouldBe
+                Sent.Final(
+                    StepAnswer.Wrote(
+                        "refused",
+                        json("""{"refusedBy": "target", "reason": "already released", "code": "1"}"""),
+                        evaluation = json("""{"code": 1, "returned": {"lines": 4}}"""),
+                    ),
+                )
+        }
+
+        "a code that is not declared, or none, is not confirmed" {
+            for ((code, detail) in listOf(
+                7 to """{"why": "undeclared_code", "code": "7"}""",
+                null to """{"why": "undeclared_code"}""",
+            )) {
+                val answer = (outcomes.of(CallOutcome.Returned(code, back)) as Sent.Final).answer as StepAnswer.Wrote
+                withClue("$code") {
+                    Triple(answer.effect, answer.detail, answer.output) shouldBe
+                        Triple("done_not_confirmed", json(detail), null)
+                    answer.failure shouldBe null
+                }
+            }
+        }
+
+        "a refusal by the policy is an effect, and the step fails" {
+            outcomes.of(CallOutcome.Refused("rule 7", "no grant")) shouldBe
+                Sent.Final(
+                    StepAnswer.Wrote(
+                        "refused",
+                        json("""{"refusedBy": "policy", "whose": "rule 7", "reason": "no grant"}"""),
+                        failure = "the call is refused: no grant",
+                    ),
+                    ofThisSend = true,
+                )
+        }
+
+        "an error of the database is what the operation says it is" {
+            val error = CallOutcome.TargetError("SP001", "locked")
+            outcomes.of(error) shouldBe
+                Sent.Final(
+                    StepAnswer.Wrote(
+                        "done_not_confirmed",
+                        json("""{"why": "target_error", "code": "SP001"}"""),
+                        evaluation = json("""{"message": "locked"}"""),
+                    ),
+                    ofThisSend = true,
+                )
+            strict.of(error) shouldBe
+                Sent.Final(
+                    StepAnswer.Wrote(
+                        "refused",
+                        json("""{"refusedBy": "target", "reason": "locked", "code": "SP001"}"""),
+                    ),
+                    ofThisSend = true,
+                )
+        }
+
+        "no answer may be sent again, and is not confirmed otherwise" {
+            outcomes.of(CallOutcome.NoAnswer("cut")) shouldBe Sent.Again(unanswered())
+        }
+
+        "what was not sent has no effect; it is tried again only where a later try may pass" {
+            val answer = StepAnswer.NotSent("the call was not sent: no worker")
+            outcomes.of(CallOutcome.NotSent("no worker", again = true)) shouldBe Sent.Again(answer)
+            outcomes.of(CallOutcome.NotSent("no worker", again = false)) shouldBe Sent.Final(answer, ofThisSend = true)
+        }
+
+        "a keyed write is sent until it has an answer" {
+            val rig = Rig()
+            rig.perform(LOST, LOST, DONE) shouldBe DONE.answer
+            rig.sent shouldContainExactly listOf(1, 2, 3)
+        }
+
+        "the number of sends holds over all entries, and what the last one came to stays" {
+            Rig().let {
+                it.perform(LOST, LOST, LOST, DONE) shouldBe unanswered()
+                it.sent shouldContainExactly listOf(1, 2, 3)
+            }
+            Rig(before = 2).let {
+                it.perform(LOST, DONE) shouldBe unanswered()
+                it.sent shouldContainExactly listOf(3)
+            }
+        }
+
+        "a keyed write that comes back with no send left is not sent, and says why" {
+            val rig = Rig(before = 3)
+            rig.perform(DONE) shouldBe StepAnswer.Wrote("done_not_confirmed", json("""{"why": "restart"}"""))
+            rig.sent shouldBe emptyList()
+        }
+
+        "after a lost answer, a send that was refused or not sent does not say that nothing ran" {
+            val refused = Sent.Final(StepAnswer.Wrote("refused", failure = "no grant"), ofThisSend = true)
+            for (second in listOf(refused, NOT_SENT)) {
+                Rig().perform(LOST, second, NOT_SENT) shouldBe unanswered()
+                // The lost one was sent by an entry before this.
+                Rig(before = 1).perform(second, NOT_SENT) shouldBe
+                    StepAnswer.Wrote("done_not_confirmed", json("""{"why": "restart"}"""))
+                Rig().perform(second, NOT_SENT, NOT_SENT) shouldBe
+                    if (second is Sent.Final) second.answer else NOT_SENT.otherwise
+            }
+            Rig().perform(LOST, DONE) shouldBe DONE.answer
+            Rig(before = 1).perform(DONE) shouldBe DONE.answer
+        }
+
+        "a write without a key is sent once, also when it was not sent at all" {
+            for (first in listOf(LOST, NOT_SENT)) {
+                val rig = Rig(repeatable = false)
+                rig.perform(first, DONE) shouldBe first.otherwise
+                rig.sent shouldContainExactly listOf(1)
+            }
+        }
+
+        "a read that comes back is sent once more, whatever the count says, and only once" {
+            val rig = Rig(before = 5, write = false)
+            rig.perform(LOST, DONE) shouldBe LOST.otherwise
+            rig.sent shouldContainExactly listOf(6)
+        }
+
+        "one time-out covers all sends of an entry, and each gets what is left of it" {
+            val rig = Rig(timeout = 10, takes = 4)
+            rig.perform(LOST, LOST, LOST, DONE) shouldBe unanswered()
+            rig.sent shouldContainExactly listOf(1, 2, 3)
+            rig.rests.map { it.toSeconds() } shouldContainExactly listOf(10, 5, 1)
+        }
+
+        "a target that is silent for the whole time gets one send" {
+            val rig = Rig(timeout = 10, takes = 10)
+            rig.perform(LOST, DONE) shouldBe unanswered()
+            rig.sent shouldContainExactly listOf(1)
+        }
+
+        "when the run is over before a send, the ledger's end is the step's" {
+            val rig = Rig(overAt = 2)
+            rig.perform(LOST, DONE) shouldBe StepAnswer.Settled("failed")
+            rig.sent shouldContainExactly listOf(1)
+        }
+    })
+
+private val DONE = Sent.Final(StepAnswer.Wrote("done_confirmed"))
+private val LOST = Sent.Again(unanswered())
+private val NOT_SENT = Sent.Again(StepAnswer.NotSent("no worker"))
+
+private fun unanswered() =
+    StepAnswer.Wrote(
+        "done_not_confirmed",
+        json("""{"why": "no_answer"}"""),
+        evaluation = json("""{"message": "cut"}"""),
+    )
+
+private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
+
+/** A step whose earlier entries made [before] sends; each send [takes] some seconds of a clock of its own. */
+private class Rig(
+    private var before: Int = 0,
+    timeout: Long = 60,
+    private val takes: Long = 0,
+    repeatable: Boolean = true,
+    write: Boolean = true,
+    private val overAt: Int? = null,
+) {
+    private var clock = 0L
+    val sent = mutableListOf<Int>()
+    val rests = mutableListOf<Duration>()
+    private val sends =
+        Sends(3, Duration.ofSeconds(timeout), repeatable, write, now = { clock }, pause = { clock += it.toNanos() })
+
+    fun perform(vararg script: Sent): StepAnswer {
+        val left = script.toMutableList()
+        val counting =
+            Counting { limit ->
+                when {
+                    before + 1 == overAt -> Leave.Over("failed")
+                    limit != null && before >= limit -> Leave.NoneLeft("restart")
+                    else -> Leave.Go(++before)
+                }
+            }
+        return sends.perform(counting) { attempt, rest ->
+            sent += attempt
+            rests += rest
+            clock += Duration.ofSeconds(takes).toNanos()
+            left.removeFirst()
+        }
+    }
+}
