@@ -98,7 +98,7 @@ class DecideStep(
             )
         }
         val set = step.out?.get("set").toString() == "true"
-        if (!set) return StepAnswer.Done(value(step, verdicts), decided.record, verdicts)
+        if (!set) return StepAnswer.Done(verdicts.only(declared(step)), decided.record, verdicts)
         return try {
             val staged = StagedSets.stage(staging, step, call.run, call.attempt, decided.table)
             StepAnswer.Done(staged, decided.record, verdicts)
@@ -117,26 +117,9 @@ class DecideStep(
         }
     }
 
-    /** The one verdict, by the names the manifest declares. */
-    private fun value(
-        step: WorkflowStep,
-        verdicts: Verdicts,
-    ): JsonObject {
-        val row =
-            verdicts.rows.singleOrNull()
-                ?: throw ValueException(
-                    "the recipe ${verdicts.recipe} gave ${verdicts.rows.size} verdicts where one is meant",
-                )
-        val all =
-            row.candidate + row.values + mapOf("route" to Values.json(row.route), "because" to Values.json(row.because))
-        val declared = ((step.out?.get("schema") as? JsonObject)?.get("properties") as? JsonObject).orEmpty()
-        return JsonObject(
-            declared.keys.associateWith {
-                all[it]
-                    ?: throw ValueException("the recipe ${verdicts.recipe} answers no $it")
-            },
-        )
-    }
+    /** The names the manifest declares for what the step gives. */
+    private fun declared(step: WorkflowStep): Set<String> =
+        ((step.out?.get("schema") as? JsonObject)?.get("properties") as? JsonObject)?.keys.orEmpty()
 
     private fun nobody(
         recipe: String,

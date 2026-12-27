@@ -188,6 +188,25 @@ class DecisionsSpec :
             decide(door, "notify_block", mapOf("block_id" to 4L)).found shouldBe false
         }
 
+        "the one verdict is given by the names a step declares, and lacks none of them" {
+            val door =
+                PartsDoor(
+                    LINES to listOf(listOf(1L, 12L, 1L), listOf(2L, 5L, 2L)),
+                    LIMITS to
+                        listOf(listOf(1L, 6L, 9L), listOf(2L, 6L, 9L)),
+                )
+            val over = decide(door, "line_fits", mapOf("line_id" to 1L)).verdicts
+            over.only(setOf("route", "too_many")) shouldBe
+                Json.parseToJsonElement("""{"route": "over", "too_many": 3}""")
+            shouldThrow<ValueException> { over.only(setOf("route", "gone")) }.message shouldBe
+                "the recipe line_fits answers no gone"
+            // A value that the row did not set is there, and null.
+            decide(door, "line_fits", mapOf("line_id" to 2L)).verdicts.only(setOf("too_many")) shouldBe
+                Json.parseToJsonElement("""{"too_many": null}""")
+            shouldThrow<ValueException> { decide(door, "line_fits").verdicts.only(setOf("route")) }.message shouldBe
+                "the recipe line_fits gave 2 verdicts where one is meant"
+        }
+
         "a key that names no candidate finds nobody" {
             val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
             decide(door, "still_blocked", mapOf("block_id" to 2L)).found shouldBe false

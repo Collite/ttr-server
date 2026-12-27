@@ -46,6 +46,18 @@ data class Verdicts(
     val recipe: String,
     val rows: List<VerdictRow>,
 ) {
+    /** The one verdict there is, by these [names]. */
+    fun only(names: Set<String>): JsonObject {
+        val row =
+            rows.singleOrNull()
+                ?: throw ValueException("the recipe $recipe gave ${rows.size} verdicts where one is meant")
+        val all =
+            row.candidate + row.values + mapOf("route" to Values.json(row.route), "because" to Values.json(row.because))
+        return JsonObject(
+            names.associateWith { all[it] ?: throw ValueException("the recipe $recipe answers no $it") },
+        )
+    }
+
     private val byCandidate = rows.groupBy { it.hash }.values
     private val refused = byCandidate.map { it.first() }.filter { it.refused != null }
 
