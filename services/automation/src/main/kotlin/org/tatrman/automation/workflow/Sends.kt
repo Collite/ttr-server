@@ -4,12 +4,13 @@ package org.tatrman.automation.workflow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.automation.journal.Journal
+import org.tatrman.automation.journal.storable
 import org.tatrman.automation.runner.CallOutcome
 import org.tatrman.ttr.metadata.model.OperationReturn
 import java.time.Duration
 
 /** What one send came to. */
-internal sealed interface Sent {
+sealed interface Sent {
     /** The step's answer, whatever sends are left. */
     data class Final(
         val answer: StepAnswer,
@@ -24,13 +25,17 @@ internal sealed interface Sent {
 }
 
 /** What the ledger says before a send leaves. */
-internal sealed interface Leave {
-    /** Send number [attempt] of the step is counted, and the count is committed. */
+sealed interface Leave {
+    /**
+     * Send number [attempt] of the step is counted, and the count is committed. [why] an earlier one is not confirmed, if
+     * there was one.
+     */
     data class Go(
         val attempt: Int,
+        val why: String,
     ) : Leave
 
-    /** All the sends are used up; [why] is for a write that was sent by an earlier entry. */
+    /** All the sends are used up; [why] as in [Go]. */
     data class NoneLeft(
         val why: String,
     ) : Leave
@@ -42,12 +47,12 @@ internal sealed interface Leave {
 }
 
 /** Counts a send before it leaves. With [limit] null it is not refused for their number. */
-internal fun interface Counting {
+fun interface Counting {
     fun leave(limit: Int?): Leave
 }
 
 /** What a write's outcome means, by what its operation declares. */
-internal class Outcomes(
+class Outcomes(
     private val returns: Map<String, OperationReturn>,
     private val onError: String?,
 ) {
@@ -123,7 +128,7 @@ internal class Outcomes(
     private fun said(message: String) = detail("message" to message)
 
     private fun detail(vararg values: Pair<String, String?>) =
-        JsonObject(values.mapNotNull { (name, value) -> value?.let { name to JsonPrimitive(it) } }.toMap())
+        JsonObject(values.mapNotNull { (name, value) -> value?.let { name to JsonPrimitive(storable(it)) } }.toMap())
 
     companion object {
         const val REFUSED = "refused"
@@ -134,7 +139,7 @@ internal class Outcomes(
  * The sends of one entry into a step. All of them together take no longer than [timeout]; [retry] counts the sends of the
  * step over all its entries, and the ledger counts each before it leaves.
  */
-internal class Sends(
+class Sends(
     private val retry: Int,
     private val timeout: Duration,
     /** False for a write without a key: it is sent once, whatever [retry] says. */
@@ -170,7 +175,7 @@ internal class Sends(
                 }
             // Sent by an entry that did not live to write down what came of it.
             if (write && last == null && attempt > 1) {
-                unknown = unconfirmed("restart")
+                unknown = unconfirmed((counted as Leave.Go).why)
             }
             when (val sent = send(attempt, Duration.ofNanos(end - now()))) {
                 is Sent.Final -> return unknown?.takeIf { sent.ofThisSend } ?: sent.answer

@@ -18,10 +18,12 @@ data class Workflow(
 )
 
 /** One entry of a step: which run, where in it, and how often it was sent. */
-data class StepCall(
+class StepCall(
     val run: UUID,
     val path: String,
     val attempt: Int,
+    /** Counts one more send in the ledger; for a step that is [counted][Step.counted]. */
+    val leave: (key: String?, limit: Int?) -> Leave = { _, _ -> error("this step's sends are not counted") },
 )
 
 /** A step's answer. A step that throws has no answer: the engine enters it again. */
@@ -83,6 +85,8 @@ class Step(
     val write: Boolean,
     val retryable: Boolean = !write,
     val operation: String? = null,
+    /** The step counts each of its sends before it leaves. Otherwise every entry into it counts as one. */
+    val counted: Boolean = false,
     val perform: (StepCall) -> StepAnswer,
 ) {
     init {

@@ -56,6 +56,13 @@ class SendsSpec :
             }
         }
 
+        "a text that the ledger cannot store is cut to what it can" {
+            val zero = 0.toChar()
+            val answer = outcomes.of(CallOutcome.Refused("rule 7", "no${zero}grant" + "x".repeat(1000)))
+            val reason = ((answer as Sent.Final).answer as StepAnswer.Wrote).detail.getValue("reason") as JsonPrimitive
+            reason.content shouldBe "nogrant" + "x".repeat(493)
+        }
+
         "a refusal by the policy is an effect, and the step fails" {
             outcomes.of(CallOutcome.Refused("rule 7", "no grant")) shouldBe
                 Sent.Final(
@@ -136,6 +143,23 @@ class SendsSpec :
             Rig(before = 1).perform(DONE) shouldBe DONE.answer
         }
 
+        "a lost answer, then a refusal, no send or an error: not confirmed, until the target answers" {
+            val sequences =
+                listOf(
+                    CallOutcome.Refused("rule 7", "no grant"),
+                    CallOutcome.NotSent("no worker", again = false),
+                    CallOutcome.TargetError("SP001", "locked"),
+                )
+            for (table in listOf(outcomes, strict)) {
+                val lost = table.of(CallOutcome.NoAnswer("cut"))
+                for (second in sequences) {
+                    withClue("$second") { Rig().perform(lost, table.of(second)) shouldBe unanswered() }
+                }
+                val answered = table.of(CallOutcome.Returned(1, back)) as Sent.Final
+                Rig().perform(lost, answered) shouldBe answered.answer
+            }
+        }
+
         "a write without a key is sent once, also when it was not sent at all" {
             for (first in listOf(LOST, NOT_SENT)) {
                 val rig = Rig(repeatable = false)
@@ -205,7 +229,7 @@ private class Rig(
                 when {
                     before + 1 == overAt -> Leave.Over("failed")
                     limit != null && before >= limit -> Leave.NoneLeft("restart")
-                    else -> Leave.Go(++before)
+                    else -> Leave.Go(++before, "restart")
                 }
             }
         return sends.perform(counting) { attempt, rest ->

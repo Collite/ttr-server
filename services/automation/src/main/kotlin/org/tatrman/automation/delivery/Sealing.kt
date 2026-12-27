@@ -86,6 +86,12 @@ class Sealing(
                     failure = Failure(step, STEP, storable(e.message.orEmpty()))
                 }
             }
+            // Entered and never sent: there is nothing to confirm.
+            c.exec(
+                "UPDATE automation.effects SET state = 'held', held_by = 'deadline', outcome = 'failed', " +
+                    "finished_at = clock_timestamp() WHERE run_id = ? AND write AND state = 'started' AND attempt = 0",
+                run,
+            )
             // A write still in flight: its answer comes too late for this result.
             c.exec(
                 "UPDATE automation.effects SET state = 'not_confirmed', effect = '${Journal.NOT_CONFIRMED}', " +

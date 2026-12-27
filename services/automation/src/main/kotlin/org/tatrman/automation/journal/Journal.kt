@@ -8,6 +8,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.workflow.Leave
 import org.tatrman.automation.workflow.Step
 import org.tatrman.automation.workflow.StepAnswer
 import java.sql.Connection
@@ -93,16 +94,19 @@ class Journal(
                 state.late -> notPerformed(c, run, path, step, instance, row)
                 row == null -> {
                     insert(c, run, path, step, instance, "started")
-                    Entry.Perform(1)
+                    Entry.Perform(step.firstAttempt)
                 }
-                step.retryable -> {
+                // Of a step that counts its sends, a row without one says that nothing has left yet.
+                step.retryable || row.attempt == 0 -> {
+                    val more = if (step.counted) 0 else 1
                     c.exec(
-                        "UPDATE automation.effects SET attempt = attempt + 1, replica = ? WHERE run_id = ? AND step_path = ?",
+                        "UPDATE automation.effects SET attempt = attempt + ?, replica = ? WHERE run_id = ? AND step_path = ?",
+                        more,
                         replica,
                         run,
                         path,
                     )
-                    Entry.Perform(row.attempt + 1)
+                    Entry.Perform(row.attempt + more)
                 }
                 else -> {
                     notConfirmed(c, run, path, row, OUTCOME_OK)
@@ -110,6 +114,77 @@ class Journal(
                     Entry.Answered(OUTCOME_OK)
                 }
             }
+        }
+
+    /**
+     * Counts a send of a step before it leaves, and keeps the [key] it leaves with. Nothing leaves for a run that is sealed
+     * or past its deadline, or when [limit] sends have left already.
+     */
+    fun leave(
+        run: UUID,
+        path: String,
+        step: Step,
+        key: String?,
+        limit: Int?,
+    ): Leave =
+        db.readCommitted { c ->
+            val state = lockRun(c, run)
+            val row = checkNotNull(row(c, run, path)) { "the step $path was not entered" }
+            when {
+                state.sealed -> Leave.Over(OUTCOME_FAILED)
+                row.state != "started" -> Leave.Over(row.outcome ?: OUTCOME_FAILED)
+                state.late -> {
+                    notPerformed(c, run, path, step, "", row)
+                    Leave.Over(OUTCOME_FAILED)
+                }
+                limit != null && row.attempt >= limit -> Leave.NoneLeft(row.whyUnconfirmed)
+                else -> {
+                    c.exec(
+                        "UPDATE automation.effects SET attempt = attempt + 1, idempotency_key = ? " +
+                            "WHERE run_id = ? AND step_path = ?",
+                        key,
+                        run,
+                        path,
+                    )
+                    Leave.Go(row.attempt + 1, row.whyUnconfirmed)
+                }
+            }
+        }
+
+    /** How a row ends by its step's answer. */
+    private class End(
+        val state: String,
+        val outcome: String,
+        val effect: String? = null,
+        val detail: JsonObject? = null,
+        val output: JsonObject? = null,
+        val error: String? = null,
+    )
+
+    private fun end(
+        step: Step,
+        answer: StepAnswer,
+    ): End =
+        when (answer) {
+            is StepAnswer.Done ->
+                End("finished", OUTCOME_OK, if (step.write) CONFIRMED else null, output = answer.output)
+            is StepAnswer.Failed ->
+                if (step.write) {
+                    End("not_confirmed", OUTCOME_FAILED, NOT_CONFIRMED, why("target_error"), error = answer.message)
+                } else {
+                    End("failed", OUTCOME_FAILED, error = answer.message)
+                }
+            is StepAnswer.Wrote ->
+                End(
+                    if (answer.effect == NOT_CONFIRMED) "not_confirmed" else "finished",
+                    if (answer.failure == null) OUTCOME_OK else OUTCOME_FAILED,
+                    answer.effect,
+                    answer.detail,
+                    answer.output,
+                    answer.failure,
+                )
+            is StepAnswer.NotSent -> End("not_sent", OUTCOME_FAILED, error = answer.message)
+            is StepAnswer.Settled -> error("the ledger has given this step its end")
         }
 
     /** The step's answer. A row is finished at most once, and a sealed run changes no more. */
@@ -120,20 +195,8 @@ class Journal(
         attempt: Int,
         answer: StepAnswer,
     ): String {
-        val outcome = if (answer is StepAnswer.Done) OUTCOME_OK else OUTCOME_FAILED
-        val state =
-            when {
-                answer is StepAnswer.Done -> "finished"
-                step.write -> "not_confirmed"
-                else -> "failed"
-            }
-        val effect =
-            when {
-                !step.write -> null
-                answer is StepAnswer.Done -> CONFIRMED
-                else -> NOT_CONFIRMED
-            }
-        val detail = if (effect == NOT_CONFIRMED) why("target_error") else null
+        if (answer is StepAnswer.Settled) return answer.outcome
+        val end = end(step, answer)
         db.readCommitted { c ->
             if (lockRun(c, run).sealed) {
                 log.info("run {}: the answer of step {} came after the run was sealed", run, path)
@@ -144,18 +207,21 @@ class Journal(
                     "UPDATE automation.effects SET state = ?, outcome = ?, effect = ?, effect_detail = ?::jsonb, " +
                         "output = ?::jsonb, error = ?, finished_at = clock_timestamp() " +
                         "WHERE run_id = ? AND step_path = ? AND state = 'started'",
-                    state,
-                    outcome,
-                    effect,
-                    detail?.toString(),
-                    (answer as? StepAnswer.Done)?.output?.toString(),
-                    (answer as? StepAnswer.Failed)?.message?.let(::storable),
+                    end.state,
+                    end.outcome,
+                    end.effect,
+                    end.detail?.toString(),
+                    end.output?.toString(),
+                    end.error?.let(::storable),
                     run,
                     path,
                 )
-            if (finished == 1) stepEntry(c, run, path, step, attempt, outcome, answer.evaluation)
+            if (finished == 1) {
+                val sent = if (step.counted) checkNotNull(row(c, run, path)).attempt else attempt
+                stepEntry(c, run, path, step, sent, end.outcome, answer.evaluation)
+            }
         }
-        return outcome
+        return end.outcome
     }
 
     /** An exception on its way to the engine, which enters the step again when the job's lock has lapsed. */
@@ -185,6 +251,8 @@ class Journal(
     ): Entry {
         when {
             row == null -> insert(c, run, path, step, instance, "held")
+            row.attempt == 0 ->
+                c.exec("UPDATE automation.effects SET state = 'held' WHERE run_id = ? AND step_path = ?", run, path)
             step.write -> notConfirmed(c, run, path, row, OUTCOME_FAILED)
             else ->
                 c.exec(
@@ -199,7 +267,7 @@ class Journal(
             run,
             path,
         )
-        stepEntry(c, run, path, step, row?.attempt ?: 1, OUTCOME_FAILED)
+        stepEntry(c, run, path, step, row?.attempt ?: step.firstAttempt, OUTCOME_FAILED)
         return Entry.Answered(OUTCOME_FAILED)
     }
 
@@ -212,8 +280,8 @@ class Journal(
         state: String,
     ) {
         c.exec(
-            "INSERT INTO automation.effects (run_id, step_path, kind, operation, write, retryable, state, " +
-                "engine_instance, replica) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO automation.effects (run_id, step_path, kind, operation, write, retryable, state, attempt, " +
+                "engine_instance, replica) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             run,
             path,
             step.kind,
@@ -221,6 +289,7 @@ class Journal(
             step.write,
             step.retryable,
             state,
+            step.firstAttempt,
             instance,
             replica,
         )
@@ -238,7 +307,7 @@ class Journal(
             "UPDATE automation.effects SET state = 'not_confirmed', effect = '$NOT_CONFIRMED', " +
                 "effect_detail = ?::jsonb, outcome = ?, finished_at = clock_timestamp() " +
                 "WHERE run_id = ? AND step_path = ?",
-            why(if (row.error == null) "restart" else "no_answer").toString(),
+            why(row.whyUnconfirmed).toString(),
             outcome,
             run,
             path,
@@ -282,7 +351,12 @@ class Journal(
         val heldBy: String?,
         val error: String?,
         val output: JsonObject?,
-    )
+    ) {
+        /** By an exception, else by the end of the process that sent it. */
+        val whyUnconfirmed: String get() = if (error == null) "restart" else "no_answer"
+    }
+
+    private val Step.firstAttempt: Int get() = if (counted) 0 else 1
 
     private fun row(
         c: Connection,
