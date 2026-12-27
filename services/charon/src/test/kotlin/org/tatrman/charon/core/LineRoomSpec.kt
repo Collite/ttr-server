@@ -134,6 +134,39 @@ class LineRoomSpec :
             }
         }
 
+        "many small answers before a large one take nothing more than is counted" {
+            LargeRedis().use { redis ->
+                val client = RedisEndpoint.clientFromUrl("redis://127.0.0.1:${redis.port}?timeout=30s")
+                try {
+                    val ops = LettuceRedisOps(client.connect(ByteArrayCodec()))
+                    ops.get("10".toByteArray())
+                    val memory = memory(400)
+                    val before = PlatformDependent.usedDirectMemory()
+
+                    fun read(bytes: Long) =
+                        memory.line.forRead(bytes) {
+                            ops.get("$bytes".toByteArray())!!.size.toLong() shouldBe
+                                bytes
+                        }
+                    val large = 64 * MIB - 1000
+                    read(large)
+                    val first = PlatformDependent.usedDirectMemory() - before
+                    // What was read must not stay in the client's buffer, or the large answer comes on top of it.
+                    repeat(45) { read(MIB) }
+                    val peak = peakWhile { read(large) } - before
+                    val left = PlatformDependent.usedDirectMemory() - before
+                    println(
+                        "buffer after 64 MiB: ${first / MIB}; after 45 of 1 MiB and one of 64 more: ${left / MIB}, at most ${peak / MIB}; counted ${memory.line.keptBytes / MIB}",
+                    )
+                    peak shouldBeLessThanOrEqual memory.line.keptBytes + LineRoom.SMALL
+                    left shouldBeLessThanOrEqual memory.line.keptBytes + LineRoom.SMALL
+                } finally {
+                    client.shutdown(Duration.ZERO, Duration.ofSeconds(2))
+                    client.resources.shutdown()
+                }
+            }
+        }
+
         "the largest answer stays counted, and a smaller one takes nothing more" {
             val memory = memory(100)
             memory.line.forRead(20 * MIB) { memory.counted() } shouldBe 2 * LineRoom.needFor(20 * MIB)

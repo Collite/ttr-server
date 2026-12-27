@@ -9,6 +9,7 @@ import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
 import org.tatrman.charon.core.WriteRefusedException
 import org.tatrman.charon.core.isOutOfMemory
+import io.lettuce.core.ClientOptions
 import io.lettuce.core.RedisChannelHandler
 import io.lettuce.core.RedisClient
 import io.lettuce.core.RedisCommandExecutionException
@@ -22,6 +23,7 @@ import io.lettuce.core.api.sync.RedisCommands
 import io.lettuce.core.codec.ByteArrayCodec
 import io.lettuce.core.output.StatusOutput
 import io.lettuce.core.protocol.CommandType
+import io.lettuce.core.protocol.DecodeBufferPolicies
 import io.lettuce.core.resource.ClientResources
 import io.lettuce.core.resource.NettyCustomizer
 import io.netty.channel.Channel
@@ -466,7 +468,11 @@ class RedisEndpoint(
                             override fun afterChannelInitialized(channel: Channel) = ReplyGuard.addTo(channel)
                         },
                     ).build()
-            return RedisClient.create(resources, RedisURI.create(url))
+            return RedisClient.create(resources, RedisURI.create(url)).apply {
+                // By default the client drops what it has read only when that fills three quarters of its buffer. After many
+                // small answers a large one would so make the buffer almost twice as large as LineRoom counts.
+                options = ClientOptions.builder().decodeBufferPolicy(DecodeBufferPolicies.always()).build()
+            }
         }
 
         /** The sidecar key for a value's schema fingerprint. */
