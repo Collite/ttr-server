@@ -191,9 +191,13 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `422 user_not_accepted` | there is a user, and the deployment runs as a named identity without `user: gates_writes` |
 | `403 no_grant` | no `def grant` on the workflow (or `*`) matches the caller with the deployment's `run_as` as its `as` |
 | `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint` |
-| `422 key_invalid` | the key does not fit the workflow's declared request; `detail.problems` lists why |
+| `422 key_invalid` | the key does not fit the workflow's declared request; `detail.problems` lists why. A decimal with more digits than its declaration allows does not fit (*Decimals* below) |
 | `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port), or the client's `delivery` is `poll` |
 | `503 bundle_not_loaded` | the replica serves no bundle (answered before the client is looked up), or the files of the one it serves are gone; with `Retry-After` |
+
+**Decimals.** A declared decimal can have a `precision` and a `scale` in the manifest. A value with more digits after the point
+than `scale`, or more before it than `precision` less `scale`, is refused and never rounded. The value counts, not how it is
+written: `12.500` and `1.25e1` fit a scale of 2. A decimal without the two takes any number.
 
 **The user.** A client that may impersonate sends the user's own token in `X-Ttr-On-Behalf-Of`. It is verified as the
 caller's is, and it must be a person's: the token of a service account is refused. The run keeps the user's name and
@@ -262,7 +266,8 @@ be carried out yet, and its workflow is not admitted.
   `else`; null is equal to no case.
 - **Numbers are exact, and the text's type rounds them.** A `let` has the type its text gives it, `DECIMAL(19,2)` when it gives a
   decimal none, so `1.005` in a request is `1.01` in such a `let`. A number too large for the type fails the step, and so does one
-  with more than 38 digits. What a `return` takes straight from the request is passed on as it came.
+  with more than 38 digits. What a `return` takes straight from the request is passed on as it came, also
+  with more digits than the declared result has.
 - **Floats.** A value of the type `float` is computed with as a 64-bit float and written as a number, so `1 / 3` is
   `0.3333333333333333`. The limit of 38 digits holds for a float that a step reads, too: `1e300` fails it. A result that is
   infinite or no number (`NaN`) fails its step, since JSON cannot write it.
@@ -300,6 +305,9 @@ A commit has one bundle per named piece, `automation/<name>/<name>.bundle/`. The
 A bundle of **another version is passed over**, and the rest of the commit loads. The warnings of the refresh's answer, the
 descriptor and the log name the bundle and its version. Nothing of it is served. A bundle of a `kind` the service does not
 know is named and passed over too.
+
+A key in a workflow's declared request or result that the service does not know is passed over, and the workflow loads. The
+warnings name the workflow, the field and the key.
 
 A bundle of version 5 that is wrong **refuses the whole commit**, and the served one stays:
 

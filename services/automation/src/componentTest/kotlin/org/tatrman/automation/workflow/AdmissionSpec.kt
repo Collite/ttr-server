@@ -59,6 +59,7 @@ import org.tatrman.automation.api.requestRoutes
 import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.bundle.WorkflowBundles.declare
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
@@ -239,6 +240,19 @@ class AdmissionSpec :
                     r.nothingStarted()
                     r.refused() shouldContainExactly listOf(listOf(it.client, "r-1", it.ask.workflow, it.code))
                 }
+            }
+        }
+
+        "a decimal with too many digits is refused by its name; zeros at the end are not digits" {
+            dir.declare("quote_parcel", "request.properties.weight", """{"precision": 19, "scale": 2}""")
+            dir.world { it.replaceFirst("    def grant {", "$PARCEL\n    def grant {") }
+            served { r ->
+                val parcel = plain.copy(workflow = "quote_parcel")
+                val refused = ask(parcel.copy(key = """{"weight": 1.005}"""))
+                refused.status.value to refused.code() shouldBe (422 to "key_invalid")
+                "${refused.detail()}" shouldBe """{"problems":["weight must have at most 2 digits after the point"]}"""
+                r.nothingStarted()
+                ask(parcel.copy(key = """{"weight": 1.500}""")).status.value shouldBe 202
             }
         }
 
@@ -893,6 +907,12 @@ private val MORE =
     def deployment names_for_user { workflow: trailing_names, run_as: on_behalf_of }
     def deployment names_as_caller { workflow: trailing_names, run_as: caller }
     def deployment names_plain { workflow: trailing_names, run_as: identity.automation_decider }
+    """.trimEnd()
+
+private val PARCEL =
+    """
+    def grant { who: role.order_desk, workflow: quote_parcel, as: identity.automation_decider }
+    def deployment parcels { workflow: quote_parcel, run_as: identity.automation_decider }
     """.trimEnd()
 
 private val OTHER_WORLD =

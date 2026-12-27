@@ -17,6 +17,7 @@ import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.bundle.WorkflowBundles.declare
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.ledger.LedgerBundles
@@ -250,6 +251,31 @@ class ValueStepsSpec :
             }
         }
 
+        "a workflow whose request and result declare a decimal's digits runs and returns it" {
+            for (at in listOf("request.properties.declared", "result.properties.declared", "result.properties.price")) {
+                dir.declare("quote_parcel", at, DIGITS)
+            }
+            served { r ->
+                val key = """{"weight": 1, "country": "CZ", "pieces": 2, "express": true, "declared": 12.500}"""
+                val result = r.sealed("quote_parcel", key)
+                withClue("$result") {
+                    result.text("status") shouldBe "done"
+                    result.getValue("returned") shouldBe json("""{"price": 7.65, "zone": "home", "declared": 12.50}""")
+                }
+            }
+        }
+
+        "a returned number with more digits than the result declares does not fail the run" {
+            dir.declare("pass_values", "result.properties.given_amount", DIGITS)
+            served { r ->
+                val result = r.sealed("pass_values", given(amount = "1.005"))
+                withClue("$result") {
+                    result.text("status") shouldBe "done"
+                    result.getValue("returned").jsonObject.text("given_amount") shouldBe "1.005"
+                }
+            }
+        }
+
         "a value that is missing where the result requires one fails the run at its return" {
             served { r ->
                 val result = r.sealed("pass_values", given(remark = "null"))
@@ -455,6 +481,8 @@ object ServingProcess {
         Thread.sleep(Long.MAX_VALUE)
     }
 }
+
+private const val DIGITS = """{"precision": 19, "scale": 2}"""
 
 private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
