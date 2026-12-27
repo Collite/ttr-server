@@ -2,6 +2,7 @@
 package org.tatrman.identity.sync
 
 import io.kotest.core.spec.style.StringSpec
+import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -12,6 +13,7 @@ import org.tatrman.identity.client.UserSourceClient
 import org.tatrman.identity.domain.UserRecord
 import org.tatrman.identity.domain.UserSource
 import org.tatrman.identity.repository.UserRepositoryDb
+import org.tatrman.keycloak.auth.KeycloakTokenProvider
 
 /**
  * Unit spec: the sync orchestration. A mocked UserSourceClient (the upstream) and a mocked
@@ -64,6 +66,37 @@ class WhoisSyncServiceSpec :
             coVerify(exactly = 1) { repo.syncIdentitiesBatch(eq(source), any()) }
             coVerify(exactly = 1) { repo.syncRolesBatch(eq(source), any()) }
             coVerify(exactly = 1) { repo.syncRoleHierarchyBatch(eq(source), any()) }
+            coVerify(exactly = 1) { repo.syncUserRolesBatch(eq(source), any()) }
+        }
+
+        "a source that fails ends its sync, writes nothing, and the next sync works" {
+            val repo = repo()
+            val ada = GenericUser(id = "kc-1", username = "ada", email = "ada@x.cz", enabled = true)
+            val failing = client()
+            coEvery { failing.fetchUsers() } throws KeycloakTokenProvider.TokenEndpointStatusException(503) andThen
+                listOf(ada)
+            val service =
+                WhoisSyncService(
+                    clients = mapOf(source to failing),
+                    userRepository = repo,
+                    syncConfig =
+                        mapOf(
+                            source to
+                                SyncConfig(
+                                    enabled = true,
+                                    syncUsers = true,
+                                    syncRoles = true,
+                                    syncRoleHierarchy = true,
+                                    syncUserRoleMappings = true,
+                                ),
+                        ),
+                )
+
+            runBlocking { service.sync(source) }
+            coVerify { repo wasNot Called }
+
+            runBlocking { service.sync(source) }
+            coVerify(exactly = 1) { repo.syncUsersBatch(any()) }
             coVerify(exactly = 1) { repo.syncUserRolesBatch(eq(source), any()) }
         }
 
