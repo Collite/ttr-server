@@ -186,20 +186,6 @@ class AdmissionSpec :
                     "chat",
                 ),
                 Refused(
-                    "a user where it runs as its author",
-                    422,
-                    "user_not_accepted",
-                    Ask(chat, user = maya, workflow = "answer_only", key = TEXTS),
-                    "chat",
-                ),
-                Refused(
-                    "a user where it runs as its caller",
-                    422,
-                    "user_not_accepted",
-                    Ask(chat, user = maya, workflow = "trailing_names", key = ORDER, more = AS_CALLER),
-                    "chat",
-                ),
-                Refused(
                     "a caller without the grant's role",
                     403,
                     "no_grant",
@@ -369,6 +355,46 @@ class AdmissionSpec :
                         "no grant can be written for a deployment that runs as $mode"
                     r.nothingStarted()
                 }
+            }
+        }
+
+        "a user has no part in a run as the author: the request is taken, and nothing of the user is kept" {
+            served { r ->
+                r.rig.engine.start()
+                val asked = Ask(chat, user = maya, workflow = "answer_only", key = TEXTS)
+                val answer = ask(asked)
+                answer.code() shouldBe "no refusal, 202"
+                val run = answer.json().text("runId")
+                r.sealed(run).text("status") shouldBe "done"
+                r.rig.rows("SELECT user_principal, user_roles FROM automation.runs") { rs ->
+                    (1..2).map { rs.getString(it) }
+                } shouldBe listOf(listOf(null, null))
+                for (table in listOf("runs", "run_protocol", "effects")) {
+                    val kept = r.rig.rows("SELECT row_to_json(t)::text FROM automation.$table t") { it.getString(1) }
+                    kept.joinToString() shouldNotContain "maya"
+                }
+
+                // The request is still the user's: another user's is another one.
+                ask(asked).status.value shouldBe 200
+                ask(asked.copy(user = realm.person("nina", desk))).code() shouldBe "request_id_conflict"
+                ask(asked.copy(user = null)).code() shouldBe "request_id_conflict"
+            }
+        }
+
+        "a user on a deployment that runs as its caller changes nothing: it is the grant that is missing" {
+            served {
+                val asked = Ask(chat, user = maya, workflow = "trailing_names", key = ORDER, more = AS_CALLER)
+                ask(asked).code() shouldBe "no_grant"
+            }
+        }
+
+        "the user's token is checked also where the user has no part in the run" {
+            served { r ->
+                val asked = Ask(chat, workflow = "answer_only", key = TEXTS)
+                ask(asked.copy(user = unknownToRealm)).code() shouldBe "unauthenticated"
+                ask(asked.copy(user = realm.person("eve", listOf("hartland-sales")))).code() shouldBe "user_not_allowed"
+                ask(asked.copy(token = engine, user = maya)).code() shouldBe "impersonation_not_allowed"
+                r.nothingStarted()
             }
         }
 

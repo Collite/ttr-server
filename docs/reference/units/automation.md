@@ -188,7 +188,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `404 workflow_unknown` | the workflow is not served, or the client's world has no enabled deployment of it, or several and the request names none |
 | `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks` |
 | `422 user_required` | the deployment runs `on_behalf_of`, and there is no user |
-| `422 user_not_accepted` | there is a user, and the deployment runs as its caller, as its author, or as a named identity without `user: gates_writes` |
+| `422 user_not_accepted` | there is a user, and the deployment runs as a named identity without `user: gates_writes` |
 | `403 no_grant` | no `def grant` on the workflow (or `*`) matches the caller with the deployment's `run_as` as its `as` |
 | `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint` |
 | `422 key_invalid` | the key does not fit the workflow's declared request; `detail.problems` lists why |
@@ -196,7 +196,9 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `503 bundle_not_loaded` | the replica serves no bundle (answered before the client is looked up), or the files of the one it serves are gone; with `Retry-After` |
 
 **The user.** A client that may impersonate sends the user's own token in `X-Ttr-On-Behalf-Of`. It is verified as the
-caller's is. The run keeps the user's name and roles, never a token.
+caller's is. The run keeps the user's name and roles, never a token. A deployment that runs as its `caller` or as its
+`author` has no part for a user: the token is still checked and the user still belongs to the request's content, but the run
+does not use the user and keeps nothing of them.
 
 **The grant.** A client is granted through a role of its service account. With grammar 0.23 the `as` of a grant can be
 `identity.<name>` or `author` only, so a deployment that runs `on_behalf_of` or as its `caller` answers `no_grant` to

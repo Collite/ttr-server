@@ -55,6 +55,8 @@ data class Admitted(
     val mode: String? = null,
     /** The named identity it runs as; null when it runs as a person or as its caller. */
     val identity: String? = null,
+    /** The user who takes part in the run; who else the request was made for is not kept. */
+    val user: Caller? = null,
     val dryRun: Boolean = false,
 )
 
@@ -124,20 +126,20 @@ class ServedAdmission(
         ): Admitted {
             val (piece, deployment) = deployed(request)
             WorkflowPieces.unsupported(bundle, piece, performers)?.let { throw it }
-            checkUser(deployment, user)
+            val takingPart = takingPart(deployment, user)
             val identity = granted(piece.name, deployment)
             approved(piece, deployment)
             checkKey(piece, request.key)
             request.callback?.let { checkCallback(it) }
             return Admitted(
                 workflow =
-                    checkNotNull(
-                        piece.workflow(bundle.id),
-                    ).copy(deadline = deployment.deadline?.let(BundleLoader::duration)),
+                    checkNotNull(piece.workflow(bundle.id))
+                        .copy(deadline = deployment.deadline?.let(BundleLoader::duration)),
                 fingerprint = piece.manifest.fingerprints.text,
                 deployment = deployment.qname.name,
                 mode = mode(deployment.runAs),
                 identity = identity,
+                user = takingPart,
                 dryRun = deployment.dryRun,
             )
         }
@@ -167,36 +169,28 @@ class ServedAdmission(
 
         private fun unknown(message: String): Nothing = throw RequestRefused(RequestErrorCode.WORKFLOW_UNKNOWN, message)
 
-        private fun checkUser(
+        /** The user who takes part in the run: null as well where the deployment has no part for the one there is. */
+        private fun takingPart(
             deployment: WorkflowDeployment,
             user: Caller?,
-        ) {
+        ): Caller? {
             val name = deployment.qname.name
-            when (deployment.runAs) {
+            return when (deployment.runAs) {
                 WorkflowRunAs.OnBehalfOf ->
-                    if (user == null) {
-                        throw RequestRefused(
-                            RequestErrorCode.USER_REQUIRED,
-                            "the deployment $name runs on behalf of a user, and the request names none",
-                        )
-                    }
+                    user ?: throw RequestRefused(
+                        RequestErrorCode.USER_REQUIRED,
+                        "the deployment $name runs on behalf of a user, and the request names none",
+                    )
                 is WorkflowRunAs.Identity ->
-                    if (user != null && !deployment.userGatesWrites) {
+                    if (user == null || deployment.userGatesWrites) {
+                        user
+                    } else {
                         throw RequestRefused(
                             RequestErrorCode.USER_NOT_ACCEPTED,
                             "the deployment $name takes no request on behalf of a user",
                         )
                     }
-                WorkflowRunAs.Caller, WorkflowRunAs.Author ->
-                    if (user != null) {
-                        throw RequestRefused(
-                            RequestErrorCode.USER_NOT_ACCEPTED,
-                            "the deployment $name runs as its ${mode(
-                                deployment.runAs,
-                            )}, and takes no request on behalf " +
-                                "of a user",
-                        )
-                    }
+                WorkflowRunAs.Caller, WorkflowRunAs.Author -> null
             }
         }
 

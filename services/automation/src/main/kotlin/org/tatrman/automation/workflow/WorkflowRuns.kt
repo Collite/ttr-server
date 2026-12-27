@@ -76,7 +76,7 @@ class WorkflowRuns(
         // A repetition starts nothing, so nothing is checked again for it.
         known(client.client, request.requestId, hash)?.let { return it }
         val admitted = client.admit(request, user)
-        val run = NewRun(UUID.randomUUID(), client.client, caller, user, request, hash, admitted)
+        val run = NewRun(UUID.randomUUID(), client.client, caller, request, hash, admitted)
         val started = engine.start(admitted.workflow, run.id, run.deadline) { c -> insert(c, run) }
         if (started) return RunView(run.id, null)
         return checkNotNull(known(client.client, request.requestId, hash)) { "the request id is taken by no run" }
@@ -86,7 +86,6 @@ class WorkflowRuns(
         val id: UUID,
         val client: String,
         val caller: Caller,
-        val user: Caller?,
         val request: RunRequest,
         val hash: String,
         val admitted: Admitted,
@@ -190,8 +189,8 @@ class WorkflowRuns(
                 run.request.callback?.correlation,
                 run.caller.principal,
                 roles(run.caller),
-                run.user?.principal,
-                run.user?.let(::roles),
+                admitted.user?.principal,
+                admitted.user?.let(::roles),
                 run.deadline.toMillis(),
             ) == 1
         if (inserted) protocol(c, run.id, "request", received(run))
@@ -231,7 +230,7 @@ class WorkflowRuns(
             put("workflow", run.admitted.workflow.name)
             put("key", request.key)
             request.deployment?.let { put("deployment", it) }
-            run.user?.let { put("user", it.principal) }
+            run.admitted.user?.let { put("user", it.principal) }
             request.origin?.let { put("origin", it) }
             request.callback?.let { put("callback", Json.encodeToJsonElement(RunRequest.Callback.serializer(), it)) }
         }
