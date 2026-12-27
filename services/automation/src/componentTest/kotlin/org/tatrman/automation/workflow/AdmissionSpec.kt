@@ -168,7 +168,7 @@ class AdmissionSpec :
                     "a deployment that is not enabled",
                     404,
                     "workflow_unknown",
-                    plain.copy(more = """, "deployment": "format_off""""),
+                    plain.copy(workflow = "trailing_loop", key = ORDER, more = """, "deployment": "loop_off""""),
                 ),
                 Refused("a loop", 501, "workflow_not_supported", plain.copy(workflow = "release_order", key = ORDER)),
                 Refused(
@@ -298,7 +298,7 @@ class AdmissionSpec :
                     "no token",
                     "$maya,$maya",
                 )) {
-                    withClue(user) {
+                    withClue("the user's token, as ${user.take(8)}") {
                         val answer = ask(Ask(chat, user = user))
                         answer.status.value to answer.code() shouldBe (401 to "unauthenticated")
                     }
@@ -648,7 +648,7 @@ private val MORE =
     def grant { who: role.order_desk, workflow: trailing_names, as: author }
 
     def deployment format_plain { workflow: format_release, run_as: identity.automation_decider, dry_run: true }
-    def deployment format_off { workflow: format_release, run_as: identity.automation_decider, enabled: false }
+    def deployment loop_off { workflow: trailing_loop, run_as: identity.automation_decider, enabled: false }
     def deployment answer_author { workflow: answer_only, run_as: author }
     def deployment ask_a { workflow: ask_first, run_as: identity.automation_decider }
     def deployment ask_b { workflow: ask_first, run_as: identity.automation_decider }
@@ -718,7 +718,9 @@ private suspend fun HttpResponse.json(): JsonObject = Json.parseToJsonElement(bo
 
 private suspend fun HttpResponse.error(): JsonObject = json().getValue("error").jsonObject
 
-private suspend fun HttpResponse.code(): String = error().text("code")
+/** Of an answer that is no refusal, its status. */
+private suspend fun HttpResponse.code(): String =
+    json()["error"]?.jsonObject?.text("code") ?: "no refusal, ${status.value}"
 
 private suspend fun HttpResponse.detail(): JsonObject = error().getValue("detail").jsonObject
 
