@@ -3,6 +3,9 @@ package org.tatrman.charon.endpoints
 
 import org.apache.arrow.vector.BaseVariableWidthVector
 import org.apache.arrow.vector.FieldVector
+import org.tatrman.charon.core.DRIVER_LIMIT_NAME
+import org.tatrman.charon.core.RowsTooWideException
+import java.sql.SQLException
 
 /**
  * What a database driver keeps on the heap for one row: an array for the row and one for each cell. Computed for the
@@ -16,6 +19,16 @@ internal fun driverRowBytes(
         columns.sumOf {
             CELL_BYTES + if (it is BaseVariableWidthVector && !it.isNull(row)) it.getValueLength(row).toLong() else 0L
         }
+
+/** Runs [step] of the driver, and names the reason when it was the driver's own limit for a fetch. */
+internal fun <T> withinDriverLimit(step: () -> T): T =
+    try {
+        step()
+    } catch (e: SQLException) {
+        // The PostgreSQL driver reports it as a lost connection; only the name of its setting tells.
+        if (e.message.orEmpty().contains(DRIVER_LIMIT_NAME)) throw RowsTooWideException(e)
+        throw e
+    }
 
 /** What the rows of one fetch, or the rows that wait to be inserted, may take on the heap. */
 internal const val DRIVER_ROWS_BYTES = 4L * 1024 * 1024
@@ -47,7 +60,7 @@ internal class FetchSize(
     }
 
     companion object {
-        const val FIRST = 100
+        const val FIRST = 10
         const val MOST = 10_000L
         private const val GROWTH = 8L
     }

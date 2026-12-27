@@ -75,11 +75,13 @@ private const val MIB = 1024L * 1024L
 private class MapRedis : RedisOps by mockk<RedisOps>() {
     val values = ConcurrentHashMap<String, ByteArray>()
     val reads = ConcurrentHashMap.newKeySet<String>()
+    var onRead: (String) -> Unit = {}
     var onWrite: (String) -> Unit = {}
 
     override fun get(key: ByteArray): ByteArray? =
         String(key).let {
             reads += it
+            onRead(it)
             if (it.endsWith(":schema-fp")) "fp".toByteArray() else values[it]
         }
 
@@ -122,6 +124,24 @@ class MoveMemorySpec :
         ): Either<CharonError, MoveResult> = copy(Plan(MoveRpc.COPY, source, target, options))
 
         fun Either<CharonError, MoveResult>.error(): CharonError? = (this as? Either.Left)?.value
+
+        "a large value without room for the line to Redis is not sent, and the answer says so" {
+            val redis = MapRedis().apply { values["a"] = stream(1, 250_000) }
+            val memory = MoveMemory(16 * MIB, 24 * MIB, waitMillis = 100)
+            val others = memory.allocator.newChildAllocator("others", 0, Long.MAX_VALUE)
+            // Others take what the read has left: enough stays for the batch, too little for the write.
+            redis.onRead = { if (it.endsWith(":schema-fp")) others.buffer(15 * MIB) }
+            var sent = false
+            redis.onWrite = { sent = true }
+            CharonMoveExecutor(mockk(), redis, memory = memory)
+                .move(entry("a"), entry("b"))
+                .error()
+                .shouldBeInstanceOf<CharonError.MemoryExhausted>()
+            sent shouldBe false
+            redis.values.keys shouldBe setOf("a")
+            memory.reservedBytes() shouldBe 0
+            memory.heldBytes() shouldBe 15 * MIB
+        }
 
         "an OutOfMemoryError gives everything back, and says that nothing was written" {
             val redis = MapRedis().apply { values["a"] = stream(1, 100_000) }

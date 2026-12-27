@@ -3,6 +3,7 @@ package org.tatrman.charon.endpoints
 
 import org.tatrman.charon.core.CommitUnknownException
 import org.tatrman.charon.core.Integrity
+import org.tatrman.charon.core.LineRoom
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
@@ -98,11 +99,16 @@ class LettuceRedisOps internal constructor(
     /** How often the line to Redis was lost. */
     private val lostLines = AtomicInteger()
 
+    /** Told when the line is lost, and the client's buffers with it. */
+    @Volatile
+    internal var onLineLost: () -> Unit = {}
+
     init {
         connection.addListener(
             object : RedisConnectionStateListener {
                 override fun onRedisDisconnected(connection: RedisChannelHandler<*, *>) {
                     lostLines.incrementAndGet()
+                    onLineLost()
                 }
             },
         )
@@ -209,6 +215,8 @@ class RedisEndpoint(
     parentAllocator: org.apache.arrow.memory.BufferAllocator? = null,
     /** Asked for room for the finished value before it is built. */
     private val reserveFinished: (Long) -> Unit = {},
+    /** Room outside the heap for the client's buffers; `null` counts nothing. */
+    private val line: LineRoom? = null,
 ) : Source,
     Target {
     private val parentAllocator: org.apache.arrow.memory.BufferAllocator =
@@ -229,7 +237,9 @@ class RedisEndpoint(
 
     override fun open(): ArrowStreamReader? {
         val loc = currentLocation ?: error("open() called before setLocation")
-        val value = ops.get(keyOf(loc.key)) ?: return null
+        val key = keyOf(loc.key)
+        val read = { ops.get(key) }
+        val value = (if (line == null) read() else line.forRead(ops.strlen(key), read)) ?: return null
         // Drift guard: a value with no sidecar fingerprint is incomplete.
         // Treat as missing.
         val fp = ops.get(keyOf(fpKey(loc.key))) ?: return null
@@ -314,12 +324,19 @@ class RedisEndpoint(
         // Value and sidecar appear together, with the same TTL, or not at all.
         // Once the command is sent, only Redis's own refusal proves that nothing
         // was set: Lettuce sends a command that waits for a lost connection later.
+        var sending = false
         try {
-            ops.setBoth(keyOf(r.key), bytes, keyOf(fpKey(r.key)), fp.toByteArray(Charsets.UTF_8), r.ttlSeconds)
+            val send = {
+                sending = true
+                ops.setBoth(keyOf(r.key), bytes, keyOf(fpKey(r.key)), fp.toByteArray(Charsets.UTF_8), r.ttlSeconds)
+            }
+            if (line == null) send() else line.forWrite(bytes.size.toLong(), send)
             log.debug("commit: redis key {} ({} bytes, ttl={}s)", r.key, bytes.size, r.ttlSeconds)
         } catch (e: RedisCommandExecutionException) {
             throw WriteRefusedException(r.key, e)
         } catch (e: Throwable) {
+            // No room for the line: the command never went out.
+            if (!sending) throw e
             throw CommitUnknownException(r.key, e)
         }
         return CommitReceipt(key = r.key)

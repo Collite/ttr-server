@@ -70,7 +70,7 @@ class JdbcArrowReader(
         val root = vectorSchemaRoot
         val texts = root.fieldVectors.filterIsInstance<BaseVariableWidthVector>()
         // Asked first, so that the end of the table costs no buffers.
-        if (!rs.next()) {
+        if (!next()) {
             root.rowCount = 0
             return false
         }
@@ -90,12 +90,14 @@ class JdbcArrowReader(
             }
             if (fetch.count(driverRowBytes(root.fieldVectors, rowIdx))) rs.fetchSize = fetch.rows
             rowIdx++
-        } while (rowIdx < rows && hasRoom(texts, used, widest, rows) && rs.next())
+        } while (rowIdx < rows && hasRoom(texts, used, widest, rows) && next())
         root.rowCount = rowIdx
         widths = DoubleArray(texts.size) { used[it].toDouble() / rowIdx }
         bytes += root.fieldVectors.sumOf { it.bufferSize.toLong() }
         return true
     }
+
+    private fun next(): Boolean = withinDriverLimit { rs.next() }
 
     /** Takes the buffers for the next batch, and says how many rows it may have. */
     private fun allocate(
@@ -105,11 +107,12 @@ class JdbcArrowReader(
         val known = widths
         // A little more than the rows before: a batch that is slightly wider then needs no second one.
         val text = DoubleArray(texts.size) { ((known?.get(it) ?: FIRST_TEXT_WIDTH) * 1.1).coerceAtLeast(1.0) }
-        // Each buffer is rounded up to a KiB, which counts in a table of many columns.
+        // Each buffer is rounded up: a small one to a KiB, which counts in a table of many columns, a larger one by up
+        // to a quarter.
         val rounding = (root.fieldVectors.size + texts.size) * 1024L
         val fitting =
             (
-                (maxBatchBytes - rounding) /
+                (maxBatchBytes - rounding) * 4 / 5 /
                     (fixedWidth + text.sum()).coerceAtLeast(
                         1.0,
                     )

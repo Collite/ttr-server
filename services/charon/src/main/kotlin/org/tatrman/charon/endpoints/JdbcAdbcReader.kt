@@ -65,7 +65,8 @@ class JdbcAdbcReader(
                     // hint, honoured best-effort by each driver). The reader
                     // changes it on the way, to follow the width of the rows.
                     stmt.fetchSize = FetchSize(chunkRows).rows
-                    val rs = stmt.executeQuery("SELECT * FROM ${DbTypeMapping.qualify(schema, table, handle.dialect)}")
+                    val all = "SELECT * FROM ${DbTypeMapping.qualify(schema, table, handle.dialect)}"
+                    val rs = withinDriverLimit { stmt.executeQuery(all) }
                     // Build the Arrow schema from the result metadata — may throw
                     // UnmappableTypeException (→ FAILED_PRECONDITION in the executor).
                     val arrowSchema = DbTypeMapping.schemaFromMetadata(rs.metaData)

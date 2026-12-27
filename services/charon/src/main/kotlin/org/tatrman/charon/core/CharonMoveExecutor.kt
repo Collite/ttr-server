@@ -101,6 +101,10 @@ class CharonMoveExecutor(
 
     private val redis = RedisEndpoint(redisOps, redisMaxValueBytes, redisDefaultTtlSeconds, memory.allocator)
 
+    init {
+        (redisOps as? LettuceRedisOps)?.onLineLost = memory.line::lineLost
+    }
+
     private val dbReader: JdbcAdbcReader? = dbProvider?.let { JdbcAdbcReader(it, memory.allocator) }
     private val dbWriter: JdbcAdbcWriter? = dbProvider?.let { JdbcAdbcWriter(it) }
 
@@ -293,7 +297,10 @@ class CharonMoveExecutor(
             answer?.let { return it }
             if (!isOutOfMemory(e)) throw e
             log.warn("no memory for a ${plan.rpc} from ${src.kind()} to ${tgt.kind()}: $e")
-            val othersHoldIt = e is NoRoomException || memory.reservedBytes() > 0 || memory.heldBytes() > 0
+            // Rows that are too wide for the driver are so again the next time, whoever holds what.
+            val othersHoldIt =
+                e !is RowsTooWideException &&
+                    (e is NoRoomException || memory.reservedBytes() > 0 || memory.heldBytes() > 0)
             Either.Left(CharonError.MemoryExhausted(othersHoldIt, e.message.orEmpty()))
         }
     }
@@ -401,8 +408,13 @@ class CharonMoveExecutor(
                 Either.Right(SeaweedEndpoint(s3Client, share.allocator).apply { setLocation(loc.seaweed) })
             loc.hasRedis() ->
                 Either.Right(
-                    RedisEndpoint(redisOps, redisMaxValueBytes, redisDefaultTtlSeconds, share.allocator)
-                        .apply { setLocation(loc.redis) },
+                    RedisEndpoint(
+                        redisOps,
+                        redisMaxValueBytes,
+                        redisDefaultTtlSeconds,
+                        share.allocator,
+                        line = memory.line,
+                    ).apply { setLocation(loc.redis) },
                 )
             loc.hasDbTable() -> {
                 val db = loc.dbTable
@@ -507,6 +519,7 @@ class CharonMoveExecutor(
             redisDefaultTtlSeconds,
             share.allocator,
             share::reserve,
+            memory.line,
         ).apply { setLocation(loc) }
 
     private fun seaweedTarget(

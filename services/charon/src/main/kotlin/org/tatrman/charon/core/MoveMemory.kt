@@ -7,7 +7,6 @@ import org.apache.arrow.memory.AllocationListener
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.OutOfMemoryException
 import org.apache.arrow.memory.RootAllocator
-import org.apache.arrow.memory.rounding.SegmentRoundingPolicy
 import org.slf4j.LoggerFactory
 import java.lang.management.ManagementFactory
 import java.util.concurrent.Semaphore
@@ -22,8 +21,8 @@ private val log = LoggerFactory.getLogger(MoveMemory::class.java)
  * **On the heap** lie the value that was read from Redis and the finished value for the target. Java cannot limit them
  * for one move, so a move reserves their bytes here ([Share.reserve]) before it takes them.
  *
- * **Outside the heap** lie Arrow's batches. [allocator] counts what is really taken, and its limit makes it fail with an
- * exception before Java itself runs out.
+ * **Outside the heap** lie Arrow's batches and the buffers of the line to Redis ([line]). [allocator] counts both, and its
+ * limit makes a move fail with an exception before Java itself runs out.
  *
  * Every move has a [Share] with an allocator of its own. What is still held there when the move has ended can never be
  * given back: it is [lostBytes].
@@ -36,14 +35,10 @@ class MoveMemory(
     /** How long a move that holds nothing waits for room. */
     private val waitMillis: Long = 30_000,
 ) {
-    // Rounded up to whole KiB. By default Arrow rounds each buffer up to a power of two, and a value whose batches are
-    // a little larger than one takes twice its size.
-    val allocator: BufferAllocator =
-        RootAllocator(
-            AllocationListener.NOOP,
-            directBytes,
-            SegmentRoundingPolicy(SegmentRoundingPolicy.MIN_SEGMENT_SIZE),
-        )
+    val allocator: BufferAllocator = RootAllocator(AllocationListener.NOOP, directBytes, PoolSizes)
+
+    /** The room of the line to Redis, in the same count. */
+    val line = LineRoom(allocator, minOf(waitMillis, LINE_WAIT_MILLIS))
 
     private val allUnits = units(heapBytes).coerceAtLeast(1)
 
@@ -54,7 +49,8 @@ class MoveMemory(
 
     fun reservedBytes(): Long = (allUnits - room.availablePermits()).toLong() * UNIT
 
-    fun heldBytes(): Long = allocator.allocatedMemory
+    /** Held by moves. What the line to Redis keeps is not among it. */
+    fun heldBytes(): Long = (allocator.allocatedMemory - line.keptBytes).coerceAtLeast(0)
 
     /** Held by moves that have ended. Only a restart gives it back. */
     fun lostBytes(): Long = lost.get()
@@ -139,12 +135,15 @@ class MoveMemory(
         private const val UNIT = 1024L
         private const val SMALL_UNITS = 1024
 
+        /** A move that waits for the line may hold memory that others wait for, so it does not wait long. */
+        private const val LINE_WAIT_MILLIS = 5_000L
+
         private fun units(bytes: Long): Int = ((bytes + UNIT - 1) / UNIT).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
 
         /** A part of what this Java has, on the heap and outside. */
         fun ofThisJvm(
             heapShare: Double = 0.4,
-            directShare: Double = 0.75,
+            directShare: Double = 0.92,
             waitMillis: Long = 30_000,
         ): MoveMemory {
             val heap = Runtime.getRuntime().maxMemory()
@@ -170,4 +169,6 @@ class NoRoomException(
 internal fun isOutOfMemory(e: Throwable): Boolean =
     generateSequence(e) { it.cause }
         .take(10)
-        .any { it is OutOfMemoryError || it is OutOfMemoryException || it is NoRoomException }
+        .any {
+            it is OutOfMemoryError || it is OutOfMemoryException || it is NoRoomException || it is RowsTooWideException
+        }
