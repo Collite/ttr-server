@@ -1,0 +1,220 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "pass_values",
+  "fingerprints": {
+    "text": "sha256:a03f73d2940707a05d0c0b1ac1fd38a6173bdab72f26d328cc5f7deb69ef8c77",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [],
+  "files": [
+    {
+      "path": "bpmn/pass_values.bpmn",
+      "sha256": "sha256:3c5e7efb4b1d465da926314f1c67faef97059a36e9bc69e61d2eec72918e43ee"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "whole",
+        "amount",
+        "yes",
+        "day",
+        "at"
+      ],
+      "properties": {
+        "whole": {
+          "type": "integer"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "yes": {
+          "type": "boolean"
+        },
+        "day": {
+          "type": "string",
+          "format": "date"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "remark": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "whole",
+        "amount",
+        "yes",
+        "day",
+        "at",
+        "remark",
+        "given_amount",
+        "given_at"
+      ],
+      "properties": {
+        "whole": {
+          "type": "integer"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "yes": {
+          "type": "boolean"
+        },
+        "day": {
+          "type": "string",
+          "format": "date"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "remark": {
+          "type": "string"
+        },
+        "given_amount": {
+          "type": "number"
+        },
+        "given_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/pass_values.bpmn",
+      "sha256": "sha256:3c5e7efb4b1d465da926314f1c67faef97059a36e9bc69e61d2eec72918e43ee",
+      "binding": 1,
+      "processKey": "wf_pass_values_176c2b4ea842"
+    },
+    "steps": [
+      {
+        "kind": "let",
+        "name": "whole",
+        "path": "whole",
+        "expr": "CAST(CAST(:request_whole AS BIGINT) AS BIGINT)",
+        "in": {
+          "request_whole": {
+            "ref": "request.whole",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "integer"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "amount",
+        "path": "amount",
+        "expr": "CAST(CAST(:request_amount AS DECIMAL(19,2)) AS DECIMAL(19,2))",
+        "in": {
+          "request_amount": {
+            "ref": "request.amount",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "yes",
+        "path": "yes",
+        "expr": "CAST(CAST(:request_yes AS BOOLEAN) AS BOOLEAN)",
+        "in": {
+          "request_yes": {
+            "ref": "request.yes",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "boolean"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "day",
+        "path": "day",
+        "expr": "CAST(CAST(:request_day AS DATE) AS DATE)",
+        "in": {
+          "request_day": {
+            "ref": "request.day",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "string",
+          "format": "date"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "at",
+        "path": "at",
+        "expr": "CAST(CAST(:request_at AS TIMESTAMP) AS TIMESTAMP)",
+        "in": {
+          "request_at": {
+            "ref": "request.at",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "remark",
+        "path": "remark",
+        "expr": "CAST(CAST(:request_remark AS TEXT) AS TEXT)",
+        "in": {
+          "request_remark": {
+            "ref": "request.remark",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "whole": "whole",
+          "amount": "amount",
+          "yes": "yes",
+          "day": "day",
+          "at": "at",
+          "remark": "remark",
+          "given_amount": "request.amount",
+          "given_at": "request.at"
+        }
+      }
+    ]
+  }
+}

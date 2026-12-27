@@ -73,7 +73,7 @@ class RequestKeySpec :
                 withClue(type) { problems(declared(type), """{"v": 1}""").shouldNotBeEmpty() }
             }
             val more = """{"type": "object", "properties": {}, "minProperties": 1}"""
-            problems(more, "{}") shouldBe listOf("the declared request cannot be read here")
+            problems(more, "{}") shouldBe listOf("the declaration cannot be read here")
         }
 
         "a callback goes to an allowed address or under it, and to nothing that only looks so" {

@@ -46,9 +46,9 @@ import org.tatrman.automation.api.refusingWhile
 import org.tatrman.automation.api.requestRoutes
 import org.tatrman.automation.workflow.Admission
 import org.tatrman.automation.workflow.AdmissionRefusals
-import org.tatrman.automation.workflow.NotBuilt
 import org.tatrman.automation.workflow.ServedAdmission
 import org.tatrman.automation.workflow.ServedWorkflows
+import org.tatrman.automation.workflow.ValuePerformers
 import org.tatrman.automation.workflow.Workflows
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.WorkflowRuns
@@ -277,7 +277,7 @@ fun Application.module(
     }
     workflowEngine.start()
     val served = { bundles.served }
-    val admission = admissionOf(ServedAdmission(served, NotBuilt, ledgerBundles, callers))
+    val admission = admissionOf(ServedAdmission(served, ValuePerformers, ledgerBundles, callers))
     val workflowRuns =
         WorkflowRuns(admission, workflowEngine, db.getDataSource(), automation.workflow.defaultDeadline)
     val refusals = AdmissionRefusals(db.getDataSource())

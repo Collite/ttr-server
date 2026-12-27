@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import org.tatrman.automation.bundle.LoadedPiece
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.runner.BoundValue
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/** The types of values, the database that computes with them, and what a step is refused for. */
+class ValuesSpec :
+    StringSpec({
+        lateinit var dir: Path
+        beforeEach { dir = WorkflowBundles.compiled() }
+        afterEach { dir.toFile().deleteRecursively() }
+
+        fun piece(
+            name: String,
+            change: (String) -> String = { it },
+        ): LoadedPiece {
+            dir.resolve(WorkflowBundles.manifest(name)).let { it.writeText(change(it.readText())) }
+            return WorkflowBundles.load(dir).pieces.getValue(name)
+        }
+
+        fun LoadedPiece.lacks() = steps.mapNotNull { ValuePerformers.lacks(this, it) }
+
+        fun evaluate(
+            sql: String,
+            vararg inputs: Pair<String, Any?>,
+        ) = Expressions.evaluate(sql, inputs.toMap().mapValues { BoundValue("", it.value) }).toString()
+
+        "a workflow of values lacks nothing" {
+            for (name in listOf("format_release", "answer_only", "quote_parcel", "pass_values")) {
+                piece(name).lacks() shouldBe emptyList()
+            }
+        }
+
+        "a return that reads one value of a set is refused, and so is what the manifest does not declare" {
+            piece("trailing_names") { it.replace("\"blocks\": \"b_\"", "\"blocks\": \"a_.block_id\"") }
+                .lacks()
+                .last() shouldBe "it reads a_.block_id from a set, and no step reads a set yet"
+            piece("answer_only") { it.replace("\"request.message\"", "\"request.other\"") }.lacks() shouldBe
+                listOf("it reads request.other, which the manifest does not declare as a single value")
+            piece(
+                "format_release",
+            ) { it.replace("\"message\": \"message\"", "\"message\": \"nothing\"") }.lacks() shouldBe
+                listOf("it reads nothing, which the manifest does not declare as a single value")
+        }
+
+        "the database of an expression reaches no file, and its settings stay" {
+            val secret = Files.createTempFile("secret", ".csv").also { it.writeText("a\n1\n") }
+            shouldThrow<ValueException> { evaluate("(SELECT count(*) FROM read_csv('$secret'))") }
+                .message
+                .shouldNotBeNull() shouldContain "disabled"
+        }
+
+        "an answer keeps its type, and a time is in UTC" {
+            evaluate("CAST(:n AS DECIMAL(38,2))", "n" to ValueType.NUMBER.bound(JsonPrimitive(1))) shouldBe "1.00"
+            evaluate("0.0000001::DECIMAL(20,10)") shouldBe "0.0000001000"
+            evaluate(
+                "CAST(:t AS TIMESTAMP)",
+                "t" to ValueType.TIME.bound(JsonPrimitive("2026-07-01T01:00:00+02:00")),
+            ) shouldBe
+                "\"2026-06-30T23:00:00Z\""
+            evaluate("CAST(:x AS BOOLEAN)", "x" to null) shouldBe "null"
+            shouldThrow<ValueException> { evaluate("CAST(1 AS DOUBLE)") }
+        }
+
+        "a value that is not of its type is not bound" {
+            ValueType.INTEGER.bound(Json.parseToJsonElement("1.0")) shouldBe 1L
+            ValueType.INTEGER.bound(JsonNull) shouldBe null
+            for ((type, text) in listOf(
+                ValueType.INTEGER to "1.5",
+                ValueType.INTEGER to "9223372036854775808",
+                ValueType.BOOLEAN to "\"yes\"",
+                ValueType.DATE to "\"2026-02-30\"",
+                ValueType.TIME to "\"2026-02-03\"",
+                ValueType.TEXT to "{}",
+            )) {
+                shouldThrow<ValueException> { type.bound(Json.parseToJsonElement(text)) }
+            }
+            val digits = shouldThrow<ValueException> { ValueType.NUMBER.bound(Json.parseToJsonElement("1".repeat(39))) }
+            digits.message shouldBe "it has more than 38 digits"
+        }
+    })

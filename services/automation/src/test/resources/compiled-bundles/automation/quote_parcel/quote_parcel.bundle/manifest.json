@@ -1,0 +1,407 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "quote_parcel",
+  "fingerprints": {
+    "text": "sha256:19bdb944277b50cb8cc8720864eb9530002d36000cf21c37f2e38ada050b7fd5",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [],
+  "files": [
+    {
+      "path": "bpmn/quote_parcel.bpmn",
+      "sha256": "sha256:1b8ad5dd5b1d345f21e29787a2bfdec94d3f2bdca488ba190ae28607a575dceb"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "weight"
+      ],
+      "properties": {
+        "weight": {
+          "type": "number"
+        },
+        "country": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pieces": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "express": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "declared": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "price",
+        "zone"
+      ],
+      "properties": {
+        "price": {
+          "type": "number"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "declared": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/quote_parcel.bpmn",
+      "sha256": "sha256:1b8ad5dd5b1d345f21e29787a2bfdec94d3f2bdca488ba190ae28607a575dceb",
+      "binding": 1,
+      "processKey": "wf_quote_parcel_d3c3373d98cb"
+    },
+    "steps": [
+      {
+        "kind": "if",
+        "name": "if_1",
+        "path": "if_1",
+        "expr": "CAST((CAST(:request_weight AS DECIMAL(19,2)) > CAST(30 AS BIGINT)) AS BOOLEAN)",
+        "in": {
+          "request_weight": {
+            "ref": "request.weight",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": true,
+            "branch": "then",
+            "steps": [
+              {
+                "kind": "fail",
+                "id": "ttr_fail_1",
+                "message": "a parcel weighs 30 kg at the most"
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": []
+          }
+        ]
+      },
+      {
+        "kind": "if",
+        "name": "if_2",
+        "path": "if_2",
+        "expr": "CAST((CAST(:request_weight AS DECIMAL(19,2)) = CAST(0 AS BIGINT)) AS BOOLEAN)",
+        "in": {
+          "request_weight": {
+            "ref": "request.weight",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": true,
+            "branch": "then",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "nowhere",
+                "path": "nowhere",
+                "expr": "CAST('none' AS TEXT)",
+                "in": {},
+                "out": {
+                  "type": "string"
+                }
+              },
+              {
+                "kind": "return",
+                "id": "ttr_return_1",
+                "value": {
+                  "price": "request.weight",
+                  "zone": "nowhere"
+                }
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": []
+          }
+        ]
+      },
+      {
+        "kind": "if",
+        "name": "if_3",
+        "path": "if_3",
+        "expr": "CAST(CAST(:request_express AS BOOLEAN) AS BOOLEAN)",
+        "in": {
+          "request_express": {
+            "ref": "request.express",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": true,
+            "branch": "then",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "surcharge",
+                "path": "surcharge",
+                "expr": "CAST(2.50 AS DECIMAL(38,2))",
+                "in": {},
+                "out": {
+                  "type": "number"
+                }
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "discount",
+                "path": "discount",
+                "expr": "CAST(0.10 AS DECIMAL(38,2))",
+                "in": {},
+                "out": {
+                  "type": "number"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "switch",
+        "name": "by_country",
+        "path": "by_country",
+        "expr": "CAST(CAST(:request_country AS TEXT) AS TEXT)",
+        "in": {
+          "request_country": {
+            "ref": "request.country",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": "CZ",
+            "branch": "case_1",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "home",
+                "path": "home",
+                "expr": "CAST(4.10 AS DECIMAL(38,2))",
+                "in": {},
+                "out": {
+                  "type": "number"
+                }
+              }
+            ]
+          },
+          {
+            "value": "SK",
+            "branch": "case_2",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "near",
+                "path": "near",
+                "expr": "CAST(6.20 AS DECIMAL(38,2))",
+                "in": {},
+                "out": {
+                  "type": "number"
+                }
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "far",
+                "path": "far",
+                "expr": "CAST(19.90 AS DECIMAL(38,2))",
+                "in": {},
+                "out": {
+                  "type": "number"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "switch",
+        "name": "by_pieces",
+        "path": "by_pieces",
+        "expr": "CAST(CAST(:request_pieces AS BIGINT) AS BIGINT)",
+        "in": {
+          "request_pieces": {
+            "ref": "request.pieces",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": 2,
+            "branch": "case_1",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "second",
+                "path": "second",
+                "expr": "CAST(1.05 AS DECIMAL(38,2))",
+                "in": {},
+                "out": {
+                  "type": "number"
+                }
+              }
+            ]
+          },
+          {
+            "value": 3,
+            "branch": "case_2",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "third",
+                "path": "third",
+                "expr": "CAST(1.95 AS DECIMAL(38,2))",
+                "in": {},
+                "out": {
+                  "type": "number"
+                }
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": []
+          }
+        ]
+      },
+      {
+        "kind": "let",
+        "name": "zone",
+        "path": "zone",
+        "expr": "CAST(CAST(CASE WHEN (CAST(:home AS DECIMAL(38,2)) IS NOT NULL) THEN 'home' WHEN (CAST(:near AS DECIMAL(38,2)) IS NOT NULL) THEN 'near' ELSE 'far' END AS TEXT) AS TEXT)",
+        "in": {
+          "home": {
+            "ref": "home",
+            "set": false
+          },
+          "near": {
+            "ref": "near",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "price",
+        "path": "price",
+        "expr": "CAST(CAST(CAST(CAST(CAST(CAST(CAST(CAST(COALESCE(CAST(:home AS DECIMAL(38,2)), CAST(:near AS DECIMAL(38,2)), CAST(:far AS DECIMAL(38,2))) AS DECIMAL(38,2)) AS DECIMAL(38,2)) + CAST(CAST(COALESCE(CAST(:surcharge AS DECIMAL(38,2)), CAST(0 AS BIGINT)) AS DECIMAL(38,2)) AS DECIMAL(38,2)) AS DECIMAL(38,2)) AS DECIMAL(38,2)) - CAST(CAST(COALESCE(CAST(:discount AS DECIMAL(38,2)), CAST(0 AS BIGINT)) AS DECIMAL(38,2)) AS DECIMAL(38,2)) AS DECIMAL(38,2)) AS DECIMAL(38,2)) + CAST(CAST(COALESCE(CAST(:second AS DECIMAL(38,2)), CAST(:third AS DECIMAL(38,2)), CAST(0 AS BIGINT)) AS DECIMAL(38,2)) AS DECIMAL(38,2)) AS DECIMAL(38,2)) AS DECIMAL(38,2))",
+        "in": {
+          "home": {
+            "ref": "home",
+            "set": false
+          },
+          "near": {
+            "ref": "near",
+            "set": false
+          },
+          "far": {
+            "ref": "far",
+            "set": false
+          },
+          "surcharge": {
+            "ref": "surcharge",
+            "set": false
+          },
+          "discount": {
+            "ref": "discount",
+            "set": false
+          },
+          "second": {
+            "ref": "second",
+            "set": false
+          },
+          "third": {
+            "ref": "third",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "declared",
+        "path": "declared",
+        "expr": "CAST(CAST(:request_declared AS DECIMAL(19,2)) AS DECIMAL(19,2))",
+        "in": {
+          "request_declared": {
+            "ref": "request.declared",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number"
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_2",
+        "value": {
+          "price": "price",
+          "zone": "zone",
+          "declared": "declared"
+        }
+      }
+    ]
+  }
+}

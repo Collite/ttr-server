@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// One value of each type on its way through a run. The remark may be missing, and the result requires it.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow pass_values {
+    request: given_values
+    result:  passed_values
+
+    let whole  := request.whole
+    let amount := request.amount
+    let yes    := request.yes
+    let day    := request.day
+    let at     := request.at
+    let remark := request.remark
+    return {
+        whole: whole, amount: amount, yes: yes, day: day, at: at, remark: remark,
+        given_amount: request.amount, given_at: request.at
+    }
+}

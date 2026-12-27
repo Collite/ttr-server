@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.journal
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.workflow.Step
@@ -26,6 +28,7 @@ sealed interface Entry {
     /** Perform nothing: the step has its answer. */
     data class Answered(
         val outcome: String,
+        val output: JsonObject? = null,
     ) : Entry
 }
 
@@ -86,7 +89,7 @@ class Journal(
             val row = row(c, run, path)
             when {
                 state.sealed -> Entry.Answered(OUTCOME_FAILED)
-                row != null && row.state != "started" -> Entry.Answered(row.outcome ?: OUTCOME_FAILED)
+                row != null && row.state != "started" -> Entry.Answered(row.outcome ?: OUTCOME_FAILED, row.output)
                 state.late -> notPerformed(c, run, path, step, instance, row)
                 row == null -> {
                     insert(c, run, path, step, instance, "started")
@@ -150,7 +153,7 @@ class Journal(
                     run,
                     path,
                 )
-            if (finished == 1) stepEntry(c, run, path, step, attempt, outcome)
+            if (finished == 1) stepEntry(c, run, path, step, attempt, outcome, answer.evaluation)
         }
         return outcome
     }
@@ -249,6 +252,7 @@ class Journal(
         step: Step,
         attempt: Int,
         outcome: String,
+        evaluation: JsonObject? = null,
     ) {
         val row = checkNotNull(row(c, run, path))
         protocol(
@@ -265,6 +269,7 @@ class Journal(
                 row.effect?.let { put("effect", it) }
                 row.heldBy?.let { put("heldBy", it) }
                 row.error?.let { put("error", it) }
+                evaluation?.forEach { (name, value) -> put(name, value) }
             },
         )
     }
@@ -276,6 +281,7 @@ class Journal(
         val effect: String?,
         val heldBy: String?,
         val error: String?,
+        val output: JsonObject?,
     )
 
     private fun row(
@@ -285,12 +291,20 @@ class Journal(
     ): Row? =
         c
             .query(
-                "SELECT state, outcome, attempt, effect, held_by, error FROM automation.effects " +
+                "SELECT state, outcome, attempt, effect, held_by, error, output::text FROM automation.effects " +
                     "WHERE run_id = ? AND step_path = ?",
                 run,
                 path,
             ) {
-                Row(it.getString(1), it.getString(2), it.getInt(3), it.getString(4), it.getString(5), it.getString(6))
+                Row(
+                    it.getString(1),
+                    it.getString(2),
+                    it.getInt(3),
+                    it.getString(4),
+                    it.getString(5),
+                    it.getString(6),
+                    it.getString(7)?.let { output -> Json.parseToJsonElement(output).jsonObject },
+                )
             }.firstOrNull()
 
     companion object {

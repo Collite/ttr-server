@@ -8,11 +8,15 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.BundleSource
 import org.tatrman.automation.bundle.Bundles
+import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.bundle.WorkflowBundles.editBpmn
@@ -243,16 +247,29 @@ class BundleReplica(
     override fun close() = rig.close()
 
     companion object {
-        /** Stand-ins for the performers: every step answers at once, after [before]. */
+        /** Stand-ins for the performers: every step answers at once, after [before], with values of the types it declares. */
         fun answering(before: (StepCall) -> Unit = {}) =
             object : Performers {
                 override fun of(kind: String) =
-                    Performer { _, call ->
+                    Performer { _, step, call ->
                         before(call)
-                        StepAnswer.Done()
+                        StepAnswer.Done(declared(step))
                     }
 
-                override fun lacks(step: WorkflowStep): String? = null
+                override fun lacks(
+                    piece: LoadedPiece,
+                    step: WorkflowStep,
+                ): String? = null
             }
+
+        private fun declared(step: WorkflowStep): JsonObject? {
+            val out = step.out ?: return null
+            if (step.kind == WorkflowStep.LET) return JsonObject(mapOf(step.name!! to sample(out)))
+            val fields = (out["schema"] ?: out).jsonObject["properties"]?.jsonObject.orEmpty()
+            return JsonObject(fields.mapValues { sample(it.value.jsonObject) })
+        }
+
+        private fun sample(schema: JsonObject): JsonElement =
+            if ("string" in schema.getValue("type").toString()) JsonPrimitive("a") else JsonPrimitive(1)
     }
 }

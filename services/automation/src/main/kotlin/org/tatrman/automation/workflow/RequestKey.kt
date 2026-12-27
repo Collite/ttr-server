@@ -14,7 +14,8 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 
 /**
- * A request's key against the request a workflow declares. The declaration is the JSON schema the compiler writes: one
+ * A request's key against the request a workflow declares, and what a run returns against its declared result.
+ * The declaration is the JSON schema the compiler writes: one
  * object of single values, each `integer`, `number`, `boolean` or `string` (with the format `date` or `date-time`), or
  * one of these and `null`. Whatever else a schema says is not understood here, and then no key fits.
  */
@@ -25,12 +26,11 @@ internal object RequestKey {
     ): List<String> {
         val unread = schema.keys - OF_OBJECT
         if (unread.isNotEmpty() || schema["type"].text() != "object") {
-            return listOf("the declared request cannot be read here")
+            return listOf("the declaration cannot be read here")
         }
         val properties = (schema["properties"] as? JsonObject).orEmpty()
-        val required = (schema["required"] as? JsonArray).orEmpty().mapNotNull { it.text() }
         val open = (schema["additionalProperties"] as? JsonPrimitive)?.booleanOrNull != false
-        return required.filterNot { it in key }.map { "$it is missing" } +
+        return required(schema).filterNot { it in key }.map { "$it is missing" } +
             key.mapNotNull { (name, value) ->
                 val declared = properties[name]
                 when {
@@ -40,6 +40,9 @@ internal object RequestKey {
                 }
             }
     }
+
+    fun required(schema: JsonObject): List<String> =
+        (schema["required"] as? JsonArray).orEmpty().mapNotNull { it.text() }
 
     private fun problem(
         declared: JsonElement,

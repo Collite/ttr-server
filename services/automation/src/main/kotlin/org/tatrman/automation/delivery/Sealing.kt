@@ -15,6 +15,8 @@ import org.tatrman.automation.journal.lockRun
 import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.journal.storable
+import org.tatrman.automation.workflow.ValueException
 import java.sql.Connection
 import java.time.Duration
 import java.time.OffsetDateTime
@@ -60,16 +62,30 @@ class Sealing(
                 .single()
         }
 
-    /** [kind] and [step] are what the workflow's failed end names; a null [kind] is the normal end. */
+    /**
+     * [kind] and [step] are what the workflow's failed end names, and [message] what the text says there; a null [kind]
+     * is the normal end, where [returned] gives the values of its `return` and [step] is the `return` itself. Values that
+     * cannot be returned fail the run; that end does not throw, or the engine would come back to it until the deadline.
+     */
     fun seal(
         run: UUID,
         kind: String?,
         step: String?,
+        message: String? = null,
+        returned: ((Connection) -> JsonObject)? = null,
     ) {
         onRun { c ->
             val state = lockRun(c, run)
             if (state.sealed) return@onRun
-            val failure = failure(steps(c, run), kind, step, state.late)
+            var failure = failure(steps(c, run), kind, step, state.late, message)
+            var values = JsonObject(emptyMap())
+            if (failure == null && returned != null) {
+                try {
+                    values = returned(c)
+                } catch (e: ValueException) {
+                    failure = Failure(step, STEP, storable(e.message.orEmpty()))
+                }
+            }
             // A write still in flight: its answer comes too late for this result.
             c.exec(
                 "UPDATE automation.effects SET state = 'not_confirmed', effect = '${Journal.NOT_CONFIRMED}', " +
@@ -78,7 +94,7 @@ class Sealing(
                 Journal.why(if (failure?.kind == DEADLINE) DEADLINE else "no_answer").toString(),
                 run,
             )
-            val result = result(c, run, failure)
+            val result = result(c, run, failure, values)
             c.exec(
                 "UPDATE automation.runs SET status = ?, partial = false, result = r.body, " +
                     "sealed_at = (r.body ->> 'sealedAt')::timestamptz, " +
@@ -108,6 +124,7 @@ class Sealing(
         kind: String?,
         step: String?,
         late: Boolean,
+        message: String?,
     ): Failure? {
         val row = steps.firstOrNull { it.path == step }
         val byDeadline =
@@ -125,7 +142,7 @@ class Sealing(
                 "the run's deadline passed" + broken?.let { "; step ${it.path} kept failing: ${it.error}" }.orEmpty(),
             )
         }
-        return kind?.let { Failure(step, it, row?.error ?: "step $step failed") }
+        return kind?.let { Failure(step, it, row?.error ?: message ?: "step $step failed") }
     }
 
     private fun steps(
@@ -143,6 +160,7 @@ class Sealing(
         c: Connection,
         run: UUID,
         failure: Failure?,
+        returned: JsonObject,
     ): JsonObject {
         val effects =
             c.query(
@@ -175,7 +193,7 @@ class Sealing(
                     put("dryRun", row.getBoolean(4))
                     put("startedAt", instant(row.getObject(5, OffsetDateTime::class.java)))
                     put("sealedAt", instant(row.getObject(6, OffsetDateTime::class.java)))
-                    if (failure == null) put("returned", JsonObject(emptyMap()))
+                    if (failure == null) put("returned", returned)
                     put("decisions", JsonArray(emptyList()))
                     put("refused", JsonArray(emptyList()))
                     put("effects", JsonArray(effects))

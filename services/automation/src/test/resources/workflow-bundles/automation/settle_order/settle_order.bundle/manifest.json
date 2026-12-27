@@ -53,7 +53,7 @@
       ],
       "properties": {
         "outcome": {
-          "type": "string"
+          "type": "integer"
         }
       }
     },
@@ -124,7 +124,7 @@
           ],
           "properties": {
             "outcome": {
-              "type": "string"
+              "type": "integer"
             }
           }
         }

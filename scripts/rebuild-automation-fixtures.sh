@@ -36,6 +36,7 @@ mkdir -p "$project/models" "$commit/model/queries" "$commit/model/worlds" "$comm
 git -C "$core" archive "refs/tags/$tag" "$sample" | tar -x -C "$scratch"
 mv "$scratch/$sample" "$texts"
 cp "$target/texts/"*.ttrp "$texts/workflows/"
+cp "$target/texts/"*.ttrm "$texts/automation/"
 printf '[ttrp]\nworld = "hartland.worlds.hero"\n' > "$project/modeler.toml"
 
 # As a commit of a model repository has them.
