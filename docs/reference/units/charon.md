@@ -154,11 +154,21 @@ cap: Arrow rounds each buffer up to a power of two when it reads a value. One wi
 65,536 rows as charon makes them from a table, can take twice its size, and is refused alone from about 93 MiB on. With
 a smaller heap, or a cap set higher, measure again.
 
-**Steady load.** Measured on the default limits, with seven or eight large moves at once for several minutes, one run each
-on amd64. Between object storage and Redis the container took at most 833 MiB on amd64 before the image had its second
-line, and 669 with it. **With reads of large tables beside them it came to its limit of 1 GiB without that line:** 1,003 MiB
-on arm64, and on amd64 the limit itself, though it was not killed. With the line the most was 739 MiB on arm64 and 747 on
-amd64. **The line changes the memory, not what is refused:** many of the large table reads still answer
+**Steady load.** Measured on the default limits, with seven or eight large moves at once for several minutes. The figures
+are the most the container took, before the image had the second of the two variables below and with it:
+
+| Load | Machine | Without | With |
+|---|---|---|---|
+| between object storage and Redis | amd64 | 833 MiB | 669 MiB |
+| reads of large tables beside them | amd64 | 1,024 MiB | 747 MiB |
+| reads of large tables beside them | arm64 | 1,003 MiB | 739 and 733 MiB |
+
+With reads of large tables the container came within 21 MiB of its limit of 1 GiB on arm64 without the variable, and
+reached it on amd64, though it was not killed. For amd64 one run of each kind is shown. Three more with tables are left
+out, because object storage was killed on the way and the load fell. **The figures are no upper bound:** single runs under
+other conditions went higher with the variable too, to 788 MiB on amd64 and to 998 on amd64 under emulation.
+
+**The variable changes the memory, not what is refused:** many of the large table reads still answer
 `memory_exhausted` then, and a move into Redis can answer `commit_outcome_unknown` when memory runs out while it is sent.
 Keep reads of large tables apart from other large moves.
 
