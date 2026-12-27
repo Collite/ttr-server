@@ -525,6 +525,29 @@ class AdmissionSpec :
             }
         }
 
+        "the protocol has the first grant in the model's order that matches, and the deployment's target" {
+            val narrow = """{"who": "role.order_desk", "workflow": "trailing_names", "as": "caller"}"""
+            val wide = """{"who": "*", "workflow": "*", "as": "caller"}"""
+            val anybody = "\n    def grant { who: *, workflow: *, as: caller }"
+            val executor = "    def executor native { extends: native }"
+            val before = dir.resolve(WORLD).readText()
+            for ((grants, first) in listOf(PERSONAL + anybody to narrow, anybody + PERSONAL to wide)) {
+                WorkflowRig.reset()
+                dir.resolve(WORLD).writeText(
+                    before
+                        .replaceFirst("    def grant {", "$grants\n$executor\n    def grant {")
+                        .replace("run_as: caller }", "run_as: caller, target: native }"),
+                )
+                served { r ->
+                    val answer = ask(Ask(chat, workflow = "trailing_names", key = ORDER, more = AS_CALLER))
+                    answer.code() shouldBe "no refusal, 202"
+                    val section = r.rig.protocol(UUID.fromString(answer.json().text("runId")), "admission").single()
+                    section["grant"] shouldBe Json.parseToJsonElement(first)
+                    section.getValue("deployment").jsonObject["target"] shouldBe JsonPrimitive("native")
+                }
+            }
+        }
+
         "a user has no part in a run as the author: the request is taken, and nothing of the user is kept" {
             served { r ->
                 r.rig.engine.start()
