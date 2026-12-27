@@ -280,8 +280,9 @@ class ContentServiceTest :
         }
 
         "probes add one sub-row each: 2xx ready, another answer not ready, none down; tcp ready when it connects" {
-            val listening = java.net.ServerSocket(0)
-            val closed = java.net.ServerSocket(0).also { it.close() }
+            val loopback = java.net.InetAddress.getLoopbackAddress()
+            val listening = java.net.ServerSocket(0, 50, loopback)
+            val closed = java.net.ServerSocket(0, 50, loopback).also { it.close() }
             try {
                 val service =
                     ContentService(
