@@ -5,6 +5,7 @@ import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.ints.shouldBeGreaterThan
+import io.kotest.matchers.longs.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.lettuce.core.RedisClient
@@ -14,6 +15,7 @@ import io.lettuce.core.RedisURI
 import io.lettuce.core.codec.ByteArrayCodec
 import io.lettuce.core.codec.RedisCodec
 import io.netty.buffer.Unpooled
+import io.netty.util.internal.PlatformDependent
 import java.io.FilterInputStream
 import java.lang.ref.WeakReference
 import java.net.InetAddress
@@ -200,6 +202,7 @@ class RedisAwaySpec :
         "a line that takes nothing for a whole time limit is made anew, and nothing of the value waits in it" {
             SmallRedis().use { redis ->
                 withClient(redis, "1s") { ops ->
+                    val before = PlatformDependent.usedDirectMemory()
                     redis.deaf = true
                     val writes = writeAtOnce(ops, 1, 32_000_000)
                     writes
@@ -209,6 +212,7 @@ class RedisAwaySpec :
                         .exceptionOrNull()
                         .shouldBeInstanceOf<RedisCommandTimeoutException>()
                     eventually(5.seconds) { redis.linesSoFar shouldBeGreaterThan 1 }
+                    eventually(5.seconds) { PlatformDependent.usedDirectMemory() - before shouldBeLessThan 8_000_000 }
                     letGo(writes.map { it.first })
                     redis.deaf = false
                     eventually(20.seconds) { ops.get("one".toByteArray())?.let(::String) shouldBe "value of one" }
