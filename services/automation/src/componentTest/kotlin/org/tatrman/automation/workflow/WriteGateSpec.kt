@@ -5,7 +5,9 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -13,21 +15,27 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.RunIdentity
 import org.tatrman.automation.journal.Entry
 import org.tatrman.automation.journal.Journal
 import org.tatrman.automation.journal.Pause
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.query
 import org.tatrman.automation.runner.CallOutcome
 import org.tatrman.automation.runner.DoorCall
 import org.tatrman.automation.runner.NamedValue
 import org.tatrman.automation.runner.StandInDoor
 import org.tatrman.automation.runner.StandInDoor.Meets
 import org.tatrman.ttr.metadata.model.OperationReturn
+import java.sql.Connection
 import java.sql.SQLException
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** The one check before a step and before each send of a write. The door shows that nothing left. */
 class WriteGateSpec :
@@ -160,6 +168,104 @@ class WriteGateSpec :
             }
         }
 
+        /** Lets [ask] wait for the run's row, which another transaction holds; [meanwhile] happens in that wait. */
+        fun <T> waiting(
+            rig: WorkflowRig,
+            run: UUID,
+            meanwhile: (Connection) -> Unit,
+            ask: () -> T,
+        ): T =
+            LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { holder ->
+                holder.autoCommit = false
+                holder.query("SELECT 1 FROM automation.runs WHERE id = ? FOR UPDATE", run) {}
+                val asked = CompletableFuture.supplyAsync(ask)
+                await("it waits for the run's row") {
+                    rig
+                        .rows("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") { it.getInt(1) }
+                        .single()
+                        .takeIf { it > 0 }
+                }
+                meanwhile(holder)
+                holder.commit()
+                asked.get(20, TimeUnit.SECONDS)
+            }
+
+        for (cause in Holds.entries) {
+            // The holder of the row changes it for the cancel only, as the ledger's own transactions do.
+            fun comes(rig: WorkflowRig): (Connection) -> Unit =
+                when (cause) {
+                    Holds.CANCEL -> { holder ->
+                        holder.exec("UPDATE automation.runs SET cancel_requested_at = clock_timestamp()")
+                    }
+                    Holds.DEADLINE -> { _ -> Thread.sleep(2500) }
+                    Holds.PAUSE -> { _ -> rig.pause.set(true, null, "maya") }
+                }
+
+            fun near(rig: WorkflowRig) {
+                if (cause == Holds.DEADLINE) {
+                    rig.execute("UPDATE automation.runs SET deadline = clock_timestamp() + interval '2 seconds'")
+                }
+            }
+
+            "${cause.heldBy}: it holds when it comes while the gate waits for the run's row" {
+                val step = release(door())
+                for (entered in listOf(false, true)) {
+                    byHand(step) { rig, journal, run ->
+                        if (entered) journal.enter(run, "release", step, "i")
+                        near(rig)
+                        withClue("entered: $entered") {
+                            waiting(rig, run, comes(rig)) {
+                                if (entered) {
+                                    journal.leave(run, "release", step, "k", 3, SoFar()) shouldBe Leave.Over("failed")
+                                } else {
+                                    journal.enter(run, "release", step, "i") shouldBe Entry.Answered("failed")
+                                }
+                            }
+                            rig.journal(run) shouldContainExactly listOf("release held failed - 0")
+                            rig.protocol(run).single().text("heldBy") shouldBe cause.heldBy
+                        }
+                    }
+                }
+            }
+
+            if (cause != Holds.PAUSE) {
+                "${cause.heldBy}: a run is not done when it comes while the seal waits for the run's row" {
+                    val step = read()
+                    byHand(step) { rig, journal, run ->
+                        journal.enter(run, "release", step, "i")
+                        journal.finish(run, "release", step, 1, StepAnswer.Done())
+                        near(rig)
+                        waiting(rig, run, comes(rig)) { Sealing(rig.db).seal(run, null, null) }
+                        rig.result(run)!!.failure() shouldBe failure(null, cause.kind)
+                    }
+                }
+            }
+
+            "${cause.heldBy}: a held entry leaves the row to the entry that has sent after it" {
+                val step = release(door())
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i")
+                    repeat(2) { journal.leave(run, "release", step, "k", 3, SoFar()) }
+                    cause.set(rig, run)
+                    journal.leave(run, "release", step, "k", 3, SoFar(1)).shouldBeInstanceOf<Leave.NoneLeft>()
+                    rig.journal(run) shouldContainExactly listOf("release started - 2")
+                }
+            }
+        }
+
+        "a send gets what is left of the run when the gate has the run's row, not when it asked for it" {
+            val step = release(door())
+            byHand(step) { rig, journal, run ->
+                journal.enter(run, "release", step, "i")
+                rig.execute("UPDATE automation.runs SET deadline = clock_timestamp() + interval '30 seconds'")
+                val go =
+                    waiting(rig, run, { Thread.sleep(2000) }) {
+                        journal.leave(run, "release", step, "k", 3, SoFar())
+                    }
+                go.shouldBeInstanceOf<Leave.Go>().rest!! shouldBeLessThanOrEqualTo Duration.ofSeconds(28)
+            }
+        }
+
         "a write that does not count its sends is held the same way" {
             val step = write(retryable = true)
             byHand(step) { rig, journal, run ->
@@ -266,6 +372,20 @@ class WriteGateSpec :
             }
         }
 
+        "a write that never left is held by the cancel when the timer seals a cancelled run" {
+            val step = release(door())
+            byHand(step) { rig, journal, run ->
+                journal.enter(run, "release", step, "i")
+                journal.leave(run, "release", step, "k", 3, SoFar())
+                journal.met(run, "release", step, 1, StepAnswer.NotSent("no worker"))
+                rig.cancel(run)
+                rig.expire(run)
+                Sealing(rig.db).seal(run, "deadline", null)
+                rig.protocol(run).single().text("heldBy") shouldBe "cancel"
+                rig.result(run)!!.failure() shouldBe failure("release", "cancelled")
+            }
+        }
+
         "when several causes hold, the cancel counts before the deadline, and the deadline before the pause" {
             val step = release(door())
             for ((causes, first) in listOf(
@@ -319,8 +439,9 @@ class WriteGateSpec :
                 listOf(gone, null) to "no_answer",
                 listOf(gone, never) to "no_answer",
                 listOf(never, gone) to "no_answer",
-                // The first send has not said yet what it met.
-                listOf(null, never) to "deadline",
+                // Nobody has said what the first send met: its process ended.
+                listOf(null, never) to "restart",
+                listOf(null, null) to "restart",
                 listOf(never, never) to null,
             )) {
                 byHand(step) { rig, journal, run ->
@@ -337,10 +458,22 @@ class WriteGateSpec :
             }
         }
 
+        "a write whose answer an exception has lost is not confirmed for that, when the timer seals its run" {
+            val step = release(door())
+            byHand(step) { rig, journal, run ->
+                journal.enter(run, "release", step, "i")
+                journal.leave(run, "release", step, "k", 3, SoFar())
+                journal.broke(run, "release", IllegalStateException("the answer could not be read"))
+                rig.expire(run)
+                Sealing(rig.db).seal(run, "deadline", null)
+                rig.result(run)!!.effects() shouldBe notConfirmed("no_answer")
+            }
+        }
+
         "a row that a version before this one left says nothing of its sends: what was counted may have run" {
             val door = door(Meets.Answer(done))
             val step = release(door)
-            for ((attempt, effects) in listOf(0 to emptyList(), 2 to notConfirmed("deadline"))) {
+            for ((attempt, effects) in listOf(0 to emptyList(), 2 to notConfirmed("restart"))) {
                 byHand(step) { rig, journal, run ->
                     journal.enter(run, "release", step, "i")
                     rig.execute("UPDATE automation.effects SET attempt = ?, sends = NULL", attempt)
@@ -395,6 +528,17 @@ class WriteGateSpec :
                 Journal(rig.db, "replica-0", Pause(rig.db, static = true)).enter(run, "release", step, "i") shouldBe
                     Entry.Answered("failed")
                 rig.journal(run) shouldContainExactly listOf("release held failed - 0")
+            }
+        }
+
+        "the installation's own switch reaches the engine" {
+            val door = door(Meets.Answer(done))
+            WorkflowRig.reset()
+            val pause = Pause(LedgerTestDb.ready().getDataSource(), static = true)
+            WorkflowRig(StandIns(mapOf("release" to release(door))), pause = pause).use { rig ->
+                rig.engine.start()
+                rig.sealed(rig.request("r")).failure() shouldBe failure("release", "paused")
+                door.sends.size shouldBe 0
             }
         }
 

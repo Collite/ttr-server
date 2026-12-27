@@ -48,17 +48,20 @@ internal data class LockedRun(
 internal fun lockRun(
     c: Connection,
     run: UUID,
-): LockedRun =
-    c
+): LockedRun {
+    // The clock is read by a statement of its own: one that waits for the lock may have read it before the wait.
+    c.query("SELECT 1 FROM automation.runs WHERE id = ? FOR UPDATE", run) {}
+    return c
         .query(
             "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline, dry_run, " +
                 "floor(extract(epoch FROM deadline - clock_timestamp()) * 1000)::text, " +
-                "cancel_requested_at IS NOT NULL FROM automation.runs WHERE id = ? FOR UPDATE",
+                "cancel_requested_at IS NOT NULL FROM automation.runs WHERE id = ?",
             run,
         ) {
             val rest = it.getString(4)?.let { left -> Duration.ofMillis(left.toLong()) }
             LockedRun(it.getBoolean(1), it.getBoolean(2), it.getBoolean(3), it.getBoolean(5), rest)
         }.single()
+}
 
 /** One entry of a workflow run's protocol; the caller holds the run's row. */
 internal fun protocol(
