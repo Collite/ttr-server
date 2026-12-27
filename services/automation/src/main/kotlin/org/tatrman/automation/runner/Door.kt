@@ -131,6 +131,64 @@ data class QueryAnswer(
     val world: String,
 )
 
+/** An argument of a [DoorCall]; [type] is the tag its value travels under. */
+data class NamedValue(
+    val name: String,
+    val type: String,
+    val value: Any?,
+)
+
+data class NamedType(
+    val name: String,
+    val type: String,
+)
+
+/** One call of a procedure. The arguments are bound, never spliced into a statement. */
+data class DoorCall(
+    val identity: RunIdentity,
+    /** The route to the database, a logical name. */
+    val connection: String,
+    val procedure: String,
+    val args: List<NamedValue>,
+    val outs: List<NamedType>,
+    /** The policy decides, and nothing is executed. */
+    val checkOnly: Boolean,
+    /** `<run id>/<step path>`. */
+    val correlationId: String,
+    val timeout: Duration,
+)
+
+/** Everything that is not provably one of the others is a [NoAnswer]. */
+sealed interface CallOutcome {
+    data class Returned(
+        val code: Int?,
+        val outs: Map<String, Any?>,
+    ) : CallOutcome
+
+    /** Nothing ran: [by] said no. */
+    data class Refused(
+        val by: String,
+        val reason: String,
+    ) : CallOutcome
+
+    /** Nothing of the call stayed, and no policy said no. [again]: a later try may pass. */
+    data class NotSent(
+        val reason: String,
+        val again: Boolean,
+    ) : CallOutcome
+
+    /** It may have run. Only a call with a key may be sent again. */
+    data class NoAnswer(
+        val reason: String,
+    ) : CallOutcome
+
+    /** The database raised an error while it executed the call; [code] is its own. */
+    data class TargetError(
+        val code: String?,
+        val message: String,
+    ) : CallOutcome
+}
+
 fun interface Door {
     suspend fun read(read: DoorRead): ReadResult
 
@@ -145,6 +203,8 @@ fun interface Door {
 
     suspend fun write(write: DoorWrite): WriteResult =
         throw DoorWriteFailure.Refused("storage-unmapped", "this door has no write path")
+
+    suspend fun call(call: DoorCall): CallOutcome = CallOutcome.Refused("door", "this door has no procedure path")
 }
 
 /** Test seam at the gRPC stub boundary, not a second SQL execution road. */
