@@ -97,6 +97,9 @@ outside this repo could notice is in.
     before it hands a value over, and lets a sent one go at the time limit. A connection that takes nothing for that long
     is made anew.
   - A table read during whose start memory runs out gives its database connection back.
+  - Values with rows of 200 characters now move into object storage up to the cap of 128 MiB on the chart's default limits;
+    before, 72 MiB failed. Not solved: one with a few numbers a row, as charon makes it from a table, is refused from about
+    93 MiB on, because Arrow rounds its buffers up when it reads it.
   - Not solved: reads of large tables beside other large moves can still bring the container to its limit.
   - A value that object storage refused is let go when the move ends. Before, the thread that had sent it kept it.
   - When memory runs out in the middle of an answer of Redis, charon makes a new connection. Before, every later move from
