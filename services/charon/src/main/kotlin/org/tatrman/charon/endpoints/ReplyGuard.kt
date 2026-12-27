@@ -54,13 +54,19 @@ internal class ReplyGuard private constructor() : ChannelDuplexHandler() {
         val sent = promise.unvoid()
         for (command in if (msg is Collection<*>) msg else listOf(msg)) {
             if (command !is CompleteableCommand<*>) continue
-            command.onComplete { _, error -> if (error != null && !sent.isDone) ctx.executor().execute { giveUp(ctx) } }
+            command.onComplete { _, error ->
+                if (error != null) ctx.executor().execute { giveUp(ctx, sent) }
+            }
         }
         ctx.write(msg, sent)
     }
 
-    private fun giveUp(ctx: ChannelHandlerContext) {
-        if (!ctx.channel().isOpen) return
+    private fun giveUp(
+        ctx: ChannelHandlerContext,
+        sent: ChannelPromise,
+    ) {
+        // On the line's own thread: the bytes can have gone out since.
+        if (sent.isDone || !ctx.channel().isOpen) return
         log.warn("Redis has not taken a command within its time limit, the line is made anew")
         ctx.close()
     }

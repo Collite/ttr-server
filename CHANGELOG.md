@@ -91,8 +91,8 @@ outside this repo could notice is in.
   - What is sent to a worker is held to the size cap with the schema that every batch repeats, and reading a worker's
     frame stops at the cap. Before, a frame of 900 kB could send 502 MB.
   - `/health` and `/ready` answer 503 when memory is lost that only a restart brings back. Load alone never does that.
-  - Steady large moves got the container killed, although Java stayed inside its limits. The image now sets
-    `MALLOC_ARENA_MAX=2`, and a value read from Redis is let go before the finished one is built.
+  - Steady large moves between object storage and Redis got the container killed, although Java stayed inside its limits.
+    The image now sets `MALLOC_ARENA_MAX=2`, and a value read from Redis is let go before the finished one is built.
   - While Redis is away or silent, charon no longer keeps the values of writes that have failed. It waits for the connection
     before it hands a value over, and lets a sent one go at the time limit. A connection that takes nothing for that long
     is made anew.

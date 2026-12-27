@@ -120,32 +120,34 @@ stores nothing, and says when it was the server's cap. For object storage and Re
 the header of each batch, before it is sent. For a table it holds for the data that charon has read. For a worker every byte
 that is sent counts, the schema before each batch included.
 
-**Memory.** All moves share the memory of the pod. A move whose source is a blob asks for its size first, and waits until
-there is room before it reads anything, so it holds nothing while it waits. A worker's frame waits for a first 8 MiB in the
-same way; a larger one asks for more as it is read, and is refused if there is none. The size of a table is not known
-beforehand: such a move asks for room when its value is built, and while it waits it holds its rows outside the heap, under
-a limit of their own, and the connection to its database. Waiting moves can so take every connection of a pool
-(`pool.max`); the next move on it waits up to 30 seconds for a connection and then answers `endpoint_unavailable`. The wait
-for memory ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until then the caller sees only a call
-that takes longer. A move out of a table and one into a table of the same pool can wait for each other, the one for memory,
-the other for a connection, until one of these limits ends it. Then, and when memory runs out all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and
-the text says whether the same move can work later or is too large for this charon. On the chart's default limits (1 GiB, a heap of
-256 MiB) values up to both size caps were moved alone, 64 MiB into Redis and 128 MiB into object storage, and three values
-of 64 MiB asked for at once went through one after the other. With a smaller heap, or a cap set higher, measure again.
-Under steady load, seven large moves at once for five minutes between object storage and Redis, the container stayed below
-its 1 GiB. **With reads of large tables beside them it came within 32 MiB of the limit,** and under an emulated processor it
-was killed: their rows wait outside the heap. Give the container more memory before such moves run together, and measure. The image sets
-`MALLOC_ARENA_MAX=2`: without it the C library keeps memory outside the Java heap that moves have given back, and steady
-large moves get the container killed. Do not override it.
+**Memory.** All moves share the memory of the pod. A move whose source is a blob asks for its size first, and waits
+until there is room before it reads anything, so it holds nothing while it waits. A worker's frame waits for a first 8
+MiB in the same way; a larger one asks for more as it is read, and is refused if there is none. The size of a table is
+not known beforehand: such a move asks for room when its value is built, and while it waits it holds its rows outside
+the heap, under a limit of their own, and the connection to its database. Waiting moves can so take every connection of
+a pool (`pool.max`); the next move on it waits up to 30 seconds for a connection and then answers
+`endpoint_unavailable`. The wait for memory ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until
+then the caller sees only a call that takes longer. A move out of a table and one into a table of the same pool can wait
+for each other, the one for memory, the other for a connection, until one of these limits ends it. Then, and when memory
+runs out all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and the text
+says whether the same move can work later or is too large for this charon. On the chart's default limits (1 GiB, a heap
+of 256 MiB) values up to both size caps were moved alone, 64 MiB into Redis and 128 MiB into object storage, and three
+values of 64 MiB asked for at once went through one after the other. With a smaller heap, or a cap set higher, measure
+again. Steady load, seven or eight large moves at once for some minutes, was measured on arm64, and on amd64 under
+emulation, not on a real amd64 machine. Between object storage and Redis the container stayed below its 1 GiB on both.
+**With reads of large tables beside them it came within 32 MiB of the limit on arm64, and under emulation it was
+killed:** their rows wait outside the heap. Give the container more memory before such moves run together, and measure.
+The image sets `MALLOC_ARENA_MAX=2`: without it the C library keeps memory outside the Java heap that moves have given
+back, and steady large moves get the container killed. Do not override it.
 
-While the connection to Redis is down, a move that needs it waits for it up to the client's time limit of one minute, and
-then fails as after any command without an answer. When Redis keeps the connection and says nothing, a move fails at the same
-limit, and charon lets its value go. If Redis has not even taken the whole command by then, charon closes the connection, for
-nothing can pass on it, and the client makes a new one. All moves share this connection. When it closes, the client sends what
-is still waited for again on the new one: a read gets its own value, and a write stores the same value once more. If the
-answer to a write does not come after that either, or the repeat is refused, the move answers `commit_outcome_unknown`. When an answer of Redis cannot be read to its end, for example because memory
-ran out in the middle of it, charon closes the connection and the client makes a new one: only the command whose answer it
-was fails.
+While the connection to Redis is down, a move that needs it waits for it up to the client's time limit of one minute,
+and then fails as after any command without an answer. When Redis keeps the connection and says nothing, a move fails at
+the same limit, and charon lets its value go. If Redis has not even taken the whole command by then, charon closes the
+connection, for nothing can pass on it, and the client makes a new one. All moves share this connection. When it closes,
+the client sends what is still waited for again on the new one: a read gets its own value, and a write stores the same
+value once more. If the answer to a write does not come after that either, or the repeat is refused, the move answers
+`commit_outcome_unknown`. When an answer of Redis cannot be read to its end, for example because memory ran out in the
+middle of it, charon closes the connection and the client makes a new one: only the command whose answer it was fails.
 
 **Batches of a table.** `chunk_rows` below 1000 is raised to 1000, and a log line names both numbers: each batch takes at
 least 32 kB for each column, however few rows it has. It changes how the rows are packed, never the rows.
