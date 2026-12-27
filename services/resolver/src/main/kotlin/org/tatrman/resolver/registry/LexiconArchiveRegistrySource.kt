@@ -10,6 +10,8 @@ import org.tatrman.ttr.lexicon.CompiledLexiconHeader
 import org.tatrman.ttr.lexicon.TargetClass
 import org.tatrman.ttr.lexicon.TargetFacts
 import org.tatrman.lexicon.transport.ArchiveInputs
+import org.tatrman.lexicon.transport.LexiconStatus
+import org.tatrman.lexicon.transport.LexiconStatusBoard
 import java.nio.file.Path
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -116,6 +118,8 @@ class LexiconArchiveRegistrySource(
         java.util.concurrent.ConcurrentHashMap
             .newKeySet<String>()
 
+    private val board = LexiconStatusBoard(archivePaths.map(inputs::location))
+
     private data class Loaded(
         val archiveId: String,
         val lexicon: CompiledLexicon,
@@ -123,7 +127,9 @@ class LexiconArchiveRegistrySource(
         val served: List<Path>,
         /** The additive archives the latest pass did not serve, with why. */
         val skipped: List<DeclaredLayer.Failure>,
-    )
+    ) {
+        val categories: Set<String> = categoriesOf(lexicon)
+    }
 
     // URL-mode accessors are pure reads. Only boot and this one fixed-delay poller do I/O.
     private fun currentLoaded(): Loaded? = if (isRemote) cached else load()
@@ -140,6 +146,12 @@ class LexiconArchiveRegistrySource(
         }
     }
 
+    /** What the passes so far loaded. Reads memory only: no file, no URL. */
+    fun status(): LexiconStatus = board.status
+
+    /** How many objects the loaded archives declare words or facts for. */
+    fun entityTypes(): Int = cached?.categories?.size ?: 0
+
     /** Synchronous boot pass, before registry projection and before starting the poller. */
     fun readAtBoot() {
         if (isRemote) load()
@@ -155,8 +167,28 @@ class LexiconArchiveRegistrySource(
     ): Job {
         require(isRemote) { "Polling is only for URL-mode lexicons" }
         require(intervalMillis > 0) { "Lexicon check interval must be positive" }
-        return scope.launch(Dispatchers.IO) {
-            while (isActive) {
+        return poll(scope, intervalMillis) { true }
+    }
+
+    /**
+     * Mounted archives are read when a question comes, and a service that is not ready gets none. So until the first
+     * load they are read on a timer too. Null when there is nothing to wait for.
+     */
+    fun startUntilLoaded(
+        scope: CoroutineScope,
+        intervalMillis: Long = 30_000,
+    ): Job? {
+        require(intervalMillis > 0) { "Lexicon check interval must be positive" }
+        return if (isRemote || cached != null) null else poll(scope, intervalMillis) { cached == null }
+    }
+
+    private fun poll(
+        scope: CoroutineScope,
+        intervalMillis: Long,
+        wanted: () -> Boolean,
+    ): Job =
+        scope.launch(Dispatchers.IO) {
+            while (isActive && wanted()) {
                 delay(intervalMillis)
                 if (isActive) {
                     try {
@@ -169,7 +201,6 @@ class LexiconArchiveRegistrySource(
                 }
             }
         }
-    }
 
     /**
      * The **archive** id — what the snapshot cache in [SnapshotRegistry] compares. Deliberately
@@ -233,19 +264,8 @@ class LexiconArchiveRegistrySource(
             lexicon.entries
                 .filter { it.targetClass == TargetClass.MODEL_OBJECT }
                 .groupBy { it.targetRef }
-        val memberRefs = lexicon.targets.filterValues { it.memberVocabulary }.keys
-        // CN-P4 (cn contracts §5) — and every concept and every element that lifts to one, terms or
-        // not. A lift lands on a concept nobody wrote a term for (`cn.Sale` from its cubelet), carries
-        // its stereotype from that concept's own entry, and a phase's `of:` chain may pass through one;
-        // an md element carries `liftsTo` alone. Neither adds an anchor, and one with no term registers no
-        // category (`SnapshotRegistry`), so proposal is unchanged; an archive with no `model cn` has none of
-        // them, so its vocabulary is exactly what it was.
-        val conceptRefs =
-            lexicon.targets
-                .filterValues { it.objectKind == TargetFacts.CONCEPT || it.liftsTo.isNotEmpty() }
-                .keys
         val entries =
-            (rowsByRef.keys + memberRefs + conceptRefs)
+            loaded.categories
                 .map { targetRef ->
                     val rows = rowsByRef[targetRef].orEmpty()
                     // MS: a lookup and a copy. A ref the archive declares nothing about — a
@@ -337,6 +357,7 @@ class LexiconArchiveRegistrySource(
             when (val p = archives.pass()) {
                 is DeclaredLayer.Pass.PrimaryFailed -> {
                     val f = p.failure
+                    board.primaryFailed(inputs.location(f.path), f.reason)
                     if (cached == null && archives.additive.isNotEmpty()) {
                         // #244 review — with additive archives configured, an unreadable primary is a
                         // misconfiguration, never the estate with no lexicon: say what it costs.
@@ -365,6 +386,11 @@ class LexiconArchiveRegistrySource(
                 }
                 is DeclaredLayer.Pass.Served -> p
             }
+        board.read(
+            served = pass.archives.map { inputs.location(it.path) },
+            skipped = pass.skipped.map { inputs.location(it.path) to it.reason },
+            failing = pass.fallbacks.map { inputs.location(it.path) to it.reason },
+        )
         val causes = mutableSetOf<String>()
         for (f in pass.fallbacks) {
             causes +=
@@ -484,6 +510,23 @@ class LexiconArchiveRegistrySource(
     private companion object {
         /** How many merge conflicts a WARN spells out; the count always covers all of them. */
         const val MAX_LISTED = 5
+
+        /** The refs [lexicon] registers: its model objects, its member vocabularies, its concepts and their lifts. */
+        fun categoriesOf(lexicon: CompiledLexicon): Set<String> {
+            val objectRefs = lexicon.entries.filter { it.targetClass == TargetClass.MODEL_OBJECT }.map { it.targetRef }
+            val memberRefs = lexicon.targets.filterValues { it.memberVocabulary }.keys
+            // CN-P4 (cn contracts §5) — and every concept and every element that lifts to one, terms or
+            // not. A lift lands on a concept nobody wrote a term for (`cn.Sale` from its cubelet), carries
+            // its stereotype from that concept's own entry, and a phase's `of:` chain may pass through one;
+            // an md element carries `liftsTo` alone. Neither adds an anchor, and one with no term registers no
+            // category (`SnapshotRegistry`), so proposal is unchanged; an archive with no `model cn` has none of
+            // them, so its vocabulary is exactly what it was.
+            val conceptRefs =
+                lexicon.targets
+                    .filterValues { it.objectKind == TargetFacts.CONCEPT || it.liftsTo.isNotEmpty() }
+                    .keys
+            return objectRefs.toSet() + memberRefs + conceptRefs
+        }
     }
 
     /** Logs [message] the first time [cause] is seen since it last went away; returns [cause]. */

@@ -75,8 +75,8 @@ Read routes return 503 `{"error":"model not loaded"}` before the first model is 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | liveness |
-| GET | `/ready` | 200 once every configured source has loaded and the first model's stored queries are parsed; 503 with the reason otherwise |
-| GET | `/status` | serving model, last attempt and success, source board, issues, `queries_unparsed`, `ready_note` (see above) |
+| GET | `/ready` | 200 once every configured source has loaded, the first model's stored queries are parsed, and the [candidate store](#candidate-store), if on, has answered once; 503 with the reason otherwise |
+| GET | `/status` | serving model, last attempt and success, source board, issues, `queries_unparsed`, `ready_note` (see above), `candidate_store` (see [Candidate store](#candidate-store)) |
 | GET | `/metrics` | Prometheus scrape |
 | POST | `/refresh` | reload now; optional `branch` and `source_id`. Answers `status` (`ok`, `partial`, `failed`, `rejected`), `model_version`, `swapped`, per-source results |
 | POST | `/admin/reload-stop-words` | reload the search stop-word lists; needs header `X-Admin-Token` equal to `metadata.admin.token` (unset refuses every call) |
@@ -203,6 +203,25 @@ Producers propose concepts, terms and relations as `cn-candidate.v1` documents; 
 and a promotion is a pull request (or an inbox file) against the model text. Before it goes anywhere, a gate loads the
 model before and after the patch; a new error refuses the promotion. The candidate becomes `promoted` when a load of
 the promotion source carries the definition. The store is off unless both a database host and a token issuer are set.
+
+**A store that is switched on must answer once before the service is ready.** Until its first answer since the start,
+`/ready` gives 503 with the store's error. An empty store has answered. The service asks again by itself, reaching the
+database at most every 30 s, so it becomes ready without a restart; then it publishes the registrations. After the first
+answer the store no longer matters to `/ready`: when it goes away, the candidate API answers 503 and the model is served
+on. **The cost: a restart while the database is down leaves no model until the database is back**, and a resolver that
+reads its lexicon archives from this service waits with it. A store that is off never holds the service back.
+
+What the store said last is in `GET /status`, `candidate_store`:
+
+| Field | Meaning |
+|---|---|
+| `state` | `off` (with `reason`: which setting is missing), `not_asked`, `ready` or `unavailable` |
+| `last_answer_at`, `failing_since`, `last_error` | its last answer, and the first failure since then with the latest error |
+| `vocabulary_versions` | registrations in the store when they were last read; `null` = never read, `0` = the store is empty |
+| `vocabulary_versions_served` | registrations in the served model; fewer than in the store after a refresh means that the model with them was refused |
+
+Reading `/status` asks the store nothing. After the first answer the state changes with the next call of the candidate API
+or the next refresh.
 
 | Env | Default | Meaning |
 |---|---|---|

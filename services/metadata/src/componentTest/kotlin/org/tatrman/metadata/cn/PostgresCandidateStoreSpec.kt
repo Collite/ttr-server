@@ -4,6 +4,7 @@ package org.tatrman.metadata.cn
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.postgresql.ds.PGSimpleDataSource
 import org.tatrman.concept.candidate.CandidateLoad
@@ -145,6 +146,42 @@ class PostgresCandidateStoreSpec :
             store.replace(promoted, CandidateState.PENDING_MERGE) shouldBe true
             store.get(a.id) shouldBe promoted
             store.find(CandidateQuery(state = CandidateState.PROMOTED)).map { it.id } shouldBe listOf(a.id)
+        }
+
+        test("the store says what it answered last: refused, back and empty, away") {
+            // A database of its own, and a source that can be pointed elsewhere.
+            pg.createConnection("").use { it.createStatement().use { s -> s.execute("CREATE DATABASE health") } }
+            val source =
+                PGSimpleDataSource().apply {
+                    setURL(pg.jdbcUrl.replace("/metadata", "/health"))
+                    user = "metadata"
+                    password = "wrong"
+                }
+            var now = 1_000_000L
+            val own = PostgresCandidateStore(source, nowMillis = { now })
+            own.health shouldBe StoreHealth()
+            runCatching { own.vocabularyVersions() }.isFailure shouldBe true
+            own.health.state shouldBe StoreHealth.State.UNAVAILABLE
+            own.health.lastError shouldContain "password authentication failed"
+            own.health.vocabularyVersions shouldBe null
+
+            source.password = "metadata"
+            now += 30_000
+            own.vocabularyVersions() shouldBe emptyList()
+            own.health shouldBe
+                StoreHealth(
+                    StoreHealth.State.READY,
+                    lastAnswerAt = Instant.ofEpochMilli(now),
+                    vocabularyVersions = 0,
+                )
+
+            source.setURL("jdbc:postgresql://127.0.0.1:1/health")
+            now += 1_000
+            runCatching { own.vocabularyVersions() }.isFailure shouldBe true
+            own.health.state shouldBe StoreHealth.State.UNAVAILABLE
+            own.health.failingSince shouldBe Instant.ofEpochMilli(now)
+            own.health.lastAnswerAt shouldBe Instant.ofEpochMilli(now - 1_000)
+            own.health.vocabularyVersions shouldBe 0
         }
 
         test("audit rows and vocabulary versions keep their order") {

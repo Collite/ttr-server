@@ -16,6 +16,20 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
+  first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
+  itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and
+  after the first load, nothing changes. `/status` has a new field `lexicon`: the archives served, skipped and failing.
+- **`lex-matcher`: a new route `GET /status`, and `/ready` no longer opens with nothing to serve.** `/status` names what the
+  member vocabularies and each lexicon archive loaded, what is missing, since when and why. With an archive configured and
+  neither an archive nor the member vocabularies ever loaded, `/ready` answers 503 until one of them loads; the service tries
+  again by itself. One loaded layer is enough, and with a refresh interval of 0 nothing changes. An archive that is absent at
+  the start is now said once in the log.
+- **`metadata`: `/ready` waits for the candidate store, if it is switched on.** It answers 503 with the reason until the store
+  has answered once since the start; an empty store counts. The service asks again by itself. **A restart while the store's
+  database is down now leaves no model until the database is back**, and a `resolver` that reads its archives from
+  `metadata` waits with it. After the first answer, and with the store off, nothing changes.
+- **`metadata`: `/status` has a new field `candidate_store`:** off, never asked, ready or unavailable, since when and why.
 - **`automation`: only bundles of version 5 are loaded.** A bundle whose `manifest.json` has `schemaVersion` 3 or 4 is passed
   over and named in the warnings of `POST /automation/refresh` (a new field of its answer), the descriptor and the log; the
   rest of the commit loads. A deployment whose program runs such a recipe is no longer served. A bundle of version 5 that is

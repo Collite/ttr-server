@@ -5,18 +5,14 @@ import com.typesafe.config.ConfigFactory
 import io.grpc.ServerInterceptors
 import io.grpc.protobuf.services.ProtoReflectionServiceV1
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
-import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.application.install
-import io.ktor.server.response.respond
-import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import org.tatrman.fuzzy.api.GrpcService
 import org.tatrman.fuzzy.api.configureRoutes
+import org.tatrman.fuzzy.api.healthRoutes
 import org.tatrman.fuzzy.config.ConfigLoader
 import org.tatrman.fuzzy.core.Candidate
 import org.tatrman.fuzzy.core.FuzzyMatcher
@@ -286,16 +282,12 @@ fun Application.module(serverConfig: KtorServerConfig) {
     configureRoutes(fuzzyMatcher, repository, telemetry, typesafeConfig)
 
     routing {
-        get("/health") {
-            call.respond(buildJsonObject { put("status", JsonPrimitive("UP")) })
-        }
-        get("/ready") {
-            if (repository.isCatalogReady()) {
-                call.respond(HttpStatusCode.OK)
-            } else {
-                call.respond(HttpStatusCode.ServiceUnavailable)
-            }
-        }
+        healthRoutes(
+            repository,
+            memberSource = config.loaderSource.source,
+            refreshIntervalSeconds = config.refreshIntervalSeconds,
+            lexicon = lexiconSource?.let { it::status },
+        )
     }
 
     environment.monitor.subscribe(ApplicationStopping) {

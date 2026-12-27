@@ -152,4 +152,8 @@ dependencies {
     "componentTestImplementation"(libs.testcontainers.postgresql)
     "componentTestImplementation"(project(":shared:libs:kotlin:component-testkit"))
     "componentTestImplementation"(libs.postgresql)
+    // The whole service with its database away at the start.
+    "componentTestImplementation"(libs.ktor.server.test.host)
+    "componentTestImplementation"(libs.ktor.server.core)
+    "componentTestImplementation"(libs.typesafe.config)
 }

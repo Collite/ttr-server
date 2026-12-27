@@ -13,6 +13,8 @@ import org.tatrman.ttr.lexicon.CompiledEntry
 import org.tatrman.ttr.lexicon.CompiledLexicon
 import org.tatrman.ttr.lexicon.CompiledLexiconHeader
 import org.tatrman.lexicon.transport.ArchiveInputs
+import org.tatrman.lexicon.transport.LexiconStatus
+import org.tatrman.lexicon.transport.LexiconStatusBoard
 import java.nio.file.Path
 import org.tatrman.ttr.lexicon.MatchProfile as ArtifactMatchProfile
 import org.tatrman.ttr.lexicon.SourceTag as ArtifactSourceTag
@@ -93,6 +95,11 @@ class LexiconArchiveSource(
             it.singleOrNull()
                 ?: it.joinToString(", ", "[", "]")
         }
+
+    private val board = LexiconStatusBoard(archivePaths.map(inputs::location))
+
+    /** What the passes so far loaded, archive by archive. Reads memory only: [hash] reads the archives. */
+    fun status(): LexiconStatus = board.status
 
     /** Last successfully read archive, keyed by its content id so a re-read is not a re-parse. */
     @Volatile
@@ -272,6 +279,8 @@ class LexiconArchiveSource(
             when (val p = archives.pass()) {
                 is DeclaredLayer.Pass.PrimaryFailed -> {
                     val f = p.failure
+                    val first = board.status.failing.isEmpty()
+                    board.primaryFailed(inputs.location(f.path), f.reason)
                     when {
                         cached != null ->
                             logger.warn(
@@ -292,12 +301,17 @@ class LexiconArchiveSource(
                                 archives.additive.map(inputs::location),
                             )
                         }
-                        // Absent at boot is the pre-RV estate with no lexicon: say nothing, as before.
                         f.reason != "absent" ->
                             logger.warn(
                                 "Compiled lexicon at {} — {}",
                                 inputs.location(f.path),
                                 f.reason,
+                            )
+                        // Absent at boot is the estate with no lexicon: no warning, but said once.
+                        first ->
+                            logger.info(
+                                "Compiled lexicon at {} — absent: serving without the declared layer",
+                                inputs.location(f.path),
                             )
                     }
                     return cached
@@ -319,6 +333,11 @@ class LexiconArchiveSource(
             )
         }
         skipped = pass.skipped.size
+        board.read(
+            served = pass.archives.map { inputs.location(it.path) },
+            skipped = pass.skipped.map { inputs.location(it.path) to it.reason },
+            failing = pass.fallbacks.map { inputs.location(it.path) to it.reason },
+        )
 
         val id = pass.layerId
         cached?.let {

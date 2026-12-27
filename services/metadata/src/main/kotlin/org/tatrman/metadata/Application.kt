@@ -41,6 +41,8 @@ import org.tatrman.ttr.metadata.source.LocalFsStorage
 import org.tatrman.ttr.metadata.source.ModelSource
 import org.tatrman.ttr.metadata.source.ModelStorage
 import org.tatrman.metadata.cn.CnSetup
+import org.tatrman.metadata.cn.CnSurface
+import org.tatrman.metadata.cn.askUntilAnswered
 import org.tatrman.metadata.cn.cnPromotionListener
 import org.tatrman.metadata.cn.PromotionTarget
 import org.tatrman.metadata.cn.VocabularySource
@@ -153,7 +155,7 @@ fun Application.module(config: Config) {
     // The index serves a load once its model swaps in, so it is the registry's FIRST listener.
     val packageIndex = PackageIndex().commitOnSwap(registry)
     // CN-P5 S5.3 — the candidate store (cn contracts §6). Its registered vocabulary versions ride the refresher as one
-    // more source (A-CN-94); it is not a configured model source, so it stays off the load board and out of /ready.
+    // more source (A-CN-94); it is not a configured model source, so it stays off the load board.
     val cn = CnSetup.fromConfig(config) { id -> promotionTarget(config, id) }
     val sourceSlots =
         contentSlots +
@@ -225,6 +227,15 @@ fun Application.module(config: Config) {
 
     launch(Dispatchers.IO) {
         refresher.refresh(sourceId = "", force = true)
+        if (cn.surface is CnSurface.On) {
+            cn.store?.let { store ->
+                launch {
+                    askUntilAnswered(
+                        store,
+                    ) { refresher.refresh(sourceId = VocabularySource.SOURCE_ID, force = true) }
+                }
+            }
+        }
         retryUntilLoaded(loadBoard, refresher)
     }
 
@@ -298,7 +309,7 @@ fun Application.module(config: Config) {
     routing {
         get("/health") { call.respond(buildJsonObject { put("status", "UP") }) }
         // ttr-server#180 — /ready waits for the configured source; /status says what each source did.
-        modelHealthRoutes(registry, loadBoard, refresher, firstParse)
+        modelHealthRoutes(registry, loadBoard, refresher, firstParse, cn)
         // Phase 09 B4 / DF-M16 — Prometheus scrape endpoint.
         get("/metrics") {
             call.respondText(meterRegistry.scrape(), ContentType.Text.Plain)

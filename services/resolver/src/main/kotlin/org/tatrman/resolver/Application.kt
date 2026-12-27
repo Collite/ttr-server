@@ -7,17 +7,12 @@ import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.grpc.protobuf.services.ProtoReflectionServiceV1
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopping
-import io.ktor.server.application.call
 import io.ktor.server.application.serverConfig
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EngineConnectorBuilder
 import io.ktor.server.engine.embeddedServer
-import io.ktor.server.response.respond
-import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import org.tatrman.mcp.identity.IdentityPolicy
@@ -30,6 +25,7 @@ import org.tatrman.resolver.grpc.ResolverGrpcService
 import org.tatrman.resolver.concept.ConceptModelSource
 import org.tatrman.resolver.concept.ConceptModels
 import org.tatrman.resolver.concept.ConceptSearch
+import org.tatrman.resolver.health.healthRoutes
 import org.tatrman.resolver.mcp.ConceptDoor
 import org.tatrman.resolver.mcp.ConceptDoorHandler
 import org.tatrman.resolver.mcp.ResolveDoor
@@ -183,7 +179,8 @@ fun Application.module(config: Config) {
                 archiveUrls,
             )
         }
-    val remoteLexicon = (registrySource as? LexiconArchiveRegistrySource)?.takeIf { it.isRemote }
+    val lexicon = registrySource as? LexiconArchiveRegistrySource
+    val remoteLexicon = lexicon?.takeIf { it.isRemote }
     remoteLexicon?.readAtBoot()
     val registry = SnapshotRegistry(registrySource, defaultThresholds)
     // ⛑ Projected once at boot so the size is in the log before the first question. An empty
@@ -198,11 +195,10 @@ fun Application.module(config: Config) {
         )
     }
 
+    val lexiconCheckMillis = config.getLong("resolver.lexicon-archive-check-interval-seconds") * 1000
     val lexiconPoller =
-        remoteLexicon?.startPolling(
-            this,
-            config.getLong("resolver.lexicon-archive-check-interval-seconds") * 1000,
-        )
+        remoteLexicon?.startPolling(this, lexiconCheckMillis)
+            ?: lexicon?.startUntilLoaded(this, lexiconCheckMillis)
     monitor.subscribe(ApplicationStopping) { lexiconPoller?.cancel() }
 
     // HMAC resume-token codec (RS-26). Keys come from config so they rotate by
@@ -366,19 +362,7 @@ fun Application.module(config: Config) {
         )
     }
 
-    routing {
-        get("/health") { call.respond(buildJsonObject { put("status", "UP") }) }
-        get("/ready") { call.respond(buildJsonObject { put("status", "UP") }) }
-        get("/status") {
-            call.respond(
-                buildJsonObject {
-                    put("service", "resolver")
-                    put("grpc_port", grpcPort)
-                    put("llm", false) // RS-23: ZERO LLM — the door line is the determinism line
-                },
-            )
-        }
-    }
+    routing { healthRoutes(grpcPort, lexicon) }
 
     monitor.subscribe(ApplicationStopping) {
         log.info("Shutting down resolver gRPC server + resolve door")

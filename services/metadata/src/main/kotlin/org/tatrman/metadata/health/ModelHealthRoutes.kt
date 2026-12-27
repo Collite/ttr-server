@@ -14,6 +14,10 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import org.tatrman.metadata.cn.CnSetup
+import org.tatrman.metadata.cn.notReadyReason
+import org.tatrman.metadata.cn.statusJson
+import org.tatrman.ttr.metadata.model.CnSchema
 import org.tatrman.ttr.metadata.registry.MetadataRegistry
 import org.tatrman.metadata.read.templateCatalogs
 import org.tatrman.metadata.read.servedLexicons
@@ -39,22 +43,27 @@ internal const val PARSING = "stored queries are being parsed"
  *
  * `/ready` answers 200 only when every configured source has loaded at least once, the model
  * built from those loads is swapped in ([SourceLoadBoard.isReady]) and the stored queries of that first
- * model are parsed ([FirstParseGate]); until then it answers 503 with a one-line reason.
+ * model are parsed ([FirstParseGate]), and a candidate store that is switched on has answered once since the start
+ * ([notReadyReason]); until then it answers 503 with a one-line reason.
  * `/status` always answers 200 and carries the per-source detail: what each source is, whether it
  * has loaded, when it last tried and succeeded, and the last error. `strict_swap` advertises the
  * configured publication policy. `issues` includes rejected model diagnostics as well as optional
  * content that was left out of the served model: a layout file that does not parse or repeats a taken name,
  * `layout <path>: <reason>` (VL V-38). Neither makes the model any less loaded.
+ * `candidate_store` is what the optional candidate store said last.
  */
 fun Route.modelHealthRoutes(
     registry: MetadataRegistry,
     board: SourceLoadBoard,
     refresher: GuardedRefresher? = null,
     firstParse: FirstParseGate? = null,
+    cn: CnSetup? = null,
 ) {
     get("/ready") {
         val (snap, ready) = synchronized(registry) { registry.read().let { it to board.isReady(it?.swappedAt) } }
-        val open = snap != null && ready && firstParse?.isOpen(snap) != false
+        val parsed = snap == null || firstParse?.isOpen(snap) != false
+        val store = cn?.notReadyReason()
+        val open = ready && parsed && store == null
         if (snap != null && open) {
             call.respondJson(
                 buildJsonObject {
@@ -66,7 +75,14 @@ fun Route.modelHealthRoutes(
             call.respondJson(
                 buildJsonObject {
                     put("status", "NOT_READY")
-                    put("reason", if (snap != null && ready) PARSING else notReadyReason(board))
+                    put(
+                        "reason",
+                        when {
+                            snap == null || !ready -> notReadyReason(board)
+                            !parsed -> PARSING
+                            else -> store.orEmpty()
+                        },
+                    )
                 },
                 HttpStatusCode.ServiceUnavailable,
             )
@@ -129,7 +145,10 @@ fun Route.modelHealthRoutes(
                 }
                 put("service", "metadata")
                 put("strict_swap", board.strictSwap)
-                put("ready", ready && (snap == null || firstParse?.isOpen(snap) != false))
+                put(
+                    "ready",
+                    ready && (snap == null || firstParse?.isOpen(snap) != false) && cn?.notReadyReason() == null,
+                )
                 put("ready_note", snap?.let { firstParse?.note(it) }.orEmpty())
                 put("model_loaded", snap != null)
                 put("model_version", snap?.model?.version?.value ?: "")
@@ -146,6 +165,10 @@ fun Route.modelHealthRoutes(
                     snap?.layouts?.issues?.forEach { add(it.toString()) }
                     snap?.templateCatalogs()?.flatMap { it.issues }?.forEach { add(it) }
                     snap?.servedLexicons()?.mapNotNull { it.issue }?.forEach { add(it) }
+                }
+                cn?.let {
+                    val served = (snap?.model?.schemas?.get("cn") as? CnSchema)?.vocabularyVersions?.size ?: 0
+                    put("candidate_store", it.statusJson(served))
                 }
                 putJsonArray("sources") { sourceStates.forEach { addJsonObject { putState(it) } } }
             },

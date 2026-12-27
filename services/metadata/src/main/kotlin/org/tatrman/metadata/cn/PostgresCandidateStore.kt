@@ -16,18 +16,22 @@ import org.flywaydb.core.Flyway
 import org.slf4j.LoggerFactory
 import org.tatrman.concept.candidate.CandidateLoad
 import org.tatrman.concept.candidate.CnCandidates
+import org.tatrman.metadata.health.redactCredentials
 import org.tatrman.ttr.metadata.model.VocabularyVersion
 import java.sql.Connection
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 
 /**
  * The candidate store in schema `metadata` of the service's database (A-CN-90), migrated by Flyway on first use
- * (`classpath:db/cn`, its history in the same schema) — the BI receipts pattern: a database that is down at boot costs
- * the candidate API until it is back, never Metadata's start. The migration is retried at most once per [retryMillis].
+ * (`classpath:db/cn`, its history in the same schema). A database that is down at the start never stops the process, but
+ * the service is not ready until the store has answered once ([askUntilAnswered]); later it costs the candidate API only.
+ * The migration is retried at most once per [retryMillis].
  * The schema is `metadata`, the name the service takes at MR-P1, so the rename moves no table.
  */
 class PostgresCandidateStore(
@@ -38,6 +42,10 @@ class PostgresCandidateStore(
     @Volatile private var migrated = false
     private var lastAttempt: Long? = null
 
+    // Not under the migration's lock: a reader of `/status` never waits for the database.
+    private val lastSaid = AtomicReference(StoreHealth())
+    override val health: StoreHealth get() = lastSaid.get()
+
     @Synchronized
     private fun ensureMigrated() {
         if (migrated) return
@@ -46,14 +54,46 @@ class PostgresCandidateStore(
             check(now - it >= retryMillis) { "the cn candidate store is not migrated yet (last attempt failed)" }
         }
         lastAttempt = now
-        val ran = migrate(dataSource)
+        val ran =
+            try {
+                migrate(dataSource)
+            } catch (e: Exception) {
+                failed(e)
+                throw e
+            }
         migrated = true
         log.info("cn candidates: store ready ({} migration(s) applied)", ran)
     }
 
     private fun <T> db(block: (Connection) -> T): T {
         ensureMigrated()
-        return dataSource.connection.use(block)
+        val answer =
+            try {
+                dataSource.connection.use(block)
+            } catch (e: Exception) {
+                // A value the store refused (classes 22 and 23) is an answer.
+                if (e is SQLException && e.sqlState?.take(2) in REFUSED_VALUE) answered() else failed(e)
+                throw e
+            }
+        answered()
+        return answer
+    }
+
+    private fun answered() {
+        lastSaid.updateAndGet { it.answered(Instant.ofEpochMilli(nowMillis())) }
+    }
+
+    /** The innermost SQL error says why; the pool and the migration only wrap it. */
+    private fun failed(e: Exception) {
+        val cause = generateSequence<Throwable>(e) { it.cause }.take(MAX_CAUSES).lastOrNull { it is SQLException } ?: e
+        val line =
+            cause.message
+                .orEmpty()
+                .trim()
+                .lineSequence()
+                .first()
+        val message = redactCredentials(line.ifEmpty { cause.javaClass.simpleName })
+        lastSaid.updateAndGet { it.failed(Instant.ofEpochMilli(nowMillis()), message) }
     }
 
     override fun insert(c: StoredCandidate): Inserted =
@@ -241,7 +281,7 @@ class PostgresCandidateStore(
                         }
                     }
                 }
-        }
+        }.also { versions -> lastSaid.updateAndGet { it.copy(vocabularyVersions = versions.size) } }
 
     override fun close() {
         (dataSource as? AutoCloseable)?.close()
@@ -292,6 +332,9 @@ class PostgresCandidateStore(
 
     companion object {
         private val log = LoggerFactory.getLogger(PostgresCandidateStore::class.java)
+
+        private val REFUSED_VALUE = setOf("22", "23")
+        private const val MAX_CAUSES = 10
 
         private const val COLUMNS =
             "id, content_hash, proposal::text AS proposal, provenance::text AS provenance, status, " +
