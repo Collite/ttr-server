@@ -78,7 +78,7 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
 
-The steps of a workflow cannot be performed yet, so no run starts: `POST` answers `501 workflow_not_supported` for a workflow that is served and deployed. See [Who may ask for a run](#who-may-ask-for-a-run).
+A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run) and [Values between steps](#values-between-steps).
 
 **Queries and lists**
 
@@ -240,7 +240,8 @@ deadline, and the first end wins. The result says `done` or `failed`; a failed r
 `deadline`) and a `message`. `effects` lists every write that may have happened: `done_confirmed`, or `done_not_confirmed`
 with `why` (`restart`, `no_answer`, `target_error` or `deadline`).
 
-The engine's tables hold the run's id, its deadline and each step's outcome (`ok` or `failed`), and no business data.
+The engine's tables hold the run's id, its deadline, each step's outcome (`ok` or `failed`) and the name of the branch an `if` or
+a `switch` took, and no business data.
 Each step in flight holds one database connection with an open transaction for as long as it runs. The engine has pools
 of its own, up to `engine.threads` + `engine.deadlineThreads` + 7 connections, and turns the session limits
 `idle_in_transaction_session_timeout` and `transaction_timeout` off for them. A database that refuses this stops the start
@@ -249,6 +250,26 @@ with a message. Behind a connection pooler, use one that keeps a session per cli
 A connection that dies without a word, as after a network cut, ends by itself: a statement that waits longer than
 `engine.longestStepSeconds` and 30 seconds fails, the renewal of locks after `engine.lockRenewSeconds`, and the database
 ends a transaction of the service's own pool that is idle as long. A step's call is not affected, however long it takes.
+
+### Values between steps
+
+A step reads single values: fields of the request, and what earlier steps gave, from the journal. A field that the request
+does not have and a value of a step that did not run are null. A step that reads a set of rows, or one value of a set, cannot
+be carried out yet, and its workflow is not admitted.
+
+- **`let`, `if`, `switch`.** The expression is the SQL the compiler wrote, evaluated in a DuckDB database of its own, in memory,
+  that reaches no file. An `if` without a true answer takes its `else`. A `switch` takes the first case with the same value, else its
+  `else`; null is equal to no case.
+- **Numbers are exact, and the text's type rounds them.** A `let` has the type its text gives it, `DECIMAL(19,2)` when it gives a
+  decimal none, so `1.005` in a request is `1.01` in such a `let`. A number too large for the type fails the step, and so does one
+  with more than 38 digits. What a `return` takes straight from the request is passed on as it came.
+- **Times.** A `date-time` is computed with in UTC, and what a step makes of it is written with `Z`.
+- **`return`.** `returned` in the result has the fields the text maps, null where there is no value. A field that the declared result
+  requires and that has no value fails the run: `failure` names the `return`, the kind `step` and the field.
+- **`fail`.** The run ends `failed` with the kind `fail` and the message of the text.
+
+The branch a step took is kept with its answer, so a step that is entered again takes the same one. The run's protocol has the
+`inputs` and the `value` of each step.
 
 ## The served bundle
 
@@ -346,6 +367,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_STAGING_URL` | unset | Redis `redis[s]://…` URL, or the S3 endpoint origin. |
 | `AUTOMATION_STAGING_BUCKET` | unset | Dedicated unversioned bucket; required for `seaweed`. |
 | `AUTOMATION_STAGING_PREFIX` / `_REGION` / `_ANONYMOUS` | `automation/staging` / `us-east-1` / `false` | Namespace in the store, S3 region, anonymous S3. S3 credentials come from the AWS default provider chain. |
+| `AUTOMATION_STAGING_EXPIRY_HOURS` (`staging.expiryHours`) | `72` | With `redis`, every output goes by itself this long after it was written, a net under the service's own clean-up. It must be longer than `retention.stagingHours`, or the service does not start. With `seaweed` set a lifecycle rule on the bucket; `local` has no expiry. |
+| `AUTOMATION_STAGING_MAX_OUTPUT_BYTES` (`staging.maxOutputBytes`) | `16777216` | The largest output a step may stage, in every kind of store. A larger one fails its step, naming the step and the size, and nothing is written; so does a write the store refuses, as when it is full. |
 | `AUTOMATION_ENGINE_URL` / `_CA` / `_CLIENT_ID` (`engine.*`) | unset / unset / `process-engine` | The process engine's REST base, its CA (PEM path) and the IdP client it is called as; `engine.timeout` `5s`. Unset leaves out the check of the deployed definitions. This is the engine outside; the next rows are the one inside the service. |
 | `HOSTNAME` (`engine.replica`) | the host's name | The name that owns the locks of the workflow jobs this process runs. Unique among live processes; a process that starts under the name of a dead one takes over its jobs at once. |
 | `AUTOMATION_ENGINE_THREADS` (`engine.threads`) | `10` | Workflow steps in flight at most (1 to 256). |
