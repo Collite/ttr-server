@@ -68,22 +68,38 @@ internal object RequestKey {
         value: JsonElement,
         digits: Boolean,
     ): String? {
-        val unread = "is declared in a way that cannot be read here"
-        if (declared !is JsonObject) return unread
-        val types =
-            when (val type = declared["type"]) {
-                is JsonArray -> type.map { it.text() }
-                else -> listOf(type.text())
-            }
-        val format = declared["format"]?.let { it.text() ?: return unread }
-        if (types.isEmpty() || types.any { it !in TYPES } || (format != null && format !in FORMATS)) return unread
-        val hasDigits = "precision" in declared || "scale" in declared
-        val allowed = if (hasDigits) Digits.of(declared, types) ?: return unread else null
+        val (types, format, allowed) = Declared.of(declared) ?: return "is declared in a way that cannot be read here"
         if (types.none { fits(it, format, value) }) {
             return "must be ${types.joinToString(" or ")}" + format?.let { " ($it)" }.orEmpty()
         }
         if (!digits || value == JsonNull) return null
         return allowed?.problem(BigDecimal((value as JsonPrimitive).content))
+    }
+
+    /** Whether the service knows what a value declared so is. */
+    fun isReadable(declared: JsonElement): Boolean = Declared.of(declared) != null
+
+    /** What a declaration says of one value. */
+    private data class Declared(
+        val types: List<String?>,
+        val format: String?,
+        val digits: Digits?,
+    ) {
+        companion object {
+            /** Null when it cannot be read. */
+            fun of(declared: JsonElement): Declared? {
+                if (declared !is JsonObject) return null
+                val types =
+                    when (val type = declared["type"]) {
+                        is JsonArray -> type.map { it.text() }
+                        else -> listOf(type.text())
+                    }
+                val format = declared["format"]?.let { it.text() ?: return null }
+                if (types.isEmpty() || types.any { it !in TYPES } || (format != null && format !in FORMATS)) return null
+                val hasDigits = "precision" in declared || "scale" in declared
+                return Declared(types, format, if (hasDigits) Digits.of(declared, types) ?: return null else null)
+            }
+        }
     }
 
     /** The most digits a decimal has [before] and [after] the point. */

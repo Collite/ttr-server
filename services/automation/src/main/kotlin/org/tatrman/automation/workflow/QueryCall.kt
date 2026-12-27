@@ -163,7 +163,8 @@ class QueryCall(
             columns.map { (name, declared) ->
                 val i = at[name] ?: throw ValueException("its answer has no column $name")
                 val type = table.columns[i].type
-                if (ValueType.of(declared) !in TYPES[type].orEmpty()) {
+                // A column of either kind of number stands for a declared one of either.
+                if (ValueType.of(declared, floats = false) !in TYPES[type].orEmpty()) {
                     throw ValueException("its answer has the column $name as $type, which is not what is declared")
                 }
                 i

@@ -91,6 +91,32 @@ class ValuesSpec :
             }
         }
 
+        "a number without digits is a float, but a decimal in a bundle of the compiler that wrote both so" {
+            fun types(change: (String) -> String = { it }): List<ValueType?> {
+                val current = WorkflowBundles.compiledNow()
+                current.resolve(WorkflowBundles.manifest("rate_steps")).let { it.writeText(change(it.readText())) }
+                val piece = WorkflowBundles.load(current).pieces.getValue("rate_steps")
+                return listOf("request.rate", "request.amount", "share", "half").map { Reference(piece, it).type }
+            }
+            types() shouldBe listOf(ValueType.FLOAT, ValueType.NUMBER, ValueType.FLOAT, ValueType.NUMBER)
+            // As a build without a version of its own names itself.
+            types { it.replace("ttrp:0.23.1", "ttrp:0.0.1-LOCAL") } shouldBe types()
+            types { it.replace("ttrp:0.23.1", "ttrp:0.23.0") } shouldBe List(4) { ValueType.NUMBER }
+        }
+
+        "a float is bound as the number it is" {
+            // Of 17 digits, the smallest there is, and one beyond the digits of a decimal.
+            for (float in listOf(0.1 + 0.2, 2.0 / 3, Double.MIN_VALUE, 1e300, -1.7976931348623157E308, 0.0)) {
+                val journaled = JsonPrimitive(float.toBigDecimal().toPlainString().toBigDecimal())
+                ValueType.FLOAT.bound(journaled) shouldBe float
+                evaluate("CAST(:x AS DOUBLE PRECISION)", "x" to ValueType.FLOAT.bound(journaled)) shouldBe "$float"
+            }
+            shouldThrow<ValueException> { ValueType.FLOAT.bound(JsonPrimitive("1e309".toBigDecimal())) }
+                .message shouldBe "it is beyond what a float holds"
+            shouldThrow<ValueException> { ValueType.FLOAT.bound(JsonPrimitive("a")) }.message shouldBe "it is no number"
+            ValueType.FLOAT.bound(JsonNull) shouldBe null
+        }
+
         "a step of a called workflow does not take the run's request for its own" {
             val piece = piece("pass_values")
             val step = piece.steps.first { it.name == "amount" }

@@ -77,7 +77,10 @@ internal fun approvalWorlds(
                 if (objectKind == "deployment") {
                     d.qname.name == obj
                 } else {
-                    bundle.approvalsOf[d.workflow].orEmpty().any { it.name == obj }
+                    d.workflow
+                        ?.let { bundle.approvalsOf[it] }
+                        .orEmpty()
+                        .any { it.name == obj }
                 }
             }
         }

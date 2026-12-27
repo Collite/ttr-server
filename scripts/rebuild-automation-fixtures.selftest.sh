@@ -5,7 +5,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 probe="$(mktemp -d)"
 trap 'rm -rf "$probe"' EXIT
-fixtures=services/automation/src/test/resources/compiled-bundles
+fixtures=services/automation/src/test/resources/compiled-bundles-current
 sample=packages/kotlin/ttrp-graph/src/test/resources/fixtures/recipes/hero/hartland
 pin="$(awk -F '"' '/^tatrman-grammar[[:space:]]*=/ { print $2 }' "$repo_root/gradle/libs.versions.toml")"
 
@@ -55,11 +55,11 @@ export PROBE_VERSION="$pin" PROBE_BROKEN=
 refused "a checkout without the tag"
 git -C "$core" tag "grammar/v$pin"
 PROBE_VERSION=0.0.1 refused "another compiler"
-PROBE_BROKEN=trailing_names refused "a text that does not build"
+PROBE_BROKEN=rate_steps refused "a text that does not build"
 
 bash "$server/scripts/rebuild-automation-fixtures.sh" "$probe/ttrp" "$core"
 [ -f "$server/$fixtures/automation/from_the_tag/from_the_tag.bundle/manifest.json" ]
-[ -f "$server/$fixtures/automation/answer_only/answer_only.bundle/manifest.json" ]
+[ -f "$server/$fixtures/automation/ask_agent/ask_agent.bundle/manifest.json" ]
 [ ! -e "$server/$fixtures/automation/release_order" ]
 [ -f "$server/$fixtures/README.md" ]
 echo "PASS: every text is built and replaces what was there"

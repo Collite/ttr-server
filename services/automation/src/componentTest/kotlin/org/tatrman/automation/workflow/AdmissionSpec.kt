@@ -190,6 +190,18 @@ class AdmissionSpec :
                     "workflow_unknown",
                     plain.copy(workflow = "trailing_loop", key = ORDER, more = """, "deployment": "loop_off""""),
                 ),
+                Refused(
+                    "a deployment of a recipe, named by the recipe",
+                    404,
+                    "workflow_unknown",
+                    plain.copy(workflow = "release_payment_block"),
+                ),
+                Refused(
+                    "a deployment of a recipe, named by itself",
+                    404,
+                    "workflow_unknown",
+                    plain.copy(more = """, "deployment": "pick_payment""""),
+                ),
                 Refused("a loop", 501, "workflow_not_supported", plain.copy(workflow = "release_order", key = ORDER)),
                 Refused(
                     "on behalf of a user, and none",
@@ -378,18 +390,70 @@ class AdmissionSpec :
             }
         }
 
-        for ((mode, asked) in listOf(
-            "on_behalf_of" to Ask(chat, user = maya, workflow = "trailing_names", key = ORDER, more = FOR_USER),
-            "caller" to Ask(chat, workflow = "trailing_names", key = ORDER, more = AS_CALLER),
-        )) {
-            "no grant can be written for a deployment that runs as $mode, so nobody may ask for its run" {
+        "a grant opens the deployments that run as its `as` says, and no others" {
+            val deployments =
+                mapOf(
+                    "caller" to Ask(chat, workflow = "trailing_names", key = ORDER, more = AS_CALLER),
+                    "on_behalf_of" to
+                        Ask(chat, user = maya, workflow = "trailing_names", key = ORDER, more = FOR_USER),
+                    "identity.automation_decider" to
+                        Ask(chat, workflow = "trailing_names", key = ORDER, more = PLAIN_NAMES),
+                    "author" to Ask(chat, workflow = "trailing_names", key = ORDER, more = AS_AUTHOR),
+                    "identity.owner" to Ask(chat, workflow = "trailing_names", key = ORDER, more = AS_OWNER),
+                )
+            val written = "def grant { who: role.order_desk, workflow: trailing_names, as: author }"
+            for (granted in deployments.keys + "nothing") {
+                WorkflowRig.reset()
+                val before = dir.resolve(WORLD).readText()
+                val grant = if (granted == "nothing") "" else written.replace("author", granted)
+                dir.world { it.replace(written, grant).also { new -> check(granted == "author" || new != it) } }
                 served { r ->
-                    val answer = ask(asked)
-                    answer.status.value to answer.code() shouldBe (403 to "no_grant")
-                    answer.error().text("message") shouldBe
-                        "no grant can be written for a deployment that runs as $mode"
-                    r.nothingStarted()
+                    for ((mode, asked) in deployments) {
+                        withClue("the grant is as $granted, the deployment runs as $mode") {
+                            val answer = ask(asked.copy(id = mode))
+                            if (mode == granted) {
+                                answer.code() shouldBe "no refusal, 202"
+                            } else {
+                                answer.status.value to answer.code() shouldBe (403 to "no_grant")
+                                answer.error().text("message") shouldBe
+                                    "no grant lets chat run the workflow trailing_names as $mode"
+                            }
+                        }
+                    }
+                    r.rig.rows("SELECT request_id FROM automation.runs") { it.getString(1) } shouldBe
+                        listOf(granted).filter { it != "nothing" }
                 }
+                dir.resolve(WORLD).writeText(before)
+            }
+        }
+
+        "a run as its caller or for a user has no identity, and keeps the user only where one takes part" {
+            dir.world { it.replaceFirst("    def grant {", "$PERSONAL\n    def grant {") }
+            served { r ->
+                r.rig.engine.start()
+
+                suspend fun kept(asked: Ask): List<String?> {
+                    val answer = ask(asked)
+                    answer.code() shouldBe "no refusal, 202"
+                    val run = answer.json().text("runId")
+                    r.sealed(run).text("status") shouldBe "done"
+                    return r.rig
+                        .rows(
+                            "SELECT mode, identity, caller_principal, user_principal, user_roles " +
+                                "FROM automation.runs WHERE id = ?::uuid",
+                            run,
+                        ) { rs -> (1..5).map { rs.getString(it) } }
+                        .single()
+                }
+                val names = Ask(chat, workflow = "trailing_names", key = ORDER)
+                kept(names.copy(id = "a", more = AS_CALLER)) shouldBe
+                    listOf("caller", null, "chat", null, null)
+                // The user belongs to the request and has no part in the run.
+                kept(names.copy(id = "b", more = AS_CALLER, user = maya)) shouldBe
+                    listOf("caller", null, "chat", null, null)
+                kept(names.copy(id = "c", more = FOR_USER, user = maya)) shouldBe
+                    listOf("on_behalf_of", null, "chat", "maya", """["hartland-order-desk"]""")
+                ask(names.copy(id = "d", more = FOR_USER)).code() shouldBe "user_required"
             }
         }
 
@@ -416,7 +480,7 @@ class AdmissionSpec :
             }
         }
 
-        "a user on a deployment that runs as its caller changes nothing: it is the grant that is missing" {
+        "a user on a deployment that runs as its caller does not stand in for the grant" {
             served {
                 val asked = Ask(chat, user = maya, workflow = "trailing_names", key = ORDER, more = AS_CALLER)
                 ask(asked).code() shouldBe "no_grant"
@@ -900,6 +964,15 @@ private const val FOR_USER = """, "deployment": "names_for_user""""
 
 private const val PLAIN_NAMES = """, "deployment": "names_plain""""
 private const val AS_CALLER = """, "deployment": "names_as_caller""""
+private const val AS_AUTHOR = """, "deployment": "names_as_author""""
+private const val AS_OWNER = """, "deployment": "names_as_owner""""
+private const val WORLD = "model/worlds/hero.ttrm"
+
+private val PERSONAL =
+    """
+    def grant { who: role.order_desk, workflow: trailing_names, as: caller }
+    def grant { who: role.order_desk, workflow: trailing_names, as: on_behalf_of }
+    """.trimEnd()
 
 private fun callback(address: String) = """, "callback": {"address": "$address"}"""
 
@@ -926,7 +999,10 @@ private val MORE =
     def deployment orders { workflow: release_order, run_as: identity.automation_decider }
     def deployment names_for_user { workflow: trailing_names, run_as: on_behalf_of }
     def deployment names_as_caller { workflow: trailing_names, run_as: caller }
+    def deployment names_as_author { workflow: trailing_names, run_as: author }
+    def deployment names_as_owner { workflow: trailing_names, run_as: identity.owner }
     def deployment names_plain { workflow: trailing_names, run_as: identity.automation_decider }
+    def deployment pick_payment { recipe: release_payment_block, run_as: identity.automation_decider }
     """.trimEnd()
 
 private val PARCEL =
@@ -1018,8 +1094,7 @@ private suspend fun HttpResponse.code(): String =
 
 private suspend fun HttpResponse.detail(): JsonObject = error().getValue("detail").jsonObject
 
-private fun Path.world(change: (String) -> String) =
-    resolve("model/worlds/hero.ttrm").let { it.writeText(change(it.readText())) }
+private fun Path.world(change: (String) -> String) = resolve(WORLD).let { it.writeText(change(it.readText())) }
 
 private fun Path.manifest(
     name: String,

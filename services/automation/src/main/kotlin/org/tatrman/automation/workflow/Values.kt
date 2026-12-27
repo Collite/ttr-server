@@ -36,7 +36,12 @@ internal enum class ValueType(
     private val format: String? = null,
 ) {
     INTEGER("integer"),
+
+    /** A decimal, exact. */
     NUMBER("number"),
+
+    /** A number with a floating point, as a step computed it. */
+    FLOAT("number"),
     BOOLEAN("boolean"),
     TEXT("string"),
     DATE("string", "date"),
@@ -53,6 +58,7 @@ internal enum class ValueType(
             when (this) {
                 INTEGER -> BigDecimal(content).longValueExact()
                 NUMBER -> decimal(content)
+                FLOAT -> float(content)
                 BOOLEAN -> value.boolean
                 TEXT -> content
                 DATE -> LocalDate.parse(content)
@@ -74,11 +80,21 @@ internal enum class ValueType(
         return number
     }
 
+    /** The nearest one. Beyond the largest there is none, and the conversion would say infinity. */
+    private fun float(content: String): Double =
+        content.toDouble().also { if (!it.isFinite()) throw ValueException("it is beyond what a float holds") }
+
     companion object {
         private const val MAX_DIGITS = 38
 
-        /** Null for a schema that is not one of a single value. */
-        fun of(schema: JsonElement?): ValueType? {
+        /**
+         * Null for a schema that is not one of a single value. With [floats], a number that does not say how many digits
+         * it has is a float.
+         */
+        fun of(
+            schema: JsonElement?,
+            floats: Boolean,
+        ): ValueType? {
             if (schema !is JsonObject) return null
             val types =
                 when (val type = schema["type"]) {
@@ -86,7 +102,8 @@ internal enum class ValueType(
                     else -> listOf((type as? JsonPrimitive)?.content)
                 } - "null"
             val format = (schema["format"] as? JsonPrimitive)?.content
-            return entries.firstOrNull { it.type == types.singleOrNull() && it.format == format }
+            val type = entries.firstOrNull { it.type == types.singleOrNull() && it.format == format }
+            return if (floats && type == NUMBER && "precision" !in schema && "scale" !in schema) FLOAT else type
         }
     }
 }
@@ -127,6 +144,7 @@ internal class Reference(
                 step?.kind == WorkflowStep.LET -> step.out
                 else -> (step?.out?.get("schema") as? JsonObject ?: step?.out)?.property()
             },
+            piece.floats,
         )
 
     private fun JsonObject.property() = (get("properties") as? JsonObject)?.get(field)
