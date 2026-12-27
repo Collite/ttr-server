@@ -16,6 +16,9 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`metadata`: a slow HTTP model source is given up at its deadline.** With a source of `type = http` whose answer came slowly,
+  the read could last until the answer ended, past `read-timeout-ms`, and hold the refresh for as long. One limit stays: in
+  an answer with a length or in chunks, a read that began just before the deadline can last one more `read-timeout-ms`.
 - **`automation`: a request for a workflow run is checked before it starts.** The world must declare the client
   (`def client`), a deployment and a grant, and everything the run uses must be approved. `POST /automation/requests` has new
   answers for it, all listed in the [reference](docs/reference/units/automation.md#who-may-ask-for-a-run). A client that may
