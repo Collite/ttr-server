@@ -147,6 +147,10 @@ class WorkflowWorldSpec :
                 "deployment release_blocked_order: the workflow gone is not loaded; it cannot be asked for"
         }
 
+        "a deadline of no time refuses the commit" {
+            shouldThrow<BundleInvalidException> { load { it.replace("deadline: 10 minutes", "deadline: 0 minutes") } }
+        }
+
         "one client id in two worlds, and one deployment's name in two, refuse the commit" {
             val dir = WorkflowBundles.compiled()
             val text = dir.resolve(world).readText()

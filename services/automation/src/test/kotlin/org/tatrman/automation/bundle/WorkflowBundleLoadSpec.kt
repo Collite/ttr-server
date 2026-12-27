@@ -332,7 +332,15 @@ class WorkflowBundleLoadSpec :
             WorkflowBundles.load(dir).pieces.keys shouldContain "release_order"
         }
 
-        "every other kind of task refuses the commit, also under a step's name" {
+        "a second task of a call that is answered at once refuses the commit: the call would be made twice" {
+            refusal { withTask("serviceTask", "read_tail__done") } shouldBe
+                listOf(
+                    "bundle release_order: the process ${WorkflowBundles.RELEASE_ORDER} has the activity " +
+                        "read_tail__done, which is no step of the manifest",
+                )
+        }
+
+        "every other kind of task refuses the commit" {
             for (kind in listOf("task", "userTask", "scriptTask", "sendTask", "manualTask", "businessRuleTask")) {
                 refusal { withTask(kind, "extra") } shouldBe
                     listOf(
