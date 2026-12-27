@@ -307,8 +307,8 @@ call that needs an approval, is not admitted.
   step, which names itself and the limit; a set is never cut. So does an answer without a declared column.
 - **Numbers.** `query` takes a number as a 64-bit float. A decimal that this would change fails the step.
 - **How often it is sent.** `retry` counts the sends of the step, `calls.defaultRetry` where nothing says it, and `none` is one
-  send. A read that got no answer is sent again: `query`, a service behind it or the identity provider was not reached, a
-  worker was lost or none is there, or `query` gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
+  send. A read that got no answer is sent again: `query`, a service behind it or the identity provider was not reached (HTTP 429
+  and every 5xx of it too; its other errors are final), a worker was lost or none is there, or `query` gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
 - **How long it takes.** The step's time-out covers all sends of one entry into it, and a send gets no more than what is left of
   the run's time. Between two
   sends it waits 200 ms, then twice as long each time. So a second send helps after a quick loss, such as a dead worker; a

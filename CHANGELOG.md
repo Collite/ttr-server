@@ -35,9 +35,9 @@ outside this repo could notice is in.
   [reference](docs/reference/units/automation.md#calls). **Update with all replicas stopped (`Recreate`)**, or send no such
   request until the last old replica is gone: one that takes the step of such a run fails the run.
 - **`automation`: the codes `identity-unavailable` and `identity-refused`** say that a query was not asked: the identity provider
-  could not be reached (HTTP 429, 502, 503 and 504 too), or it gave no token. Until now `POST /automation/query` said
+  could not be reached (HTTP 429 and every 5xx too), or it gave no token. Until now `POST /automation/query` said
   `invalid-result` for both. The time of a query now covers the fetch of the token.
-- **`keycloak-auth`: a token endpoint that answers with an error is named by its HTTP status**, also without `strictEndpoint`, as
+- **`keycloak-auth`: without `strictEndpoint` too, the client now throws the HTTP status of an error answer**, as
   `KeycloakTokenProvider.TokenEndpointStatusException`, a new public type. Until now the body was read as a token: for a real
   error that failed too, with an exception about its JSON; an error that carried `access_token` and `expires_in` was taken
   for a token, and `CachingTokenProvider` kept it. No signature changes.

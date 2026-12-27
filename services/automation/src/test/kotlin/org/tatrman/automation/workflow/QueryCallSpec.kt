@@ -223,7 +223,7 @@ class QueryCallSpec :
             try {
                 val named = RunIdentity(caller, RunAsRef.Named("decider"), "decider", credential = "DECIDER")
                 val scoped = CallScope(run, "hero", named)
-                for (status in listOf(429, 502, 503, 504, 400, 401, 403, 500)) {
+                for (status in listOf(429, 500, 502, 503, 504, 400, 401, 403)) {
                     val url = "http://127.0.0.1:${server.address.port}/$status"
                     val tokens = ServiceTokens.keycloak(mapOf("DECIDER" to "id:secret"), url)
                     val door = QueryDoor(query, mapOf("hero/erp" to "hero_world"), tokens)
@@ -233,7 +233,7 @@ class QueryCallSpec :
                     val said = "the step blocks was not answered: identity-"
                     withClue(status) {
                         sent shouldBe
-                            if (status in setOf(429, 502, 503, 504)) {
+                            if (status == 429 || status >= 500) {
                                 val why = "unavailable: the identity provider could not be reached: HTTP $status"
                                 Sent.Again(StepAnswer.Failed(said + why))
                             } else {
