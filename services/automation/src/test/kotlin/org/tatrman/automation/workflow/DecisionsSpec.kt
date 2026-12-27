@@ -387,6 +387,26 @@ class DecisionsSpec :
             failure { decide(nobody, "release_payment_block") }.message.orEmpty() shouldContain "(null-key)"
         }
 
+        "with a key, only the asked candidate's key is guarded: another's fault does not fail its step" {
+            val twice =
+                PartsDoor(
+                    BLOCKS to listOf(listOf(1L, 10L, "active"), listOf(1L, 11L, "active"), listOf(2L, 20L, "active")),
+                )
+            val none = PartsDoor(BLOCKS to listOf(listOf(null, 10L, "active"), listOf(2L, 20L, "active")))
+
+            /** The rows of the others come too: the part is read whole. */
+            fun by(
+                door: Door,
+                block: Long?,
+            ) = decide(door, "still_blocked", block?.let { mapOf("block_id" to it) }) { recipe ->
+                recipe.copy(parts = recipe.parts.map { it.copy(keyed = false) })
+            }
+            failure { by(twice, null) }.message.orEmpty() shouldContain "(duplicate-key)"
+            failure { by(twice, 1L) }.message.orEmpty() shouldContain "(duplicate-key)"
+            failure { by(none, null) }.message.orEmpty() shouldContain "(null-key)"
+            for (door in listOf(twice, none)) by(door, 2L).said() shouldBe listOf("2 active: the block is active")
+        }
+
         "a key is compared by its value: trailing blanks and the way a number is written do not count" {
             fun table(vararg keys: Any?) = Table(listOf(ManifestColumn("k", "TEXT")), keys.map { listOf(it) })
 
