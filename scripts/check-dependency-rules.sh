@@ -20,4 +20,13 @@ grep -rn --include='*.toml' --include='*.gradle.kts' 'org\.tatrman\.kantheon' . 
 # 3. no proto imports from the kantheon namespace
 grep -rn --include='*.proto' 'org/tatrman/kantheon/' shared/ services/ workers/ tools/ infra/ 2>/dev/null && fail=1
 
+# 4. a test names the host of its server, and of the free port it looks for. On all interfaces macOS can hand out a
+#    port that another process holds on 127.0.0.1; that process then answers the test, now and then (a gRPC client
+#    says "INTERNAL: http2 exception"). Two files are still open.
+grep -rnE --include='*.kt' '\.forPort\(0\)|ServerSocket\(0\)' shared/ services/ workers/ tools/ infra/ 2>/dev/null |
+  grep -E '/src/([a-z]+T|t)est/' | grep -vE '/(ApplicationRuntimeSpec|Replica)\.kt:' && {
+  echo 'name 127.0.0.1: NettyServerBuilder.forAddress(InetSocketAddress("127.0.0.1", 0)), ServerSocket(0, 50, loopback)'
+  fail=1
+}
+
 exit $fail

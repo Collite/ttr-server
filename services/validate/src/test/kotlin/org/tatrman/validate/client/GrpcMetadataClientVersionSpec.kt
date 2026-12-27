@@ -2,7 +2,7 @@
 package org.tatrman.validate.client
 
 import io.grpc.Server
-import io.grpc.ServerBuilder
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import org.tatrman.meta.v1.GetSnapshotRequest
@@ -10,6 +10,7 @@ import org.tatrman.meta.v1.GetSnapshotResponse
 import org.tatrman.meta.v1.GetStatusRequest
 import org.tatrman.meta.v1.GetStatusResponse
 import org.tatrman.meta.v1.MetadataServiceGrpcKt
+import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -42,8 +43,8 @@ class GrpcMetadataClientVersionSpec :
 
         beforeSpec {
             server =
-                ServerBuilder
-                    .forPort(0)
+                NettyServerBuilder
+                    .forAddress(InetSocketAddress("127.0.0.1", 0))
                     .addService(metadata)
                     .build()
                     .start()
@@ -51,7 +52,7 @@ class GrpcMetadataClientVersionSpec :
         afterSpec { server.shutdownNow() }
 
         "currentVersion is the model version from GetStatus, and fetches no snapshot" {
-            GrpcMetadataClient("localhost", server.port).use { client ->
+            GrpcMetadataClient("127.0.0.1", server.port).use { client ->
                 client.currentVersion() shouldBe "v7"
             }
             snapshotCalls.get() shouldBe 0

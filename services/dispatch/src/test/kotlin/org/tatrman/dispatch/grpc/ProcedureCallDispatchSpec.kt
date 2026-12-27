@@ -12,6 +12,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import java.net.InetSocketAddress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -203,7 +204,7 @@ class ProcedureCallDispatchSpec :
             val started = CompletableDeferred<Unit>()
             val dying =
                 NettyServerBuilder
-                    .forPort(0)
+                    .forAddress(InetSocketAddress("127.0.0.1", 0))
                     .addService(
                         object : WorkerServiceGrpcKt.WorkerServiceCoroutineImplBase() {
                             override fun execute(request: ExecuteRequest): Flow<ResultBatch> =
@@ -219,7 +220,7 @@ class ProcedureCallDispatchSpec :
                 Worker("127.0.0.1:${dying.port}", listOf("writer"), procedures = listOf("writer"), client = client)
             val dispatch =
                 NettyServerBuilder
-                    .forPort(0)
+                    .forAddress(InetSocketAddress("127.0.0.1", 0))
                     .addService(service(worker))
                     .build()
                     .start()

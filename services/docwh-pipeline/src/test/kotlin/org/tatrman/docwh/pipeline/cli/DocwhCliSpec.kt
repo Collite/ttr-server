@@ -36,7 +36,7 @@ class DocwhCliSpec :
             val review = h.register(Registrations.of("review-001.en"))
             h.runToEnd()
             val server =
-                embeddedServer(Netty, port = 0) {
+                embeddedServer(Netty, port = 0, host = "127.0.0.1") {
                     module(
                         PrometheusMeterRegistry(PrometheusConfig.DEFAULT),
                         PackState.Loaded(h.pack),
@@ -58,7 +58,7 @@ class DocwhCliSpec :
                     val stdout = System.out
                     System.setOut(PrintStream(out, true, Charsets.UTF_8))
                     try {
-                        docwh().parse(listOf("--url", "http://localhost:$port", "--token", "svc") + args)
+                        docwh().parse(listOf("--url", "http://127.0.0.1:$port", "--token", "svc") + args)
                     } finally {
                         System.setOut(stdout)
                     }

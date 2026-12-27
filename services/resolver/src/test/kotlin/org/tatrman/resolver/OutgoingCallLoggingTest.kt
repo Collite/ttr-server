@@ -6,11 +6,12 @@ import ch.qos.logback.classic.LoggerContext
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import io.grpc.Server
-import io.grpc.ServerBuilder
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveAtLeastSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import org.tatrman.nlp.v1.NlpServiceGrpcKt
@@ -44,8 +45,8 @@ class OutgoingCallLoggingTest :
                 }
 
             val server: Server =
-                ServerBuilder
-                    .forPort(0)
+                NettyServerBuilder
+                    .forAddress(InetSocketAddress("127.0.0.1", 0))
                     .addService(fake)
                     .build()
                     .start()
@@ -61,7 +62,7 @@ class OutgoingCallLoggingTest :
             outLogger.addAppender(appender)
 
             try {
-                GrpcNlpClient("localhost", server.port).use { client ->
+                GrpcNlpClient("127.0.0.1", server.port).use { client ->
                     runBlocking { client.getStatus() }.ready shouldBe true
                 }
 
