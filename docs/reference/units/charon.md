@@ -117,9 +117,8 @@ see [libraries](../libraries.md#transfer-core)). Image `ghcr.io/collite/charon`;
 ([Configuration](#configuration)) and `max_bytes` of the request, if it is above 0. A request can lower the server's cap and
 never raise it; a larger `max_bytes` is no error. A move above the cap answers `byte_cap_exceeded` (`RESOURCE_EXHAUSTED`),
 stores nothing, and says when it was the server's cap. For object storage and Redis the cap holds for the finished value with
-the header of each batch, before it is sent. For a table and a worker it holds for the data that charon has read.
-
-For a worker every byte that is sent counts, the schema before each batch included.
+the header of each batch, before it is sent. For a table it holds for the data that charon has read. For a worker every byte
+that is sent counts, the schema before each batch included.
 
 **Memory.** All moves share the memory of the pod. A move whose source is a blob asks for its size first, and waits until
 there is room before it reads anything, so it holds nothing while it waits. A worker's frame waits for a first 8 MiB in the
@@ -128,11 +127,15 @@ beforehand: such a move asks for room when its value is built, and while it wait
 a limit of their own, and the connection to its database. Waiting moves can so take every connection of a pool
 (`pool.max`); the next move on it waits up to 30 seconds for a connection and then answers `endpoint_unavailable`. The wait
 for memory ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until then the caller sees only a call
-that takes longer. Then,
-and when memory runs out all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and
+that takes longer. Then, and when memory runs out all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and
 the text says whether the same move can work later or is too large for this charon. On the chart's default limits (1 GiB, a heap of
 256 MiB) values up to both size caps were moved alone, 64 MiB into Redis and 128 MiB into object storage, and three values
-of 64 MiB asked for at once went through one after the other. With a smaller heap, or a cap set higher, measure again.
+of 64 MiB asked for at once went through one after the other. With a smaller heap, or a cap set higher, measure again. The image sets
+`MALLOC_ARENA_MAX=2`: without it the C library keeps memory outside the Java heap that moves have given back, and steady
+large moves get the container killed. Do not override it.
+
+While Redis is away, a move that needs it waits for the connection up to the client's time limit of one minute, and then
+fails as after any command without an answer.
 
 **Batches of a table.** `chunk_rows` below 1000 is raised to 1000, and a log line names both numbers: each batch takes at
 least 32 kB for each column, however few rows it has. It changes how the rows are packed, never the rows.

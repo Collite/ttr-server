@@ -81,6 +81,9 @@ outside this repo could notice is in.
   - What is sent to a worker is held to the size cap with the schema that every batch repeats, and reading a worker's
     frame stops at the cap. Before, a frame of 900 kB could send 502 MB.
   - `/health` and `/ready` answer 503 when memory is lost that only a restart brings back. Load alone never does that.
+  - Steady large moves got the container killed, although Java stayed inside its limits. The image now sets
+    `MALLOC_ARENA_MAX=2`, and a value read from Redis is let go before the finished one is built.
+  - While Redis is away, charon no longer keeps the values of writes that wait; it waits for the connection first.
 - **`charon`: a move with the write mode `CREATE` works on PostgreSQL.** When the table did not exist, the move failed with
   `endpoint_unavailable` and "current transaction is aborted": the look for the table had failed inside the transaction, and
   PostgreSQL refused the `CREATE TABLE` after it. The table is now made and filled. A `CREATE` into an existing table is
