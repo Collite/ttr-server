@@ -354,7 +354,12 @@ class CancelSpec :
                 ended.body shouldBe Json.parseToJsonElement("""{"status": "done"}""")
                 marks(rig) shouldBe listOf(null to null)
                 rig.protocol(run, "cancel") shouldBe emptyList()
-                rig.protocol(run, "addendum").size shouldBe 1
+                withClue("noted once, and not before the run had ended") {
+                    rig.rows(
+                        "SELECT p.at >= r.sealed_at FROM automation.run_protocol p " +
+                            "JOIN automation.runs r ON r.id = p.run WHERE p.section = 'addendum'",
+                    ) { it.getBoolean(1) } shouldBe listOf(true)
+                }
             }
             waitingRun { rig, run ->
                 val second =

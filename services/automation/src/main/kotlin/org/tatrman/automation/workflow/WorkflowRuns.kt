@@ -4,6 +4,7 @@ package org.tatrman.automation.workflow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -145,33 +146,45 @@ class WorkflowRuns(
             val run = find(c, client, ref)
             val state = lockRun(c, run)
             when {
-                state.sealed ->
-                    protocol(
-                        c,
-                        run,
-                        "addendum",
-                        buildJsonObject {
-                            put("what", "cancel")
-                            put("principal", caller.principal)
-                        },
-                    )
+                state.sealed -> note(c, run, "addendum", "clock_timestamp()", caller) { put("what", "cancel") }
                 !state.cancelled -> {
                     c.exec(
                         "UPDATE automation.runs SET cancel_requested_at = clock_timestamp(), cancel_by = ? WHERE id = ?",
                         caller.principal,
                         run,
                     )
-                    // The mark's own time: the section's default is when this transaction began, before the wait for the lock.
-                    c.exec(
-                        "INSERT INTO automation.run_protocol (run, section, seq, payload, at) " +
-                            "SELECT id, 'cancel', 1, ?::jsonb, cancel_requested_at FROM automation.runs WHERE id = ?",
-                        buildJsonObject { put("principal", caller.principal) }.toString(),
-                        run,
-                    )
+                    note(c, run, "cancel", "cancel_requested_at", caller)
                 }
             }
             view(c, run)
         }
+    }
+
+    /**
+     * Keeps in the protocol that [caller] asked for the cancel. [at] is a time read with the run's lock: the section's
+     * default is when this transaction began, before it waited for the lock.
+     */
+    private fun note(
+        c: Connection,
+        run: UUID,
+        section: String,
+        at: String,
+        caller: Caller,
+        more: JsonObjectBuilder.() -> Unit = {},
+    ) {
+        c.exec(
+            "INSERT INTO automation.run_protocol (run, section, seq, payload, at) SELECT id, ?, " +
+                "(SELECT coalesce(max(seq), 0) + 1 FROM automation.run_protocol WHERE run = ? AND section = ?), " +
+                "?::jsonb, $at FROM automation.runs WHERE id = ?",
+            section,
+            run,
+            section,
+            buildJsonObject {
+                more()
+                put("principal", caller.principal)
+            }.toString(),
+            run,
+        )
     }
 
     /** The run of this client; to any other it is as unknown as one that nobody made. */
