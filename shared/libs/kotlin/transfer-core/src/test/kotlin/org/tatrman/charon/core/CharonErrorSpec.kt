@@ -47,6 +47,12 @@ class CharonErrorSpec :
             }
         }
 
+        "ByteCapExceeded says whose cap stopped the move" {
+            CharonError.ByteCapExceeded(9, 8).humanMessage shouldBe "Move bytes 9 exceeded per-move cap 8"
+            CharonError.ByteCapExceeded(9, 8, serverCap = true).humanMessage shouldBe
+                "Move bytes 9 exceeded the server's cap 8, which max_bytes can only lower"
+        }
+
         "toResponseMessage() carries the machine code, a UI-safe human message, and ERROR severity" {
             val err = CharonError.UnknownConnectionId("erp")
             val msg = err.toResponseMessage()

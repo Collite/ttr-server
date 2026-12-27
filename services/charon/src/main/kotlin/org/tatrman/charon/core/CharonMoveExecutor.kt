@@ -56,6 +56,8 @@ class CharonMoveExecutor(
     /** The worker-gateway factory (Phase 3). `null` ⇒ no worker edges; any
      *  `worker_df` request resolves to `WorkerEngineUnavailable`. */
     private val workerGatewayFactory: WorkerGatewayFactory? = null,
+    /** The server's cap for every target but Redis (`charon.move.max-bytes-default`). */
+    private val maxMoveBytes: Long = 128L * 1024L * 1024L,
 ) : MoveExecutor {
     /** Test wiring — takes a [RedisOps] mock directly. */
     constructor(
@@ -73,6 +75,7 @@ class CharonMoveExecutor(
         connectionRegistry: ConnectionRegistry? = null,
         dbProvider: DbConnectionProvider? = null,
         workerGatewayFactory: WorkerGatewayFactory? = null,
+        maxMoveBytes: Long = 128L * 1024L * 1024L,
     ) : this(
         s3Client,
         LettuceRedisOps(redisConnection),
@@ -82,6 +85,7 @@ class CharonMoveExecutor(
         connectionRegistry,
         dbProvider,
         workerGatewayFactory,
+        maxMoveBytes,
     )
 
     // Single parent allocator shared by every per-move endpoint
@@ -199,7 +203,7 @@ class CharonMoveExecutor(
                     )
                 } else {
                     val source = SeaweedEndpoint(s3Client, parentAllocator).apply { setLocation(srcBlob) }
-                    val target = SeaweedEndpoint(s3Client, parentAllocator).apply { setLocation(tgtBlob) }
+                    val target = seaweedTarget(tgtBlob, plan.options)
                     val result = pipeWithOptions(plan, src, tgt, source, target)
                     recordMetrics(plan.rpc, src.kind(), tgt.kind(), resultLabel(result), started)
                     result
@@ -209,15 +213,7 @@ class CharonMoveExecutor(
                 val srcBlob = src.seaweed
                 val tgtEntry = tgt.redis
                 val source = SeaweedEndpoint(s3Client, parentAllocator).apply { setLocation(srcBlob) }
-                val target =
-                    RedisEndpoint(
-                        redisOps,
-                        redisMaxValueBytes,
-                        redisDefaultTtlSeconds,
-                        parentAllocator,
-                    ).apply {
-                        setLocation(tgtEntry)
-                    }
+                val target = redisTarget(tgtEntry, plan.options)
                 val result = pipeWithOptions(plan, src, tgt, source, target)
                 recordMetrics(plan.rpc, src.kind(), tgt.kind(), resultLabel(result), started)
                 result
@@ -234,7 +230,7 @@ class CharonMoveExecutor(
                     ).apply {
                         setLocation(srcEntry)
                     }
-                val target = SeaweedEndpoint(s3Client, parentAllocator).apply { setLocation(tgtBlob) }
+                val target = seaweedTarget(tgtBlob, plan.options)
                 val result = pipeWithOptions(plan, src, tgt, source, target)
                 recordMetrics(plan.rpc, src.kind(), tgt.kind(), resultLabel(result), started)
                 result
@@ -276,15 +272,7 @@ class CharonMoveExecutor(
                         ).apply {
                             setLocation(srcEntry)
                         }
-                    val target =
-                        RedisEndpoint(
-                            redisOps,
-                            redisMaxValueBytes,
-                            redisDefaultTtlSeconds,
-                            parentAllocator,
-                        ).apply {
-                            setLocation(tgtEntry)
-                        }
+                    val target = redisTarget(tgtEntry, plan.options)
                     val result = pipeWithOptions(plan, src, tgt, source, target)
                     recordMetrics(plan.rpc, src.kind(), tgt.kind(), resultLabel(result), started)
                     result
@@ -420,12 +408,9 @@ class CharonMoveExecutor(
     ): Either<CharonError, Target> =
         when {
             loc.hasSeaweed() ->
-                Either.Right(SeaweedEndpoint(s3Client, parentAllocator).apply { setLocation(loc.seaweed) })
+                Either.Right(seaweedTarget(loc.seaweed, options))
             loc.hasRedis() ->
-                Either.Right(
-                    RedisEndpoint(redisOps, redisMaxValueBytes, redisDefaultTtlSeconds, parentAllocator)
-                        .apply { setLocation(loc.redis) },
-                )
+                Either.Right(redisTarget(loc.redis, options))
             loc.hasDbTable() -> {
                 val db = loc.dbTable
                 val reg = connectionRegistry ?: return Either.Left(CharonError.UnknownConnectionId(db.connectionId))
@@ -454,6 +439,25 @@ class CharonMoveExecutor(
             else -> Either.Left(CharonError.NotYetImplemented(MoveRpc.COPY))
         }
 
+    /** The cap of a move: a request can only lower the server's (`MoveOptions.max_bytes`). */
+    private fun capFor(
+        options: org.tatrman.transfer.v1.MoveOptions,
+        serverCap: Long,
+    ): Long = if (options.maxBytes > 0) minOf(options.maxBytes, serverCap) else serverCap
+
+    private fun redisTarget(
+        loc: org.tatrman.transfer.v1.RedisEntry,
+        options: org.tatrman.transfer.v1.MoveOptions,
+    ): RedisEndpoint =
+        RedisEndpoint(redisOps, capFor(options, redisMaxValueBytes), redisDefaultTtlSeconds, parentAllocator)
+            .apply { setLocation(loc) }
+
+    private fun seaweedTarget(
+        loc: org.tatrman.transfer.v1.SeaweedBlob,
+        options: org.tatrman.transfer.v1.MoveOptions,
+    ): SeaweedEndpoint =
+        SeaweedEndpoint(s3Client, parentAllocator, capFor(options, maxMoveBytes)).apply { setLocation(loc) }
+
     private fun pipeWithOptions(
         plan: Plan,
         src: org.tatrman.transfer.v1.Location,
@@ -461,22 +465,12 @@ class CharonMoveExecutor(
         source: org.tatrman.charon.core.Source,
         target: org.tatrman.charon.core.Target,
     ): Either<CharonError, MoveResult> {
+        val serverCap = if (tgt.hasRedis()) redisMaxValueBytes else maxMoveBytes
         val options =
             PipeOptions(
                 chunkRows = plan.options.chunkRows.takeIf { it > 0 } ?: 65536,
-                maxBytes =
-                    when {
-                        // The per-move byte cap. If the request
-                        // specifies one, use it (subject to the
-                        // server's own max). If not, the endpoint's
-                        // own cap applies: Redis targets are bounded
-                        // at `charon.redis.max-value-bytes` (per
-                        // review-006 R4 — the Stage 1.3 default of
-                        // 128 MiB was unsafe for Redis).
-                        plan.options.maxBytes.takeIf { it > 0 } != null -> plan.options.maxBytes
-                        tgt.hasRedis() -> redisMaxValueBytes
-                        else -> 128L * 1024L * 1024L
-                    },
+                maxBytes = capFor(plan.options, serverCap),
+                serverCap = capFor(plan.options, serverCap) == serverCap,
                 expectedSchemaFingerprint =
                     plan.options.expectedSchemaFingerprint.takeIf { it.isNotEmpty() },
             )

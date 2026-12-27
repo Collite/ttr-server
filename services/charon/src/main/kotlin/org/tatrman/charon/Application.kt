@@ -140,6 +140,7 @@ fun main() {
             connectionRegistry = connectionRegistry,
             dbProvider = dbProvider,
             workerGatewayFactory = workerFactory,
+            maxMoveBytes = config.getLong("charon.move.max-bytes-default"),
         )
     val service =
         CharonServiceImpl(

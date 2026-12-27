@@ -26,9 +26,11 @@ import java.sql.SQLException
  *     write attempted.
  *   - **Bounded memory** — chunks of `options.chunk_rows` rows
  *     (default 65536, contracts §6).
- *   - **Byte cap** — `options.max_bytes` (or server default) is checked
- *     per-batch; exceeding it → `CharonError.ByteCapExceeded`, target
- *     is unwound (the endpoint's `discard()` hook).
+ *   - **Byte cap** — the smaller of `options.max_bytes` and the server's cap
+ *     is checked per batch; exceeding it → `CharonError.ByteCapExceeded`,
+ *     target is unwound (the endpoint's `discard()` hook). A target that
+ *     sends one finished value checks that too ([ValueTooLargeException]):
+ *     every batch has a header there which the count here may not have.
  */
 object ArrowPipe {
     private val log = LoggerFactory.getLogger(ArrowPipe::class.java)
@@ -116,6 +118,7 @@ object ArrowPipe {
                             CharonError.ByteCapExceeded(
                                 bytes = byteCount + batchBytes,
                                 cap = options.maxBytes,
+                                serverCap = options.serverCap,
                             ),
                         )
                     }
@@ -160,6 +163,9 @@ object ArrowPipe {
             } catch (e: io.grpc.StatusRuntimeException) {
                 target.discard(writeReceipt)
                 throw e
+            } catch (e: ValueTooLargeException) {
+                target.discard(writeReceipt)
+                return Either.Left(CharonError.ByteCapExceeded(e.bytes, options.maxBytes, options.serverCap))
             } catch (e: WriteRefusedException) {
                 target.discard(writeReceipt)
                 return Either.Left(CharonError.WriteRefused(e.target, e.message.orEmpty()))
@@ -269,4 +275,6 @@ data class PipeOptions(
     /** When non-null, verified against the source's actual fingerprint
      *  before any bytes flow. */
     val expectedSchemaFingerprint: String? = null,
+    /** [maxBytes] is the server's cap and not the request's. */
+    val serverCap: Boolean = false,
 )

@@ -165,17 +165,23 @@ sealed class CharonError(
             grpcStatusCode = Code.NOT_FOUND,
         )
 
-    /** The move's bytes exceeded the per-move cap (`MoveOptions.max_bytes`
-     *  or the server default). The partial state, if any, is unwound —
+    /** The move's bytes exceeded the smaller of `MoveOptions.max_bytes` and
+     *  the server's cap for the target; [serverCap] tells that it was the
+     *  server's. The partial state, if any, is unwound —
      *  no visible partial object (S3 temp-key + rename, etc.). */
-    data class ByteCapExceeded(
-        val bytes: Long,
-        val cap: Long,
-    ) : CharonError(
-            code = "byte_cap_exceeded",
-            humanMessage = "Move bytes $bytes exceeded per-move cap $cap",
-            grpcStatusCode = Code.RESOURCE_EXHAUSTED,
-        )
+    data class ByteCapExceeded
+        @JvmOverloads
+        constructor(
+            val bytes: Long,
+            val cap: Long,
+            val serverCap: Boolean = false,
+        ) : CharonError(
+                code = "byte_cap_exceeded",
+                humanMessage =
+                    "Move bytes $bytes exceeded " +
+                        if (serverCap) "the server's cap $cap, which max_bytes can only lower" else "per-move cap $cap",
+                grpcStatusCode = Code.RESOURCE_EXHAUSTED,
+            )
 
     /** A worker rejected the op for resource exhaustion (a workspace cap —
      *  `workspace_cap_exceeded` — or similar). Distinct from the move's own
