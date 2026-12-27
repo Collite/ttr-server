@@ -51,7 +51,20 @@ class DecisionIsland(
      * and would miss a row of another candidate: for a key they are read whole.
      */
     val combined: Set<String>,
+    /** What finds the candidates; null when the manifest does not say it in a way that can be repeated. */
+    val candidates: CandidateSource?,
 )
+
+/** The rows of the candidates: those of one part, or of a statement over several. */
+sealed interface CandidateSource {
+    data class Part(
+        val name: String,
+    ) : CandidateSource
+
+    data class Combined(
+        val combine: ManifestCombine,
+    ) : CandidateSource
+}
 
 /** A recipe as loaded, with the text of every statement by its file. */
 class RecipePiece(
@@ -104,7 +117,21 @@ class RecipePiece(
                     .flatMap { it.outputs }
                     .flatMap { it.combine?.parts.orEmpty() }
                     .toSet(),
+                candidates(body),
             )
+        }
+
+        private fun candidates(body: RecipeBody): CandidateSource? {
+            val output =
+                body.islands
+                    .filter { it.name == body.recipe.roles.candidates }
+                    .flatMap { it.outputs }
+                    .singleOrNull() ?: return null
+            output.combine?.let { return CandidateSource.Combined(it) }
+            // Of one storage: the same statement is a part of the decision.
+            return body.recipe.parts
+                .firstOrNull { it.sha256 == output.sha256 }
+                ?.let { CandidateSource.Part(it.name) }
         }
     }
 }

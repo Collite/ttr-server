@@ -337,6 +337,33 @@ class DecisionsSpec :
             }
         }
 
+        "two candidates with one key, or one without a key, fail the decision, in every mode" {
+            val twice = listOf(listOf(1L, 10L, "active"), listOf(1L, 11L, "active"), listOf(2L, 20L, "active"))
+            val none = listOf(listOf(null, 10L, "active"), listOf(2L, 20L, "active"))
+            for (recipe in listOf("still_blocked", "notify_block")) {
+                failure { decide(PartsDoor(BLOCKS to twice), recipe) }.message shouldBe
+                    "the recipe $recipe finds two candidates with one block_id (duplicate-key)"
+                failure { decide(PartsDoor(BLOCKS to twice), recipe, mapOf("block_id" to 1L)) }.message shouldBe
+                    "the recipe $recipe finds two candidates with one block_id (duplicate-key)"
+                failure { decide(PartsDoor(BLOCKS to none), recipe) }.message shouldBe
+                    "the recipe $recipe finds a candidate without a block_id (null-key)"
+            }
+            // Of two storages: the candidates come from a join, which gives the block once for each earlier verdict.
+            val joined =
+                PartsDoor(
+                    WHOLE_BLOCKS to listOf(listOf(1L, 10L, "t", "active")),
+                    EARLIER to listOf(listOf("r1", 1L, 10L, "keep"), listOf("r2", 1L, 10L, "keep")),
+                )
+            failure { decide(joined, "block_before") }.message.orEmpty() shouldContain "(duplicate-key)"
+            // Without a customer no invoice is found, and nothing overdue would release the block.
+            val nobody =
+                PartsDoor(
+                    PAYMENT_BLOCKS to listOf(listOf(null, 10L, "active", 7L)),
+                    INVOICES to listOf(listOf(null, 7L, 100L, "9000.00".toBigDecimal())),
+                )
+            failure { decide(nobody, "release_payment_block") }.message.orEmpty() shouldContain "(null-key)"
+        }
+
         "the record has the reads, the instant, the parameters and the rows; for a key the whole explanation" {
             val door =
                 PartsDoor(

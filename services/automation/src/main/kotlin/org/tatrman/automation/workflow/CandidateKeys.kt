@@ -23,7 +23,7 @@ internal object CandidateKeys {
     }
 
     /** Of every row the values of its key, as they compare. */
-    private fun keysOf(
+    fun keysOf(
         table: Table,
         names: List<String>,
     ): List<List<Any?>> {

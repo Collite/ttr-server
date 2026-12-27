@@ -28,6 +28,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.CandidateSource
 import org.tatrman.automation.bundle.DecisionIsland
 import org.tatrman.automation.bundle.ManifestPart
 import org.tatrman.automation.bundle.ManifestRecipe
@@ -161,6 +162,7 @@ class Decisions(
                                 db.load(part.name, table)
                                 if (over()) throw late()
                             }
+                            known(candidates(parts, db))
                             db.query(ask.recipe.statement(island.combine.file), bindings)
                         }
                     }
@@ -178,6 +180,28 @@ class Decisions(
                     "explain" to explained(read),
                 ) + if (ask.key == null) emptyMap() else mapOf("inputs" to bounded(inputs(parts)))
             return Decided(verdicts, read.decided, record(more))
+        }
+
+        private fun candidates(
+            parts: Map<ManifestPart, Table>,
+            db: DuckDbCombiner,
+        ): Table =
+            when (val from = checkNotNull(island.candidates) { "nothing says what its candidates are" }) {
+                is CandidateSource.Part -> parts.entries.first { it.key.name == from.name }.value
+                is CandidateSource.Combined -> db.query(ask.recipe.statement(from.combine.file), bindings)
+            }
+
+        /** A candidate is known by its key: with a key twice, or without one, a decision would be about the wrong one. */
+        private fun known(candidates: Table) {
+            val key = recipe.keyColumns
+            val keys = CandidateKeys.keysOf(CandidateKeys.narrowed(candidates, ask.key), key)
+            val named = key.joinToString(" and ")
+            if (keys.any { null in it }) {
+                throw ValueException("the recipe ${ask.name} finds a candidate without a $named (null-key)")
+            }
+            if (keys.distinct().size < keys.size) {
+                throw ValueException("the recipe ${ask.name} finds two candidates with one $named (duplicate-key)")
+            }
         }
 
         private fun over() = System.nanoTime() - end >= 0
