@@ -20,7 +20,9 @@ import kotlinx.serialization.json.put
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
@@ -54,10 +56,7 @@ class DecideStepsSpec :
         }
 
         /** Every run is, as admission leaves it, one of a deployment that runs as its caller. */
-        fun served(
-            door: PartsDoor,
-            block: (BundleReplica) -> Unit,
-        ) {
+        fun asCaller(block: () -> Unit) {
             ledger(
                 "CREATE OR REPLACE FUNCTION automation.as_caller() RETURNS trigger LANGUAGE plpgsql AS " +
                     "'BEGIN NEW.deployment := ''release_blocked_order''; NEW.mode := ''caller''; RETURN NEW; END'",
@@ -67,14 +66,21 @@ class DecideStepsSpec :
                     "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
             )
             try {
-                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers(door)).use {
-                    it.refresh()
-                    it.rig.engine.start()
-                    block(it)
-                }
+                block()
             } finally {
                 // After the engine is closed: a step in flight would wait for the table behind this, and this for the step.
                 ledger("DROP FUNCTION automation.as_caller() CASCADE")
+            }
+        }
+
+        fun served(
+            door: PartsDoor,
+            block: (BundleReplica) -> Unit,
+        ) = asCaller {
+            BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers(door)).use {
+                it.refresh()
+                it.rig.engine.start()
+                block(it)
             }
         }
 
@@ -326,56 +332,107 @@ class DecideStepsSpec :
             }
         }
 
-        "a decision interrupted on one instance is made again on the other, with one row for each candidate" {
-            val door =
-                PartsDoor(
-                    STOCK_BLOCKS to listOf(listOf(1L, 10L, "active", null), listOf(2L, 20L, "active", true)),
-                    MISSING to listOf(listOf(2L, 7L, 3L)),
-                )
+        /**
+         * The first instance reads `first` and is held there; the second reads `second` and ends the step. Then the first
+         * goes on, tries to end the step too, and is closed; only after that [check] looks. The steps behind the decision
+         * wait until then, so where there is one the run is not sealed yet.
+         */
+        fun overtaken(
+            workflow: String,
+            key: String,
+            first: PartsDoor,
+            second: PartsDoor,
+            check: (BundleReplica, UUID, proceed: () -> Unit) -> Unit,
+        ) = asCaller {
             val reading = CountDownLatch(1)
             val go = CountDownLatch(1)
-            served(door) { a ->
-                BundleReplica("r1", performers = performers(door)).use { b ->
-                    // The first instance never comes to its answer, however often it takes the step up again.
-                    door.onRead = { read ->
-                        val by =
-                            b.rig.rows("SELECT replica FROM automation.effects WHERE run_id = ?", read.run) {
-                                it.getString(1)
-                            }
-                        if (by.first() == "r0") {
-                            reading.countDown()
-                            // What a long pause, or a cut to the database, does to an instance that lives.
-                            b.rig.execute(
-                                "UPDATE engine.act_ru_job SET lock_owner_ = NULL, lock_exp_time_ = NULL " +
-                                    "WHERE type_ <> 'timer'",
-                            )
-                            go.await(30, TimeUnit.SECONDS)
+            val behind = CountDownLatch(1)
+
+            fun Performers.withLet(before: () -> Unit): Performers =
+                object : Performers by this {
+                    override fun within(bundle: Bundle) = this@withLet.within(bundle).withLet(before)
+
+                    override fun of(kind: String): Performer {
+                        val performer = this@withLet.of(kind)
+                        if (kind != WorkflowStep.LET) return performer
+                        return Performer { piece, step, call ->
+                            before()
+                            performer.perform(piece, step, call)
                         }
                     }
-                    try {
-                        val run = a.ask("decide_blocks", """{"order": 10}""")
+                }
+            val there = performers(second).withLet { behind.await(60, TimeUnit.SECONDS) }
+            BundleReplica("r1", performers = there).use { b ->
+                first.onRead = {
+                    reading.countDown()
+                    // What a long pause, or a cut to the database, does to an instance that lives.
+                    b.rig.execute(
+                        "UPDATE engine.act_ru_job SET lock_owner_ = NULL, lock_exp_time_ = NULL WHERE type_ <> 'timer'",
+                    )
+                    go.await(60, TimeUnit.SECONDS)
+                }
+                val here = performers(first).withLet { error("this instance ends no step") }
+                lateinit var run: UUID
+                try {
+                    BundleReplica("r0", { WorkflowBundles.checkout(dir) }, here).use { a ->
+                        a.refresh()
+                        a.rig.engine.start()
+                        run = a.ask(workflow, key)
                         reading.await(20, TimeUnit.SECONDS) shouldBe true
                         b.bundles.follow()
                         b.rig.engine.start()
-                        val result = b.rig.sealed(run)
-                        result.text("status") shouldBe "done"
-                        val rows = b.verdicts(run)
-                        rows.map { it.split(" | ").subList(1, 5) } shouldContainExactly
-                            listOf(
-                                listOf("""{"block_id": 1}""", "0", "release", "every line is in stock"),
-                                listOf("""{"block_id": 2}""", "0", "release", "the customer agreed to a substitute"),
-                            )
-                        b.steps(run).first().split(' ')[1] shouldBe "r1"
-                        // The first one's answer comes now, and changes nothing.
-                        go.countDown()
-                        b.rig.engineIsEmpty()
-                        b.verdicts(run) shouldBe rows
-                        b.rig.result(run) shouldBe result
-                        b.protocol(run, "step").count { it.text("step") == "verdicts" } shouldBe 1
-                    } finally {
+                        await("the other instance ends the step", Duration.ofSeconds(40)) {
+                            b.rig.journal(run).firstOrNull { " finished ok" in it }
+                        }
                         go.countDown()
                     }
+                    check(b, run) { behind.countDown() }
+                } finally {
+                    go.countDown()
+                    behind.countDown()
                 }
+            }
+        }
+
+        "a decision interrupted on one instance is made again on the other, with one row for each candidate" {
+            val blocks = STOCK_BLOCKS to listOf(listOf(1L, 10L, "active", null), listOf(2L, 20L, "active", true))
+            overtaken(
+                "decide_blocks",
+                """{"order": 10}""",
+                PartsDoor(blocks, MISSING to emptyList()),
+                PartsDoor(blocks, MISSING to listOf(listOf(2L, 7L, 3L))),
+            ) { b, run, _ ->
+                b.rig.sealed(run).text("status") shouldBe "done"
+                b.steps(run).single().split(' ')[1] shouldBe "r1"
+                b.verdicts(run).map { it.split(" | ").subList(1, 5) } shouldContainExactly
+                    listOf(
+                        listOf("""{"block_id": 1}""", "0", "release", "every line is in stock"),
+                        listOf("""{"block_id": 2}""", "0", "release", "the customer agreed to a substitute"),
+                    )
+                b.protocol(run, "step").count { it.text("step") == "verdicts" } shouldBe 1
+            }
+        }
+
+        "an evaluation that another instance has overtaken changes nothing, also while the run goes on" {
+            overtaken(
+                "decide_state",
+                """{"block": 1}""",
+                PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "removed"))),
+                PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active"))),
+            ) { b, run, proceed ->
+                b.rig.result(run) shouldBe null
+                b.steps(run).first().split(' ')[1] shouldBe "r1"
+                b.verdicts(run) shouldContainExactly
+                    listOf("""verdict | {"block_id": 1} | 0 | active | the block is active | {} | -""")
+                b.protocol(run, "step").count { it.text("step") == "verdict" } shouldBe 1
+                proceed()
+                await("the engine goes on with the steps behind it", Duration.ofSeconds(40)) {
+                    b.rig.execute(
+                        "UPDATE engine.act_ru_job SET duedate_ = NULL, lock_exp_time_ = NULL, lock_owner_ = NULL " +
+                            "WHERE type_ <> 'timer' AND retries_ > 0 AND lock_owner_ IS DISTINCT FROM 'r1'",
+                    )
+                    b.rig.result(run)
+                }.getValue("returned") shouldBe json("""{"route": "active", "because": "the block is active"}""")
             }
         }
 
