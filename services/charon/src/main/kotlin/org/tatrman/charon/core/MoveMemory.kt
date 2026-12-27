@@ -48,6 +48,10 @@ class MoveMemory(
     // What large moves may take outside the heap together. The rest is for the line to Redis and for small tables.
     private val outsideUnits = units(directBytes * 4 / 7)
     private val outside = Semaphore(outsideUnits, true)
+
+    // A part of that rest, for small moves of known size. They wait for each other here, and never for a large one.
+    private val smallUnits = units(directBytes / 8).coerceAtLeast(1)
+    private val small = Semaphore(smallUnits, true)
     private val lost = AtomicLong()
     private val moves = AtomicLong()
 
@@ -74,6 +78,7 @@ class MoveMemory(
         val allocator: BufferAllocator = this@MoveMemory.allocator.newChildAllocator(name, 0, Long.MAX_VALUE)
         private var held = 0
         private var heldOutside = 0
+        private var heldSmall = 0
 
         // Of the call that asked for the move; the move may go on in other threads.
         private val caller = Context.current()
@@ -121,6 +126,14 @@ class MoveMemory(
             heldOutside = wanted
         }
 
+        /** The same for a small move, which has a count of its own and so passes the large ones that wait. */
+        fun reserveSmall(bytes: Long) {
+            val wanted = units(bytes).coerceAtMost(smallUnits)
+            if (wanted <= heldSmall) return
+            take(small, wanted - heldSmall, wait = heldSmall == 0)
+            heldSmall = wanted
+        }
+
         /**
          * The same for a table that turns out to be large while it is read: all of [bytes] or nothing, and no wait,
          * for it has rows and a connection. It does not pass those that wait already. Because all that the table can
@@ -150,7 +163,7 @@ class MoveMemory(
                     else -> waitFor(from, more)
                 }
             val waited = System.nanoTime() - asked
-            if (from === outside) outsideWait += waited else heapWait += waited
+            if (from === room) heapWait += waited else outsideWait += waited
             if (!got) {
                 throw NoRoomException("${more.toLong() * UNIT} bytes more are needed, other moves hold the memory")
             }
@@ -191,6 +204,8 @@ class MoveMemory(
                 held = 0
                 outside.release(heldOutside)
                 heldOutside = 0
+                small.release(heldSmall)
+                heldSmall = 0
             }
         }
     }

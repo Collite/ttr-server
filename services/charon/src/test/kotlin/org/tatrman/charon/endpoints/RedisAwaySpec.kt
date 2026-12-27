@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
+import io.netty.buffer.UnpooledHeapByteBuf
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
@@ -232,6 +233,25 @@ class RedisAwaySpec :
                     eventually(20.seconds) { ops.get("one".toByteArray())?.let(::String) shouldBe "value of one" }
                 }
             }
+        }
+
+        "a write that breaks on one line is not called unsent while another line writes it" {
+            val write = LentWrite("script".toByteArray(), listOf("k".toByteArray()), listOf("value".toByteArray()))
+            var askedInBetween: Boolean? = null
+            val buffer =
+                object : UnpooledHeapByteBuf(UnpooledByteBufAllocator.DEFAULT, 16, 1_000) {
+                    override fun ensureWritable(bytes: Int): ByteBuf {
+                        if (askedInBetween == null) {
+                            // The other line has room for nothing.
+                            runCatching { write.encode(Unpooled.buffer(1, 1)) }.isFailure shouldBe true
+                            askedInBetween = write.neverSent
+                        }
+                        return super.ensureWritable(bytes)
+                    }
+                }
+            write.encode(buffer)
+            askedInBetween shouldBe false
+            write.neverSent shouldBe false
         }
 
         "after a silence Redis is asked first, and nothing is sent until it answers again" {

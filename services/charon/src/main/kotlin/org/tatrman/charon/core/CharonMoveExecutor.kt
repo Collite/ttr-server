@@ -28,8 +28,11 @@ private val log = LoggerFactory.getLogger(CharonMoveExecutor::class.java)
 /** What a worker's frame takes on the heap before it is read. */
 private const val FRAME_START_BYTES = 8L * 1024L * 1024L
 
-/** What a table may take outside the heap before it has to ask for room. */
-private const val SMALL_TABLE_BYTES = 16L * 1024L * 1024L
+/** What a move may take outside the heap before it has to ask for room there. */
+private const val SMALL_MOVE_BYTES = 16L * 1024L * 1024L
+
+/** A value of this size takes few and small buffers, so the extra below is not counted for it. */
+private const val TINY_VALUE_BYTES = 1024L * 1024L
 
 /** Beside the value itself: the last step of a buffer that grows, and small buffers. */
 private const val OUTSIDE_EXTRA_BYTES = 5L * 1024L * 1024L
@@ -45,7 +48,7 @@ private class GrowingTable(
         root: VectorSchemaRoot,
     ) {
         target.writeBatch(receipt, root)
-        if (share.allocator.allocatedMemory > SMALL_TABLE_BYTES && !share.tryOutside(room)) throw OutgrownException()
+        if (share.allocator.allocatedMemory > SMALL_MOVE_BYTES && !share.tryOutside(room)) throw OutgrownException()
     }
 }
 
@@ -393,8 +396,17 @@ class CharonMoveExecutor(
             return
         }
         val size = source.size() ?: return
-        // Outside the heap first, always: who waits for room on the heap then has all it needs beside it.
-        share.reserveOutside(outsideFor(minOf(size, cap)))
+        // Nothing there: that is the answer, however full the memory is.
+        if (size == 0L) return
+        // Outside the heap first, always: who waits for room on the heap then has all it needs beside it. Small values
+        // have room of their own there, or each would wait behind every large move that waits.
+        val value = minOf(size, cap)
+        val outside = outsideFor(value)
+        if (outside > SMALL_MOVE_BYTES) {
+            share.reserveOutside(outside)
+        } else {
+            share.reserveSmall(if (value > TINY_VALUE_BYTES) outside else value + value / 8)
+        }
         // A table gets its rows in small parts. For the others the value is built once more, about as large.
         val finished = if (tgt.hasDbTable()) 0 else minOf(size + size / 64 + 4096, cap)
         // The value read from Redis is let go before the finished one is built.

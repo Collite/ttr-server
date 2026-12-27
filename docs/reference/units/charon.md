@@ -139,7 +139,8 @@ that is sent counts, the schema before each batch included.
 
 **Memory.** All moves share the memory of the pod, in two counts: one on the Java heap, for whole values, and one outside
 it, for Arrow's batches and for what the connection to Redis takes. A move whose source is a blob asks for its size first,
-and waits until there is room in both before it reads anything, so it holds nothing while it waits. A worker's frame waits
+and waits until there is room in both before it reads anything, so it holds nothing while it waits. A blob
+that is not there is answered at once, however full the memory is. A worker's frame waits
 for a first 8 MiB on the heap; a larger one asks for more as it is read, and is refused if there is none.
 
 The size of a table is not known beforehand. A table that takes up to 16 MiB outside the heap is read at once. A larger
@@ -149,8 +150,10 @@ move at most, and nothing was written before it. A table that changes between th
 it, and so do the row count and the fingerprint in the answer. The connection to the database goes back to its pool after
 the last row, before the value is built and sent.
 
-Room outside the heap is given first come, first served, to tables and to values alike; only moves of up to 1 MiB pass. A
-large move that waits is so not overtaken by smaller ones that would fit earlier. `max_bytes` in the request lowers the
+Room is given first come, first served, to tables and to values alike, so a large move that waits is not overtaken by
+smaller ones that would fit earlier. Outside the heap, stored values of up to about 9.7 MiB have a part of their own, an eighth of
+the whole: there they wait for each other and never for a large move. Small tables ask for no room at all. On the heap
+values of up to 1 MiB pass, and a larger one waits behind those that came first. `max_bytes` in the request lowers the
 size cap, and with it the room a large table takes: two with a low one can be read at the same time.
 
 The wait for memory ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until then the
