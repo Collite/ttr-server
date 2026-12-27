@@ -21,8 +21,12 @@ import org.apache.arrow.vector.VarCharVector
 import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.ipc.ArrowReader
 import org.apache.arrow.vector.types.pojo.Schema
+import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 import java.sql.ResultSet
+import java.sql.SQLException
+
+private val log = LoggerFactory.getLogger(JdbcArrowReader::class.java)
 
 /**
  * A streaming [ArrowReader] over a JDBC `ResultSet` (charon/contracts.md §5
@@ -72,6 +76,8 @@ class JdbcArrowReader(
         // Asked first, so that the end of the table costs no buffers.
         if (!next()) {
             root.rowCount = 0
+            // The value is still to be built and sent, and may wait for memory. The connection is not needed for that.
+            giveBackEarly()
             return false
         }
         val rows = allocate(root, texts)
@@ -97,7 +103,19 @@ class JdbcArrowReader(
         return true
     }
 
-    private fun next(): Boolean = withinDriverLimit { rs.next() }
+    private fun next(): Boolean = !givenBack && withinDriverLimit { rs.next() }
+
+    private var givenBack = false
+
+    private fun giveBackEarly() {
+        if (givenBack) return
+        try {
+            closeReadSource()
+        } catch (e: SQLException) {
+            // All rows are here. A connection that fails to close does not change them.
+            log.warn("closing the rows of a table failed after the last one: {}", e.message)
+        }
+    }
 
     /** Takes the buffers for the next batch, and says how many rows it may have. */
     private fun allocate(
@@ -239,6 +257,8 @@ class JdbcArrowReader(
     }
 
     override fun closeReadSource() {
+        if (givenBack) return
+        givenBack = true
         try {
             rs.close()
         } finally {

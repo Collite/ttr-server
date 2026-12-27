@@ -44,6 +44,11 @@ class MoveMemory(
 
     // Fair: a large move gets its turn, small ones do not pass it for ever.
     private val room = Semaphore(allUnits, true)
+
+    // What large moves may take outside the heap together. The rest is for the line to Redis and for small tables.
+    private val outsideUnits = units(directBytes * 4 / 7)
+    private val outside = Semaphore(outsideUnits, true)
+    private val turn = Semaphore(1, true)
     private val lost = AtomicLong()
     private val moves = AtomicLong()
 
@@ -69,41 +74,100 @@ class MoveMemory(
     ) : AutoCloseable {
         val allocator: BufferAllocator = this@MoveMemory.allocator.newChildAllocator(name, 0, Long.MAX_VALUE)
         private var held = 0
+        private var heldOutside = 0
+
+        /** Whether this move has the one turn for large tables. */
+        var hasTurn = false
+            private set
 
         // Of the call that asked for the move; the move may go on in other threads.
         private val caller = Context.current()
+
+        // All waits of this move together.
+        private var waitLeft = TimeUnit.MILLISECONDS.toNanos(waitMillis)
 
         /**
          * Raises what this move holds to [bytes]. A move that holds nothing yet waits for its turn; one that holds
          * something does not, or two of them could wait for each other for ever. A move that needs more than there is
          * for all takes everything, so it runs alone.
          *
-         * Memory is not all that a move waits for. A move out of a table keeps its connection while it waits here, and
-         * one into a table keeps its memory while it waits for a connection. If they share a pool, each can wait for the
-         * other, until the first of the two limits ends it (30 seconds each, by default).
+         * Memory is not all that a move waits for. A move into a table keeps its memory while it waits for a
+         * connection. A move out of a table has given its connection back when it waits here, see [takeTurn].
          */
         fun reserve(bytes: Long) {
             val wanted = units(bytes).coerceAtMost(allUnits)
-            val more = wanted - held
-            if (more <= 0) return
-            val got =
-                when {
-                    held > 0 -> room.tryAcquire(more)
-                    // A small one may pass those that wait: it hardly delays them.
-                    more <= SMALL_UNITS && room.tryAcquire(more) -> true
-                    else -> waitFor(more)
-                }
-            if (!got) {
-                throw NoRoomException("${more.toLong() * UNIT} bytes more are needed, other moves hold the memory")
-            }
+            if (wanted <= held) return
+            take(room, wanted - held, wait = held == 0)
             held = wanted
         }
 
-        private fun waitFor(more: Int): Boolean {
-            val left = caller.deadline?.timeRemaining(TimeUnit.MILLISECONDS) ?: Long.MAX_VALUE
-            val got = room.tryAcquire(more, minOf(waitMillis, left), TimeUnit.MILLISECONDS)
+        /** The same outside the heap. Who needs both kinds asks for this one first, so that no two wait for each other. */
+        fun reserveOutside(bytes: Long) {
+            val wanted = units(bytes).coerceAtMost(outsideUnits)
+            if (wanted <= heldOutside) return
+            take(outside, wanted - heldOutside, wait = heldOutside == 0)
+            heldOutside = wanted
+        }
+
+        /**
+         * Waits for the turn for large tables, and then for [bytes] outside the heap. How large a table is shows only
+         * while it is read, so two that grow beside each other could each stand in the other's way until both fail.
+         * To be called before anything is read: who waits here holds no rows and no connection.
+         */
+        fun takeTurn(bytes: Long) {
+            check(!hasTurn && heldOutside == 0)
+            take(turn, 1, wait = true)
+            hasTurn = true
+            reserveOutside(bytes)
+        }
+
+        /** The same for a move that has rows already: without a wait, all or nothing. */
+        fun tryTurn(bytes: Long): Boolean {
+            if (hasTurn) return true
+            if (!turn.tryAcquire()) return false
+            val units = units(bytes).coerceAtMost(outsideUnits)
+            if (!outside.tryAcquire(units)) {
+                turn.release()
+                return false
+            }
+            hasTurn = true
+            heldOutside = units
+            return true
+        }
+
+        private fun take(
+            from: Semaphore,
+            more: Int,
+            wait: Boolean,
+        ) {
+            val got =
+                when {
+                    !wait -> from.tryAcquire(more)
+                    // A small one may pass those that wait: it hardly delays them.
+                    from !== turn && more <= SMALL_UNITS && from.tryAcquire(more) -> true
+                    else -> waitFor(from, more)
+                }
+            if (!got) {
+                throw NoRoomException(
+                    if (from === turn) {
+                        "another large table is being read"
+                    } else {
+                        "${more.toLong() * UNIT} bytes more are needed, other moves hold the memory"
+                    },
+                )
+            }
+        }
+
+        private fun waitFor(
+            from: Semaphore,
+            more: Int,
+        ): Boolean {
+            val start = System.nanoTime()
+            val callerLeft = caller.deadline?.timeRemaining(TimeUnit.NANOSECONDS) ?: Long.MAX_VALUE
+            val got = from.tryAcquire(more, minOf(waitLeft, callerLeft), TimeUnit.NANOSECONDS)
+            waitLeft = (waitLeft - (System.nanoTime() - start)).coerceAtLeast(0)
             if (got && caller.isCancelled) {
-                room.release(more)
+                from.release(more)
                 throw NoRoomException("the caller has gone while the move waited")
             }
             return got
@@ -127,6 +191,10 @@ class MoveMemory(
                 // Also when the lines above fail, for lack of memory for example: other moves wait for this room.
                 room.release(held)
                 held = 0
+                outside.release(heldOutside)
+                heldOutside = 0
+                if (hasTurn) turn.release()
+                hasTurn = false
             }
         }
     }
@@ -165,10 +233,17 @@ class NoRoomException(
     message: String,
 ) : RuntimeException(message)
 
+/** A table turned out to be large, and another large one is being read. Nothing is written yet, so it can start again. */
+class TurnTakenException : RuntimeException("another large table is being read")
+
 /** Whether memory was the reason, on the heap or outside it. */
 internal fun isOutOfMemory(e: Throwable): Boolean =
     generateSequence(e) { it.cause }
         .take(10)
         .any {
-            it is OutOfMemoryError || it is OutOfMemoryException || it is NoRoomException || it is RowsTooWideException
+            it is OutOfMemoryError ||
+                it is OutOfMemoryException ||
+                it is NoRoomException ||
+                it is RowsTooWideException ||
+                it is TurnTakenException
         }

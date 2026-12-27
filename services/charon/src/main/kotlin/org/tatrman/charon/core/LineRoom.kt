@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.core
 
+import io.netty.util.internal.PlatformDependent
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.OutOfMemoryException
 import java.util.concurrent.TimeUnit
@@ -87,15 +88,26 @@ class LineRoom internal constructor(
         val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis)
         while (true) {
             try {
-                return all.newChildAllocator("redis-line", bytes, bytes)
+                val taken = all.newChildAllocator("redis-line", bytes, bytes)
+                if (javaHasRoomFor(bytes)) return taken
+                taken.close()
             } catch (e: OutOfMemoryException) {
                 if (bytes > all.limit) throw e
-                if (System.nanoTime() - end >= 0) {
-                    throw NoRoomException("$bytes bytes more are needed for the line to Redis, other moves hold them")
-                }
-                Thread.sleep(POLL_MILLIS)
             }
+            if (System.nanoTime() - end >= 0) {
+                throw NoRoomException("$bytes bytes more are needed for the line to Redis, other moves hold them")
+            }
+            Thread.sleep(POLL_MILLIS)
         }
+    }
+
+    /**
+     * The pool of the batches also holds blocks that are partly used, or free for the next batch. The count does not see
+     * them, but Java's limit does. Both Arrow and the client take their memory through this one library.
+     */
+    private fun javaHasRoomFor(bytes: Long): Boolean {
+        val used = PlatformDependent.usedDirectMemory()
+        return used < 0 || PlatformDependent.maxDirectMemory() - used >= bytes
     }
 
     companion object {

@@ -22,9 +22,21 @@ internal class LentWrite(
     private var lent: Pair<ByteArray, List<ByteArray>>? = script to values
     private val valueCount = values.size
 
+    @Volatile
+    private var begun = false
+
+    // Only the client's own thread writes commands into its buffers.
+    private var whole = false
+
     fun takeBack() {
         lent = null
     }
+
+    /**
+     * Asked after [takeBack]: whether the values were never in a whole command. The client sends nothing of a command
+     * that breaks while it is written into the buffer, so Redis cannot have got them.
+     */
+    val neverSent: Boolean get() = !begun
 
     override fun count(): Int = 2 + keys.size + valueCount
 
@@ -34,6 +46,17 @@ internal class LentWrite(
      * gets a script that does nothing.
      */
     override fun encode(buf: ByteBuf) {
+        // Before the values are looked at: who takes them back and then sees this unset knows that they are not used.
+        begun = true
+        try {
+            encodeWhole(buf)
+            whole = true
+        } finally {
+            begun = whole
+        }
+    }
+
+    private fun encodeWhole(buf: ByteBuf) {
         val (script, values) = lent ?: (NOTHING to List(valueCount) { ByteArray(0) })
         val count = keys.size.toString().toByteArray()
         // At once: a buffer that grows with the value is there twice each time.

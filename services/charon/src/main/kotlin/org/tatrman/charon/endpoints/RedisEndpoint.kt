@@ -8,6 +8,7 @@ import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
 import org.tatrman.charon.core.WriteRefusedException
+import org.tatrman.charon.core.isOutOfMemory
 import io.lettuce.core.RedisChannelHandler
 import io.lettuce.core.RedisClient
 import io.lettuce.core.RedisCommandExecutionException
@@ -73,6 +74,11 @@ interface RedisOps {
     fun pttl(key: ByteArray): Long
 }
 
+/** Memory ran out before the command was whole, so Redis got nothing of it. */
+class NotSentException(
+    cause: Throwable,
+) : RuntimeException("not sent to Redis: ${cause.message}", cause)
+
 /** The production impl — thin delegates onto Lettuce's sync commands. */
 class LettuceRedisOps internal constructor(
     private val connection: StatefulRedisConnection<ByteArray, ByteArray>,
@@ -132,6 +138,10 @@ class LettuceRedisOps internal constructor(
             if (lostLines.get() == before) throw e
             // Lettuce sends a write without an answer again on the next line. This refusal is the repeat's.
             throw RedisException("the connection was lost during the write, the repeat was refused: ${e.message}", e)
+        } catch (e: Throwable) {
+            write.takeBack()
+            if (write.neverSent && isOutOfMemory(e)) throw NotSentException(e)
+            throw e
         } finally {
             write.takeBack()
         }
@@ -336,7 +346,7 @@ class RedisEndpoint(
             throw WriteRefusedException(r.key, e)
         } catch (e: Throwable) {
             // No room for the line: the command never went out.
-            if (!sending) throw e
+            if (!sending || e is NotSentException) throw e
             throw CommitUnknownException(r.key, e)
         }
         return CommitReceipt(key = r.key)

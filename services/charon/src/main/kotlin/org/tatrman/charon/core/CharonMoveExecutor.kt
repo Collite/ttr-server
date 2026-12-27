@@ -8,6 +8,8 @@ import org.tatrman.charon.endpoints.RedisEndpoint
 import org.tatrman.charon.endpoints.RedisOps
 import org.tatrman.charon.endpoints.SeaweedEndpoint
 import org.tatrman.charon.endpoints.WorkerEndpoint
+import org.apache.arrow.memory.OutOfMemoryException
+import org.apache.arrow.vector.VectorSchemaRoot
 import io.lettuce.core.api.StatefulRedisConnection
 import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.MeterRegistry
@@ -25,6 +27,27 @@ private val log = LoggerFactory.getLogger(CharonMoveExecutor::class.java)
 
 /** What a worker's frame takes on the heap before it is read. */
 private const val FRAME_START_BYTES = 8L * 1024L * 1024L
+
+/** What a table may take outside the heap without the turn for large ones. */
+private const val SMALL_TABLE_BYTES = 16L * 1024L * 1024L
+
+/** Beside the value itself: the last step of a buffer that grows, and small buffers. */
+private const val OUTSIDE_EXTRA_BYTES = 5L * 1024L * 1024L
+
+/** Takes the batches of a table. When they outgrow the small share, the move needs the turn, or has to start again. */
+private class OneLargeTable(
+    private val target: Target,
+    private val share: MoveMemory.Share,
+    private val room: Long,
+) : Target by target {
+    override fun writeBatch(
+        receipt: Any,
+        root: VectorSchemaRoot,
+    ) {
+        target.writeBatch(receipt, root)
+        if (share.allocator.allocatedMemory > SMALL_TABLE_BYTES && !share.tryTurn(room)) throw TurnTakenException()
+    }
+}
 
 /**
  * The Stage 1.3 real executor — Seaweed (Stage 1.2) + Redis (Stage 1.3)
@@ -290,8 +313,22 @@ class CharonMoveExecutor(
         tgt: Location,
     ): Either<CharonError, MoveResult> {
         var answer: Either<CharonError, MoveResult>? = null
+
+        fun once(prepare: (MoveMemory.Share) -> Unit = {}) =
+            memory.open().use { share ->
+                prepare(share)
+                moveWith(share, plan, src, tgt).also { answer = it }
+            }
         return try {
-            memory.open().use { share -> moveWith(share, plan, src, tgt).also { answer = it } }
+            try {
+                once()
+            } catch (e: Exception) {
+                if (answer != null || !startsAgain(e, src, tgt)) throw e
+                // Its rows and its connection are given back, and nothing was written. Once only: this time it has the
+                // turn and the room before it reads. The table is read anew, so the move is this second read alone.
+                log.info("a large table is read again from the start, when its turn has come")
+                once { it.takeTurn(outsideFor(capOf(plan, tgt))) }
+            }
         } catch (e: Throwable) {
             // Failed while the memory was given back: what became of the data is known already.
             answer?.let { return it }
@@ -304,6 +341,30 @@ class CharonMoveExecutor(
             Either.Left(CharonError.MemoryExhausted(othersHoldIt, e.message.orEmpty()))
         }
     }
+
+    private fun capOf(
+        plan: Plan,
+        tgt: Location,
+    ): Long = capFor(plan.options, if (tgt.hasRedis()) redisMaxValueBytes else maxMoveBytes)
+
+    /** Only a table grows without telling its size before. Into another table the rows pass through in small parts. */
+    private fun mayNeedTurn(
+        src: Location,
+        tgt: Location,
+    ): Boolean = src.hasDbTable() && !tgt.hasDbTable()
+
+    private fun startsAgain(
+        e: Exception,
+        src: Location,
+        tgt: Location,
+    ): Boolean =
+        mayNeedTurn(src, tgt) &&
+            generateSequence<Throwable>(e) { it.cause }
+                .take(10)
+                .any { it is TurnTakenException || it is OutOfMemoryException }
+
+    /** The batches of a value of [size] bytes as the pool stores them, or the value while it goes to Redis. */
+    private fun outsideFor(size: Long): Long = size + size / 8 + OUTSIDE_EXTRA_BYTES
 
     /** Takes the room that the move will need, as far as the source can tell, before anything is read. */
     private fun reserve(
@@ -320,6 +381,8 @@ class CharonMoveExecutor(
             return
         }
         val size = source.size() ?: return
+        // Outside the heap first, always: who waits for room on the heap then has all it needs beside it.
+        share.reserveOutside(outsideFor(minOf(size, cap)))
         // A table gets its rows in small parts. For the others the value is built once more, about as large.
         val finished = if (tgt.hasDbTable()) 0 else minOf(size + size / 64 + 4096, cap)
         // The value read from Redis is let go before the finished one is built.
@@ -332,7 +395,7 @@ class CharonMoveExecutor(
         src: Location,
         tgt: Location,
     ): Either<CharonError, MoveResult> {
-        val cap = capFor(plan.options, if (tgt.hasRedis()) redisMaxValueBytes else maxMoveBytes)
+        val cap = capOf(plan, tgt)
         val source =
             when (val s = buildSource(src, plan.options.chunkRows, cap, share)) {
                 is Either.Left -> return s
@@ -341,7 +404,8 @@ class CharonMoveExecutor(
         val target =
             when (val t = buildTarget(tgt, plan.options, share)) {
                 is Either.Left -> return t
-                is Either.Right -> t.value
+                is Either.Right ->
+                    if (mayNeedTurn(src, tgt)) OneLargeTable(t.value, share, outsideFor(cap)) else t.value
             }
         try {
             reserve(share, source, src, tgt, cap)
