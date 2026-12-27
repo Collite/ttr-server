@@ -70,6 +70,23 @@ A temporary object that cannot be deleted does not fail the move: charon logs it
 `<key>.tmp.<uuid>`. An object and its retention tag appear in one step: a tag that the store refuses fails the move with
 `write_refused`, and an older object under the key stays.
 
+**`Describe`, `Evict` and a move of an object onto itself, in object storage.** `exists=false`, `existed=false` and
+`source_not_found` mean that the store has said so. When it did not say, the answer is an error:
+
+| Code in the response message | gRPC status | What happened |
+|---|---|---|
+| `store_refused` | `FAILED_PRECONDITION` | the store answered with a 4xx status other than `404`, `408` and `429`, for example `403`; it is not known whether the object exists. The same request will usually be refused again |
+| `endpoint_unavailable` | `UNAVAILABLE` | the store could not be reached, failed, or was too busy; the request can be repeated |
+
+- `Evict` asks whether the object is there before it deletes it. When either is refused or fails, the answer is an error.
+  After `store_refused` the object was not deleted; after `endpoint_unavailable` it may be there or not.
+- `Evict` of a prefix (a key that ends in `/`) goes on when the store refuses to delete one object, and stops when the store
+  fails. Both end in an error that says how many objects were deleted. A repeat takes the rest.
+- An object that is already gone is no error, so `Evict` can always be repeated.
+- **A missing bucket cannot be told from a missing object:** the store gives both the same answer, and so does charon.
+- Some stores, Amazon S3 among them, answer `403` for a missing object when the identity may not list the bucket. Charon then
+  answers `store_refused`. Give the identity the right to list.
+
 **The Redis user needs the right to run `EVAL`.** Charon sets a value and its schema fingerprint in one script, so that they
 appear together. An ACL for its user has to allow the commands `EVAL`, `SET` and `MSET` (inside the script), `GET`, `DEL`,
 `EXISTS`, `STRLEN` and `PTTL`, on the keys of the moves and on `<key>:schema-fp`. Without the right to run `EVAL` every
@@ -202,7 +219,8 @@ registers.
 | `CHARON_GRPC_PORT` | `7251` | gRPC port |
 | `CHARON_S3_ENDPOINT` | `http://data-seaweedfs:8333` | S3 gateway |
 | `CHARON_S3_REGION` | `us-east-1` | S3 region |
-| `CHARON_S3_ACCESS_KEY`, `CHARON_S3_SECRET_KEY` | empty | S3 credentials (both set, or the SDK's default chain) |
+| `CHARON_S3_ACCESS_KEY`, `CHARON_S3_SECRET_KEY` | empty | S3 credentials; set both or neither, one alone stops the start. Neither: requests go unsigned, for a store that asks for no key |
+| `CHARON_S3_SDK_CREDENTIALS` | `false` | `true`: the AWS SDK looks for the credentials itself (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, a profile file, the instance's role); only with both keys empty. `false`: those are not used, and a warning at the start says so when the two variables are there |
 | `CHARON_REDIS_URL` | `redis://data-redis:6379` | Redis |
 | `CHARON_CONNECTIONS_PATH` | `/etc/charon/connections.yaml` | the named-connection file |
 | `CHARON_PLUGIN_DIR` | empty | directory of a mounted secret-store adapter |
