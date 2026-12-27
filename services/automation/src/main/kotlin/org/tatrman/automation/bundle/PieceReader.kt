@@ -10,7 +10,6 @@ import kotlinx.serialization.json.intOrNull
 import org.tatrman.automation.workflow.RequestKey
 import org.w3c.dom.Element
 import org.xml.sax.helpers.DefaultHandler
-import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -116,7 +115,7 @@ internal class PieceReader(
             val piece = LoadedPiece(manifest, dir.resolve(bpmn).readBytes().decodeToString())
             problems +=
                 processProblems(piece, bpmn) + piece.steps.mapNotNull(::callProblem) +
-                piece.steps.mapNotNull { timeoutProblem(it, limited) }
+                piece.steps.mapNotNull { timeoutProblem(it, limited) } + piece.steps.mapNotNull(::retryProblem)
             if (problems.isEmpty()) return piece
         }
         if (problems.isNotEmpty()) throw BundleInvalidException(problems)
@@ -306,13 +305,21 @@ internal class PieceReader(
     ): String? {
         val timeout = step.timeout ?: return null
         val written = "${timeout.amount.content} ${timeout.unit}"
-        val unit = SECONDS[timeout.unit]
-        val amount = timeout.amount.content.toBigDecimalOrNull()
+        val duration = timeout.duration()
         return when {
-            unit == null || amount == null -> "step ${step.path} has a time-out this Server cannot read: $written"
-            limited && amount * unit > BigDecimal(longestStep.toMillis()).movePointLeft(3) ->
+            duration == null -> "step ${step.path} has a time-out this Server cannot read: $written"
+            limited && duration > longestStep ->
                 "step ${step.path} may take $written, and the longest step this Server allows is ${longestStep.seconds} s"
             else -> null
+        }
+    }
+
+    private fun retryProblem(step: WorkflowStep): String? {
+        val retry = step.retry ?: return null
+        return if (step.sends?.takeIf { it > 0 } == null) {
+            "step ${step.path} has a number of sends this Server cannot read: ${retry.content}"
+        } else {
+            null
         }
     }
 
@@ -363,14 +370,5 @@ internal class PieceReader(
                 ignoreUnknownKeys = true
                 explicitNulls = false
             }
-
-        /** The units a time-out may have, in seconds. */
-        val SECONDS =
-            mapOf(
-                "milliseconds" to BigDecimal("0.001"),
-                "seconds" to BigDecimal.ONE,
-                "minutes" to BigDecimal(60),
-                "hours" to BigDecimal(3600),
-            )
     }
 }

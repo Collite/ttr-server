@@ -464,7 +464,7 @@ class QueryStep(
         request: QueryRequest,
     ): Lane {
         request.query?.let { name ->
-            val query = named(bundle, name)
+            val query = ModelQueries.named(bundle, name)
             if (!query.sourceLanguage.equals("sql", ignoreCase = true)) {
                 statement("query ${query.qname.dotted()} is ${query.sourceLanguage}, not SQL over entities")
             }
@@ -498,21 +498,6 @@ class QueryStep(
                 (value as? JsonPrimitive)?.contentOrNull ?: value.toString()
             }
         return Lane.Golem(golem.agent, question)
-    }
-
-    private fun named(
-        bundle: Bundle,
-        name: String,
-    ): Query {
-        val queries = bundle.model.queries.values
-        return queries.singleOrNull { it.qname.dotted() == name }
-            ?: queries.filter { it.qname.name == name }.let { found ->
-                when (found.size) {
-                    1 -> found.single()
-                    0 -> throw AutomationException(ErrorCode.QUERY, "no query $name is served")
-                    else -> statement("query $name is ambiguous: ${found.map { it.qname.dotted() }.sorted()}")
-                }
-            }
     }
 
     /** Binds the request's parameters to the query's declared ones; a declared default fills an omitted value. */

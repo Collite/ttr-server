@@ -20,6 +20,12 @@ fun interface Performer {
 
 /** Who carries out the steps of a workflow. */
 interface Performers {
+    /** These, for the workflows of [bundle]. */
+    fun within(bundle: Bundle): Performers = this
+
+    /** Whether a step of a [kind][WorkflowStep.kind] counts its sends itself. */
+    fun counts(kind: String): Boolean = false
+
     /** For the steps of a [kind][WorkflowStep.kind]. */
     fun of(kind: String): Performer
 
@@ -48,7 +54,7 @@ object NotBuilt : Performers {
 /** The workflows of the served bundle, and the steps of the bundle each run is pinned to. */
 class ServedWorkflows(
     private val bundles: Bundles,
-    private val performers: Performers = ValuePerformers,
+    private val performers: Performers,
 ) : Workflows {
     override fun all(): List<Workflow> = bundles.served?.workflows().orEmpty()
 
@@ -57,8 +63,10 @@ class ServedWorkflows(
         processKey: String,
         activity: String,
     ): Step? {
-        val (piece, step) = pinned(run).stepAt(processKey, activity) ?: return null
-        val performer = performers.of(step.kind)
+        val bundle = pinned(run)
+        val (piece, step) = bundle.stepAt(processKey, activity) ?: return null
+        val bound = performers.within(bundle)
+        val performer = bound.of(step.kind)
         // The load refuses a call that does not say it; should one come here, it is not repeated.
         val write = step.writes ?: (step.kind == WorkflowStep.CALL)
         return Step(
@@ -66,6 +74,7 @@ class ServedWorkflows(
             write = write,
             retryable = !write || step.retryable == true,
             operation = step.operation,
+            counted = bound.counts(step.kind),
         ) { performer.perform(piece, step, it) }
     }
 

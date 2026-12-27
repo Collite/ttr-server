@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+import org.tatrman.automation.bundle.LoadedPiece
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.RunAsRef
+import org.tatrman.automation.identity.RunIdentity
+import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.runner.Door
+import org.tatrman.automation.runner.DoorRead
+import org.tatrman.automation.runner.ReadResult
+import org.tatrman.automation.staging.LocalStagingStore
+import java.nio.file.Files
+import java.util.UUID
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/** Whom a call acts as, and which calls the service does not take. */
+class CallsSpec :
+    StringSpec({
+        val bundle = WorkflowBundles.load(WorkflowBundles.compiled())
+        val run = UUID.randomUUID()
+        val deployment = "release_blocked_order"
+        val client = Caller("client", "client", setOf("order_desk"), TokenKind.SERVICE, "")
+        val user = Caller("ada", "ada", setOf("clerk"), TokenKind.SERVICE, "")
+
+        fun scope(
+            mode: String?,
+            identity: String? = null,
+            user: Caller? = null,
+            of: String? = deployment,
+        ) = RunScopes.of(run, bundle, RunScopes.StoredRun(of, mode, identity, client, user))
+
+        "a run acts as the identity its deployment names, with that identity's credential" {
+            val scope = scope("identity", "automation_decider", user)
+            scope.world to scope.run shouldBe ("hero" to run)
+            scope.identity shouldBe
+                RunIdentity(
+                    client,
+                    RunAsRef.Named("automation_decider"),
+                    "svc-hartland-automation",
+                    "TTR_CONN_AUTOMATION_DECIDER",
+                )
+            scope("author", "automation_decider").identity.runAs shouldBe RunAsRef.Author
+        }
+
+        "on behalf of a user it acts as the user with the user's roles, and as the caller with the caller's" {
+            scope("on_behalf_of", user = user).identity shouldBe RunIdentity(user, RunAsRef.Caller, "ada", null)
+            scope("caller", user = user).identity shouldBe RunIdentity(client, RunAsRef.Caller, "client", null)
+        }
+
+        "a run that does not say whom it acts as, or where, makes no call" {
+            for ((call, message) in listOf<Pair<() -> CallScope, String>>(
+                { scope("identity", "nobody") } to "the world hero has no identity nobody",
+                { scope("identity") } to "the world hero has no identity null",
+                { scope("on_behalf_of") } to "the run is on behalf of a user and has none",
+                { scope(null) } to "the run does not say whom it runs as",
+                { scope("other") } to "the run does not say whom it runs as",
+                { scope("caller", of = "gone") } to
+                    "no world of the run's bundle declares its deployment gone",
+            )) {
+                shouldThrow<ValueException> { call() }.message shouldBe message
+            }
+        }
+
+        fun lacks(change: (String) -> String = { it }): String? {
+            val dir = WorkflowBundles.compiled()
+            dir.resolve(WorkflowBundles.manifest("trailing_names")).let {
+                val before = it.readText()
+                it.writeText(change(before))
+            }
+            val changed = WorkflowBundles.load(dir)
+            val piece: LoadedPiece = changed.pieces.getValue("trailing_names")
+            val staging = LocalStagingStore(Files.createTempDirectory("calls"))
+            return ServicePerformers(QueryCall(NoDoor, emptySet(), staging, 1), CallDefaults())
+                .within(changed)
+                .lacks(piece, piece.steps.first())
+        }
+
+        "a call of a query can be made, and one of another kind or that needs an approval cannot" {
+            lacks() shouldBe null
+            lacks { it.replace("\"approval\": \"none\"", "\"approval\": \"required\"") } shouldBe
+                "nobody can be asked for an approval yet"
+            lacks { it.replace("\"operation\": \"read_blocks_of_order\"", "\"operation\": \"gone\"") } shouldBe
+                "a call of the operation gone (unknown) cannot be made yet"
+            lacks { it.replace("\"write\": false", "\"write\": true") } shouldBe "a query that writes cannot be made"
+            lacks { it.replaceFirst("\"set\": false", "\"set\": true") } shouldBe
+                "it reads the set request.order, and no step reads a set yet"
+        }
+
+        "a call counts its sends itself, and a value step does not" {
+            val queries = QueryCall(NoDoor, emptySet(), NO_STAGING, 1)
+            val performers = ServicePerformers(queries, CallDefaults()).within(bundle)
+            listOf("call", "let", "if").map(performers::counts) shouldBe listOf(true, false, false)
+        }
+    })
+
+private val NO_STAGING by lazy { LocalStagingStore(Files.createTempDirectory("calls")) }
+
+private object NoDoor : Door {
+    override suspend fun read(read: DoorRead): ReadResult = error("not asked")
+}

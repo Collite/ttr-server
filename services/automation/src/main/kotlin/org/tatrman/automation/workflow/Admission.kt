@@ -335,7 +335,7 @@ internal object WorkflowPieces {
                     when {
                         step.kind == WorkflowStep.FOR_EACH -> "a loop cannot be run yet"
                         step.mode != null && step.mode != "sync" -> "a call that is answered later cannot be made yet"
-                        else -> performers.lacks(p, step)
+                        else -> performers.within(bundle).lacks(p, step)
                     } ?: continue
                 val path = prefix + (step.path ?: step.name ?: step.id)
                 return RequestRefused(

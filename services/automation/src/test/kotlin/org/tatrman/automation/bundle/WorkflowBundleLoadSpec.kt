@@ -495,6 +495,26 @@ class WorkflowBundleLoadSpec :
                 listOf("bundle route_order: step release has a time-out this Server cannot read: 2 fortnights")
         }
 
+        "a number of sends that is none refuses the commit, and `none` is one send" {
+            fun retry(value: String): Path.() -> Unit =
+                { replace(manifest("route_order"), "\"retryable\"", "\"retry\": $value, \"retryable\"") }
+            for (bad in listOf("0", "-1", "2.5", "\"3\"", "\"often\"")) {
+                refusal(change = retry(bad)) shouldBe
+                    listOf(
+                        "bundle route_order: step read_type has a number of sends this Server cannot read: " +
+                            bad.trim('"'),
+                    )
+            }
+            for ((good, sends) in listOf("\"none\"" to 1, "4" to 4)) {
+                val b = WorkflowBundles.load(WorkflowBundles.copy().apply(retry(good)))
+                b.pieces
+                    .getValue("route_order")
+                    .steps
+                    .first { it.path == "read_type" }
+                    .sends shouldBe sends
+            }
+        }
+
         "two workflows with one process key refuse the commit" {
             refusal {
                 editBpmn("route_order") { it.replace(WorkflowBundles.ROUTE_ORDER, WorkflowBundles.RELEASE_ORDER) }
