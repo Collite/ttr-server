@@ -78,9 +78,16 @@ internal data class Row(
     /** What the answer of an earlier send was lost by: what is known of it, an exception, or the end of its process. */
     val whyUnconfirmed: String get() = sends.why ?: if (error == null) "restart" else "no_answer"
 
-    /** Null when no send has left. Otherwise why the write is not confirmed; [inFlight] when only its last send may have run. */
+    /**
+     * Null when no send has left. Otherwise why the write is not confirmed; [inFlight] when only its last send may have run.
+     * An entry says what a send met before it sends again: one that nobody spoke of ended with its process.
+     */
     fun unconfirmed(inFlight: String): JsonObject? =
-        if (sends.neverLeft == attempt) null else Journal.why(sends.why ?: inFlight)
+        when {
+            sends.neverLeft == attempt -> null
+            sends.why != null || error != null || attempt > sends.neverLeft + 1 -> Journal.why(whyUnconfirmed)
+            else -> Journal.why(inFlight)
+        }
 }
 
 internal fun row(

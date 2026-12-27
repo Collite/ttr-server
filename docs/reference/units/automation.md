@@ -259,7 +259,7 @@ A step that is entered after the run's deadline does not run. A run ends once, b
 deadline, and the first end wins. The result says `done` or `failed`; a failed run names the `step`, the `kind` (`step`, `fail`,
 `deadline` or `paused`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
 with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
-in flight when the deadline sealed the run, and no send before it had lost its answer), and those that were `refused` or, in a
+in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise), and those that were `refused` or, in a
 dry run, `skipped`.
 
 **Before a write leaves.** The service asks the ledger before a write starts and again before each of its sends: has the run
