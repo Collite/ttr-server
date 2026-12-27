@@ -270,15 +270,19 @@ class CharonMoveExecutor(
         plan: Plan,
         src: Location,
         tgt: Location,
-    ): Either<CharonError, MoveResult> =
-        try {
-            memory.open().use { moveWith(it, plan, src, tgt) }
+    ): Either<CharonError, MoveResult> {
+        var answer: Either<CharonError, MoveResult>? = null
+        return try {
+            memory.open().use { share -> moveWith(share, plan, src, tgt).also { answer = it } }
         } catch (e: Throwable) {
+            // Failed while the memory was given back: what became of the data is known already.
+            answer?.let { return it }
             if (!isOutOfMemory(e)) throw e
             log.warn("no memory for a ${plan.rpc} from ${src.kind()} to ${tgt.kind()}: $e")
             val othersHoldIt = e is NoRoomException || memory.reservedBytes() > 0 || memory.heldBytes() > 0
             Either.Left(CharonError.MemoryExhausted(othersHoldIt, e.message.orEmpty()))
         }
+    }
 
     /** Takes the room that the move will need, as far as the source can tell, before anything is read. */
     private fun reserve(
@@ -337,6 +341,8 @@ class CharonMoveExecutor(
         } catch (e: WorkerDfNotFoundException) {
             Either.Left(CharonError.SourceNotFound(LocationKind.WORKER_DF, e.ref))
         } catch (e: SQLException) {
+            // A driver can wrap an error of its own thread.
+            if (isOutOfMemory(e)) throw e
             Either.Left(CharonError.EndpointUnavailable("db: ${e.message}"))
         } catch (e: io.grpc.StatusException) {
             Either.Left(mapGrpcStatus(e.status))
@@ -564,8 +570,8 @@ class CharonMoveExecutor(
                 .publishPercentileHistogram()
                 .register(registry)
                 .record(java.time.Duration.ofNanos(System.nanoTime() - startedAt))
-        } catch (e: Exception) {
-            log.warn("the metrics of a {} could not be recorded: {}", rpc, e.message)
+        } catch (e: Throwable) {
+            log.warn("the metrics of a {} could not be recorded: {}", rpc, e.toString())
         }
     }
 }

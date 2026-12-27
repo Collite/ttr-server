@@ -3,8 +3,10 @@ package org.tatrman.charon.core
 
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.AppenderBase
 import ch.qos.logback.core.read.ListAppender
 import io.grpc.Context
+import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
@@ -28,6 +30,7 @@ import org.tatrman.charon.endpoints.FixturePolarsWorker
 import org.tatrman.charon.endpoints.H2TestSupport
 import org.tatrman.charon.endpoints.MetisWorkerGateway
 import org.tatrman.charon.endpoints.PolarsWorkerGateway
+import org.tatrman.charon.endpoints.RedisEndpoint
 import org.tatrman.charon.endpoints.RedisOps
 import org.tatrman.charon.endpoints.finishedValue
 import org.tatrman.charon.endpoints.startInProcess
@@ -43,6 +46,7 @@ import org.tatrman.worker.v1.WorkerServiceGrpcKt
 import com.google.protobuf.ByteString
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.ints.shouldBeLessThan
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -51,11 +55,19 @@ import org.tatrman.metis.v1.ArrowChunk
 import org.tatrman.metis.v1.ExportRequest
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.lang.ref.WeakReference
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
+import java.sql.Connection
+import java.sql.ResultSet
+import java.sql.SQLException
+import java.sql.Statement
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
 
 private const val MIB = 1024L * 1024L
 
@@ -306,6 +318,148 @@ class MoveMemorySpec :
             CharonMoveExecutor(mockk(), redis, memory = memory).move(entry("a"), entry("b")).error() shouldBe null
         }
 
+        "a move that holds memory does not wait for more, or two could wait for each other" {
+            val memory = MoveMemory(4 * MIB, 4 * MIB, waitMillis = 20_000)
+            memory.open().use { one ->
+                memory.open().use { other ->
+                    one.reserve(2 * MIB)
+                    other.reserve(2 * MIB)
+                    val started = System.nanoTime()
+                    shouldThrow<NoRoomException> { one.reserve(3 * MIB) }
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 5_000
+                }
+                one.reserve(3 * MIB)
+            }
+        }
+
+        "a caller who has gone while it waited gets no turn" {
+            val memory = MoveMemory(4 * MIB, 4 * MIB, waitMillis = 20_000)
+            val other = memory.open()
+            other.reserve(4 * MIB)
+            val caller = Context.current().withCancellation()
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                val end =
+                    pool.submit<Result<Unit>> {
+                        caller.call { memory.open().use { share -> runCatching { share.reserve(3 * MIB) } } }
+                    }
+                Thread.sleep(300)
+                caller.cancel(null)
+                other.close()
+                end.get(10, TimeUnit.SECONDS).exceptionOrNull().shouldBeInstanceOf<NoRoomException>()
+                memory.reservedBytes() shouldBe 0
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+
+        "a small move passes a large one that waits" {
+            val memory = MoveMemory(4 * MIB, 4 * MIB, waitMillis = 20_000)
+            val other = memory.open()
+            other.reserve(3 * MIB)
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                val large = pool.submit { memory.open().use { it.reserve(4 * MIB) } }
+                Thread.sleep(300)
+                val started = System.nanoTime()
+                memory.open().use { it.reserve(MIB / 2) }
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 5_000
+                large.isDone shouldBe false
+                other.close()
+                large.get(10, TimeUnit.SECONDS)
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+
+        "a value read from Redis is let go with its last byte, while its move goes on" {
+            var known: WeakReference<ByteArray>? = null
+            val redis = mockk<RedisOps>()
+            // Asked twice: for the value, and then for its fingerprint.
+            every { redis.get(any()) } answers {
+                if (known == null) stream(1, 100_000).also { known = WeakReference(it) } else ByteArray(1)
+            }
+            RootAllocator().use { allocator ->
+                val source = RedisEndpoint(redis, parentAllocator = allocator)
+                source.setLocation(RedisEntry.newBuilder().setKey("a").build())
+                source.open()!!.use { reader ->
+                    while (reader.loadNextBatch()) Unit
+                    clearMocks(redis)
+                    eventually(5.seconds) {
+                        System.gc()
+                        known?.get() shouldBe null
+                    }
+                }
+            }
+        }
+
+        "an error while a move gives its memory back does not change its answer" {
+            val redis = MapRedis().apply { values["a"] = stream(1, 1_000) }
+            val memory = MoveMemory(4 * MIB, 16 * MIB)
+            // Something of this move is lost, and memory runs out when that is written to the log.
+            redis.onWrite = {
+                memory.allocator.childAllocators
+                    .first()
+                    .buffer(1_000)
+            }
+            val logger = LoggerFactory.getLogger(MoveMemory::class.java) as Logger
+            val full =
+                object : AppenderBase<ILoggingEvent>() {
+                    override fun append(event: ILoggingEvent) = throw OutOfMemoryError("Java heap space")
+                }.apply { start() }
+            logger.addAppender(full)
+            try {
+                CharonMoveExecutor(mockk(), redis, memory = memory).move(entry("a"), entry("b")).error() shouldBe null
+                redis.values.keys shouldBe setOf("a", "b")
+            } finally {
+                logger.detachAppender(full)
+            }
+        }
+
+        for (step in listOf("getAutoCommit", "createStatement", "setFetchSize", "executeQuery", "getMetaData")) {
+            "memory that runs out in $step of a table read costs no connection" {
+                val database = HikariConnectionProvider()
+                // Its pool has two connections.
+                val db = H2TestSupport.handle("reader")
+                try {
+                    H2TestSupport.exec(database, db, "CREATE TABLE public.source (id BIGINT)")
+                    var error: Throwable? = OutOfMemoryError("Java heap space")
+                    val failing =
+                        object : DbConnectionProvider by database {
+                            override fun open(handle: ConnectionHandle): Connection =
+                                failingAt(step, database.open(handle)) { error }
+                        }
+                    val executor =
+                        CharonMoveExecutor(
+                            mockk(),
+                            MapRedis(),
+                            connectionRegistry = ConnectionRegistry.of(listOf(db)),
+                            dbProvider = failing,
+                        )
+                    val table =
+                        DbTable
+                            .newBuilder()
+                            .setConnectionId("reader")
+                            .setSchema("public")
+                            .setTable("source")
+                    val source = Location.newBuilder().setDbTable(table).build()
+                    repeat(2) {
+                        executor.move(source, entry("t")).error().shouldBeInstanceOf<CharonError.MemoryExhausted>()
+                    }
+                    // Drivers wrap it.
+                    error = SQLException("the rows could not be read", OutOfMemoryError("Java heap space"))
+                    executor.move(source, entry("t")).error().shouldBeInstanceOf<CharonError.MemoryExhausted>()
+                    error = null
+                    // Both connections are free: this would wait for 30 seconds else.
+                    val started = System.nanoTime()
+                    database.open(db).use { executor.move(source, entry("t")).error() shouldBe null }
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 10_000
+                } finally {
+                    database.close()
+                }
+            }
+        }
+
         "many table moves that wait to their end leave nothing behind" {
             val database = HikariConnectionProvider()
             // Its pool has two connections.
@@ -514,6 +668,28 @@ class MoveMemorySpec :
             }
         }
     })
+
+/** [real], and every object that it gives: whatever is called [step] throws [error], as long as there is one. */
+private fun <T : Any> failingAt(
+    step: String,
+    real: T,
+    error: () -> Throwable?,
+): T {
+    val sql = listOf(Connection::class.java, Statement::class.java, ResultSet::class.java)
+    val type = sql.firstOrNull { it.isInstance(real) } ?: return real
+    @Suppress("UNCHECKED_CAST")
+    return Proxy.newProxyInstance(
+        type.classLoader ?: MoveMemorySpec::class.java.classLoader,
+        arrayOf(type),
+    ) { _, method, args ->
+        if (method.name == step) error()?.let { throw it }
+        try {
+            method.invoke(real, *(args ?: emptyArray()))?.let { failingAt(step, it, error) }
+        } catch (e: InvocationTargetException) {
+            throw e.targetException
+        }
+    } as T
+}
 
 private fun schema(column: String = "id"): Schema =
     Schema(listOf(Field(column, FieldType.nullable(ArrowType.Int(64, true)), null)))

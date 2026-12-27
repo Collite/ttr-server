@@ -4,20 +4,27 @@ package org.tatrman.charon.endpoints
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.lettuce.core.RedisClient
+import io.lettuce.core.RedisCommandTimeoutException
 import io.lettuce.core.RedisException
 import io.lettuce.core.RedisURI
 import io.lettuce.core.codec.ByteArrayCodec
 import io.lettuce.core.codec.RedisCodec
+import io.netty.buffer.Unpooled
+import java.io.FilterInputStream
 import java.lang.ref.WeakReference
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -35,6 +42,14 @@ private class SmallRedis(
     val port: Int = server.localPort
     val linesSoFar: Int get() = lines.size
 
+    /** Reads and answers later: the answers go out with the first one after it has ended. */
+    @Volatile var mute = false
+
+    /** Takes nothing from its lines. */
+    @Volatile var deaf = false
+    private val late = CopyOnWriteArrayList<String>()
+    val waitingForAnswers: Int get() = late.size
+
     init {
         thread(isDaemon = true) {
             runCatching {
@@ -48,7 +63,17 @@ private class SmallRedis(
     }
 
     private fun serve(line: Socket) {
-        val from = line.getInputStream().buffered()
+        val from =
+            object : FilterInputStream(line.getInputStream()) {
+                override fun read(
+                    into: ByteArray,
+                    offset: Int,
+                    length: Int,
+                ): Int {
+                    while (deaf) Thread.sleep(20)
+                    return super.read(into, offset, length)
+                }
+            }.buffered()
 
         fun number(): Int {
             val text =
@@ -67,6 +92,14 @@ private class SmallRedis(
                     "GET" -> "value of ${String(words[1])}".let { "\$${it.length}\r\n$it\r\n" }
                     else -> "+OK\r\n"
                 }
+            if (mute) {
+                late += answer
+                continue
+            }
+            if (late.isNotEmpty()) {
+                line.getOutputStream().write(late.joinToString("").toByteArray())
+                late.clear()
+            }
             if (String(words[0]) == "GET" && heldBack.size < together - 1) {
                 heldBack += answer
                 continue
@@ -85,8 +118,124 @@ private class SmallRedis(
     }
 }
 
+/** Writes [count] values at the same time. Gives back what the client still knows of them, and how each write ended. */
+private fun writeAtOnce(
+    ops: LettuceRedisOps,
+    count: Int,
+    size: Int,
+): List<Pair<WeakReference<ByteArray>, Future<Result<Unit>>>> {
+    val pool = Executors.newFixedThreadPool(count) { task -> Thread(task).apply { isDaemon = true } }
+    return List(count) {
+        val known = CompletableFuture<WeakReference<ByteArray>>()
+        val end =
+            pool.submit<Result<Unit>> {
+                val value = ByteArray(size)
+                known.complete(WeakReference(value))
+                runCatching { ops.setBoth("k".toByteArray(), value, "f".toByteArray(), ByteArray(1), null) }
+            }
+        known.get(10, TimeUnit.SECONDS) to end
+    }.also { pool.shutdown() }
+}
+
+private suspend fun letGo(values: List<WeakReference<ByteArray>>) =
+    eventually(5.seconds) {
+        System.gc()
+        values.count { it.get() != null } shouldBe 0
+    }
+
+private suspend fun withClient(
+    redis: SmallRedis,
+    timeout: String,
+    test: suspend (LettuceRedisOps) -> Unit,
+) {
+    val client = RedisEndpoint.clientFromUrl("redis://127.0.0.1:${redis.port}?timeout=$timeout")
+    try {
+        test(LettuceRedisOps(client.connect(ByteArrayCodec())))
+    } finally {
+        client.shutdown(Duration.ZERO, Duration.ofSeconds(2))
+        client.resources.shutdown()
+    }
+}
+
 class RedisAwaySpec :
     StringSpec({
+        "values that were sent are let go at the time limit, while the line stays open without an answer" {
+            SmallRedis().use { redis ->
+                withClient(redis, "1s") { ops ->
+                    redis.mute = true
+                    val writes = writeAtOnce(ops, 3, 1_000_000)
+                    for ((_, end) in writes) {
+                        end
+                            .get(
+                                10,
+                                TimeUnit.SECONDS,
+                            ).exceptionOrNull()
+                            .shouldBeInstanceOf<RedisCommandTimeoutException>()
+                    }
+                    redis.waitingForAnswers shouldBe 3
+                    letGo(writes.map { it.first })
+                    // The line was only slow. It is kept, and the late answers go to nobody else.
+                    redis.mute = false
+                    ops.get("one".toByteArray())?.let(::String) shouldBe "value of one"
+                    ops.get("two".toByteArray())?.let(::String) shouldBe "value of two"
+                    redis.linesSoFar shouldBe 1
+                }
+            }
+        }
+
+        "values that were sent are let go at the time limit, when the line is lost and Redis stays away" {
+            val redis = SmallRedis()
+            withClient(redis, "2s") { ops ->
+                redis.mute = true
+                val writes = writeAtOnce(ops, 3, 1_000_000)
+                eventually(1.seconds) { redis.waitingForAnswers shouldBe 3 }
+                redis.close()
+                for ((_, end) in writes) {
+                    end.get(10, TimeUnit.SECONDS).exceptionOrNull().shouldBeInstanceOf<RedisException>()
+                }
+                letGo(writes.map { it.first })
+            }
+        }
+
+        "a line that takes nothing for a whole time limit is made anew, and nothing of the value waits in it" {
+            SmallRedis().use { redis ->
+                withClient(redis, "1s") { ops ->
+                    redis.deaf = true
+                    val writes = writeAtOnce(ops, 1, 32_000_000)
+                    writes
+                        .single()
+                        .second
+                        .get(10, TimeUnit.SECONDS)
+                        .exceptionOrNull()
+                        .shouldBeInstanceOf<RedisCommandTimeoutException>()
+                    eventually(5.seconds) { redis.linesSoFar shouldBeGreaterThan 1 }
+                    letGo(writes.map { it.first })
+                    redis.deaf = false
+                    eventually(20.seconds) { ops.get("one".toByteArray())?.let(::String) shouldBe "value of one" }
+                }
+            }
+        }
+
+        "a write that was given up is a whole command still, and has nothing of the value" {
+            fun sent(write: LentWrite): List<String> {
+                val buffer = Unpooled.buffer()
+                write.encode(buffer)
+                val words = buffer.toString(Charsets.UTF_8).split("\r\n").dropLast(1)
+                words.chunked(2).forEach { (size, word) -> size shouldBe "${'$'}${word.length}" }
+                words.chunked(2).size shouldBe write.count()
+                return words.chunked(2).map { it[1] }
+            }
+            val write =
+                LentWrite(
+                    "script".toByteArray(),
+                    listOf("k", "f").map(String::toByteArray),
+                    listOf("value", "fp", "60").map(String::toByteArray),
+                )
+            sent(write) shouldBe listOf("script", "2", "k", "f", "value", "fp", "60")
+            write.takeBack()
+            sent(write) shouldBe listOf("return redis.status_reply('given up')", "2", "k", "f", "", "", "")
+        }
+
         "memory that runs out in the middle of an answer fails that command alone, and no other gets its value" {
             // The answers to the first two GETs come together, so the second is there when the first one breaks.
             SmallRedis(together = 2).use { redis ->

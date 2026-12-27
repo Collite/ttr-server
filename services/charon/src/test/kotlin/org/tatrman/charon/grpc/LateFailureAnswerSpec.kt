@@ -78,8 +78,8 @@ import java.io.ByteArrayOutputStream
 class LateFailureAnswerSpec :
     StringSpec({
         // Each target does its work first and then fails with what is entered here, or refuses beforehand.
-        val lost = mutableMapOf<String, Exception>()
-        val refused = mutableMapOf<String, Exception>()
+        val lost = mutableMapOf<String, Throwable>()
+        val refused = mutableMapOf<String, Throwable>()
 
         fun <T> step(
             name: String,
@@ -266,6 +266,19 @@ class LateFailureAnswerSpec :
         "object storage: a temporary object that cannot be deleted does not take the answer away" {
             refused["delete"] = connectionLost
             move(blob("t")) shouldBe "rows 2"
+            objects.keys.count { it == "t" } shouldBe 1
+        }
+
+        "object storage: memory that runs out in the clean-up does not hide that the object is stored" {
+            refused["delete"] = OutOfMemoryError("Java heap space")
+            move(blob("t")) shouldBe "rows 2"
+            objects.keys.count { it == "t" } shouldBe 1
+        }
+
+        "object storage: memory that runs out in the clean-up after a copy without an answer leaves it unknown" {
+            lost["copy"] = connectionLost
+            refused["delete"] = OutOfMemoryError("Java heap space")
+            move(blob("t")) shouldBe unknown
             objects.keys.count { it == "t" } shouldBe 1
         }
 

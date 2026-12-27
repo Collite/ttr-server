@@ -14,6 +14,8 @@ import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisCommandTimeoutException
 import io.lettuce.core.RedisURI
 import io.lettuce.core.codec.ByteArrayCodec
+import io.lettuce.core.output.StatusOutput
+import io.lettuce.core.protocol.CommandType
 import org.apache.arrow.vector.types.pojo.Schema
 import org.tatrman.testkit.containers.withMemoryLimit
 import org.tatrman.transfer.v1.RedisEntry
@@ -76,6 +78,17 @@ class RedisWriteSpec :
             admin.get(bytes("k:schema-fp")) shouldBe bytes("fp-new")
             admin.pttl(bytes("k")).shouldBeInRange(50_000L..60_000L)
             admin.pttl(bytes("k:schema-fp")).shouldBeInRange(50_000L..60_000L)
+        }
+
+        "a write that is given up in the moment of its sending changes nothing, and is answered" {
+            set(bytes("old"), "fp-old", null)
+            val write =
+                LentWrite(bytes(LettuceRedisOps.SET_BOTH), listOf(bytes("k"), bytes("f")), List(3) { bytes("new") })
+            write.takeBack()
+            val line = client.connect(ByteArrayCodec.INSTANCE)
+            line.sync().dispatch(CommandType.EVAL, StatusOutput(ByteArrayCodec.INSTANCE), write) shouldBe "given up"
+            line.sync().get(bytes("k")) shouldBe bytes("old")
+            line.sync().get(bytes("f")) shouldBe null
         }
 
         "without a time to live the keys stay, also when the older ones had one" {

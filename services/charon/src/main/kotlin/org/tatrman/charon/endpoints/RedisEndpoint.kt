@@ -14,9 +14,11 @@ import io.lettuce.core.RedisCommandTimeoutException
 import io.lettuce.core.RedisConnectionStateListener
 import io.lettuce.core.RedisException
 import io.lettuce.core.RedisURI
-import io.lettuce.core.ScriptOutputType
 import io.lettuce.core.api.StatefulRedisConnection
 import io.lettuce.core.api.sync.RedisCommands
+import io.lettuce.core.codec.ByteArrayCodec
+import io.lettuce.core.output.StatusOutput
+import io.lettuce.core.protocol.CommandType
 import io.lettuce.core.resource.ClientResources
 import io.lettuce.core.resource.NettyCustomizer
 import io.netty.channel.Channel
@@ -116,13 +118,16 @@ class LettuceRedisOps internal constructor(
         ttlSeconds: Long?,
     ) {
         val ttl = ttlSeconds?.toString().orEmpty().toByteArray(Charsets.UTF_8)
+        val write = LentWrite(setBothScript.toByteArray(), listOf(key, otherKey), listOf(value, otherValue, ttl))
         val before = lostLines.get()
         try {
-            sync.eval<String>(setBothScript, ScriptOutputType.STATUS, arrayOf(key, otherKey), value, otherValue, ttl)
+            sync.dispatch(CommandType.EVAL, StatusOutput(ByteArrayCodec.INSTANCE), write)
         } catch (e: RedisCommandExecutionException) {
             if (lostLines.get() == before) throw e
             // Lettuce sends a write without an answer again on the next line. This refusal is the repeat's.
             throw RedisException("the connection was lost during the write, the repeat was refused: ${e.message}", e)
+        } finally {
+            write.takeBack()
         }
     }
 

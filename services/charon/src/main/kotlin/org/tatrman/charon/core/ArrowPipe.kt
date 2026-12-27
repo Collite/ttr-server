@@ -109,6 +109,7 @@ object ArrowPipe {
             var rowCount = 0L
             var byteCount = 0L
             var previousBytes = src.bytesRead()
+            var committed = false
             try {
                 while (src.loadNextBatch()) {
                     val currentBytes = src.bytesRead()
@@ -147,6 +148,7 @@ object ArrowPipe {
                         .setRowCount(rowCount)
                         .setSizeBytes(byteCount)
                 target.commit(writeReceipt)
+                committed = true
                 return Either.Right(result.setDurationMs(System.currentTimeMillis() - started).build())
             } catch (e: WorkerOpUnsupportedException) {
                 // A worker engine with no ingest path (POLARS stage-in) —
@@ -175,6 +177,10 @@ object ArrowPipe {
                 // Nothing is left to unwind: after a commit was sent, a rollback means nothing.
                 return Either.Left(CharonError.CommitOutcomeUnknown(e.target, e.message.orEmpty()))
             } catch (e: Throwable) {
+                // The data is there: no answer may say that nothing was written.
+                if (committed) {
+                    return Either.Left(CharonError.CommitOutcomeUnknown(target.ref(), e.toString()))
+                }
                 // 5. Mid-stream / commit failure — unwind the target (no visible
                 //    partial object). The source stream is closed below. An Error
                 //    counts too: without the unwinding, running out of memory

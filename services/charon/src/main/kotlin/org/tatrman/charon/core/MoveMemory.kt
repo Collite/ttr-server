@@ -72,6 +72,10 @@ class MoveMemory(
          * Raises what this move holds to [bytes]. A move that holds nothing yet waits for its turn; one that holds
          * something does not, or two of them could wait for each other for ever. A move that needs more than there is
          * for all takes everything, so it runs alone.
+         *
+         * Memory is not all that a move waits for. A move out of a table keeps its connection while it waits here, and
+         * one into a table keeps its memory while it waits for a connection. If they share a pool, each can wait for the
+         * other, until the first of the two limits ends it (30 seconds each, by default).
          */
         fun reserve(bytes: Long) {
             val wanted = units(bytes).coerceAtMost(allUnits)

@@ -270,8 +270,8 @@ class SeaweedEndpoint(
                     .key(r.tempKey)
                     .build(),
             )
-        } catch (e: Exception) {
-            log.warn("temporary object {} could not be removed: {}", r.tempKey, e.message)
+        } catch (e: Throwable) {
+            log.warn("temporary object {} could not be removed: {}", r.tempKey, e.toString())
         }
     }
 

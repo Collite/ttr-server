@@ -2,9 +2,11 @@
 package org.tatrman.charon.endpoints
 
 import io.lettuce.core.protocol.CommandHandler
+import io.lettuce.core.protocol.CompleteableCommand
 import io.netty.channel.Channel
 import io.netty.channel.ChannelHandlerContext
-import io.netty.channel.ChannelInboundHandlerAdapter
+import io.netty.channel.ChannelDuplexHandler
+import io.netty.channel.ChannelPromise
 import io.netty.util.ReferenceCountUtil
 import org.slf4j.LoggerFactory
 
@@ -15,8 +17,12 @@ private val log = LoggerFactory.getLogger(ReplyGuard::class.java)
  *
  * Lettuce does so for an exception, not for an error such as an OutOfMemoryError. It would go on in the middle of the
  * broken answer, and could give what is left of it to the next command, which may belong to another move.
+ *
+ * It also closes a line that takes nothing any more: a command has come to its time limit, and its own bytes have not all
+ * gone out. They wait outside the heap, a whole value each, and only the end of the line frees them. A Redis that has
+ * taken the command and is late with its answer keeps its line.
  */
-internal class ReplyGuard private constructor() : ChannelInboundHandlerAdapter() {
+internal class ReplyGuard private constructor() : ChannelDuplexHandler() {
     private var broken = false
 
     override fun channelRead(
@@ -38,6 +44,25 @@ internal class ReplyGuard private constructor() : ChannelInboundHandlerAdapter()
             // Fails the command whose answer it was. The others are sent again on the new line.
             ctx.fireExceptionCaught(e)
         }
+    }
+
+    override fun write(
+        ctx: ChannelHandlerContext,
+        msg: Any,
+        promise: ChannelPromise,
+    ) {
+        val sent = promise.unvoid()
+        for (command in if (msg is Collection<*>) msg else listOf(msg)) {
+            if (command !is CompleteableCommand<*>) continue
+            command.onComplete { _, error -> if (error != null && !sent.isDone) ctx.executor().execute { giveUp(ctx) } }
+        }
+        ctx.write(msg, sent)
+    }
+
+    private fun giveUp(ctx: ChannelHandlerContext) {
+        if (!ctx.channel().isOpen) return
+        log.warn("Redis has not taken a command within its time limit, the line is made anew")
+        ctx.close()
     }
 
     companion object {

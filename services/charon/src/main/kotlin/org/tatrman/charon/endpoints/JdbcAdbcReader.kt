@@ -41,56 +41,42 @@ class JdbcAdbcReader(
         object : Source {
             override fun open(): ArrowReader {
                 val conn = provider.open(handle)
-                // A real server-side cursor needs autoCommit OFF: Hikari hands
-                // out autoCommit=true connections (Stage 2.2 write contract), and
-                // with autoCommit on the PG driver IGNORES fetchSize and buffers
-                // the whole ResultSet client-side — defeating the bounded-memory
-                // guarantee this reader exists to provide. Flip it for the read
-                // and restore it when the connection returns to the pool.
-                val priorAutoCommit = conn.autoCommit
-                if (priorAutoCommit) conn.autoCommit = false
-                val stmt =
-                    conn.createStatement().apply {
-                        // Chunked cursor — the driver streams rather than
-                        // buffering the whole result (the fetch size is the
-                        // hint, honoured best-effort by each driver).
-                        fetchSize = chunkRows
-                    }
-                val sql = "SELECT * FROM ${DbTypeMapping.qualify(schema, table, handle.dialect)}"
-                val rs =
-                    try {
-                        stmt.executeQuery(sql)
-                    } catch (e: SQLException) {
-                        stmt.close()
-                        restoreAndClose(conn, priorAutoCommit)
-                        throw e
-                    }
-                // Build the Arrow schema from the result metadata — may throw
-                // UnmappableTypeException (→ FAILED_PRECONDITION in the executor).
-                val arrowSchema =
-                    try {
-                        DbTypeMapping.schemaFromMetadata(rs.metaData)
-                    } catch (e: Throwable) {
-                        rs.close()
-                        stmt.close()
-                        restoreAndClose(conn, priorAutoCommit)
-                        throw e
-                    }
-                return try {
-                    JdbcArrowReader(allocator ?: parentAllocator, rs, arrowSchema, chunkRows) {
+                var giveBack: () -> Unit = { conn.close() }
+                try {
+                    // A real server-side cursor needs autoCommit OFF: Hikari hands
+                    // out autoCommit=true connections (Stage 2.2 write contract), and
+                    // with autoCommit on the PG driver IGNORES fetchSize and buffers
+                    // the whole ResultSet client-side — defeating the bounded-memory
+                    // guarantee this reader exists to provide. Flip it for the read
+                    // and restore it when the connection returns to the pool.
+                    val priorAutoCommit = conn.autoCommit
+                    giveBack = { restoreAndClose(conn, priorAutoCommit) }
+                    if (priorAutoCommit) conn.autoCommit = false
+                    val stmt = conn.createStatement()
+                    giveBack = {
                         try {
                             stmt.close()
                         } finally {
                             restoreAndClose(conn, priorAutoCommit)
                         }
                     }
+                    // Chunked cursor — the driver streams rather than
+                    // buffering the whole result (the fetch size is the
+                    // hint, honoured best-effort by each driver).
+                    stmt.fetchSize = chunkRows
+                    val rs = stmt.executeQuery("SELECT * FROM ${DbTypeMapping.qualify(schema, table, handle.dialect)}")
+                    // Build the Arrow schema from the result metadata — may throw
+                    // UnmappableTypeException (→ FAILED_PRECONDITION in the executor).
+                    val arrowSchema = DbTypeMapping.schemaFromMetadata(rs.metaData)
+                    return JdbcArrowReader(allocator ?: parentAllocator, rs, arrowSchema, chunkRows, giveBack)
                 } catch (e: Throwable) {
-                    // Constructing the reader allocates; if it fails, the rs /
-                    // stmt / conn would leak (pool exhaustion) since the caller
-                    // never receives a reader to close.
-                    rs.close()
-                    stmt.close()
-                    restoreAndClose(conn, priorAutoCommit)
+                    // The caller gets no reader that it could close. An Error counts too: without this, memory that
+                    // runs out here would cost the pool a connection for good. Closing the statement closes its rows.
+                    try {
+                        giveBack()
+                    } catch (again: Throwable) {
+                        e.addSuppressed(again)
+                    }
                     throw e
                 }
             }

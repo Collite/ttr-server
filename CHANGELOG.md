@@ -93,7 +93,11 @@ outside this repo could notice is in.
   - `/health` and `/ready` answer 503 when memory is lost that only a restart brings back. Load alone never does that.
   - Steady large moves got the container killed, although Java stayed inside its limits. The image now sets
     `MALLOC_ARENA_MAX=2`, and a value read from Redis is let go before the finished one is built.
-  - While Redis is away, charon no longer keeps the values of writes that wait; it waits for the connection first.
+  - While Redis is away or silent, charon no longer keeps the values of writes that have failed. It waits for the connection
+    before it hands a value over, and lets a sent one go at the time limit. A connection that takes nothing for that long
+    is made anew.
+  - A table read during whose start memory runs out gives its database connection back.
+  - Not solved: reads of large tables beside other large moves can still bring the container to its limit.
   - A value that object storage refused is let go when the move ends. Before, the thread that had sent it kept it.
   - When memory runs out in the middle of an answer of Redis, charon makes a new connection. Before, every later move from
     or into Redis failed until a restart.
