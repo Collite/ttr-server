@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
+import com.google.protobuf.ByteString
+import com.google.protobuf.UnsafeByteOperations
+import org.tatrman.charon.core.ValueTooLargeException
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.ipc.ArrowReader
 import org.apache.arrow.vector.ipc.ArrowStreamReader
-import org.apache.arrow.vector.ipc.ArrowStreamWriter
 import org.apache.arrow.vector.types.pojo.Schema
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import java.nio.ByteOrder
 
 /**
  * Arrow IPC ↔ worker-chunk helpers shared by the worker gateways.
@@ -23,28 +25,65 @@ import java.io.ByteArrayOutputStream
  * helpers verify.
  */
 internal object WorkerArrowCodec {
-    /** Serialize one batch (schema + the batch) to a standalone IPC stream by
-     *  writing the batch's own root directly — no `TransferPair`, so the batch
-     *  may live under any allocator (no shared-root requirement). */
-    fun batchToChunk(
+    /**
+     * The chunks of a stage-in, each a stream of its own with the schema, made one by one as they are sent. No batches
+     * give one chunk with the schema alone, for an empty DataFrame.
+     *
+     * What is sent is counted with every schema. A chunk that would pass [maxBytes] is not made: a worker stores a
+     * frame only after it has read the whole stream, so breaking off here stores nothing.
+     */
+    fun chunks(
         schema: Schema,
-        batch: VectorSchemaRoot,
-    ): ByteArray {
-        val out = ByteArrayOutputStream()
-        ArrowStreamWriter(batch, null, out).use { w ->
-            w.start()
-            if (batch.rowCount > 0) w.writeBatch()
-            w.end()
+        batches: List<VectorSchemaRoot>,
+        maxBytes: Long,
+        reserve: (Long) -> Unit,
+    ): Sequence<ByteString> =
+        sequence {
+            var sent = 0L
+            for (one in batches.map { listOf(it) }.ifEmpty { listOf(emptyList()) }) {
+                val chunk =
+                    try {
+                        finishedValue(schema, one, maxBytes - sent, reserve)
+                    } catch (e: ValueTooLargeException) {
+                        throw ValueTooLargeException(sent + e.bytes)
+                    }
+                sent += chunk.size
+                yield(UnsafeByteOperations.unsafeWrap(chunk))
+            }
         }
-        return out.toByteArray()
+
+    /**
+     * Collects the chunks of a scan-out and stops as soon as their batches are over [maxBytes], counted as the move
+     * counts them: without the schema that each chunk repeats.
+     */
+    class Collected(
+        private val maxBytes: Long,
+        /** Hears the bytes of all chunks so far. As much again is needed to make one stream of them. */
+        private val reserve: (Long) -> Unit,
+    ) {
+        val chunks = mutableListOf<ByteString>()
+        private var bytes = 0L
+        private var batchBytes = 0L
+        private var schemaBytes = -1
+
+        fun add(chunk: ByteString) {
+            if (schemaBytes < 0) schemaBytes = schemaBytesOf(chunk)
+            bytes += chunk.size()
+            batchBytes += (chunk.size() - schemaBytes - END_MARK).coerceAtLeast(0)
+            if (batchBytes > maxBytes) throw ValueTooLargeException(batchBytes)
+            reserve(bytes)
+            chunks += chunk
+        }
+
+        /** The message with the schema: a mark, the length of the metadata, the metadata. */
+        private fun schemaBytesOf(chunk: ByteString): Int {
+            if (chunk.size() < 8) return 0
+            val head = chunk.substring(0, 8).asReadOnlyByteBuffer().order(ByteOrder.LITTLE_ENDIAN)
+            return if (head.getInt(0) == -1) 8 + head.getInt(4) else 0
+        }
     }
 
-    /** Serialize a schema with no rows (schema-only stream) — used to stage an
-     *  empty DataFrame. */
-    fun schemaOnlyChunk(
-        schema: Schema,
-        alloc: BufferAllocator,
-    ): ByteArray = SeaweedEndpoint.serializeBatchesToIpcStream(schema, emptyList(), alloc)
+    private const val END_MARK = 8
 
     /**
      * Re-assemble a list of standalone IPC-stream [payloads] into a single
@@ -53,7 +92,7 @@ internal object WorkerArrowCodec {
      * and no rows. Returns `null` if there are no payloads at all.
      */
     fun payloadsToReader(
-        payloads: List<ByteArray>,
+        payloads: List<ByteString>,
         alloc: BufferAllocator,
     ): ArrowReader? {
         if (payloads.isEmpty()) return null
@@ -61,25 +100,24 @@ internal object WorkerArrowCodec {
         var schema: Schema? = null
         try {
             for (payload in payloads) {
-                ArrowStreamReader(ByteArrayInputStream(payload), alloc).use { rd ->
+                ArrowStreamReader(payload.newInput(), alloc).use { rd ->
                     if (schema == null) schema = rd.vectorSchemaRoot.schema
                     while (rd.loadNextBatch()) {
                         val src = rd.vectorSchemaRoot
                         if (src.rowCount == 0) continue
                         val owned = VectorSchemaRoot.create(src.schema, alloc)
+                        ownedBatches.add(owned)
                         for (i in 0 until src.schema.fields.size) {
                             val dst = owned.getVector(i)
                             dst.reAlloc()
                             src.getVector(i).makeTransferPair(dst).transfer()
                         }
                         owned.rowCount = src.rowCount
-                        ownedBatches.add(owned)
                     }
                 }
             }
             val finalSchema = schema ?: return null
-            val bytes = SeaweedEndpoint.serializeBatchesToIpcStream(finalSchema, ownedBatches, alloc)
-            return ArrowStreamReader(ByteArrayInputStream(bytes), alloc)
+            return ArrowStreamReader(ReadOnce(finishedValue(finalSchema, ownedBatches)), alloc)
         } finally {
             ownedBatches.forEach { it.close() }
         }

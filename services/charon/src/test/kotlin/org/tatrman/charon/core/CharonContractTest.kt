@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.core
 
+import org.tatrman.charon.endpoints.finishedValue
 import org.tatrman.charon.endpoints.SeaweedEndpoint
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
@@ -300,7 +301,7 @@ private fun buildIpc(alloc: RootAllocator): Pair<Schema, ByteArray> {
         id.valueCount = 3
         region.valueCount = 3
         root.rowCount = 3
-        return schema to SeaweedEndpoint.serializeBatchesToIpcStream(schema, listOf(root), alloc)
+        return schema to finishedValue(schema, listOf(root))
     }
 }
 

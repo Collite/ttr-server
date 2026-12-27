@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.core
 
+import org.tatrman.charon.endpoints.finishedValue
 import org.tatrman.charon.endpoints.SeaweedEndpoint
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
@@ -31,7 +32,7 @@ import java.io.ByteArrayInputStream
  *
  * This spec is the gate. A 3-batch source driven through the real
  * `ArrowPipe.pipe` and a target that uses the production
- * `SeaweedEndpoint.serializeBatchesToIpcStream` must round-trip:
+ * `finishedValue` must round-trip:
  *
  * - 9 rows in (batch sizes 2, 3, 4 — values `0..8` in column
  *   `i: Int64`; the per-batch slices are `[0,1]`, `[0,1,2]`,
@@ -60,7 +61,7 @@ class MultiBatchMoveSpec :
             val sourceStreamBytes = makeMultiBatchIpcStream(schema, alloc, listOf(2, 3, 4))
 
             // The target is in-memory but uses the production
-            // `SeaweedEndpoint.serializeBatchesToIpcStream` (the
+            // `finishedValue` (the
             // load-bearing serialization path the S3 target would
             // use at commit time). The captured `producedBytes` is
             // what a real S3 target would buffer for the PUT.
@@ -236,7 +237,7 @@ private class InMemorySource(
  *  owned `VectorSchemaRoot` via `TransferPair` (the reader's
  *  reused root is the source — but we don't keep a reference to
  *  it; the owned root has the data we need). At `commit` time
- *  the production `SeaweedEndpoint.serializeBatchesToIpcStream`
+ *  the production `finishedValue`
  *  serialises the buffered owned roots to the captured
  *  `ByteArrayOutputStream`.
  *
@@ -277,7 +278,7 @@ private class BufferingTarget(
     }
 
     override fun commit(receipt: Any): Any {
-        val bytes = SeaweedEndpoint.serializeBatchesToIpcStream(schema, pendingBatches, sharedAlloc)
+        val bytes = finishedValue(schema, pendingBatches)
         out.write(bytes)
         return Unit
     }

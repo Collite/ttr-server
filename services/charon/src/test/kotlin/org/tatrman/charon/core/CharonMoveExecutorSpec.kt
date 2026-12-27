@@ -515,6 +515,7 @@ class CharonMoveExecutorSpec :
             val ipcBytes = ArrowStreamReaderFixture.serializeIpc(schema, listOf(sourceRoot), alloc)
             every { ops.get("src".toByteArray(Charsets.UTF_8)) } returns ipcBytes
             every { ops.get("src:schema-fp".toByteArray(Charsets.UTF_8)) } returns "fp".toByteArray()
+            every { ops.strlen("src".toByteArray(Charsets.UTF_8)) } returns ipcBytes.size.toLong()
             every { s3.putObject(any<PutObjectRequest>(), any<software.amazon.awssdk.core.sync.RequestBody>()) } returns
                 PutObjectResponse.builder().build()
             every { s3.copyObject(any<CopyObjectRequest>()) } returns CopyObjectResponse.builder().build()

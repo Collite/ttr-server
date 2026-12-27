@@ -214,14 +214,14 @@ class ValueTooLargeException(
  *  write, so that nothing was written; mapped to [CharonError.WriteRefused]. */
 class WriteRefusedException(
     val target: String,
-    cause: Exception,
+    cause: Throwable,
 ) : RuntimeException(cause.message, cause)
 
 /** Thrown by a target when nothing proves what became of the commit, so that the
  *  data may be stored; mapped to [CharonError.CommitOutcomeUnknown]. */
 class CommitUnknownException(
     val target: String,
-    cause: Exception,
+    cause: Throwable,
 ) : RuntimeException(cause.message, cause)
 
 /** Thrown by [DbTypeMapping.quoteIdent] for a structurally invalid SQL

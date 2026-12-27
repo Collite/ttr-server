@@ -27,6 +27,9 @@ jib {
     container {
         mainClass = "org.tatrman.charon.ApplicationKt"
         ports = listOf("7250", "7251")
+        // Batches come and go outside the Java heap. With glibc's many pools that memory is not given back, and a
+        // container of 1 GiB was killed after a few seconds of large moves, while Java stayed inside its own limits.
+        environment = mapOf("MALLOC_ARENA_MAX" to "2")
         jvmFlags =
             listOf(
                 "--add-opens=java.base/java.nio=ALL-UNNAMED",
