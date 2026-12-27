@@ -611,7 +611,8 @@ class MoveMemorySpec :
                 lines.list.map { it.formattedMessage } shouldContain
                     "chunk_rows 1 was asked for, 1000 is used: the smallest batch of this charon"
                 lines.list.clear()
-                batchesWith(2000) shouldBe listOf(2000, 500)
+                // The first batch is small, to learn how wide the rows are.
+                batchesWith(2000) shouldBe listOf(1000, 1500)
                 lines.list.shouldBeEmpty()
             } finally {
                 logger.detachAppender(lines)

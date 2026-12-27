@@ -68,7 +68,13 @@ class JdbcAdbcReader(
                     // Build the Arrow schema from the result metadata — may throw
                     // UnmappableTypeException (→ FAILED_PRECONDITION in the executor).
                     val arrowSchema = DbTypeMapping.schemaFromMetadata(rs.metaData)
-                    return JdbcArrowReader(allocator ?: parentAllocator, rs, arrowSchema, chunkRows, giveBack)
+                    return JdbcArrowReader(
+                        allocator ?: parentAllocator,
+                        rs,
+                        arrowSchema,
+                        chunkRows,
+                        onClose = giveBack,
+                    )
                 } catch (e: Throwable) {
                     // The caller gets no reader that it could close. An Error counts too: without this, memory that
                     // runs out here would cost the pool a connection for good. Closing the statement closes its rows.

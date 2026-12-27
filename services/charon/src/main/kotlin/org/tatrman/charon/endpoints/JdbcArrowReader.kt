@@ -2,6 +2,8 @@
 package org.tatrman.charon.endpoints
 
 import org.apache.arrow.memory.BufferAllocator
+import org.apache.arrow.vector.BaseFixedWidthVector
+import org.apache.arrow.vector.BaseVariableWidthVector
 import org.apache.arrow.vector.BigIntVector
 import org.apache.arrow.vector.BitVector
 import org.apache.arrow.vector.DateDayVector
@@ -26,7 +28,14 @@ import java.sql.ResultSet
  * A streaming [ArrowReader] over a JDBC `ResultSet` (charon/contracts.md §5
  * extract direction). Each [loadNextBatch] pulls up to [chunkRows] rows from
  * the cursor into the reader's reused [VectorSchemaRoot] — **bounded memory**,
- * no full materialisation (Stage 2.1 T5). The same root is reloaded in place
+ * no full materialisation (Stage 2.1 T5). Wide rows make smaller batches: a
+ * batch ends before its buffers take more than [maxBatchBytes]. Only a single
+ * row that is wider than that takes more.
+ *
+ * The buffers are sized for the rows that are expected, from the batch before.
+ * Vectors that grow while they are filled double, and end up to twice as large
+ * as their rows. The first batch is small, to learn how wide the rows are.
+ * The same root is reloaded in place
  * per batch (exactly as `ArrowStreamReader` does); `ArrowPipe` deep-copies
  * each batch on the target side, so reuse is safe.
  *
@@ -40,9 +49,16 @@ class JdbcArrowReader(
     private val rs: ResultSet,
     private val arrowSchema: Schema,
     private val chunkRows: Int,
+    private val maxBatchBytes: Long = MAX_BATCH_BYTES,
     private val onClose: () -> Unit,
 ) : ArrowReader(allocator) {
     private var bytes: Long = 0
+
+    /** Bytes of one row that are the same for every row: numbers, offsets and the marks for empty cells. */
+    private val fixedWidth: Double by lazy { vectorSchemaRoot.fieldVectors.sumOf { fixedWidth(it) } }
+
+    /** Bytes of one row in each column of text or binary, on average in the batch before; `null` before the first. */
+    private var widths: DoubleArray? = null
 
     override fun readSchema(): Schema = arrowSchema
 
@@ -50,19 +66,91 @@ class JdbcArrowReader(
 
     override fun loadNextBatch(): Boolean {
         val root = vectorSchemaRoot
-        root.allocateNew()
+        val texts = root.fieldVectors.filterIsInstance<BaseVariableWidthVector>()
+        // Asked first, so that the end of the table costs no buffers.
+        if (!rs.next()) {
+            root.rowCount = 0
+            return false
+        }
+        val rows = allocate(root, texts)
+        // Counted here: the offsets of a vector say nothing about a row whose cell is empty.
+        val used = LongArray(texts.size)
+        val widest = LongArray(texts.size)
         var rowIdx = 0
-        while (rowIdx < chunkRows && rs.next()) {
+        do {
             for (colIdx in 0 until root.fieldVectors.size) {
                 setCell(root.fieldVectors[colIdx], colIdx + 1, rowIdx)
             }
+            for (i in texts.indices) {
+                val length = if (texts[i].isNull(rowIdx)) 0L else texts[i].getValueLength(rowIdx).toLong()
+                used[i] += length
+                widest[i] = maxOf(widest[i], length)
+            }
             rowIdx++
-        }
+        } while (rowIdx < rows && hasRoom(texts, used, widest, rows) && rs.next())
         root.rowCount = rowIdx
-        if (rowIdx == 0) return false
+        widths = DoubleArray(texts.size) { used[it].toDouble() / rowIdx }
         bytes += root.fieldVectors.sumOf { it.bufferSize.toLong() }
         return true
     }
+
+    /** Takes the buffers for the next batch, and says how many rows it may have. */
+    private fun allocate(
+        root: VectorSchemaRoot,
+        texts: List<BaseVariableWidthVector>,
+    ): Int {
+        val known = widths
+        // A little more than the rows before: a batch that is slightly wider then needs no second one.
+        val text = DoubleArray(texts.size) { ((known?.get(it) ?: FIRST_TEXT_WIDTH) * 1.1).coerceAtLeast(1.0) }
+        // Each buffer is rounded up to a KiB, which counts in a table of many columns.
+        val rounding = (root.fieldVectors.size + texts.size) * 1024L
+        val fitting =
+            (
+                (maxBatchBytes - rounding) /
+                    (fixedWidth + text.sum()).coerceAtLeast(
+                        1.0,
+                    )
+            ).toInt().coerceAtLeast(1)
+        val rows = minOf(chunkRows, fitting, if (known == null) FIRST_ROWS else Int.MAX_VALUE)
+        var next = 0
+        for (vector in root.fieldVectors) {
+            if (vector is BaseVariableWidthVector) {
+                vector.setInitialCapacity(rows, text[next++])
+            } else {
+                vector.setInitialCapacity(rows)
+            }
+        }
+        root.allocateNew()
+        return rows
+    }
+
+    /**
+     * Whether one more row like the widest of this batch fits. In the first batch, whose rows were not known, the
+     * buffers may grow a little; a later batch ends instead, and the next one is sized for its rows.
+     */
+    private fun hasRoom(
+        texts: List<BaseVariableWidthVector>,
+        used: LongArray,
+        widest: LongArray,
+        rows: Int,
+    ): Boolean {
+        var held = fixedWidth * rows
+        var grows = false
+        for (i in texts.indices) {
+            val needed = used[i] + widest[i]
+            val there = texts[i].byteCapacity.toLong()
+            grows = grows || needed > there
+            held += if (needed > there) 2 * needed else there
+        }
+        return !grows || (widths == null && held <= maxBatchBytes / 4)
+    }
+
+    private fun fixedWidth(vector: FieldVector): Double =
+        when (vector) {
+            is BitVector -> 2.0 / 8
+            is BaseFixedWidthVector -> vector.typeWidth + 1.0 / 8
+            else -> BaseVariableWidthVector.OFFSET_WIDTH + 1.0 / 8
+        }
 
     private fun setCell(
         vec: FieldVector,
@@ -150,5 +238,12 @@ class JdbcArrowReader(
         } finally {
             onClose()
         }
+    }
+
+    companion object {
+        /** What one batch may take outside the heap. */
+        const val MAX_BATCH_BYTES = 16L * 1024 * 1024
+        private const val FIRST_ROWS = 1_000
+        private const val FIRST_TEXT_WIDTH = 16.0
     }
 }

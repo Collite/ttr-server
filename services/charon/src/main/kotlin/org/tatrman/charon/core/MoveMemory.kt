@@ -3,9 +3,11 @@ package org.tatrman.charon.core
 
 import com.sun.management.HotSpotDiagnosticMXBean
 import io.grpc.Context
+import org.apache.arrow.memory.AllocationListener
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.memory.OutOfMemoryException
 import org.apache.arrow.memory.RootAllocator
+import org.apache.arrow.memory.rounding.SegmentRoundingPolicy
 import org.slf4j.LoggerFactory
 import java.lang.management.ManagementFactory
 import java.util.concurrent.Semaphore
@@ -34,7 +36,14 @@ class MoveMemory(
     /** How long a move that holds nothing waits for room. */
     private val waitMillis: Long = 30_000,
 ) {
-    val allocator = RootAllocator(directBytes)
+    // Rounded up to whole KiB. By default Arrow rounds each buffer up to a power of two, and a value whose batches are
+    // a little larger than one takes twice its size.
+    val allocator: BufferAllocator =
+        RootAllocator(
+            AllocationListener.NOOP,
+            directBytes,
+            SegmentRoundingPolicy(SegmentRoundingPolicy.MIN_SEGMENT_SIZE),
+        )
 
     private val allUnits = units(heapBytes).coerceAtLeast(1)
 
