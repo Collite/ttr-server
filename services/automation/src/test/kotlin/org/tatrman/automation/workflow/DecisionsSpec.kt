@@ -249,6 +249,20 @@ class DecisionsSpec :
             failed.message shouldBe "the recipe clerk_block cannot be performed as its manifest has it"
         }
 
+        "a decision that computes too long is stopped, and gives no verdict" {
+            // Its statement goes through every pair of an hour's work before it answers.
+            val slow =
+                "SELECT count(*) AS n FROM range(100000000) a, range(100000000) b WHERE (a.range * b.range) % 7 = 3"
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            val took =
+                measureTimeMillis {
+                    failure {
+                        decide(door, "still_blocked", timeout = Duration.ofMillis(500), statement = slow)
+                    }.message shouldBe "the recipe still_blocked was not decided within 500 ms"
+                }
+            took shouldBeLessThan 5_000
+        }
+
         "the record has the reads, the instant, the parameters and the rows; for a key the whole explanation" {
             val door =
                 PartsDoor(

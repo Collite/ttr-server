@@ -8,11 +8,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -96,8 +99,8 @@ class Decisions(
             evaluation.run()
         } catch (e: ValueException) {
             throw evaluation.failed(e.message.orEmpty())
-        } catch (e: TimeoutCancellationException) {
-            throw evaluation.failed("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
+        } catch (_: TimeoutCancellationException) {
+            throw evaluation.failed(evaluation.late().message.orEmpty())
         } catch (e: CancellationException) {
             throw e
         } catch (e: IllegalArgumentException) {
@@ -152,10 +155,16 @@ class Decisions(
             val answer =
                 try {
                     DuckDbCombiner().use { db ->
-                        parts.forEach { (part, table) -> db.load(part.name, table) }
-                        db.query(ask.recipe.statement(island.combine.file), bindings)
+                        inTime(db) {
+                            parts.forEach { (part, table) ->
+                                db.load(part.name, table)
+                                if (over()) throw late()
+                            }
+                            db.query(ask.recipe.statement(island.combine.file), bindings)
+                        }
                     }
                 } catch (e: SQLException) {
+                    if (over()) throw late()
                     // Behind an empty line the database repeats the statement.
                     cause = e.message.orEmpty().substringBefore("\n\n")
                     throw ValueException("the decision of the recipe ${ask.name} cannot be computed")
@@ -169,6 +178,32 @@ class Decisions(
                 ) + if (ask.key == null) emptyMap() else mapOf("inputs" to bounded(inputs(parts)))
             return Decided(verdicts, read.decided, record(more))
         }
+
+        private fun over() = System.nanoTime() - end >= 0
+
+        fun late() = ValueException("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
+
+        /** [work] in [db], which is stopped when the time is over: also a decision that came too late does not count. */
+        private fun <T> inTime(
+            db: DuckDbCombiner,
+            work: () -> T,
+        ): T =
+            runBlocking {
+                val stop =
+                    launch(Dispatchers.IO) {
+                        delay(Duration.ofNanos((end - System.nanoTime()).coerceAtLeast(0)).toMillis())
+                        // Again and again: between two statements there is nothing to stop.
+                        while (true) {
+                            db.cancel()
+                            delay(50)
+                        }
+                    }
+                try {
+                    withContext(Dispatchers.IO) { work() }
+                } finally {
+                    stop.cancelAndJoin()
+                }
+            }.also { if (over()) throw late() }
 
         private suspend fun read(): Map<ManifestPart, Table> =
             coroutineScope {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import java.sql.Statement
 import org.tatrman.automation.bundle.ManifestColumn
 import java.math.BigDecimal
 import java.sql.Connection
@@ -52,6 +53,8 @@ object JdbcTables {
         connection: Connection,
         sql: String,
         bindings: Map<String, BoundValue>,
+        /** Is given the statement before it runs. */
+        started: (Statement) -> Unit = {},
     ): Table {
         val values = mutableListOf<Any?>()
         val prepared =
@@ -61,6 +64,7 @@ object JdbcTables {
                 "?"
             }
         connection.prepareStatement(prepared).use { st ->
+            started(st)
             values.forEachIndexed { i, value ->
                 st.setObject(i + 1, if (value is java.time.Instant) value.atOffset(java.time.ZoneOffset.UTC) else value)
             }
@@ -122,6 +126,14 @@ class DuckDbCombiner : AutoCloseable {
             .getConnection("jdbc:duckdb:")
             .also { db -> db.createStatement().use { it.execute("SET TimeZone = 'UTC'") } }
 
+    @Volatile
+    private var running: Statement? = null
+
+    /** Stops the statement that runs, from another thread; it ends with an error. Nothing happens when none does. */
+    fun cancel() {
+        runCatching { running?.cancel() }
+    }
+
     @Synchronized fun load(
         name: String,
         table: Table,
@@ -150,6 +162,7 @@ class DuckDbCombiner : AutoCloseable {
         if (table.rows.isEmpty()) return
         val insert = "INSERT INTO ${quoted(name)} VALUES (${table.columns.joinToString { "?" }})"
         connection.prepareStatement(insert).use { st ->
+            running = st
             table.rows.forEach { row ->
                 row.forEachIndexed { i, v -> st.setObject(i + 1, (v as? BigDecimal)?.written ?: v) }
                 st.addBatch()
@@ -175,7 +188,7 @@ class DuckDbCombiner : AutoCloseable {
     @Synchronized fun query(
         sql: String,
         bindings: Map<String, BoundValue>,
-    ): Table = JdbcTables.query(connection, sql, bindings)
+    ): Table = JdbcTables.query(connection, sql, bindings) { running = it }
 
     override fun close() {
         connection.close()
