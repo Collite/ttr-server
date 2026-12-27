@@ -190,6 +190,18 @@ class AdmissionSpec :
                     "workflow_unknown",
                     plain.copy(workflow = "trailing_loop", key = ORDER, more = """, "deployment": "loop_off""""),
                 ),
+                Refused(
+                    "a deployment of a recipe, named by the recipe",
+                    404,
+                    "workflow_unknown",
+                    plain.copy(workflow = "release_payment_block"),
+                ),
+                Refused(
+                    "a deployment of a recipe, named by itself",
+                    404,
+                    "workflow_unknown",
+                    plain.copy(more = """, "deployment": "pick_payment""""),
+                ),
                 Refused("a loop", 501, "workflow_not_supported", plain.copy(workflow = "release_order", key = ORDER)),
                 Refused(
                     "on behalf of a user, and none",
@@ -927,6 +939,7 @@ private val MORE =
     def deployment names_for_user { workflow: trailing_names, run_as: on_behalf_of }
     def deployment names_as_caller { workflow: trailing_names, run_as: caller }
     def deployment names_plain { workflow: trailing_names, run_as: identity.automation_decider }
+    def deployment pick_payment { recipe: release_payment_block, run_as: identity.automation_decider }
     """.trimEnd()
 
 private val PARCEL =

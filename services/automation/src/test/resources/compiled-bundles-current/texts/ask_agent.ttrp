@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// An agent asked for its words alone: its operation has no response.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow ask_agent {
+    request: agent_request
+    result:  agent_words
+
+    words := call ask_words(block_id: request.block_id)
+    return { said: words.text }
+}

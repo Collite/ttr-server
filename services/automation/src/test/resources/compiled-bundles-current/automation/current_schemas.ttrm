@@ -1,0 +1,26 @@
+// What the texts beside this file take and answer.
+package hartland.automation
+model automation
+
+def schema agent_request { columns: [def column block_id { type: int }] }
+def schema agent_words   { columns: [def column said { type: text }] }
+def operation ask_words {
+    kind: golem, write: false, request: agent_request, agent: "shop", question: "What is known about block {block_id}?"
+}
+
+def schema rate_request {
+    columns: [
+        def column rate { type: float },
+        def column divisor { type: float },
+        def column amount { type: { type: decimal, length: 12, precision: 2 } }
+    ]
+}
+def schema stepped_rates {
+    columns: [
+        def column share { type: float },
+        def column copied { type: float },
+        def column small { type: float },
+        def column raised { type: float },
+        def column kept { type: { type: decimal, length: 38, precision: 3 } }
+    ]
+}

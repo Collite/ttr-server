@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+// Numbers that a step computes and later steps read: a float, a very small one, and a decimal.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow rate_steps {
+    request: rate_request
+    result:  stepped_rates
+
+    let share  := request.rate / 3
+    let copied := share
+    let small  := request.rate / request.divisor
+    let raised := small * request.divisor
+    let half   := request.amount * 0.5
+    let kept   := half
+    return { share: share, copied: copied, small: small, raised: raised, kept: kept }
+}

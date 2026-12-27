@@ -18,6 +18,7 @@ import org.tatrman.ttr.metadata.model.ModelDescriptor
 import org.tatrman.ttr.parser.model.AutoValue
 import org.tatrman.ttr.metadata.model.RoleMembership
 import org.tatrman.ttr.metadata.model.RunAsRef
+import org.tatrman.ttr.metadata.model.WorkflowRunAs
 import org.tatrman.ttr.metadata.model.World
 import org.tatrman.ttr.metadata.model.WorldSchema
 import org.tatrman.ttr.metadata.reconcile.ModelReconciler
@@ -229,8 +230,11 @@ open class BundleLoader(
             if (deadline != null && duration(deadline) == null) {
                 findings += "deployment $name: its deadline cannot be read here: ${deadline.amount} ${deadline.unit}"
             }
-            if (pieces[d.workflow]?.manifest?.kind != PieceManifest.WORKFLOW) {
-                warnings += "deployment $name: the workflow ${d.workflow} is not loaded; it cannot be asked for"
+            val workflow = d.workflow
+            if (workflow == null) {
+                warnings += "deployment $name: it is of the recipe ${d.recipe}, which cannot be asked for yet"
+            } else if (pieces[workflow]?.manifest?.kind != PieceManifest.WORKFLOW) {
+                warnings += "deployment $name: the workflow $workflow is not loaded; it cannot be asked for"
             }
         }
         // A token names its client by this id alone, so the id must lead to one client.
@@ -439,6 +443,14 @@ open class BundleLoader(
                 RunAsRef.Caller -> GrantRunAs.Caller
                 RunAsRef.Author -> GrantRunAs.Author
                 is RunAsRef.Identity -> GrantRunAs.Named(r.name)
+            }
+
+        fun runAs(r: WorkflowRunAs): GrantRunAs =
+            when (r) {
+                WorkflowRunAs.Caller -> GrantRunAs.Caller
+                WorkflowRunAs.Author -> GrantRunAs.Author
+                WorkflowRunAs.OnBehalfOf -> GrantRunAs.OnBehalfOf
+                is WorkflowRunAs.Identity -> GrantRunAs.Named(r.name)
             }
     }
 }

@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Rebuild services/automation/src/test/resources/compiled-bundles: the bundles `ttrp build` makes of the sample workflows of
+# Rebuild services/automation/src/test/resources/compiled-bundles-current: the bundles `ttrp build` makes of the sample workflows of
 # Collite/ttr-core at the tag of this repository's grammar pin, and of the texts beside them in texts/.
 #
 #   scripts/rebuild-automation-fixtures.sh <ttrp-cli> <checkout of Collite/ttr-core>
 #
 # The CLI is org.tatrman:ttrp-cli:<pin>:dist@zip in the Maven registry this build takes org.tatrman from. The result is
-# committed and never edited by hand.
+# committed and never edited by hand. `compiled-bundles` beside it is not rebuilt: it stays as compiler 0.23.0 made it.
 set -euo pipefail
 
 usage="usage: $0 <ttrp-cli> <checkout of Collite/ttr-core>"
 cli="${1:?$usage}"
 core="${2:?$usage}"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-target="$repo_root/services/automation/src/test/resources/compiled-bundles"
+target="$repo_root/services/automation/src/test/resources/compiled-bundles-current"
 pin="$(awk -F '"' '/^tatrman-grammar[[:space:]]*=/ { print $2 }' "$repo_root/gradle/libs.versions.toml")"
 tag="grammar/v$pin"
 sample="packages/kotlin/ttrp-graph/src/test/resources/fixtures/recipes/hero/hartland"

@@ -1,0 +1,34 @@
+package hartland.worlds
+model world
+
+def world hero {
+    def engine erp { type: postgres }
+    def engine automation { type: postgres }
+    def storage erp_db { type: postgres, via: erp, hosts: [hartland] }
+    def storage automation_db { type: postgres, via: automation, writable: ["*_verdict", "*_verdict_detail"] }
+
+    def identity automation_decider { principal: "svc-hartland-automation", credential: TTR_CONN_AUTOMATION_DECIDER }
+
+    // The process engine starts a workflow and is told its result as a message.
+    def client process_engine {
+        keycloak_client: "process-engine",
+        delivery: callback,
+        callback_format: camunda7_message,
+        callback_addresses: ["https://process-engine.hartland.example/engine-rest"],
+        callback_credential: TTR_CONN_PROCESS_ENGINE,
+        callback_message: "ttr_result",
+        correlate_by: process_instance,
+        may_impersonate: false,
+        user_roles: [role.order_desk]
+    }
+
+    def grant { who: role.order_desk, workflow: release_blocked_order, as: identity.automation_decider }
+
+    def deployment release_blocked_order {
+        workflow: release_blocked_order,
+        run_as: identity.automation_decider,
+        user: gates_writes,
+        deadline: 10 minutes,
+        review: { released: released_sample }
+    }
+}

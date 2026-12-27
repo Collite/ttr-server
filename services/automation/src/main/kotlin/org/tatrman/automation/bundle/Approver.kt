@@ -189,7 +189,7 @@ class Approver(
                         ?: bundle.worlds.values
                             .flatMap { it.workflowDeployments }
                             .firstOrNull { it.qname.name == obj }
-                            ?.workflow
+                            ?.let { it.workflow ?: it.recipe }
                 else -> obj
             } ?: return null
         return (bundle.recipes[piece]?.manifest?.toolchain ?: bundle.pieces[piece]?.manifest?.toolchain)?.ifBlank {

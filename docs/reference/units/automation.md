@@ -186,7 +186,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `403 user_not_allowed` | the user's token is a service's, the client's own included, not a person's: `detail.reason` is `not_a_person`. Or the user has none of the client's `user_roles`; a client without `user_roles` admits no user |
 | | *A request id the client has used is answered here, from the run it made; nothing below is asked again.* |
 | `404 workflow_unknown` | the workflow is not served, or the client's world has no enabled deployment of it, or several and the request names none |
-| `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks` |
+| `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks`. Or it cannot read how one of them declares a value (*What is loaded* below); `detail` has the `workflow` and the `field` |
 | `422 user_required` | the deployment runs `on_behalf_of`, and there is no user |
 | `422 user_not_accepted` | there is a user, and the deployment runs as a named identity without `user: gates_writes` |
 | `403 no_grant` | no `def grant` on the workflow (or `*`) matches the caller with the deployment's `run_as` as its `as` |
@@ -343,6 +343,15 @@ know is named and passed over too.
 
 A key in a workflow's declared request or result that the service does not know is passed over, and the workflow loads. The
 warnings name the workflow, the field and the key.
+
+A value that the manifest declares in a way the service cannot read does not stop the load either, but **its workflow cannot be
+asked for**, nor one that runs it: `501 workflow_not_supported`. That is an unknown `type` or `format`, one of `precision` and
+`scale` without the other, a `precision` that is not 1 to 38, or a `scale` that is not 0 to the `precision`. It holds for the
+request, the result and what each step answers, whether a step reads the value or not. The warnings name the workflow and
+the field.
+
+A deployment may be of a recipe (`recipe:` in place of `workflow:`). It loads, and the warnings say that it cannot be asked for
+yet; a request for it is answered `404 workflow_unknown`.
 
 A bundle of version 5 that is wrong **refuses the whole commit**, and the served one stays:
 

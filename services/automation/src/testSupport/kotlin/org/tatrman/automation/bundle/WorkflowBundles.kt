@@ -38,6 +38,12 @@ object WorkflowBundles {
             copyFixtureTree(Path.of("src/test/resources/compiled-bundles").toAbsolutePath(), it)
         }
 
+    /** The same of the compiler this repository pins; [compiled] is of an older one. */
+    fun compiledNow(): Path =
+        Files.createTempDirectory("compiled-bundles-current").also {
+            copyFixtureTree(Path.of("src/test/resources/compiled-bundles-current").toAbsolutePath(), it)
+        }
+
     fun manifest(name: String) = "automation/$name/$name.bundle/manifest.json"
 
     fun bpmn(name: String) = "automation/$name/$name.bundle/bpmn/$name.bpmn"
