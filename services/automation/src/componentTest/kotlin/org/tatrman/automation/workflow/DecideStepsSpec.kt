@@ -48,13 +48,16 @@ class DecideStepsSpec :
 
         fun ledger(sql: String) = LedgerTestDb.ready().getDataSource().readCommitted { it.exec(sql) }
 
+        fun performers(door: PartsDoor): Performers {
+            val decide = DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60))
+            return ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
+        }
+
         /** Every run is, as admission leaves it, one of a deployment that runs as its caller. */
         fun served(
             door: PartsDoor,
             block: (BundleReplica) -> Unit,
         ) {
-            val decide = DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60))
-            val performers = ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
             ledger(
                 "CREATE OR REPLACE FUNCTION automation.as_caller() RETURNS trigger LANGUAGE plpgsql AS " +
                     "'BEGIN NEW.deployment := ''release_blocked_order''; NEW.mode := ''caller''; RETURN NEW; END'",
@@ -64,7 +67,7 @@ class DecideStepsSpec :
                     "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
             )
             try {
-                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers).use {
+                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers(door)).use {
                     it.refresh()
                     it.rig.engine.start()
                     block(it)
@@ -323,6 +326,59 @@ class DecideStepsSpec :
             }
         }
 
+        "a decision interrupted on one instance is made again on the other, with one row for each candidate" {
+            val door =
+                PartsDoor(
+                    STOCK_BLOCKS to listOf(listOf(1L, 10L, "active", null), listOf(2L, 20L, "active", true)),
+                    MISSING to listOf(listOf(2L, 7L, 3L)),
+                )
+            val reading = CountDownLatch(1)
+            val go = CountDownLatch(1)
+            served(door) { a ->
+                BundleReplica("r1", performers = performers(door)).use { b ->
+                    // The first instance never comes to its answer, however often it takes the step up again.
+                    door.onRead = { read ->
+                        val by =
+                            b.rig.rows("SELECT replica FROM automation.effects WHERE run_id = ?", read.run) {
+                                it.getString(1)
+                            }
+                        if (by.first() == "r0") {
+                            reading.countDown()
+                            // What a long pause, or a cut to the database, does to an instance that lives.
+                            b.rig.execute(
+                                "UPDATE engine.act_ru_job SET lock_owner_ = NULL, lock_exp_time_ = NULL " +
+                                    "WHERE type_ <> 'timer'",
+                            )
+                            go.await(30, TimeUnit.SECONDS)
+                        }
+                    }
+                    try {
+                        val run = a.ask("decide_blocks", """{"order": 10}""")
+                        reading.await(20, TimeUnit.SECONDS) shouldBe true
+                        b.bundles.follow()
+                        b.rig.engine.start()
+                        val result = b.rig.sealed(run)
+                        result.text("status") shouldBe "done"
+                        val rows = b.verdicts(run)
+                        rows.map { it.split(" | ").subList(1, 5) } shouldContainExactly
+                            listOf(
+                                listOf("""{"block_id": 1}""", "0", "release", "every line is in stock"),
+                                listOf("""{"block_id": 2}""", "0", "release", "the customer agreed to a substitute"),
+                            )
+                        b.steps(run).first().split(' ')[1] shouldBe "r1"
+                        // The first one's answer comes now, and changes nothing.
+                        go.countDown()
+                        b.rig.engineIsEmpty()
+                        b.verdicts(run) shouldBe rows
+                        b.rig.result(run) shouldBe result
+                        b.protocol(run, "step").count { it.text("step") == "verdicts" } shouldBe 1
+                    } finally {
+                        go.countDown()
+                    }
+                }
+            }
+        }
+
         "an answer that comes after the run was sealed leaves no verdict" {
             val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
             val asked = CountDownLatch(1)
@@ -382,3 +438,5 @@ private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "custom
 private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")
 private val LINES = listOf("line_id", "quantity", "item")
 private val LIMITS = listOf("line_id", "low", "high")
+private val STOCK_BLOCKS = listOf("block_id", "order_number", "state", "substitute_agreed")
+private val MISSING = listOf("block_id", "line_id", "short_quantity")

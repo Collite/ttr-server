@@ -323,12 +323,15 @@ handed to it is not admitted. **It needs `verdicts.sink: direct`**; with the def
 `501 workflow_not_supported`.
 
 - **What it reads, and as whom.** Each part of the decision is read once, through `query`, as the identity the run was admitted
-  with, at most four at a time. With a key, a part that has the key's columns is read for that candidate only. The compiler's
-  statement then decides over the rows, in a DuckDB database of its own, in memory.
+  with, at most four at a time. With a key, a part is read for that candidate only where that cannot change the answer: not when a context
+  combines it with others. A part that is read whole must stay below `query.maxLimit` rows. The compiler's statement then decides
+  over the rows, in a DuckDB database of its own, in memory, which reads no file and no network. With a key, only the verdict of
+  that candidate counts.
 - **The whole picture or none.** The step fails when row security narrowed a read, when a read came to `query.maxLimit` rows, or
   when a read was refused. It is not sent again; only a read that had no token yet, because the identity provider was not
-  reached, is tried again.
-- **When.** Every evaluation is as of the start of the run. It may take `engine.longestStepSeconds` in all, and no more than what
+  reached, is tried again. It fails too when two candidates have one key (`duplicate-key`), or one has none (`null-key`); nothing is
+  decided for the others then.
+- **When.** Every evaluation is as of the start of the run. It may take `engine.longestStepSeconds` in all, the reads and the decision, and no more than what
   is left of the run's time. A step that is entered again before it ended decides anew, and its verdicts replace the earlier ones.
 - **A candidate without a route.** `refused` in the result names it with the `reason`, `no_row`, `two_rows` or `missing_input`, and
   the table, input or binding it is about. When some are refused, the step succeeds and the run is `partial`. When all are, the
@@ -337,8 +340,8 @@ handed to it is not admitted. **It needs `verdicts.sink: direct`**; with the def
 - **What comes of it.** With a key the steps after it read `route`, `because` and the values. Without one the verdicts are a set, and
   no later step can read a set yet. `decisions` in the result names each verdict; for more than 500 candidates it has
   numbers per route, and `refused` numbers per reason.
-- **What is kept.** A row per verdict in `automation.verdict_rows`. The service never deletes them. The protocol has the reads, the
-  parameters and why each row of the table fired. For a key it has also why the others did not, and the rows that
+- **What is kept.** A row per verdict in `automation.verdict_rows`. The service never deletes them. The protocol has the reads, each
+  with its statement's file and checksum and what it was given, the parameters, and why each row of the table fired. For a key it has also why the others did not, and the rows that
   were read. Rows larger than `staging.maxOutputBytes` are not kept; the protocol then has their size.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
 
