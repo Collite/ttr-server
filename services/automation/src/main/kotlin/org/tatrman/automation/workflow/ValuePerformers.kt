@@ -46,7 +46,7 @@ object ValuePerformers : Performers {
             step.input
                 ?.values
                 ?.map { it.ref }
-                .orEmpty() + step.value?.values.orEmpty()
+                .orEmpty() + step.value?.values.orEmpty() + step.key?.values.orEmpty()
         return references.map { Reference(piece, it) }.firstNotNullOfOrNull {
             when {
                 it.ofSet -> "it reads ${it.text} from a set, and no step reads a set yet"

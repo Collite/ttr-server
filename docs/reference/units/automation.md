@@ -78,7 +78,7 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?, dryRun?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
 
-A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query`, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps) and [Calls](#calls).
+A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query`, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
 
 **Queries and lists**
 
@@ -247,8 +247,9 @@ another replica then enters the step too. A send that was refused, failed or nev
 the replica that sent last ends the step, and the protocol has what the other one met, as `other_entry`. The first end stands.
 
 A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
-deadline, and the first end wins. The result says `done` or `failed`; a failed run names the `step`, the `kind` (`step` or
-`deadline`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
+deadline, and the first end wins. The result says `done`, `partial` or `failed`. `partial` is a run that came to
+its end and has [candidates without a route](#decisions). A failed run names the `step`, the `kind` (`step`, `deadline`, `fail`,
+`refused_candidate` or `no_candidate`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
 with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
 in flight when the deadline sealed the run), and those that were `refused` or, in a
 dry run, `skipped`.
@@ -314,6 +315,38 @@ call that needs an approval, is not admitted.
   sends it waits 200 ms, then twice as long each time. So a second send helps after a quick loss, such as a dead worker; a
   target that is silent for the whole time-out gets one send.
 
+### Decisions
+
+A `decide` performs a recipe of the commit: for one candidate, named by its key, or for every candidate the recipe finds. This
+version performs recipes that decide by a rule set. A recipe with a `switch` of its own, with an LLM call or with a set that is
+handed to it is not admitted. **It needs `verdicts.sink: direct`**; with the default, `door`, every workflow with a `decide` is
+`501 workflow_not_supported`.
+
+- **What it reads, and as whom.** Each part of the decision is read once, through `query`, as the identity the run was admitted
+  with, at most four at a time. With a key, a part that has the key's columns is read for that candidate only. The compiler's
+  statement then decides over the rows, in a DuckDB database of its own, in memory.
+- **The whole picture or none.** The step fails when row security narrowed a read, when a read came to `query.maxLimit` rows, or
+  when a read was refused. It is not sent again; only a read that had no token yet, because the identity provider was not
+  reached, is tried again.
+- **When.** Every evaluation is as of the start of the run. It may take `engine.longestStepSeconds` in all, and no more than what
+  is left of the run's time. A step that is entered again before it ended decides anew, and its verdicts replace the earlier ones.
+- **A candidate without a route.** `refused` in the result names it with the `reason`, `no_row`, `two_rows` or `missing_input`, and
+  the table, input or binding it is about. When some are refused, the step succeeds and the run is `partial`. When all are, the
+  step fails with the kind `refused_candidate`. A key that names no candidate fails it with `no_candidate`. In a table with
+  `mode: all` a candidate that no row matches has no verdict, and is not refused.
+- **What comes of it.** With a key the steps after it read `route`, `because` and the values. Without one the verdicts are a set, and
+  no later step can read a set yet. `decisions` in the result names each verdict; for more than 500 candidates it has
+  numbers per route, and `refused` numbers per reason.
+- **What is kept.** A row per verdict in `automation.verdict_rows`. The service never deletes them. The protocol has the reads, the
+  parameters and why each row of the table fired. For a key it has also why the others did not, and the rows that
+  were read. Rows larger than `staging.maxOutputBytes` are not kept; the protocol then has their size.
+- **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
+
+### What a run was performed from
+
+The section `pins` of a workflow run's protocol has the bundle, the release of the service, and every piece the run uses with its
+fingerprint, who approved it and when. An operation or a list is not approved by itself and is named without an approval.
+
 ## The served bundle
 
 A refresh reads git in the one replica it reaches. That replica stores the files the bundle is loaded from
@@ -335,7 +368,8 @@ A bad commit takes no replica out: `/ready` stays `UP`, `/automation/health` sho
 ### What is loaded
 
 A commit has one bundle per named piece, `automation/<name>/<name>.bundle/`. The service reads **version 5** of its
-`manifest.json`: of every kind the common fields, and every file against its `sha256`; of `kind: workflow` also the steps.
+`manifest.json`: of every kind the common fields, and every file against its `sha256`; of `kind: workflow` also the steps, and of `kind: recipe` the
+parts and the decision.
 
 A bundle of **another version is passed over**, and the rest of the commit loads. The warnings of the refresh's answer, the
 descriptor and the log name the bundle and its version. Nothing of it is served. A bundle of a `kind` the service does not
@@ -348,7 +382,8 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 
 | Finding | |
 |---|---|
-| a file is missing, or does not match its `sha256` | also when its path leaves the bundle or goes through a link |
+| a file is missing, or does not match its `sha256` | also when its path leaves the bundle or goes through a link, and also a statement of a recipe |
+| the decision of a recipe's rule set is not one statement, or reads a part that is not there | |
 | the folder of a bundle, or one above it in `automation/`, is a link | the other replicas load stored files, which do not follow it |
 | `manifest.json` is missing or cannot be read, or its `name` is not the folder's | |
 | a `call` does not say `write`, or names no `operation` | a write taken for a read could be sent twice |
@@ -390,7 +425,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DOOR_WRITE_ROUTES` (`door.writeRoutes`) | empty | The same shape for row writes; never falls back to `door.routes`. Each alias needs a writable world in `query`. |
 | `AUTOMATION_DOOR_SIDECAR_URL` (`door.sidecarUrl`) | unset | Loaded, not used by the current code. |
 | `AUTOMATION_DOOR_IRIS_URL` (`door.irisUrl`) | unset | Base URL of the agent front for the `golem` lane of `POST /automation/query`; unset disables that lane. |
-| `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read. |
+| `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read; a read of a `decide` must stay under it. |
 | `AUTOMATION_PG_SCHEMAS` (`pgSchemas`) | empty | `world=schema` pairs: where refresh creates each world's model tables in the service's database. An unmapped world refuses refresh with `422 bundle-invalid`. |
 | `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. |
 | `AUTOMATION_WORLD_ZONES` (`worldZones`) | empty | `world=Region/City` pairs: the zone an `expect` row's `due` date is computed in. Unmapped worlds use UTC; a fixed offset or unknown zone stops the start. |
@@ -424,6 +459,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
+| `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written: `direct`, the ledger, or `door`, the model's verdict tables, which is not built yet. Any other value stops the start. |
+| `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
 | `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |

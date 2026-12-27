@@ -14,7 +14,7 @@ import java.time.Duration
 
 /**
  * The `manifest.json` of one named piece, `schemaVersion: 5`: the head every kind has, and the [workflow] of
- * `kind: workflow`. Of any other kind only the head is read. A field this service does not know is skipped.
+ * `kind: workflow`. What a recipe has beside the head is a [RecipeBody]. A field this service does not know is skipped.
  */
 @Serializable
 data class PieceManifest(
@@ -124,6 +124,7 @@ data class WorkflowStep(
         const val DO = "do"
         const val FOR_EACH = "for_each"
         const val LET = "let"
+        const val DECIDE = "decide"
 
         /** The kinds that take one of several branches. */
         val BRANCHING = setOf("if", "switch")
@@ -134,7 +135,7 @@ data class WorkflowStep(
         val CALLING = setOf(DO, FOR_EACH)
 
         /** The kinds that have an activity in the file, and those that are an end of it. */
-        val ACTIVITIES = setOf(CALL, "decide", DO, FOR_EACH, LET) + BRANCHING
+        val ACTIVITIES = setOf(CALL, DECIDE, DO, FOR_EACH, LET) + BRANCHING
         val ENDS = setOf(RETURN, "fail")
     }
 }
@@ -191,10 +192,11 @@ data class WorkflowBranch(
     val steps: List<WorkflowStep>,
 )
 
-/** One named piece as loaded. Its files stay in the ledger; a workflow keeps the one the engine is given. */
+/** One named piece as loaded. Its files stay in the ledger; it keeps what is performed: the engine's file, the statements. */
 class LoadedPiece(
     val manifest: PieceManifest,
     val bpmn: String? = null,
+    val recipe: RecipePiece? = null,
 ) {
     val name: String get() = manifest.name
 

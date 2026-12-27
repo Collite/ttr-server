@@ -104,11 +104,13 @@ internal class PieceReader(
         dir: Path,
         limited: Boolean,
     ): LoadedPiece {
-        val manifest = manifest(dir)
+        val (manifest, recipe) = manifest(dir)
         val problems = mutableListOf<String>()
         if (manifest.name != name) problems += "the manifest's name is ${manifest.name}"
         val sums =
-            manifest.files.map { it.path to it.sha256 } + listOfNotNull(manifest.workflow?.bpmn?.run { file to sha256 })
+            manifest.files.map { it.path to it.sha256 } +
+                listOfNotNull(manifest.workflow?.bpmn?.run { file to sha256 }) +
+                recipe?.let(RecipePiece::files).orEmpty()
         problems += sums.mapNotNull { (path, sum) -> fileProblem(dir, path, sum) }.distinct()
         val bpmn = manifest.workflow?.bpmn?.file
         if (problems.isEmpty() && bpmn != null) {
@@ -118,12 +120,20 @@ internal class PieceReader(
                 piece.steps.mapNotNull { timeoutProblem(it, limited) } + piece.steps.mapNotNull(::retryProblem)
             if (problems.isEmpty()) return piece
         }
+        problems += recipe?.let(RecipePiece::problems).orEmpty()
         if (problems.isNotEmpty()) throw BundleInvalidException(problems)
-        return LoadedPiece(manifest)
+        val statements = recipe?.let(RecipePiece::files).orEmpty().map { it.first }
+        return LoadedPiece(
+            manifest,
+            recipe =
+                recipe?.let { r ->
+                    RecipePiece(r, statements.associateWith { dir.resolve(it).readBytes().decodeToString() })
+                },
+        )
     }
 
     /** The version first, then the binding: what follows them may have another shape in another version. */
-    private fun manifest(dir: Path): PieceManifest {
+    private fun manifest(dir: Path): Pair<PieceManifest, RecipeBody?> {
         val file = dir.resolve("manifest.json")
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) refuse("no manifest.json")
         try {
@@ -144,9 +154,11 @@ internal class PieceReader(
                 if (binding != null && binding != "${WorkflowFile.BINDING}") {
                     refuse("binding $binding, this Server reads ${WorkflowFile.BINDING}")
                 }
-                return LENIENT.decodeFromJsonElement(json)
+                return LENIENT.decodeFromJsonElement<PieceManifest>(json) to null
             }
-            return LENIENT.decodeFromJsonElement<PieceManifest>(JsonObject(json - "workflow"))
+            val manifest = LENIENT.decodeFromJsonElement<PieceManifest>(JsonObject(json - "workflow"))
+            if (manifest.kind != PieceManifest.RECIPE) return manifest to null
+            return manifest to LENIENT.decodeFromJsonElement<RecipeBody>(json)
         } catch (e: IllegalArgumentException) {
             refuse("manifest.json is not a manifest (${e.message?.lineSequence()?.first()})")
         }

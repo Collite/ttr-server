@@ -42,6 +42,8 @@ class WorkflowRuns(
     private val engine: WorkflowEngine,
     private val db: DataSource,
     private val defaultDeadline: Duration,
+    /** The release of this service. */
+    private val version: String = "dev",
 ) {
     private val refusals = AdmissionRefusals(db)
 
@@ -165,10 +167,10 @@ class WorkflowRuns(
                 "INSERT INTO automation.runs (id, kind, recipe, workflow, workflow_fp, bundle_id, status, client, " +
                     "request_id, content_hash, key, deployment, mode, identity, dry_run, origin, callback_address, " +
                     "callback_correlation, caller_principal, caller_roles, user_principal, user_roles, " +
-                    "started_at, deadline) " +
+                    "service_version, started_at, deadline) " +
                     "SELECT ?, 'workflow', ?, ?, ?, ?, 'running', ?, " +
                     "?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, " +
-                    "?, ?, ?::jsonb, ?, ?::jsonb, " +
+                    "?, ?, ?::jsonb, ?, ?::jsonb, ?, " +
                     " t.at, t.at + ? * interval '1 millisecond' " +
                     "FROM (SELECT clock_timestamp() AS at) t ON CONFLICT (client, request_id) DO NOTHING",
                 run.id,
@@ -191,9 +193,13 @@ class WorkflowRuns(
                 roles(run.caller),
                 admitted.user?.principal,
                 admitted.user?.let(::roles),
+                version,
                 run.deadline.toMillis(),
             ) == 1
-        if (inserted) protocol(c, run.id, "request", received(run))
+        if (inserted) {
+            protocol(c, run.id, "request", received(run))
+            protocol(c, run.id, "pins", pins(admitted))
+        }
         return inserted
     }
 
@@ -220,6 +226,14 @@ class WorkflowRuns(
     }
 
     private fun roles(person: Caller) = JsonArray(person.roles.sorted().map(::JsonPrimitive)).toString()
+
+    /** What the run is performed from, so that it can be judged later by what was in force. */
+    private fun pins(admitted: Admitted): JsonObject =
+        buildJsonObject {
+            admitted.workflow.bundle?.let { put("bundle", it) }
+            put("service", version)
+            put("pieces", admitted.pieces)
+        }
 
     /** The request as it was received; no token is a part of it. */
     private fun received(run: NewRun): JsonObject =

@@ -25,6 +25,7 @@ import org.tatrman.automation.bundle.BundleBook
 import org.tatrman.automation.bundle.BundleFile
 import org.tatrman.automation.bundle.BundleKind
 import org.tatrman.automation.bundle.BundleSlot
+import org.tatrman.automation.bundle.GivenApproval
 import org.tatrman.automation.bundle.SharedPreview
 import org.tatrman.automation.bundle.StoredBundle
 import org.jetbrains.exposed.v1.core.JoinType
@@ -276,11 +277,13 @@ class LedgerBundles :
                         Approvals.fpValues,
                         Approvals.fp,
                         Approvals.toolchain,
+                        Approvals.approver,
+                        Approvals.at,
                     ).where { (Approvals.status eq "approved") and (Approvals.obj inList objects.distinct()) }
                     .orderBy(Approvals.at to SortOrder.DESC, Approvals.id to SortOrder.DESC)
                     .mapNotNull { row ->
                         val kind = row[Approvals.kind]
-                        row[fpColumn(kind)]?.let { Triple(kind, row[Approvals.obj], it) to row[Approvals.toolchain] }
+                        row[fpColumn(kind)]?.let { Triple(kind, row[Approvals.obj], it) to row }
                     }
             }
         val approved = rows.map { it.first }
@@ -288,7 +291,18 @@ class LedgerBundles :
             override fun latestToolchain(
                 kind: String,
                 obj: String,
-            ): String? = rows.firstOrNull { it.first.first == kind && it.first.second == obj }?.second
+            ): String? =
+                rows.firstOrNull { it.first.first == kind && it.first.second == obj }?.second?.get(Approvals.toolchain)
+
+            override fun given(
+                kind: String,
+                obj: String,
+                fp: String,
+            ): GivenApproval? =
+                rows
+                    .firstOrNull { it.first == Triple(kind, obj, fp) }
+                    ?.second
+                    ?.let { GivenApproval(it[Approvals.approver], it[Approvals.at].toInstant()) }
 
             override fun approved(
                 kind: String,

@@ -38,11 +38,17 @@ sealed interface StepAnswer {
     data class Done(
         val output: JsonObject? = null,
         override val evaluation: JsonObject? = null,
+        /** Of a `decide`. */
+        val verdicts: Verdicts? = null,
     ) : StepAnswer
 
     data class Failed(
         val message: String,
         override val evaluation: JsonObject? = null,
+        /** The `kind` of the run's failure, where it is another than `step`. */
+        val kind: String? = null,
+        /** Of a `decide` that refused every candidate. */
+        val verdicts: Verdicts? = null,
     ) : StepAnswer
 
     /**

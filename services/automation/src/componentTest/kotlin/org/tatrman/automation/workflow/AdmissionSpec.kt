@@ -4,6 +4,7 @@ package org.tatrman.automation.workflow
 import kotlinx.serialization.json.JsonNull
 import java.sql.ResultSet
 import java.nio.file.Files
+import kotlinx.serialization.json.jsonArray
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.exec
@@ -551,6 +552,42 @@ class AdmissionSpec :
             }
         }
 
+        "a run keeps what it is performed from: the bundle, the release, and every piece with who approved it" {
+            served { r ->
+                val ask =
+                    Ask(chat, user = maya, workflow = "release_blocked_order", key = """{"order": 1, "block": 2}""")
+                val run = ask(ask).json().text("runId")
+                r.rig.rows("SELECT service_version FROM automation.runs WHERE id = ?::uuid", run) {
+                    it.getString(1)
+                } shouldBe listOf("dev")
+                val pins =
+                    r.rig
+                        .rows(
+                            "SELECT payload::text FROM automation.run_protocol WHERE run = ?::uuid AND section = 'pins'",
+                            run,
+                        ) { Json.parseToJsonElement(it.getString(1)).jsonObject }
+                        .single()
+                val bundle = r.bundles.served!!
+                pins.text("bundle") shouldBe bundle.id
+                pins.text("service") shouldBe "dev"
+                val pieces = pins.getValue("pieces").jsonArray.map { it.jsonObject }
+                val named = pieces.associateBy { it.text("kind") to it.text("name") }
+                named.size shouldBe pieces.size
+                for (name in listOf("release_comment_block", "release_payment_block", "release_stock_block")) {
+                    val recipe = named.getValue("recipe" to name)
+                    recipe.text("fingerprint") shouldBe
+                        bundle.pieces
+                            .getValue(name)
+                            .manifest.fingerprints.text
+                    recipe.getValue("approval").jsonObject.text("by") shouldBe "olga"
+                    named.getValue("values" to name).containsKey("approval") shouldBe true
+                }
+                named.getValue("rule_set" to "who_may_release").text("fingerprint") shouldBe "sha256:r1"
+                // Nobody is asked about an operation by itself: it is named, and has no approval.
+                named.getValue("operation" to "read_order_block").containsKey("approval") shouldBe false
+            }
+        }
+
         "a known request id is answered without looking again: the grant is gone, then the workflow" {
             served { r ->
                 r.rig.engine.start()
@@ -1002,6 +1039,7 @@ private fun Path.recipes(change: (String) -> String = { it }) {
         file.writeText(
             change(
                 """{"schemaVersion": 5, "kind": "recipe", "name": "$name", "files": [], "tests": ["one"], "uses": [$uses],
+                    "islands": [], "recipe": {"roles": {}, "decision": {}},
                     "fingerprints": {"text": "$text", "values": "sha256:v-$name", "labels": ""}}""",
             ),
         )

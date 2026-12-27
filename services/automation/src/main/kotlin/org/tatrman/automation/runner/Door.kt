@@ -266,36 +266,36 @@ class QueryDoor(
             val world =
                 routes["${read.world}/${read.storage}"]
                     ?: refuse("storage-unmapped", "no door route for ${read.world}/${read.storage}")
-            val roles = roles(read.identity)
-            val context =
-                PipelineContext
-                    .newBuilder()
-                    .setCorrelationId("${read.run}/${read.island}")
-                    .setUserId(read.identity.principal)
-                    .addAllAuthRoles(roles)
-                    .setModelVersion(read.modelFp)
-                    .addAllParameters(read.bindings.map { (name, binding) -> parameter(name, binding) })
-                    .build()
             val sql =
                 SqlParameters.rewrite(read.sql) { name ->
                     if (name !in read.bindings) refuse("parameter-unbound", "unbound recipe parameter $name")
                     "{$name}"
                 }
-            val request =
-                RunRequest
-                    .newBuilder()
-                    .setSource(sql)
-                    .setSourceLanguage(Language.SQL)
-                    .setSourceSchema(SchemaCode.ER)
-                    .setContext(context)
-                    .setWorld(world)
-                    .setRowWindow(RowWindow.newBuilder().setLimit(read.readCeiling.toLong()))
-                    .setAllowedErReads(ErReadScope.newBuilder().addAllObjects(read.objectsRead.sorted()))
-                    .build()
             val streams = mutableListOf<ByteArray>()
             val warnings = linkedSetOf<String>()
             var rows = 0L
+            // The identity provider is asked within the time too.
             kotlinx.coroutines.withTimeout(read.timeout.toMillis()) {
+                val context =
+                    PipelineContext
+                        .newBuilder()
+                        .setCorrelationId("${read.run}/${read.island}")
+                        .setUserId(read.identity.principal)
+                        .addAllAuthRoles(reached { roles(read.identity) })
+                        .setModelVersion(read.modelFp)
+                        .addAllParameters(read.bindings.map { (name, binding) -> parameter(name, binding) })
+                        .build()
+                val request =
+                    RunRequest
+                        .newBuilder()
+                        .setSource(sql)
+                        .setSourceLanguage(Language.SQL)
+                        .setSourceSchema(SchemaCode.ER)
+                        .setContext(context)
+                        .setWorld(world)
+                        .setRowWindow(RowWindow.newBuilder().setLimit(read.readCeiling.toLong()))
+                        .setAllowedErReads(ErReadScope.newBuilder().addAllObjects(read.objectsRead.sorted()))
+                        .build()
                 val compiled = query.compile(request)
                 compiled.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
                     if (it.code == "out-of-scope-read") scopeRefusal(read.island)

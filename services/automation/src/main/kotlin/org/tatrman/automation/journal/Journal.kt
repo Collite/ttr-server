@@ -12,6 +12,7 @@ import org.tatrman.automation.workflow.Leave
 import org.tatrman.automation.workflow.SoFar
 import org.tatrman.automation.workflow.Step
 import org.tatrman.automation.workflow.StepAnswer
+import org.tatrman.automation.workflow.Verdicts
 import java.sql.Connection
 import java.time.Duration
 import java.util.UUID
@@ -174,6 +175,8 @@ class Journal(
         val detail: JsonObject? = null,
         val output: JsonObject? = null,
         val error: String? = null,
+        val kind: String? = null,
+        val verdicts: Verdicts? = null,
     )
 
     private fun end(
@@ -182,12 +185,24 @@ class Journal(
     ): End =
         when (answer) {
             is StepAnswer.Done ->
-                End("finished", OUTCOME_OK, if (step.write) CONFIRMED else null, output = answer.output)
+                End(
+                    "finished",
+                    OUTCOME_OK,
+                    if (step.write) CONFIRMED else null,
+                    output = answer.output,
+                    verdicts = answer.verdicts,
+                )
             is StepAnswer.Failed ->
                 if (step.write) {
                     End("not_confirmed", OUTCOME_FAILED, NOT_CONFIRMED, why("target_error"), error = answer.message)
                 } else {
-                    End("failed", OUTCOME_FAILED, error = answer.message)
+                    End(
+                        "failed",
+                        OUTCOME_FAILED,
+                        error = answer.message,
+                        kind = answer.kind,
+                        verdicts = answer.verdicts,
+                    )
                 }
             is StepAnswer.Wrote ->
                 End(
@@ -245,18 +260,21 @@ class Journal(
             val finished =
                 c.exec(
                     "UPDATE automation.effects SET state = ?, outcome = ?, effect = ?, effect_detail = ?::jsonb, " +
-                        "output = ?::jsonb, error = ?, finished_at = clock_timestamp() " +
-                        "WHERE run_id = ? AND step_path = ? AND state = 'started'",
+                        "output = ?::jsonb, error = ?, failure_kind = ?, verdicts = ?::jsonb, " +
+                        "finished_at = clock_timestamp() WHERE run_id = ? AND step_path = ? AND state = 'started'",
                     end.state,
                     end.outcome,
                     end.effect,
                     end.detail?.toString(),
                     end.output?.toString(),
                     end.error?.let(::storable),
+                    end.kind,
+                    end.verdicts?.summary()?.toString(),
                     run,
                     path,
                 )
             if (finished == 1) {
+                end.verdicts?.let { VerdictRows.replace(c, run, path, it) }
                 stepEntry(c, run, path, step, count(c, run, path, step, attempt), end.outcome, answer.evaluation)
                 return@readCommitted end.outcome
             }

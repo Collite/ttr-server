@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.identity.RunAsRef
+import org.tatrman.automation.runner.ArrowTables
+import org.tatrman.automation.runner.PartsDoor
+import org.tatrman.automation.staging.LocalStagingStore
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+
+/** Compiled workflows that decide, from the request to the verdict rows, the protocol and the run's result. */
+class DecideStepsSpec :
+    StringSpec({
+        lateinit var dir: Path
+        lateinit var staging: LocalStagingStore
+        beforeEach {
+            WorkflowRig.reset()
+            dir = WorkflowBundles.compiled()
+            staging = LocalStagingStore(Files.createTempDirectory("decide-steps"))
+        }
+        afterEach { dir.toFile().deleteRecursively() }
+
+        /** Every run is, as admission leaves it, one of a deployment that runs as its caller. */
+        fun served(
+            door: PartsDoor,
+            block: (BundleReplica) -> Unit,
+        ) {
+            val decide = DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60))
+            val performers = ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
+            BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers).use {
+                it.refresh()
+                it.rig.execute(
+                    "CREATE OR REPLACE FUNCTION automation.as_caller() RETURNS trigger LANGUAGE plpgsql AS " +
+                        "'BEGIN NEW.deployment := ''release_blocked_order''; NEW.mode := ''caller''; RETURN NEW; END'",
+                )
+                it.rig.execute(
+                    "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
+                        "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
+                )
+                try {
+                    it.rig.engine.start()
+                    block(it)
+                } finally {
+                    it.rig.execute("DROP FUNCTION automation.as_caller() CASCADE")
+                }
+            }
+        }
+
+        fun BundleReplica.ask(
+            workflow: String,
+            key: String,
+            id: String = "one",
+        ): UUID =
+            rig.runs
+                .request(WorkflowRig.CALLER, """{"workflow": "$workflow", "requestId": "$id", "key": $key}""")
+                .id
+
+        /** `step candidate ordinal route because values refused` per verdict row. */
+        fun BundleReplica.verdicts(run: UUID): List<String> =
+            rig.rows(
+                "SELECT concat_ws(' | ', step_path, candidate, ordinal, coalesce(route, '-'), " +
+                    "coalesce(because, '-'), \"values\", coalesce(refused::text, '-')) " +
+                    "FROM automation.verdict_rows WHERE run_id = ? ORDER BY step_path, (candidate ->> (SELECT min(k) FROM jsonb_object_keys(candidate) k))::bigint, ordinal",
+                run,
+            ) { it.getString(1) }
+
+        fun BundleReplica.protocol(
+            run: UUID,
+            section: String,
+        ): List<JsonObject> =
+            rig.rows(
+                "SELECT payload::text FROM automation.run_protocol WHERE run = ? AND section = ? ORDER BY seq",
+                run,
+                section,
+            ) {
+                json(it.getString(1)).jsonObject
+            }
+
+        fun BundleReplica.partial(run: UUID): Boolean =
+            rig.rows("SELECT partial FROM automation.runs WHERE id = ?", run) { it.getBoolean(1) }.single()
+
+        "a verdict is kept, named in the result, and read by the steps after it" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active"), listOf(2L, 20L, "removed")))
+            served(door) { b ->
+                val run = b.ask("decide_state", """{"block": 2}""")
+                val result = b.rig.sealed(run)
+                withClue("$result") {
+                    result.text("status") shouldBe "done"
+                    result.getValue("returned") shouldBe
+                        json("""{"route": "not_active", "because": "the block is already removed"}""")
+                    result.getValue("decisions") shouldBe
+                        json(
+                            """[{"step": "verdict", "recipe": "still_blocked", "candidate": {"block_id": 2},
+                                "route": "not_active", "because": "the block is already removed", "values": {}}]""",
+                        )
+                    result.getValue("refused") shouldBe json("[]")
+                }
+                b.partial(run) shouldBe false
+                b.verdicts(run) shouldContainExactly
+                    listOf("""verdict | {"block_id": 2} | 0 | not_active | the block is already removed | {} | -""")
+                b.rig.journal(run).first() shouldBe "verdict finished ok - 1"
+                val asked = door.asked.single()
+                asked.run shouldBe run
+                asked.identity.principal shouldBe WorkflowRig.CALLER.principal
+                asked.identity.runAs shouldBe RunAsRef.Caller
+
+                val step = b.protocol(run, "step").first()
+                step.text("step") shouldBe "verdict"
+                step.text("recipe") shouldBe "still_blocked"
+                step
+                    .getValue("inputs")
+                    .jsonObject.values
+                    .single()
+                    .jsonObject
+                    .getValue("rows") shouldBe
+                    json("""[[2, 20, "removed"]]""")
+                val started =
+                    b.rig.rows(
+                        "SELECT started_at FROM automation.runs WHERE id = ?",
+                        run,
+                    ) { it.getTimestamp(1).toInstant() }
+                step.text("asOf") shouldBe started.single().toString()
+            }
+        }
+
+        "a parameter, a shared context and a value of the verdict" {
+            val door =
+                PartsDoor(
+                    PAYMENT_BLOCKS to listOf(listOf(1L, 10L, "active", 7L)),
+                    INVOICES to listOf(listOf(1L, 7L, 100L, "90.00".toBigDecimal())),
+                )
+            served(door) { b ->
+                val result = b.rig.sealed(b.ask("decide_payment", """{"block": 1}"""))
+                withClue("$result") {
+                    result.getValue("returned") shouldBe
+                        json("""{"route": "keep", "because": "1 overdue invoices, 90.00 owed", "owed": 90.00}""")
+                }
+            }
+        }
+
+        "a candidate that is refused fails a step that is about it alone, and its reason is kept" {
+            served(PartsDoor(LINES to listOf(listOf(1L, 5L, 1L)), LIMITS to emptyList())) { b ->
+                val run = b.ask("decide_line", """{"line": 1}""")
+                val result = b.rig.sealed(run)
+                withClue("$result") {
+                    result.text("status") shouldBe "failed"
+                    result.getValue("failure") shouldBe
+                        json(
+                            """{"step": "verdict", "kind": "refused_candidate",
+                                "message": "the recipe line_fits refused every candidate: missing_input (low, high)"}""",
+                        )
+                    result.getValue("refused") shouldBe
+                        json(
+                            """[{"step": "verdict", "candidate": {"line_id": 1}, "reason": "missing_input",
+                                 "names": ["low", "high"]}]""",
+                        )
+                }
+                b.partial(run) shouldBe false
+                b.verdicts(run).single() shouldContain """| 0 | - | - |"""
+                b.rig.journal(run) shouldContainExactly listOf("verdict failed failed - 1")
+            }
+        }
+
+        "a key that names no candidate fails the step by its own kind, also a key without a value" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            served(door) { b ->
+                for ((id, key) in listOf("9" to "9", "none" to "null")) {
+                    val run = b.ask("decide_state", """{"block": $key}""", id)
+                    b.rig.sealed(run).getValue("failure") shouldBe
+                        json(
+                            """{"step": "verdict", "kind": "no_candidate",
+                                "message": "the recipe still_blocked has no candidate with block_id = $key"}""",
+                        )
+                    b.verdicts(run).shouldBeEmpty()
+                }
+            }
+        }
+
+        "some candidates refused: the step succeeds, the set has the others, and the run is partial" {
+            val door =
+                PartsDoor(
+                    LINES to listOf(listOf(1L, 5L, 1L), listOf(2L, 5L, 2L)),
+                    LIMITS to listOf(listOf(1L, 6L, 9L)),
+                )
+            served(door) { b ->
+                val run = b.ask("decide_lines", """{"order": 3}""")
+                val result = b.rig.sealed(run)
+                withClue("$result") {
+                    result.text("status") shouldBe "partial"
+                    result.getValue("returned") shouldBe json("""{"order": 3}""")
+                    result.getValue("failure") shouldBe JsonNull
+                    result.getValue("decisions").jsonArray.map { it.jsonObject.getValue("candidate") } shouldBe
+                        listOf(json("""{"line_id": 1}"""))
+                    result.getValue("refused").jsonArray.map { it.jsonObject.getValue("candidate") } shouldBe
+                        listOf(json("""{"line_id": 2}"""))
+                }
+                b.partial(run) shouldBe true
+                b.rig
+                    .rows("SELECT status FROM automation.runs WHERE id = ?", run) { it.getString(1) }
+                    .single() shouldBe "done"
+                b.verdicts(run).size shouldBe 2
+                val output =
+                    b.rig
+                        .rows("SELECT output::text FROM automation.effects WHERE run_id = ?", run) {
+                            json(it.getString(1)).jsonObject
+                        }.single()
+                output.text("rows") shouldBe "1"
+                val set = ArrowTables.decode(listOf(staging.get(output.text("ref"))))
+                set.rows.single()[set.columns.indexOfFirst { it.name == "line_id" }] shouldBe 1L
+            }
+        }
+
+        "every candidate refused fails the step; no candidate at all does not" {
+            val lines = listOf(listOf(1L, 5L, 1L), listOf(2L, 5L, 2L))
+            served(PartsDoor(LINES to lines, LIMITS to emptyList())) { b ->
+                val result = b.rig.sealed(b.ask("decide_lines", """{"order": 3}"""))
+                result.getValue("failure").jsonObject.text("kind") shouldBe "refused_candidate"
+                result.getValue("refused").jsonArray.size shouldBe 2
+            }
+            WorkflowRig.reset()
+            served(PartsDoor(LINES to emptyList(), LIMITS to emptyList())) { b ->
+                b.rig.sealed(b.ask("decide_lines", """{"order": 3}""")).text("status") shouldBe "done"
+            }
+        }
+
+        "a table in which every matching row counts has a verdict row for each" {
+            served(PartsDoor(BLOCKS to listOf(listOf(1L, 95000L, "active"), listOf(2L, 0L, "removed")))) { b ->
+                val run = b.ask("decide_notices", """{"block": 1}""")
+                val result = b.rig.sealed(run)
+                result.text("status") shouldBe "done"
+                result.getValue("decisions").jsonArray.map { it.jsonObject.text("route") } shouldContainExactly
+                    listOf("desk", "warehouse", "export")
+                b.verdicts(run).map { it.split(" | ").slice(2..3) } shouldContainExactly
+                    listOf(listOf("0", "desk"), listOf("1", "warehouse"), listOf("2", "export"))
+                // No row matches: that is no refusal, and the run is whole.
+                val none = b.ask("decide_notices", """{"block": 2}""", "none")
+                b.rig.sealed(none).let { it.text("status") to it.getValue("decisions") } shouldBe ("done" to json("[]"))
+                b.partial(none) shouldBe false
+            }
+        }
+
+        "the verdict rows come with the end of their step or not at all, and replace what the step left before" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            served(door) { b ->
+                door.onRead = {
+                    b.rig.execute(
+                        "INSERT INTO automation.verdict_rows (run_id, step_path, candidate_hash, ordinal, candidate, " +
+                            "\"values\") VALUES (?, 'verdict', 'old', 0, '{\"block_id\": 7}', '{}') ON CONFLICT DO NOTHING",
+                        it.run,
+                    )
+                }
+                // Raises once, at the first new verdict row; a sequence is not rolled back.
+                b.rig.execute("CREATE SEQUENCE automation.lost")
+                b.rig.execute(
+                    "CREATE FUNCTION automation.lose() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN " +
+                        "IF nextval(''automation.lost'') = 1 THEN RAISE EXCEPTION ''lost''; END IF; RETURN NEW; END'",
+                )
+                b.rig.execute(
+                    "CREATE TRIGGER lose BEFORE INSERT ON automation.verdict_rows FOR EACH ROW " +
+                        "WHEN (NEW.candidate_hash <> 'old') EXECUTE FUNCTION automation.lose()",
+                )
+                try {
+                    val run = b.ask("decide_state", """{"block": 1}""")
+                    await("the rows were lost") {
+                        b.rig
+                            .rows("SELECT last_value FROM automation.lost WHERE is_called") { it.getInt(1) }
+                            .firstOrNull()
+                    }
+                    await("the engine takes the step up again") {
+                        b.rig.execute(
+                            "UPDATE engine.act_ru_job SET duedate_ = NULL, lock_exp_time_ = NULL, lock_owner_ = NULL " +
+                                "WHERE type_ <> 'timer' AND retries_ > 0",
+                        )
+                        b.rig.result(run)
+                    }.text("status") shouldBe "done"
+                    door.asked.size shouldBe 2
+                    door.asked
+                        .map { it.bindings }
+                        .distinct()
+                        .size shouldBe 1
+                    b.rig.journal(run).first() shouldBe "verdict finished ok - 2"
+                    b.verdicts(run) shouldContainExactly
+                        listOf("""verdict | {"block_id": 1} | 0 | active | the block is active | {} | -""")
+                    // Both evaluations are at the run's start.
+                    b.protocol(run, "step").count { it.text("step") == "verdict" } shouldBe 1
+                } finally {
+                    b.rig.execute("DROP FUNCTION automation.lose() CASCADE")
+                    b.rig.execute("DROP SEQUENCE automation.lost")
+                }
+            }
+        }
+
+        "an answer that comes after the run was sealed leaves no verdict" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            val asked = CountDownLatch(1)
+            val go = CountDownLatch(1)
+            door.onRead = {
+                asked.countDown()
+                go.await()
+            }
+            served(door) { b ->
+                val run = b.ask("decide_state", """{"block": 1}""")
+                asked.await()
+                b.rig.due(run)
+                val result = b.rig.sealed(run)
+                go.countDown()
+                result.getValue("failure").jsonObject.text("kind") shouldBe "deadline"
+                result.getValue("decisions") shouldBe json("[]")
+                b.rig.engineIsEmpty()
+                b.verdicts(run).shouldBeEmpty()
+                b.rig.result(run) shouldBe result
+            }
+        }
+
+        "what the door said is in the protocol, and not in the result" {
+            val door = PartsDoor(BLOCKS to emptyList())
+            door.onRead = {
+                throw AutomationException(
+                    ErrorCode.DOOR_REFUSED,
+                    "no rights on db7.internal",
+                    buildJsonObject { put("code", "PERMISSION_DENIED") },
+                )
+            }
+            served(door) { b ->
+                val run = b.ask("decide_state", """{"block": 1}""")
+                val result = b.rig.sealed(run)
+                result.getValue("failure") shouldBe
+                    json(
+                        """{"step": "verdict", "kind": "step",
+                            "message": "a read of the recipe still_blocked was refused: PERMISSION_DENIED"}""",
+                    )
+                "$result" shouldNotContain "db7"
+                b.protocol(run, "step").single().text("cause") shouldBe "no rights on db7.internal"
+            }
+        }
+    })
+
+private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
+
+private val BLOCKS = listOf("block_id", "order_number", "state")
+private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
+private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")
+private val LINES = listOf("line_id", "quantity", "item")
+private val LIMITS = listOf("line_id", "low", "high")

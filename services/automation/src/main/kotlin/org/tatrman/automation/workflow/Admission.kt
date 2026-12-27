@@ -12,8 +12,10 @@ import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.GivenApproval
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.NeededApproval
+import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.PieceManifest
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.bundle.WorldScope
@@ -59,6 +61,8 @@ data class Admitted(
     /** The user who takes part in the run; who else the request was made for is not kept. */
     val user: Caller? = null,
     val dryRun: Boolean = false,
+    /** Every piece the run uses, with its fingerprint and who approved it, for the protocol. */
+    val pieces: JsonArray = JsonArray(emptyList()),
 )
 
 /**
@@ -137,7 +141,7 @@ class ServedAdmission(
             WorkflowPieces.unsupported(bundle, piece, performers)?.let { throw it }
             val takingPart = takingPart(deployment, user)
             val identity = granted(piece.name, deployment)
-            approved(piece, deployment)
+            val pieces = approved(piece, deployment)
             checkKey(piece, request.key)
             request.callback?.let { checkCallback(it) }
             return Admitted(
@@ -151,6 +155,7 @@ class ServedAdmission(
                 user = takingPart,
                 // A request can make its run dry, never the other way.
                 dryRun = deployment.dryRun || request.dryRun,
+                pieces = pieces,
             )
         }
 
@@ -230,10 +235,11 @@ class ServedAdmission(
 
         private fun noGrant(message: String): Nothing = throw RequestRefused(RequestErrorCode.NO_GRANT, message)
 
+        /** Every piece the run uses, as it is approved; refused when one is not. */
         private fun approved(
             piece: LoadedPiece,
             deployment: WorkflowDeployment,
-        ) {
+        ): JsonArray {
             val asked =
                 bundle.approvalsOf.getValue(piece.name) +
                     NeededApproval(
@@ -243,7 +249,22 @@ class ServedAdmission(
                     )
             val given = approvals.snapshot(asked.map { it.name }.distinct())
             val missing =
-                asked.firstOrNull { !it.served || !given.approved(it.kind, it.name, it.fingerprint) } ?: return
+                asked.firstOrNull { !it.served || !given.approved(it.kind, it.name, it.fingerprint) }
+                    ?: return JsonArray(
+                        asked.map {
+                            pin(
+                                it.kind,
+                                it.name,
+                                it.fingerprint,
+                                given.given(it.kind, it.name, it.fingerprint),
+                            )
+                        } +
+                            NeededApprovals
+                                .covered(
+                                    piece,
+                                    bundle.pieces,
+                                ).map { pin(it.kind, it.name, it.fingerprint, null) },
+                    )
             throw RequestRefused(
                 RequestErrorCode.NOT_APPROVED,
                 if (missing.served) {
@@ -258,6 +279,27 @@ class ServedAdmission(
                 },
             )
         }
+
+        private fun pin(
+            kind: String,
+            name: String,
+            fingerprint: String,
+            approval: GivenApproval?,
+        ): JsonObject =
+            buildJsonObject {
+                put("kind", kind)
+                put("name", name)
+                put("fingerprint", fingerprint)
+                approval?.let {
+                    put(
+                        "approval",
+                        buildJsonObject {
+                            put("by", it.by)
+                            put("at", it.at.toString())
+                        },
+                    )
+                }
+            }
 
         private fun checkKey(
             piece: LoadedPiece,

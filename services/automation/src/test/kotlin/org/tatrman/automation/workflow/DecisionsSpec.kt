@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.comparables.shouldBeLessThan
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.RunAsRef
+import org.tatrman.automation.identity.RunIdentity
+import org.tatrman.automation.identity.ServiceTokens
+import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.runner.BoundValue
+import org.tatrman.automation.runner.Door
+import org.tatrman.automation.runner.DoorRead
+import org.tatrman.automation.runner.PartsDoor
+import org.tatrman.automation.runner.QueryDoor
+import org.tatrman.automation.runner.QueryRun
+import org.tatrman.query.v1.RunRequest
+import java.math.BigDecimal
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.system.measureTimeMillis
+
+/** The decisions of compiled recipes, over rows a stand-in door gives. */
+class DecisionsSpec :
+    StringSpec({
+        val bundle = WorkflowBundles.load(WorkflowBundles.compiled())
+        val caller = Caller("svc", "svc", emptySet(), TokenKind.SERVICE, "")
+        val identity = RunIdentity(caller, RunAsRef.Caller, "svc", credential = null)
+        val start = Instant.parse("2026-01-02T03:04:05Z")
+
+        fun decide(
+            door: Door,
+            recipe: String,
+            key: Map<String, Any?>? = null,
+            ceiling: Int = 1000,
+            keep: Long = 1_000_000,
+            timeout: Duration = Duration.ofSeconds(20),
+            identified: RunIdentity = identity,
+        ): Decided {
+            val piece = bundle.pieces.getValue(recipe)
+            val run = CallScope(UUID.randomUUID(), "hero", identified)
+            val by = key?.mapValues { BoundValue("INTEGER", it.value) }
+            val ask =
+                DecisionAsk(recipe, "sha256:f", piece.recipe!!, run, "verdict", bundle.modelFp, by, start, timeout)
+            return Decisions(door, ceiling, keep).decide(ask)
+        }
+
+        fun Decided.said() = verdicts.rows.map { "${it.candidate.values.single()} ${it.route}: ${it.because}" }
+
+        fun Decided.refused() =
+            verdicts.rows.mapNotNull { row ->
+                row.refused?.let { "${row.candidate.values.single()} ${it.reason} ${it.names}" }
+            }
+
+        fun failure(block: () -> Unit) = shouldThrow<NotDecided> { block() }
+
+        "a key asks for its candidate only, in every part, and the statements stay as they were compiled" {
+            val door =
+                PartsDoor(
+                    PAYMENT_BLOCKS to listOf(listOf(1L, 10L, "active", 7L), listOf(2L, 20L, "active", 8L)),
+                    INVOICES to
+                        listOf(
+                            listOf(1L, 7L, 100L, "90.00".toBigDecimal()),
+                            listOf(1L, 7L, 101L, "20.50".toBigDecimal()),
+                        ),
+                )
+            val decided = decide(door, "release_payment_block", mapOf("block_id" to 1L))
+            decided.said() shouldBe listOf("1 keep: 2 overdue invoices, 110.50 owed")
+            decided.verdicts.rows
+                .single()
+                .values shouldBe Json.parseToJsonElement("""{"amount_owed": 110.50}""")
+            val recipe = bundle.pieces.getValue("release_payment_block").recipe!!
+            door.asked.size shouldBe 2
+            for (read in door.asked) {
+                val part = recipe.recipe.parts.first { it.name == read.island.substringAfterLast('/') }
+                read.sql shouldBe
+                    "SELECT * FROM (${recipe.statement(part.file).trimEnd()}) AS _au_candidates " +
+                    "WHERE \"block_id\" IN (:_au_port_0_0)"
+                read.bindings shouldBe mapOf("_au_port_0_0" to BoundValue("int", 1L))
+                read.storage shouldBe "erp_db"
+                read.objectsRead shouldBe recipe.recipe.objectsRead.toSet()
+            }
+        }
+
+        "without a key every part is read whole, once, and every candidate is decided" {
+            val door =
+                PartsDoor(
+                    PAYMENT_BLOCKS to
+                        listOf(
+                            listOf(1L, 10L, "active", 7L),
+                            listOf(2L, 20L, "active", 8L),
+                            listOf(3L, 30L, "active", 9L),
+                        ),
+                    INVOICES to
+                        listOf(listOf(2L, 8L, 100L, "20.00".toBigDecimal()), listOf(3L, 9L, 101L, null)),
+                )
+            decide(door, "release_payment_block").said() shouldBe
+                listOf(
+                    "1 release: no overdue invoice",
+                    "2 release: owed 20.00 is under the tolerance",
+                    "3 keep: 1 overdue invoices, one of them without an amount",
+                )
+            val recipe = bundle.pieces.getValue("release_payment_block").recipe!!
+            door.asked.map { it.sql } shouldContainExactlyInAnyOrder
+                recipe.recipe.parts.map { recipe.statement(it.file) }
+        }
+
+        "an exclusive table refuses a candidate by each of its reasons, and names what it is about" {
+            val lines = listOf(1L, 2L, 3L, 4L, 5L, 6L).map { listOf(it, 5L * it, it) }
+            val limits =
+                listOf(
+                    listOf(1L, 6L, 9L),
+                    listOf(2L, 1L, 9L),
+                    listOf(3L, 1L, 90L),
+                    listOf(4L, 90L, 1L),
+                    listOf(5L, 1L, 2L),
+                    listOf(5L, 1L, 3L),
+                )
+            val door = PartsDoor(LINES to lines, LIMITS to limits)
+            val decided = decide(door, "line_fits")
+            // The island's text holds a word that reads like a parameter, inside a quoted text.
+            decided.said().take(2) shouldBe listOf("1 short: 5 is under 6 :true", "2 over: 10 is over 9")
+            decided.refused() shouldBe
+                listOf(
+                    "3 no_row [line_band]",
+                    "4 two_rows [line_band]",
+                    "5 two_rows [low, high]",
+                    "6 missing_input [low, high]",
+                )
+            decided.verdicts.allRefused shouldBe false
+            decided.table.rows.size shouldBe 2
+            decided.verdicts.counts() shouldBe
+                Json.parseToJsonElement(
+                    """{"candidates": 6, "routes": {"short": 1, "over": 1},
+                        "refused": {"no_row": 1, "two_rows": 2, "missing_input": 1}}""",
+                )
+        }
+
+        "a table in which every matching row counts gives a verdict for each, in its own order" {
+            val door =
+                PartsDoor(
+                    BLOCKS to
+                        listOf(
+                            listOf(1L, 95000L, "active"),
+                            listOf(2L, 5L, "removed"),
+                            listOf(3L, 0L, "removed"),
+                        ),
+                )
+            val all = decide(door, "notify_block")
+            all.verdicts.rows.map { "${it.candidate.values.single()}/${it.ordinal} ${it.route}" } shouldBe
+                listOf("1/0 desk", "1/1 warehouse", "1/2 export", "2/0 desk", "3/0 null")
+            // A candidate that no row matches is found, gets no route and is not refused; another key names nobody.
+            val none = decide(door, "notify_block", mapOf("block_id" to 3L))
+            none.found shouldBe true
+            none.verdicts.allRefused shouldBe false
+            none.verdicts.summary() shouldBe Json.parseToJsonElement("""{"decisions": [], "refused": []}""")
+            decide(door, "notify_block", mapOf("block_id" to 4L)).found shouldBe false
+        }
+
+        "a key that names no candidate finds nobody" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            decide(door, "still_blocked", mapOf("block_id" to 2L)).found shouldBe false
+            decide(door, "still_blocked", mapOf("block_id" to 1L)).found shouldBe true
+        }
+
+        "the record has the reads, the instant, the parameters and the rows; for a key the whole explanation" {
+            val door =
+                PartsDoor(
+                    PAYMENT_BLOCKS to listOf(listOf(1L, 10L, "active", 7L)),
+                    INVOICES to listOf(listOf(1L, 7L, 100L, "20.00".toBigDecimal())),
+                )
+            val record = decide(door, "release_payment_block", mapOf("block_id" to 1L)).record
+            record.text("asOf") shouldBe "2026-01-02T03:04:05Z"
+            record.getValue("key") shouldBe Json.parseToJsonElement("""{"block_id": 1}""")
+            record.getValue("parameters") shouldBe Json.parseToJsonElement("""{"invoice_tolerance": 50.00}""")
+            record.getValue("reads").jsonArray.map { it.jsonObject.text("rows") } shouldBe listOf("1", "1")
+            val inputs =
+                record
+                    .getValue("inputs")
+                    .jsonObject.values
+                    .map { it.jsonObject.getValue("rows") }
+            inputs shouldContainExactlyInAnyOrder
+                listOf(
+                    Json.parseToJsonElement("""[[1, 10, "active", 7]]"""),
+                    Json.parseToJsonElement("""[[1, 7, 100, 20.00]]"""),
+                )
+            // The table's three rows with tests; its `else` has none.
+            rowsOf(record).size shouldBe 3
+
+            val batch = decide(door, "release_payment_block").record
+            batch.containsKey("inputs") shouldBe false
+            rowsOf(batch).map { it.jsonObject.text("row") } shouldBe listOf("3")
+        }
+
+        "input rows that are too large are not kept, and the record says so; the decision stands" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            val decided = decide(door, "still_blocked", mapOf("block_id" to 1L), keep = 20)
+            decided.said() shouldBe listOf("1 active: the block is active")
+            val inputs = decided.record.getValue("inputs").jsonObject
+            inputs.text("notKept") shouldBe "true"
+            inputs.text("bytes").toInt() shouldBe
+                decide(door, "still_blocked", mapOf("block_id" to 1L))
+                    .record
+                    .getValue("inputs")
+                    .toString()
+                    .length
+        }
+
+        "a view that row security narrows, and a read at its ceiling, give no decision" {
+            val door = PartsDoor(BLOCKS to List(3) { listOf(it.toLong(), 10L, "active") })
+            decide(door, "still_blocked", ceiling = 4).verdicts.candidates shouldBe 3
+            failure { decide(door, "still_blocked", ceiling = 3) }.message shouldBe
+                "a read of the recipe still_blocked may not be complete (candidates-truncated)"
+            for ((warning, code) in mapOf(
+                "security_predicate_applied" to "restricted-view",
+                "top_n_applied" to "candidates-truncated",
+            )) {
+                door.warnings = setOf(warning)
+                failure { decide(door, "still_blocked") }.message.orEmpty() shouldContain "($code)"
+            }
+        }
+
+        "a refused read is named by its code; what the door said is for the record only, and it is not repeated" {
+            val door = PartsDoor(BLOCKS to emptyList())
+            door.onRead = { refuse("PERMISSION_DENIED", "no rights on db7.internal") }
+            val failed = failure { decide(door, "still_blocked") }
+            failed.message shouldBe "a read of the recipe still_blocked was refused: PERMISSION_DENIED"
+            failed.record.text("cause") shouldBe "no rights on db7.internal"
+            door.asked.size shouldBe 1
+        }
+
+        "a read that never left for want of a token is tried again" {
+            val left = AtomicInteger(2)
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            door.onRead = { if (left.getAndDecrement() > 0) refuse("identity-unavailable", "no") }
+            decide(door, "still_blocked").verdicts.candidates shouldBe 1
+            door.asked.size shouldBe 3
+        }
+
+        "the time is for the whole evaluation" {
+            val door = PartsDoor(BLOCKS to emptyList())
+            door.onRead = { delay(20_000) }
+            val took =
+                measureTimeMillis {
+                    failure { decide(door, "still_blocked", timeout = Duration.ofMillis(500)) }.message shouldBe
+                        "the recipe still_blocked was not decided within 500 ms"
+                }
+            took shouldBeLessThan 5_000
+        }
+
+        "a silent identity provider gets no more than the time of the evaluation" {
+            val query =
+                object : QueryRun {
+                    override fun run(request: RunRequest) = error("not asked")
+
+                    override suspend fun compile(request: RunRequest) = error("not asked")
+                }
+            // It takes the connection and never answers.
+            ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { silent ->
+                val url = "http://127.0.0.1:${silent.localPort}/token"
+                val tokens = ServiceTokens.keycloak(mapOf("DECIDER" to "id:secret"), url)
+                val door = QueryDoor(query, mapOf("hero/erp_db" to "hero_world"), tokens)
+                val named = RunIdentity(caller, RunAsRef.Named("decider"), "decider", credential = "DECIDER")
+                val took =
+                    measureTimeMillis {
+                        failure {
+                            decide(door, "still_blocked", timeout = Duration.ofSeconds(1), identified = named)
+                        }
+                    }
+                took shouldBeLessThan 5_000
+            }
+        }
+
+        "the door itself gives a silent identity provider no more than the time of its read" {
+            val query =
+                object : QueryRun {
+                    override fun run(request: RunRequest) = error("not asked")
+
+                    override suspend fun compile(request: RunRequest) = error("not asked")
+                }
+            ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { silent ->
+                val url = "http://127.0.0.1:${silent.localPort}/token"
+                val tokens = ServiceTokens.keycloak(mapOf("DECIDER" to "id:secret"), url)
+                val door = QueryDoor(query, mapOf("hero/erp_db" to "hero_world"), tokens)
+                val read =
+                    DoorRead(
+                        run = UUID.randomUUID(),
+                        island = "verdict/part",
+                        world = "hero",
+                        storage = "erp_db",
+                        sql = "SELECT 1",
+                        bindings = emptyMap(),
+                        identity = RunIdentity(caller, RunAsRef.Named("decider"), "decider", credential = "DECIDER"),
+                        modelFp = bundle.modelFp,
+                        readCeiling = 10,
+                        columns = emptyList(),
+                        timeout = Duration.ofSeconds(1),
+                        objectsRead = emptySet(),
+                    )
+                val took = measureTimeMillis { runCatching { runBlocking { door.read(read) } }.isFailure shouldBe true }
+                took shouldBeLessThan 5_000
+            }
+        }
+
+        "a decimal of 39 digits, as a parameter or as a value, gives no decision and is named" {
+            val long = BigDecimal("1".repeat(37) + ".25")
+            val door =
+                PartsDoor(
+                    PAYMENT_BLOCKS to listOf(listOf(1L, 10L, "active", 7L)),
+                    INVOICES to listOf(listOf(1L, 7L, 100L, long)),
+                )
+            val message = failure { decide(door, "release_payment_block") }.message.orEmpty()
+            message shouldContain "the column open_amount of p_"
+            message shouldContain "needs numbers of more than 38 digits"
+        }
+
+        "above 500 candidates the result has counts" {
+            fun verdicts(count: Long): JsonObject {
+                val rows = (1..count).map { listOf(it, 5L, it) }
+                // The first has no limits, and the second fits.
+                val limits = (2..count).map { listOf(it, if (it == 2L) 1L else 6L, 9L) }
+                return decide(PartsDoor(LINES to rows, LIMITS to limits), "line_fits").verdicts.summary()
+            }
+            verdicts(
+                500,
+            ).let { it.getValue("decisions").jsonArray.size to it.getValue("refused").jsonArray.size } shouldBe
+                (498 to 2)
+            verdicts(501) shouldBe
+                Json.parseToJsonElement(
+                    """{"decisions": [{"recipe": "line_fits", "candidates": 499, "routes": {"short": 499}}],
+                        "refused": [{"recipe": "line_fits", "candidates": 2,
+                                     "reasons": {"missing_input": 1, "no_row": 1}}]}""",
+                )
+        }
+
+        "what is given to a caller names no server" {
+            val door = PartsDoor(BLOCKS to emptyList())
+            door.onRead = { throw AutomationException(ErrorCode.OUT_OF_SCOPE_READ, "er.entity.secret at db7") }
+            val failed = failure { decide(door, "still_blocked") }
+            withClue(failed.message) {
+                failed.message.orEmpty() shouldContain "out-of-scope-read"
+                failed.message.orEmpty() shouldNotContain "db7"
+            }
+        }
+    })
+
+private val BLOCKS = listOf("block_id", "order_number", "state")
+private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
+private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")
+private val LINES = listOf("line_id", "quantity", "item")
+private val LIMITS = listOf("line_id", "low", "high")
+
+/** The rows of the table in the one explanation of a record. */
+private fun rowsOf(record: JsonObject): JsonArray =
+    record
+        .getValue("explain")
+        .jsonArray
+        .single()
+        .jsonObject
+        .getValue("explain")
+        .jsonObject
+        .getValue("tables")
+        .jsonArray
+        .single()
+        .jsonObject
+        .getValue("rows")
+        .jsonArray
+
+private fun refuse(
+    code: String,
+    message: String,
+): Nothing = throw AutomationException(ErrorCode.DOOR_REFUSED, message, buildJsonObject { put("code", code) })
+
+private fun JsonObject.text(name: String): String = getValue(name).jsonPrimitive.content
