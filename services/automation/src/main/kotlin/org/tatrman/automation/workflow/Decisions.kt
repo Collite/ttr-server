@@ -243,7 +243,7 @@ class Decisions(
 
         private fun scoped(part: ManifestPart): DoorRead {
             val wrapped =
-                if (ask.key == null || !part.keyed) {
+                if (ask.key == null || !part.keyed || part.name in island.combined) {
                     CandidateScope.wrap(ask.recipe.statement(part.file), part.columns, null)
                 } else {
                     val missing = ask.key.keys - part.columns.map { it.name }.toSet()

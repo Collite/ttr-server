@@ -46,6 +46,11 @@ data class RecipeDecision(
 class DecisionIsland(
     val combine: ManifestCombine,
     val parts: List<ManifestPart>,
+    /**
+     * The parts that another output combines too. Such a one may join them to a candidate by something else than its key,
+     * and would miss a row of another candidate: for a key they are read whole.
+     */
+    val combined: Set<String>,
 )
 
 /** A recipe as loaded, with the text of every statement by its file. */
@@ -91,7 +96,15 @@ class RecipePiece(
 
         private fun island(body: RecipeBody): DecisionIsland {
             val combine = checkNotNull(verdict(body))
-            return DecisionIsland(combine, combine.parts.map { name -> body.recipe.parts.first { it.name == name } })
+            return DecisionIsland(
+                combine,
+                combine.parts.map { name -> body.recipe.parts.first { it.name == name } },
+                body.islands
+                    .filter { it.name != body.recipe.roles.decision }
+                    .flatMap { it.outputs }
+                    .flatMap { it.combine?.parts.orEmpty() }
+                    .toSet(),
+            )
         }
     }
 }

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+def schema earlier { route: text }
+
+rules order_before(others: set of earlier) {
+    n := count(others)
+
+    switch n {
+        case 0 : first  because "nothing of the order was decided"
+        else   : follow because "{n} of the order were decided"
+    }
+}

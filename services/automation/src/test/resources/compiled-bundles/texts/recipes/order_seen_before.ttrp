@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+// The context finds the earlier verdicts by the order: those of another block of it count too, also for a key.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+import hartland.model.*
+
+recipe {
+    key: order_block.block_id
+
+    candidates blocks(out blocks) target erp """sql
+        SELECT b.block_id, b.order_number, b.state
+        FROM   er.entity.order_block b
+    """
+
+    context before(in blocks, out rows) target erp """sql
+        SELECT b.block_id, v.route
+        FROM   blocks b JOIN er.entity.earlier_verdict v ON v.order_number = b.order_number
+    """
+
+    decision verdict(in blocks, in before) {
+        rules order_before(others: before)
+    }
+}

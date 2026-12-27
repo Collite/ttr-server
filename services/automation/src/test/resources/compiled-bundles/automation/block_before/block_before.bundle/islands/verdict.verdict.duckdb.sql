@@ -1,26 +1,26 @@
 WITH s0 AS MATERIALIZED (
   SELECT p."block_id" AS k0
   FROM (
-  SELECT "p_c749649b"."block_id", "p_c749649b"."order_number", "p_c749649b"."state", "p_f0ee3d43"."route" AS "before"
+  SELECT "p_c749649b"."block_id", "p_c749649b"."order_number", "p_c749649b"."state", "p_517c7e1f"."route" AS "before"
   FROM "p_c749649b"
-      LEFT JOIN "p_f0ee3d43" ON "p_c749649b"."block_id" = "p_f0ee3d43"."block_id"
+      LEFT JOIN "p_517c7e1f" ON "p_c749649b"."block_id" = "p_517c7e1f"."block_id"
 ) p
 ),
 s1 AS MATERIALIZED (
   SELECT p.*,
          (SELECT count(*) FROM (
-  SELECT "p_c749649b"."block_id", "p_c749649b"."order_number", "p_c749649b"."state", "p_f0ee3d43"."route" AS "before"
+  SELECT "p_c749649b"."block_id", "p_c749649b"."order_number", "p_c749649b"."state", "p_517c7e1f"."route" AS "before"
   FROM "p_c749649b"
-      LEFT JOIN "p_f0ee3d43" ON "p_c749649b"."block_id" = "p_f0ee3d43"."block_id"
+      LEFT JOIN "p_517c7e1f" ON "p_c749649b"."block_id" = "p_517c7e1f"."block_id"
 ) r WHERE r."block_id" = p.k0) AS c0
   FROM s0 p
 ),
 s2 AS MATERIALIZED (
   SELECT p.*,
          CASE WHEN p.c0 = 1 THEN (SELECT CAST(r."state" AS TEXT) FROM (
-  SELECT "p_c749649b"."block_id", "p_c749649b"."order_number", "p_c749649b"."state", "p_f0ee3d43"."route" AS "before"
+  SELECT "p_c749649b"."block_id", "p_c749649b"."order_number", "p_c749649b"."state", "p_517c7e1f"."route" AS "before"
   FROM "p_c749649b"
-      LEFT JOIN "p_f0ee3d43" ON "p_c749649b"."block_id" = "p_f0ee3d43"."block_id"
+      LEFT JOIN "p_517c7e1f" ON "p_c749649b"."block_id" = "p_517c7e1f"."block_id"
 ) r WHERE r."block_id" = p.k0 LIMIT 1) END AS c1,
          (p.c0 = 0) AS c2,
          (p.c0 > 1) AS c3

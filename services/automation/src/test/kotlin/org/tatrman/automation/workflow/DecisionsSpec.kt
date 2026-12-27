@@ -274,6 +274,69 @@ class DecisionsSpec :
             }
         }
 
+        "a key decides for its candidate what the recipe without a key decides for it" {
+            val blocks = listOf(listOf(1L, 10L, "active"), listOf(2L, 10L, "removed"), listOf(3L, 30L, null))
+            // Block 2 was decided before, and is of the order of block 1.
+            val earlier = listOf(listOf("r1", 2L, 10L, "keep"))
+            val doors =
+                mapOf(
+                    "still_blocked" to PartsDoor(BLOCKS to blocks),
+                    "clerk_block" to PartsDoor(BLOCKS to blocks),
+                    "notify_block" to PartsDoor(BLOCKS to blocks),
+                    "order_seen_before" to PartsDoor(BLOCKS to blocks, EARLIER to earlier),
+                    "block_before" to
+                        PartsDoor(WHOLE_BLOCKS to blocks.map { it.take(2) + "t" + it[2] }, EARLIER to earlier),
+                    "release_payment_block" to
+                        PartsDoor(
+                            PAYMENT_BLOCKS to blocks.map { it + 7L },
+                            INVOICES to
+                                listOf(
+                                    listOf(1L, 7L, 100L, "90.00".toBigDecimal()),
+                                    listOf(2L, 7L, 101L, null),
+                                ),
+                        ),
+                    "release_stock_block" to
+                        PartsDoor(
+                            STOCK_BLOCKS to listOf(blocks[0] + false, blocks[1] + null, blocks[2] + true),
+                            MISSING to listOf(listOf(1L, 5L, 2L), listOf(1L, 6L, 1L), listOf(2L, 7L, 3L)),
+                        ),
+                    "line_fits" to
+                        PartsDoor(
+                            LINES to listOf(listOf(1L, 5L, 1L), listOf(2L, 9L, 2L), listOf(3L, 7L, 3L)),
+                            LIMITS to listOf(listOf(1L, 6L, 9L), listOf(2L, 1L, 9L), listOf(3L, 1L, 2L)),
+                        ),
+                )
+            // Every recipe that a step can ask by a key: a new one has to be added here.
+            doors.keys shouldBe
+                bundle.pieces.values
+                    .filter { piece -> piece.recipe?.let { it.decision != null && it.recipe.given.isEmpty() } == true }
+                    .filter {
+                        it.recipe!!
+                            .recipe.llmCalls
+                            .isEmpty()
+                    }.map { it.manifest.name }
+                    .toSet()
+            for ((recipe, door) in doors) {
+                val name =
+                    bundle.pieces
+                        .getValue(recipe)
+                        .recipe!!
+                        .recipe.keyColumns
+                        .single()
+                val all = decide(door, recipe).verdicts.rows
+                for ((candidate, rows) in all.groupBy { it.candidate }) {
+                    withClue("$recipe $candidate") {
+                        val key =
+                            candidate
+                                .getValue(name)
+                                .jsonPrimitive.content
+                                .toLong()
+                        decide(door, recipe, mapOf(name to key)).verdicts.rows shouldBe rows
+                    }
+                }
+            }
+        }
+
         "the record has the reads, the instant, the parameters and the rows; for a key the whole explanation" {
             val door =
                 PartsDoor(
@@ -459,7 +522,9 @@ private val BLOCKS = listOf("block_id", "order_number", "state")
 private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
 private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")
 private val WHOLE_BLOCKS = listOf("block_id", "order_number", "block_type", "state")
-private val EARLIER = listOf("run", "block_id", "route")
+private val EARLIER = listOf("run", "block_id", "order_number", "route")
+private val STOCK_BLOCKS = listOf("block_id", "order_number", "state", "substitute_agreed")
+private val MISSING = listOf("block_id", "line_id", "short_quantity")
 private val LINES = listOf("line_id", "quantity", "item")
 private val LIMITS = listOf("line_id", "low", "high")
 
