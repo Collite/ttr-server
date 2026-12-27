@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
-import com.google.protobuf.ByteString
+import org.tatrman.charon.core.ValueTooLargeException
 import org.tatrman.charon.core.Integrity
 import org.tatrman.charon.core.WorkerDfNotFoundException
 import org.tatrman.charon.core.WorkerGateway
+import org.tatrman.charon.core.isOutOfMemory
 import io.grpc.Status
 import io.grpc.StatusException
 import io.grpc.StatusRuntimeException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.apache.arrow.memory.BufferAllocator
 import org.apache.arrow.vector.VectorSchemaRoot
@@ -29,6 +29,7 @@ import org.tatrman.worker.v1.ImportChunk
 import org.tatrman.worker.v1.ImportHeader
 import org.tatrman.worker.v1.WorkerServiceGrpcKt
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The POLARS / Polars worker gateway (charon/plan.md §5 Stage 3.1) over
@@ -57,11 +58,12 @@ class PolarsWorkerGateway(
         schema: Schema,
         batches: List<VectorSchemaRoot>,
         expectedFingerprint: String?,
+        maxBytes: Long,
+        reserve: (Long) -> Unit,
     ): Long {
-        val alloc =
-            org.apache.arrow.memory
-                .RootAllocator()
         val handedOver = AtomicBoolean()
+        // gRPC reports a stream that breaks off as cancelled; this is why it did.
+        val brokeOff = AtomicReference<Throwable>()
         return try {
             val chunks: Flow<ImportChunk> =
                 flow {
@@ -72,29 +74,21 @@ class PolarsWorkerGateway(
                             .setDfName(dfName)
                             .apply { if (expectedFingerprint != null) expectedSchemaFingerprint = expectedFingerprint }
                             .build()
-                    if (batches.isEmpty()) {
-                        emit(
-                            ImportChunk
-                                .newBuilder()
-                                .setHeader(header)
-                                .setIpcPayload(ByteString.copyFrom(WorkerArrowCodec.schemaOnlyChunk(schema, alloc)))
-                                .build(),
-                        )
-                    } else {
-                        batches.forEachIndexed { i, batch ->
-                            val payload = ByteString.copyFrom(WorkerArrowCodec.batchToChunk(schema, batch))
+                    try {
+                        WorkerArrowCodec.chunks(schema, batches, maxBytes, reserve).forEachIndexed { i, payload ->
                             val b = ImportChunk.newBuilder().setIpcPayload(payload)
                             if (i == 0) b.header = header
                             emit(b.build())
                         }
+                    } catch (e: Throwable) {
+                        if (e is ValueTooLargeException || isOutOfMemory(e)) brokeOff.set(e)
+                        throw e
                     }
                     handedOver.set(true)
                 }
             runBlocking { stub.importDataFrame(chunks) }.rows
-        } catch (e: Exception) {
-            throw stageInFailure(e, kind(), "${kind()}:$sessionId/$dfName", handedOver.get())
-        } finally {
-            alloc.close()
+        } catch (e: Throwable) {
+            throw brokeOff.get() ?: stageInFailure(e, kind(), "${kind()}:$sessionId/$dfName", handedOver.get())
         }
     }
 
@@ -102,18 +96,22 @@ class PolarsWorkerGateway(
         sessionId: String,
         dfName: String,
         alloc: BufferAllocator,
+        maxBytes: Long,
+        reserve: (Long) -> Unit,
     ): ArrowReader {
-        val payloads =
-            try {
-                runBlocking { stub.execute(workspaceScan(sessionId, dfName)).toList() }
-                    .filter { it.arrowIpc.size() > 0 }
-                    .map { it.arrowIpc.toByteArray() }
-            } catch (e: StatusException) {
-                throw notFoundOrRethrow(e.status, "$sessionId/$dfName", e)
-            } catch (e: StatusRuntimeException) {
-                throw notFoundOrRethrow(e.status, "$sessionId/$dfName", e)
+        val collected = WorkerArrowCodec.Collected(maxBytes, reserve)
+        try {
+            runBlocking {
+                stub.execute(workspaceScan(sessionId, dfName)).collect {
+                    if (it.arrowIpc.size() > 0) collected.add(it.arrowIpc)
+                }
             }
-        return WorkerArrowCodec.payloadsToReader(payloads, alloc)
+        } catch (e: StatusException) {
+            throw notFoundOrRethrow(e.status, "$sessionId/$dfName", e)
+        } catch (e: StatusRuntimeException) {
+            throw notFoundOrRethrow(e.status, "$sessionId/$dfName", e)
+        }
+        return WorkerArrowCodec.payloadsToReader(collected.chunks, alloc)
             ?: throw WorkerDfNotFoundException("$sessionId/$dfName")
     }
 
