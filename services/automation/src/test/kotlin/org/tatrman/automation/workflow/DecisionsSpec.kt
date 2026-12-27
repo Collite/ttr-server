@@ -21,6 +21,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.RecipeBlock
+import org.tatrman.automation.bundle.RecipeBody
+import org.tatrman.automation.bundle.RecipePiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.RunAsRef
@@ -59,12 +62,15 @@ class DecisionsSpec :
             keep: Long = 1_000_000,
             timeout: Duration = Duration.ofSeconds(20),
             identified: RunIdentity = identity,
+            statement: String? = null,
+            change: (RecipeBlock) -> RecipeBlock = { it },
         ): Decided {
-            val piece = bundle.pieces.getValue(recipe)
+            val piece = bundle.pieces.getValue(recipe).recipe!!
+            val performed = piece.with(piece.body.copy(recipe = change(piece.recipe)), statement)
             val run = CallScope(UUID.randomUUID(), "hero", identified)
             val by = key?.mapValues { BoundValue("INTEGER", it.value) }
             val ask =
-                DecisionAsk(recipe, "sha256:f", piece.recipe!!, run, "verdict", bundle.modelFp, by, start, timeout)
+                DecisionAsk(recipe, "sha256:f", performed, run, "verdict", bundle.modelFp, by, start, timeout)
             return Decisions(door, ceiling, keep).decide(ask)
         }
 
@@ -184,6 +190,27 @@ class DecisionsSpec :
             val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
             decide(door, "still_blocked", mapOf("block_id" to 2L)).found shouldBe false
             decide(door, "still_blocked", mapOf("block_id" to 1L)).found shouldBe true
+        }
+
+        "a key gets its own candidate's verdict only, also when no part can be read by it" {
+            val block = { id: Long, state: String -> listOf(id, 10L, "t", state) }
+            val both =
+                PartsDoor(WHOLE_BLOCKS to listOf(block(1, "active"), block(2, "removed")), EARLIER to emptyList())
+            decide(both, "block_before").said() shouldBe
+                listOf("1 active: the block is active", "2 not_active: the block is already removed")
+            for ((key, said) in mapOf(
+                1L to "1 active: the block is active",
+                2L to "2 not_active: the block is already removed",
+            )) {
+                val decided = decide(both, "block_before", mapOf("block_id" to key))
+                decided.said() shouldBe listOf(said)
+                decided.table.rows.size shouldBe 1
+                decided.record
+                    .getValue("explain")
+                    .jsonArray.size shouldBe 1
+            }
+            both.asked.none { "_au_candidates" in it.sql } shouldBe true
+            decide(both, "block_before", mapOf("block_id" to 9L)).found shouldBe false
         }
 
         "the record has the reads, the instant, the parameters and the rows; for a key the whole explanation" {
@@ -370,6 +397,8 @@ class DecisionsSpec :
 private val BLOCKS = listOf("block_id", "order_number", "state")
 private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
 private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")
+private val WHOLE_BLOCKS = listOf("block_id", "order_number", "block_type", "state")
+private val EARLIER = listOf("run", "block_id", "route")
 private val LINES = listOf("line_id", "quantity", "item")
 private val LIMITS = listOf("line_id", "low", "high")
 
@@ -395,3 +424,12 @@ private fun refuse(
 ): Nothing = throw AutomationException(ErrorCode.DOOR_REFUSED, message, buildJsonObject { put("code", code) })
 
 private fun JsonObject.text(name: String): String = getValue(name).jsonPrimitive.content
+
+/** The same recipe with another manifest, and with another text of its decision. */
+private fun RecipePiece.with(
+    body: RecipeBody,
+    decision: String?,
+): RecipePiece {
+    val texts = RecipePiece.files(this.body).associate { (file, _) -> file to statement(file) }
+    return RecipePiece(body, texts + (decision?.let { mapOf(this.decision!!.combine.file to it) }.orEmpty()))
+}

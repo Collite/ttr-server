@@ -1,0 +1,385 @@
+{
+  "schemaVersion": 5,
+  "kind": "recipe",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "block_before",
+  "fingerprints": {
+    "text": "sha256:f30d173a60ea6519eb446e54865bbedaf76c5baa758218ce75649c8923886c36",
+    "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+    "labels": "sha256:251ca1d767febf1243efb1fb88df4dff9913046738dd85b2bd5bde0c1de51529"
+  },
+  "uses": [
+    {
+      "kind": "rule_set",
+      "name": "block_state",
+      "fingerprint": "sha256:0f557089b9d156fc2cfe22d8ccf51c22c36a15f1bdaf2e2aca95663f967430ae"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "sha256:940cf9df14b538b83f86c94cc5ca3490c65e325ed8f06befdffcfe1a8ff58f41"
+    },
+    {
+      "path": "catalog/block_before.ttrm",
+      "sha256": "sha256:c76e7ea9171130df1c77510b8de0ef21faefc07026308344bbff553df4a3ba4e"
+    },
+    {
+      "path": "catalog/block_before_verdict.ttrm",
+      "sha256": "sha256:a5448458e901382b0bf59a32a8101d0b9b97f94c51a96a62005fb5aebdbc1cb5"
+    },
+    {
+      "path": "islands/blocks.blocks.duckdb.sql",
+      "sha256": "sha256:ee4313ad46db8d477c1ab2ee49a9ed02066d0025158da9f3ef4ba4c11cf63a6d"
+    },
+    {
+      "path": "islands/busy.rows.duckdb.sql",
+      "sha256": "sha256:0d6e61c8c49cf3194f7f861fdd0062e389bebee77f7c393d9fe93aaee613335e"
+    },
+    {
+      "path": "islands/verdict.verdict.duckdb.sql",
+      "sha256": "sha256:cd063ced1fd257dbd35706c74426cbcfe4725df77de38d027b4f286e5cb3bdec"
+    },
+    {
+      "path": "parts/p_c749649b.sql",
+      "sha256": "sha256:6071f541427e95be7aedadf95e3bd263fec56f6512aa03a304c8f1ed9bd5e5e6"
+    },
+    {
+      "path": "parts/p_f0ee3d43.sql",
+      "sha256": "sha256:1aeb7fcc9a195ca4eb505c1108b25cb982cfa4ac2c026234d40756355e4c3d31"
+    }
+  ],
+  "tests": [],
+  "program": "block_before.ttrp",
+  "islands": [
+    {
+      "name": "blocks",
+      "engine": "duckdb",
+      "executor": "native",
+      "invocation": "duckdb",
+      "file": "islands/blocks.blocks.duckdb.sql",
+      "sha256": "sha256:ee4313ad46db8d477c1ab2ee49a9ed02066d0025158da9f3ef4ba4c11cf63a6d",
+      "connections": [
+        "TTR_CONN_AUTOMATION",
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "blocks",
+          "file": "islands/blocks.blocks.duckdb.sql",
+          "sha256": "sha256:ee4313ad46db8d477c1ab2ee49a9ed02066d0025158da9f3ef4ba4c11cf63a6d",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "order_number",
+              "type": "int"
+            },
+            {
+              "name": "state",
+              "type": "varchar"
+            },
+            {
+              "name": "before",
+              "type": "text"
+            }
+          ],
+          "keyed": true,
+          "combine": {
+            "file": "islands/blocks.blocks.duckdb.sql",
+            "sha256": "sha256:ee4313ad46db8d477c1ab2ee49a9ed02066d0025158da9f3ef4ba4c11cf63a6d",
+            "parts": [
+              "p_c749649b",
+              "p_f0ee3d43"
+            ],
+            "params": [],
+            "engine": "duckdb",
+            "dialect": "duckdb"
+          }
+        }
+      ],
+      "schema": "db"
+    },
+    {
+      "name": "busy",
+      "engine": "duckdb",
+      "executor": "native",
+      "invocation": "duckdb",
+      "file": "islands/busy.rows.duckdb.sql",
+      "sha256": "sha256:0d6e61c8c49cf3194f7f861fdd0062e389bebee77f7c393d9fe93aaee613335e",
+      "connections": [
+        "TTR_CONN_AUTOMATION",
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "rows",
+          "file": "islands/busy.rows.duckdb.sql",
+          "sha256": "sha256:0d6e61c8c49cf3194f7f861fdd0062e389bebee77f7c393d9fe93aaee613335e",
+          "columns": [
+            {
+              "name": "n",
+              "type": "int"
+            }
+          ],
+          "keyed": false,
+          "combine": {
+            "file": "islands/busy.rows.duckdb.sql",
+            "sha256": "sha256:0d6e61c8c49cf3194f7f861fdd0062e389bebee77f7c393d9fe93aaee613335e",
+            "parts": [
+              "p_c749649b",
+              "p_f0ee3d43"
+            ],
+            "params": [],
+            "engine": "duckdb",
+            "dialect": "duckdb"
+          }
+        }
+      ],
+      "schema": "db"
+    },
+    {
+      "name": "verdict",
+      "engine": "duckdb",
+      "executor": "native",
+      "invocation": "duckdb",
+      "file": "islands/verdict.verdict.duckdb.sql",
+      "sha256": "sha256:cd063ced1fd257dbd35706c74426cbcfe4725df77de38d027b4f286e5cb3bdec",
+      "connections": [
+        "TTR_CONN_AUTOMATION",
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "verdict",
+          "file": "islands/verdict.verdict.duckdb.sql",
+          "sha256": "sha256:cd063ced1fd257dbd35706c74426cbcfe4725df77de38d027b4f286e5cb3bdec",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "route",
+              "type": "text"
+            },
+            {
+              "name": "because",
+              "type": "text"
+            },
+            {
+              "name": "ttr_refused",
+              "type": "text"
+            },
+            {
+              "name": "ttr_refused_names",
+              "type": "text"
+            },
+            {
+              "name": "ttr_explain",
+              "type": "text"
+            }
+          ],
+          "keyed": true,
+          "combine": {
+            "file": "islands/verdict.verdict.duckdb.sql",
+            "sha256": "sha256:cd063ced1fd257dbd35706c74426cbcfe4725df77de38d027b4f286e5cb3bdec",
+            "parts": [
+              "p_c749649b",
+              "p_f0ee3d43"
+            ],
+            "params": [],
+            "engine": "duckdb",
+            "dialect": "duckdb"
+          }
+        }
+      ],
+      "schema": "db"
+    }
+  ],
+  "transfers": [],
+  "waves": [
+    [
+      "blocks"
+    ],
+    [
+      "busy",
+      "verdict"
+    ]
+  ],
+  "connections": [
+    "TTR_CONN_AUTOMATION",
+    "TTR_CONN_ERP"
+  ],
+  "displays": [],
+  "rejectSites": [],
+  "recipe": {
+    "name": "block_before",
+    "key": [
+      "order_block.block_id"
+    ],
+    "asOf": "now",
+    "parameters": [],
+    "bindings": [
+      {
+        "name": "as_of",
+        "type": "datetime",
+        "source": "run"
+      }
+    ],
+    "roles": {
+      "candidates": "blocks",
+      "contexts": [
+        {
+          "name": "busy",
+          "class": "set-level",
+          "kind": "sql"
+        }
+      ],
+      "decision": "verdict",
+      "routes": [
+        {
+          "name": "active",
+          "detail": [],
+          "turnFed": false
+        },
+        {
+          "name": "not_active",
+          "detail": [],
+          "turnFed": false
+        },
+        {
+          "name": "hand_over",
+          "detail": [],
+          "turnFed": false
+        }
+      ]
+    },
+    "kinds": [
+      "sql"
+    ],
+    "mode": "set-level, batch-only",
+    "windows": [],
+    "verdictSchema": {
+      "entity": "block_before_verdict",
+      "columns": [
+        {
+          "name": "run",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
+        },
+        {
+          "name": "block_id",
+          "type": "int"
+        },
+        {
+          "name": "route",
+          "type": "text"
+        },
+        {
+          "name": "verdict_reason",
+          "type": "text"
+        },
+        {
+          "name": "parameters_fp",
+          "type": "text"
+        },
+        {
+          "name": "run_as",
+          "type": "text"
+        },
+        {
+          "name": "written_at",
+          "type": "timestamp"
+        }
+      ],
+      "detail": "block_before_verdict_detail",
+      "current": "block_before_verdict_current"
+    },
+    "objectsRead": [
+      "er.entity.earlier_verdict",
+      "er.entity.order_block"
+    ],
+    "fingerprints": {
+      "text": "sha256:f30d173a60ea6519eb446e54865bbedaf76c5baa758218ce75649c8923886c36",
+      "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+      "labels": "sha256:251ca1d767febf1243efb1fb88df4dff9913046738dd85b2bd5bde0c1de51529"
+    },
+    "protocol": "always",
+    "parts": [
+      {
+        "name": "p_c749649b",
+        "storage": "erp_db",
+        "engine": "erp",
+        "file": "parts/p_c749649b.sql",
+        "sha256": "sha256:6071f541427e95be7aedadf95e3bd263fec56f6512aa03a304c8f1ed9bd5e5e6",
+        "columns": [
+          {
+            "name": "block_id",
+            "type": "int"
+          },
+          {
+            "name": "order_number",
+            "type": "int"
+          },
+          {
+            "name": "block_type",
+            "type": "varchar"
+          },
+          {
+            "name": "state",
+            "type": "varchar"
+          }
+        ],
+        "params": [],
+        "keyed": false
+      },
+      {
+        "name": "p_f0ee3d43",
+        "storage": "automation_db",
+        "engine": "automation",
+        "file": "parts/p_f0ee3d43.sql",
+        "sha256": "sha256:1aeb7fcc9a195ca4eb505c1108b25cb982cfa4ac2c026234d40756355e4c3d31",
+        "columns": [
+          {
+            "name": "run",
+            "type": "text"
+          },
+          {
+            "name": "block_id",
+            "type": "int"
+          },
+          {
+            "name": "route",
+            "type": "text"
+          }
+        ],
+        "params": [],
+        "keyed": false
+      }
+    ],
+    "decision": {
+      "ruleSets": [
+        {
+          "name": "block_state",
+          "fingerprint": "sha256:0f557089b9d156fc2cfe22d8ccf51c22c36a15f1bdaf2e2aca95663f967430ae"
+        }
+      ],
+      "engine": "duckdb",
+      "explain": true,
+      "mode": {
+        "block_state": "exclusive"
+      }
+    }
+  }
+}

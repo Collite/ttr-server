@@ -131,7 +131,7 @@ class Decisions(
                     cause = e.message.orEmpty().substringBefore("\n\n")
                     throw ValueException("the decision of the recipe ${ask.name} cannot be computed")
                 }
-            val read = Answer(ask.name, recipe.keyColumns, answer)
+            val read = Answer(ask.name, recipe.keyColumns, answer, ask.key)
             val verdicts = Verdicts(ask.name, read.rows)
             val more =
                 mapOf(
@@ -295,15 +295,19 @@ class Decisions(
     private class Answer(
         private val recipe: String,
         private val key: List<String>,
-        private val table: Table,
+        answer: Table,
+        /** The candidate that was asked for. The decision may have answered others too. */
+        asked: Map<String, BoundValue>?,
     ) {
-        private val at = table.columns.withIndex().associate { (i, c) -> c.name to i }
-        private val values = table.columns.map { it.name } - key.toSet() - OWN
+        private val at = answer.columns.withIndex().associate { (i, c) -> c.name to i }
+        private val values = answer.columns.map { it.name } - key.toSet() - OWN
 
         init {
             val missing = (key + OWN).filter { it !in at }
             if (missing.isNotEmpty()) throw ValueException("the decision of the recipe $recipe answers no $missing")
         }
+
+        private val table = CandidateKeys.narrowed(answer, asked)
 
         val rows: List<VerdictRow> =
             buildList {
