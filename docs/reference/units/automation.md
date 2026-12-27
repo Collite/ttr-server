@@ -330,7 +330,7 @@ handed to it is not admitted. **It needs `verdicts.sink: direct`**; with the def
 - **The whole picture or none.** The step fails when row security narrowed a read, when a read came to `query.maxLimit` rows, or
   when a read was refused. It is not sent again; only a read that had no token yet, because the identity provider was not
   reached, is tried again. It fails too when two candidates have one key (`duplicate-key`), or one has none (`null-key`); nothing is
-  decided for the others then.
+  decided for the others then. With a key, only the key that was asked for is looked at: another candidate's does not fail the step.
 - **When.** Every evaluation is as of the start of the run. It may take `engine.longestStepSeconds` in all, the reads and the decision, and no more than what
   is left of the run's time. A step that is entered again before it ended decides anew, and its verdicts replace the earlier ones.
 - **A candidate without a route.** `refused` in the result names it with the `reason`, `no_row`, `two_rows` or `missing_input`, and
