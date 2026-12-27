@@ -17,7 +17,7 @@ import io.kotest.matchers.shouldBe
 /** What the chat client reads of the gateway's answer besides its text, and the cap it sends. */
 class LlmGatewayUsageSpec :
     StringSpec({
-        val wm = WireMockServer(options().dynamicPort())
+        val wm = WireMockServer(options().bindAddress("127.0.0.1").dynamicPort())
         val http = pipelineHttpClient()
         beforeSpec { wm.start() }
         afterSpec {

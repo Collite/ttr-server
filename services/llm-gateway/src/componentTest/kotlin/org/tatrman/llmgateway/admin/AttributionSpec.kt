@@ -45,7 +45,7 @@ class AttributionSpec :
                 .withDatabaseName("llmgateway")
                 .withUsername("tatrman")
                 .withPassword("tatrman")
-        val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
+        val wm = WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort())
 
         val golemKey = KeyMint.generate()
         val hebeKey = KeyMint.generate()

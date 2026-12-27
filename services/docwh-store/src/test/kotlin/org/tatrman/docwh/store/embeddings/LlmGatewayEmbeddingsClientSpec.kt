@@ -39,7 +39,10 @@ class LlmGatewayEmbeddingsClientSpec :
         }
 
         "sends the ttrk- key as an Authorization: Bearer header when configured" {
-            val wm = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            val wm =
+                WireMockServer(
+                    WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort(),
+                ).also { it.start() }
             try {
                 // The stub matches ONLY when the Authorization header is present — so a passing
                 // embed proves the client sent `Bearer ttrk-test` (2.0 /v1 is key-gated).
@@ -62,7 +65,10 @@ class LlmGatewayEmbeddingsClientSpec :
         }
 
         "embeds a batch and returns one vector per input (ordered by index)" {
-            val wm = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            val wm =
+                WireMockServer(
+                    WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort(),
+                ).also { it.start() }
             try {
                 // Deliberately out of order, with extra OpenAI keys — the client must
                 // restore submission order by `index` and ignore the unknown keys.
@@ -92,7 +98,10 @@ class LlmGatewayEmbeddingsClientSpec :
         }
 
         "a dimension mismatch is a config error" {
-            val wm = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            val wm =
+                WireMockServer(
+                    WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort(),
+                ).also { it.start() }
             try {
                 wm.stubFor(
                     wmPost(urlPathEqualTo("/v1/embeddings")).willReturn(
@@ -109,7 +118,10 @@ class LlmGatewayEmbeddingsClientSpec :
         }
 
         "a count mismatch (fewer vectors than inputs) throws rather than mis-aligning" {
-            val wm = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            val wm =
+                WireMockServer(
+                    WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort(),
+                ).also { it.start() }
             try {
                 wm.stubFor(
                     wmPost(urlPathEqualTo("/v1/embeddings")).willReturn(
@@ -126,7 +138,10 @@ class LlmGatewayEmbeddingsClientSpec :
         }
 
         "an embed HTTP error throws (the service turns this into PENDING)" {
-            val wm = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            val wm =
+                WireMockServer(
+                    WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort(),
+                ).also { it.start() }
             try {
                 wm.stubFor(wmPost(urlPathEqualTo("/v1/embeddings")).willReturn(aResponse().withStatus(503)))
                 shouldThrow<Exception> { runBlocking { client(wm).embed(listOf("alpha")) } }
@@ -136,7 +151,10 @@ class LlmGatewayEmbeddingsClientSpec :
         }
 
         "asks for the gateway's embeddings tier and keys the vectors by the model the reply names" {
-            val wm = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            val wm =
+                WireMockServer(
+                    WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort(),
+                ).also { it.start() }
             try {
                 // The stub answers only a request for `embedding`: the tier, never a model name.
                 wm.stubFor(
@@ -161,7 +179,10 @@ class LlmGatewayEmbeddingsClientSpec :
         }
 
         "a reply model that can't be a vector key is refused (it is inlined in the pgvector SQL)" {
-            val wm = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            val wm =
+                WireMockServer(
+                    WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort(),
+                ).also { it.start() }
             try {
                 wm.stubFor(
                     wmPost(urlPathEqualTo("/v1/embeddings")).willReturn(
@@ -178,7 +199,10 @@ class LlmGatewayEmbeddingsClientSpec :
         }
 
         "an empty batch short-circuits with no call" {
-            val wm = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            val wm =
+                WireMockServer(
+                    WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort(),
+                ).also { it.start() }
             try {
                 runBlocking { client(wm).embed(emptyList()) }.vectors.size shouldBe 0
             } finally {

@@ -23,7 +23,7 @@ import org.tatrman.docwh.store.corpus.ConceptStatus
  */
 class MetadataConceptSourceSpec :
     FunSpec({
-        val wm = WireMockServer(WireMockConfiguration.options().dynamicPort())
+        val wm = WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort())
         beforeSpec { wm.start() }
         afterSpec { wm.stop() }
         beforeTest { wm.resetAll() }

@@ -22,7 +22,7 @@ class KtorWhoisRoleLookupSpec :
     StringSpec({
 
         fun startWiremock(): WireMockServer =
-            WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort()).also { it.start() }
 
         fun lookup(wm: WireMockServer): KtorWhoisRoleLookup =
             KtorWhoisRoleLookup(baseUrl = "http://localhost:${wm.port()}")

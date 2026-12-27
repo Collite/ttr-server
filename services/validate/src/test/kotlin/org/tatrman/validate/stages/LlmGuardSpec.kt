@@ -39,7 +39,7 @@ class LlmGuardSpec :
                 ).build()
 
         fun startWiremock(): WireMockServer =
-            WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+            WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort()).also { it.start() }
 
         fun gatewayClient(baseUrl: String): LlmGatewayClient =
             KtorLlmGatewayClient(baseUrl = baseUrl, timeoutMs = 5_000L)

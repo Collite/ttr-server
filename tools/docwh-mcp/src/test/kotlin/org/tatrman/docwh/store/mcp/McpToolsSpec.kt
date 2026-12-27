@@ -42,7 +42,10 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class McpToolsSpec :
     StringSpec({
-        fun wiremock() = WireMockServer(WireMockConfiguration.options().dynamicPort()).also { it.start() }
+        fun wiremock() =
+            WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort()).also {
+                it.start()
+            }
 
         fun forwarder(wm: WireMockServer) = LibraryForwarder(HttpClient(CIO), "http://localhost:${wm.port()}")
 

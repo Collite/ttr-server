@@ -31,7 +31,7 @@ class CapabilitiesReadClientSpec :
         lateinit var wm: WireMockServer
 
         beforeTest {
-            wm = WireMockServer(wireMockConfig().dynamicPort())
+            wm = WireMockServer(wireMockConfig().bindAddress("127.0.0.1").dynamicPort())
             wm.start()
         }
 

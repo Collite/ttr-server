@@ -36,7 +36,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class LlmGatewayTimeoutSpec :
     StringSpec({
-        val wm = WireMockServer(options().dynamicPort())
+        val wm = WireMockServer(options().bindAddress("127.0.0.1").dynamicPort())
         val http = pipelineHttpClient()
         beforeSpec { wm.start() }
         afterSpec {
