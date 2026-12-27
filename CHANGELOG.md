@@ -38,7 +38,9 @@ outside this repo could notice is in.
   could not be reached (HTTP 429, 502, 503 and 504 too), or it gave no token. Until now `POST /automation/query` said
   `invalid-result` for both. The time of a query now covers the fetch of the token.
 - **`keycloak-auth`: a token endpoint that answers with an error is named by its HTTP status**, also without `strictEndpoint`, as
-  `KeycloakTokenProvider.TokenEndpointStatusException`. Until now its body was read as a token.
+  `KeycloakTokenProvider.TokenEndpointStatusException`, a new public type. Until now the body was read as a token: for a real
+  error that failed too, with an exception about its JSON; an error that carried `access_token` and `expires_in` was taken
+  for a token, and `CachingTokenProvider` kept it. No signature changes.
 - **`automation`: a request can ask for a dry run with `dryRun: true`.** Reads are made and every write is `skipped`. A
   deployment with `dry_run` stays dry whatever the request says. Until now the field was refused with `400`.
 - **`automation`: a commit with a call that is answered later (`mode: async`) is refused at the refresh**, and so is one with a
