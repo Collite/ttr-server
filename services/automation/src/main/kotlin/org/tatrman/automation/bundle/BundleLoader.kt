@@ -8,6 +8,7 @@ import org.tatrman.automation.identity.IdentityDecl
 import org.tatrman.automation.identity.RoleDecl
 import org.tatrman.automation.identity.Who
 import org.tatrman.automation.identity.WorkflowGrantDecl
+import org.tatrman.automation.workflow.ambiguous
 import org.tatrman.ttr.metadata.model.AutomationDuration
 import org.tatrman.ttr.metadata.model.AutomationSchema
 import org.tatrman.ttr.metadata.model.GrantObject
@@ -139,6 +140,13 @@ open class BundleLoader(
             }
         }
         findings += workflowMembers(scopes.values, declared, read.pieces, warnings)
+        for (piece in read.pieces.values) {
+            for (step in piece.steps) {
+                model.ambiguous(step.operation)?.let {
+                    warnings += "workflow ${piece.name}: the step ${step.path} cannot be performed: $it"
+                }
+            }
+        }
         for (p in programs.values) {
             val recipe = p.recipe
             if (recipe != null && recipe !in recipes && recipe !in read.recipeNames) {

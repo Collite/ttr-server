@@ -149,7 +149,8 @@ class ServedAdmission(
                 mode = mode(deployment.runAs),
                 identity = identity,
                 user = takingPart,
-                dryRun = deployment.dryRun,
+                // A request can make its run dry, never the other way.
+                dryRun = deployment.dryRun || request.dryRun,
             )
         }
 
@@ -335,7 +336,7 @@ internal object WorkflowPieces {
                     when {
                         step.kind == WorkflowStep.FOR_EACH -> "a loop cannot be run yet"
                         step.mode != null && step.mode != "sync" -> "a call that is answered later cannot be made yet"
-                        else -> performers.lacks(p, step)
+                        else -> performers.within(bundle).lacks(p, step)
                     } ?: continue
                 val path = prefix + (step.path ?: step.name ?: step.id)
                 return RequestRefused(

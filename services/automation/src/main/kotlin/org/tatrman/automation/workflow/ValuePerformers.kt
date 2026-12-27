@@ -30,6 +30,14 @@ object ValuePerformers : Performers {
         if (step.kind != WorkflowStep.LET && step.kind !in WorkflowStep.BRANCHING + WorkflowStep.ENDS) {
             return NotBuilt.lacks(piece, step)
         }
+        return unreadable(piece, step)
+    }
+
+    /** What the step reads and no step can be given yet; null when there is nothing. */
+    internal fun unreadable(
+        piece: LoadedPiece,
+        step: WorkflowStep,
+    ): String? {
         step.input
             ?.values
             ?.firstOrNull { it.set }
@@ -75,7 +83,7 @@ object ValuePerformers : Performers {
         }
     }
 
-    private fun bound(
+    internal fun bound(
         reference: Reference,
         value: JsonElement,
     ): BoundValue {

@@ -59,6 +59,15 @@ class ValuesSpec :
                 listOf("it reads nothing, which the manifest does not declare as a single value")
         }
 
+        "what became of a write is a text of its step, and a read has none" {
+            val b = WorkflowBundles.load(WorkflowBundles.copy())
+            val piece = b.pieces.getValue("release_order")
+            for (field in listOf("effect", "refusedBy", "reason")) {
+                Reference(piece, "release.$field").type shouldBe ValueType.TEXT
+                Reference(piece, "read_type.$field").type shouldBe null
+            }
+        }
+
         "the database of an expression reaches no file, and its settings stay" {
             val secret = Files.createTempFile("secret", ".csv").also { it.writeText("a\n1\n") }
             shouldThrow<ValueException> { evaluate("(SELECT count(*) FROM read_csv('$secret'))") }

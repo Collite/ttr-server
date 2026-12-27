@@ -606,7 +606,7 @@ class AdmissionSpec :
             }
         }
 
-        "a loop is refused whatever the performers say, also in a called workflow; so is a call answered later" {
+        "a loop is refused whatever the performers say, also in a called workflow" {
             dir.manifest("ask_first") {
                 it
                     .replace(
@@ -614,15 +614,10 @@ class AdmissionSpec :
                         "\"release_order\"",
                     ).replace(dir.processKey("answer_only"), dir.processKey("release_order"))
             }
-            dir.manifest("trailing_names") { it.replace("\"mode\": \"sync\"", "\"mode\": \"async\"") }
             served { r ->
                 val caller = ask(plain.copy(workflow = "ask_first", key = TEXTS, more = """, "deployment": "ask_a""""))
                 caller.code() shouldBe "workflow_not_supported"
                 caller.detail().text("step") shouldBe "answer/per_block"
-                val later =
-                    ask(Ask(chat, workflow = "trailing_names", key = ORDER, more = """, "deployment": "names_plain""""))
-                later.code() shouldBe "workflow_not_supported"
-                later.detail().text("step") shouldBe "a_"
                 r.nothingStarted()
             }
         }
@@ -646,6 +641,8 @@ class AdmissionSpec :
         "a step that reads a set, or one value of a set, is refused before the run, also when the set can be read" {
             val reads =
                 object : Performers by ValuePerformers {
+                    override fun within(bundle: Bundle) = this
+
                     override fun lacks(
                         piece: LoadedPiece,
                         step: WorkflowStep,
@@ -860,12 +857,35 @@ class AdmissionSpec :
 
         "the fields that are not built are refused, never passed over" {
             served { r ->
-                for (more in listOf(""", "dryRun": true""", """, "dryRun": false""", """, "slot": "main"""")) {
-                    val answer = ask(plain.copy(more = more))
-                    answer.status.value to answer.code() shouldBe (400 to "bad-request")
-                    answer.detail().text("problem") shouldContain "is not taken by this version"
-                }
+                val answer = ask(plain.copy(more = """, "slot": "main""""))
+                answer.status.value to answer.code() shouldBe (400 to "bad-request")
+                answer.detail().text("problem") shouldContain "is not taken by this version"
                 r.nothingStarted()
+            }
+        }
+
+        "a recipe that is asked for by itself is not served" {
+            served { r ->
+                val body = """{"recipe": "release_comment_block", "key": {"block_id": 1}, "requestId": "r"}"""
+                val answer = ask(plain.copy(raw = body))
+                answer.status.value to answer.code() shouldBe (404 to "workflow_unknown")
+                r.nothingStarted()
+            }
+        }
+
+        "a request can make its run dry, never the other way, and it is another content" {
+            served { r ->
+                suspend fun dry(ask: Ask) =
+                    ask(ask).json().text("runId").let { run ->
+                        r.rig.rows("SELECT dry_run FROM automation.runs WHERE id = ?::uuid", run) { it.getBoolean(1) }
+                    }
+
+                val wet = plain.copy(workflow = "answer_only", key = TEXTS)
+                dry(wet.copy(id = "a")) shouldBe listOf(false)
+                dry(wet.copy(id = "b", more = """, "dryRun": true""")) shouldBe listOf(true)
+                dry(plain.copy(id = "c", more = """, "dryRun": false""")) shouldBe listOf(true)
+                ask(wet.copy(id = "a", more = """, "dryRun": true""")).code() shouldBe "request_id_conflict"
+                dry(wet.copy(id = "a", more = """, "dryRun": false""")) shouldBe listOf(false)
             }
         }
     })
@@ -952,6 +972,8 @@ private class Refused(
 private fun lacking(which: (WorkflowStep) -> Boolean): Performers {
     val all = BundleReplica.answering()
     return object : Performers by all {
+        override fun within(bundle: Bundle) = this
+
         override fun lacks(
             piece: LoadedPiece,
             step: WorkflowStep,

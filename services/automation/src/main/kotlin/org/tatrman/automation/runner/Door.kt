@@ -33,6 +33,8 @@ import org.tatrman.query.v1.RowWindow
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.translate.v1.Language
 import org.tatrman.worker.v1.ResultBatch
+import org.tatrman.keycloak.auth.KeycloakTokenProvider
+import java.io.IOException
 import java.time.Duration
 import java.util.UUID
 
@@ -131,6 +133,64 @@ data class QueryAnswer(
     val world: String,
 )
 
+/** An argument of a [DoorCall]; [type] is the tag its value travels under. */
+data class NamedValue(
+    val name: String,
+    val type: String,
+    val value: Any?,
+)
+
+data class NamedType(
+    val name: String,
+    val type: String,
+)
+
+/** One call of a procedure. The arguments are bound, never spliced into a statement. */
+data class DoorCall(
+    val identity: RunIdentity,
+    /** The route to the database, a logical name. */
+    val connection: String,
+    val procedure: String,
+    val args: List<NamedValue>,
+    val outs: List<NamedType>,
+    /** The policy decides, and nothing is executed. */
+    val checkOnly: Boolean,
+    /** `<run id>/<step path>`. */
+    val correlationId: String,
+    val timeout: Duration,
+)
+
+/** Everything that is not provably one of the others is a [NoAnswer]. */
+sealed interface CallOutcome {
+    data class Returned(
+        val code: Int?,
+        val outs: Map<String, Any?>,
+    ) : CallOutcome
+
+    /** Nothing ran: [by] said no. */
+    data class Refused(
+        val by: String,
+        val reason: String,
+    ) : CallOutcome
+
+    /** Nothing of the call stayed, and no policy said no. [again]: a later try may pass. */
+    data class NotSent(
+        val reason: String,
+        val again: Boolean,
+    ) : CallOutcome
+
+    /** It may have run. Only a call with a key may be sent again. */
+    data class NoAnswer(
+        val reason: String,
+    ) : CallOutcome
+
+    /** The database raised an error while it executed the call; [code] is its own. */
+    data class TargetError(
+        val code: String?,
+        val message: String,
+    ) : CallOutcome
+}
+
 fun interface Door {
     suspend fun read(read: DoorRead): ReadResult
 
@@ -145,6 +205,8 @@ fun interface Door {
 
     suspend fun write(write: DoorWrite): WriteResult =
         throw DoorWriteFailure.Refused("storage-unmapped", "this door has no write path")
+
+    suspend fun call(call: DoorCall): CallOutcome = CallOutcome.Refused("door", "this door has no procedure path")
 }
 
 /** Test seam at the gRPC stub boundary, not a second SQL execution road. */
@@ -154,6 +216,9 @@ fun interface QueryRun {
     suspend fun compile(request: RunRequest): CompileResponse =
         error("Query Compile is required for ER scope preflight")
 }
+
+/** The code of a call that was not made because the named identity's token could not be fetched. */
+internal const val IDENTITY_UNAVAILABLE = "identity-unavailable"
 
 /**
  * The governed door. Each `world/storage` must map to an explicit Query world alias (QUERY_WORLDS).
@@ -181,6 +246,20 @@ class QueryDoor(
         }
         return principal.roles.toList()
     }
+
+    /** An identity provider that does not answer has its own code: nothing was asked of `query` yet. */
+    private suspend fun <T> reached(ask: suspend () -> T): T =
+        try {
+            ask()
+        } catch (e: IOException) {
+            refuse(IDENTITY_UNAVAILABLE, "the identity provider could not be reached")
+        } catch (e: KeycloakTokenProvider.TokenEndpointStatusException) {
+            // It, or what stands before it, is at fault or has no time; anything else is a mistake of the estate.
+            if (e.status == 429 || e.status in 500..599) {
+                refuse(IDENTITY_UNAVAILABLE, "the identity provider could not be reached: HTTP ${e.status}")
+            }
+            refuse("identity-refused", "the identity provider gave no token: HTTP ${e.status}")
+        }
 
     override suspend fun read(read: DoorRead): ReadResult {
         try {
@@ -272,29 +351,30 @@ class QueryDoor(
             val world =
                 routes["${query.world}/${query.storage}"]
                     ?: refuse("storage-unmapped", "no door route for ${query.world}/${query.storage}")
-            val context =
-                PipelineContext
-                    .newBuilder()
-                    .setCorrelationId("${query.run}/${query.label}")
-                    .setUserId(query.identity.principal)
-                    .addAllAuthRoles(roles(query.identity))
-                    .setModelVersion(query.modelFp)
-                    .addAllParameters(query.bindings.map { (name, binding) -> parameter(name, binding) })
-                    .build()
-            val request =
-                RunRequest
-                    .newBuilder()
-                    .setSource(query.sql)
-                    .setSourceLanguage(Language.SQL)
-                    .setSourceSchema(SchemaCode.ER)
-                    .setContext(context)
-                    .setWorld(world)
-                    // One row past the limit tells a complete answer from a cut one.
-                    .setRowWindow(RowWindow.newBuilder().setLimit(query.limit.toLong() + 1))
-                    .build()
             val streams = mutableListOf<ByteArray>()
             val warnings = linkedSetOf<String>()
+            // The identity provider is asked within the time too.
             kotlinx.coroutines.withTimeout(query.timeout.toMillis()) {
+                val context =
+                    PipelineContext
+                        .newBuilder()
+                        .setCorrelationId("${query.run}/${query.label}")
+                        .setUserId(query.identity.principal)
+                        .addAllAuthRoles(reached { roles(query.identity) })
+                        .setModelVersion(query.modelFp)
+                        .addAllParameters(query.bindings.map { (name, binding) -> parameter(name, binding) })
+                        .build()
+                val request =
+                    RunRequest
+                        .newBuilder()
+                        .setSource(query.sql)
+                        .setSourceLanguage(Language.SQL)
+                        .setSourceSchema(SchemaCode.ER)
+                        .setContext(context)
+                        .setWorld(world)
+                        // One row past the limit tells a complete answer from a cut one.
+                        .setRowWindow(RowWindow.newBuilder().setLimit(query.limit.toLong() + 1))
+                        .build()
                 // The validator's verdict on the statement (translate → validate [RLS]) is the caller's to read.
                 this@QueryDoor
                     .query
