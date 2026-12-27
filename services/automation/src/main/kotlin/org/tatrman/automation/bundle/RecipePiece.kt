@@ -117,20 +117,24 @@ class RecipePiece(
                     .flatMap { it.outputs }
                     .flatMap { it.combine?.parts.orEmpty() }
                     .toSet(),
-                candidates(body),
+                candidates(body, combine.parts),
             )
         }
 
-        private fun candidates(body: RecipeBody): CandidateSource? {
+        /** Only what the decision reads too is there to find them in. */
+        private fun candidates(
+            body: RecipeBody,
+            read: List<String>,
+        ): CandidateSource? {
             val output =
                 body.islands
                     .filter { it.name == body.recipe.roles.candidates }
                     .flatMap { it.outputs }
                     .singleOrNull() ?: return null
-            output.combine?.let { return CandidateSource.Combined(it) }
+            output.combine?.let { of -> return CandidateSource.Combined(of).takeIf { read.containsAll(of.parts) } }
             // Of one storage: the same statement is a part of the decision.
             return body.recipe.parts
-                .firstOrNull { it.sha256 == output.sha256 }
+                .firstOrNull { it.sha256 == output.sha256 && it.name in read }
                 ?.let { CandidateSource.Part(it.name) }
         }
     }

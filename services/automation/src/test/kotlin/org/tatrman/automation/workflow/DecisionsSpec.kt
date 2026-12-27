@@ -7,6 +7,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
@@ -22,6 +23,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.RecipeBlock
 import org.tatrman.automation.bundle.RecipeBody
 import org.tatrman.automation.bundle.RecipePiece
@@ -37,6 +39,7 @@ import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.QueryDoor
 import org.tatrman.automation.runner.QueryRun
+import org.tatrman.automation.runner.Table
 import org.tatrman.query.v1.RunRequest
 import java.math.BigDecimal
 import java.net.InetAddress
@@ -382,6 +385,37 @@ class DecisionsSpec :
                     INVOICES to listOf(listOf(null, 7L, 100L, "9000.00".toBigDecimal())),
                 )
             failure { decide(nobody, "release_payment_block") }.message.orEmpty() shouldContain "(null-key)"
+        }
+
+        "a key is compared by its value: trailing blanks and the way a number is written do not count" {
+            fun table(vararg keys: Any?) = Table(listOf(ManifestColumn("k", "TEXT")), keys.map { listOf(it) })
+
+            fun found(
+                asked: Any?,
+                vararg keys: Any?,
+            ) = CandidateKeys.narrowed(table(*keys), mapOf("k" to BoundValue("TEXT", asked))).rows.map { it.single() }
+            found("AB", "AB  ", "ab", " AB") shouldBe listOf("AB  ")
+            found("AB  ", "AB") shouldBe listOf("AB")
+            found(1L, BigDecimal("1.0"), 1, 1.0, 10L, "1") shouldBe listOf(BigDecimal("1.0"), 1, 1.0)
+            // So two such rows are one candidate, twice.
+            CandidateKeys.keysOf(table(1L, BigDecimal("1.0")), listOf("k")).distinct().size shouldBe 1
+            CandidateKeys.keysOf(table("AB", "AB "), listOf("k")).distinct().size shouldBe 1
+        }
+
+        "candidates that the decision does not read cannot be found" {
+            for (recipe in listOf("still_blocked", "block_before")) {
+                val piece = bundle.pieces.getValue(recipe).recipe!!
+                piece.decision!!.candidates shouldNotBe null
+                val body = piece.body
+                val without =
+                    body.islands.map { island ->
+                        if (island.name != body.recipe.roles.decision) return@map island
+                        island.copy(
+                            outputs = island.outputs.map { it.copy(combine = it.combine!!.copy(parts = emptyList())) },
+                        )
+                    }
+                piece.with(body.copy(islands = without), null).decision!!.candidates shouldBe null
+            }
         }
 
         "a part that is read by the key and lacks its column fails the decision, which names it" {

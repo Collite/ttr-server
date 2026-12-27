@@ -170,6 +170,12 @@ class CallsSpec :
             }
             lacks("decide_state", bundle = WorkflowBundles.load(other)) shouldBe
                 "the recipe still_blocked decides by the engine drools, which is not there"
+            val nowhere = WorkflowBundles.compiled()
+            nowhere.resolve(WorkflowBundles.manifest("still_blocked")).let {
+                it.writeText(it.readText().replace("\"candidates\": \"blocks\"", "\"candidates\": \"nowhere\""))
+            }
+            lacks("decide_state", bundle = WorkflowBundles.load(nowhere)) shouldBe
+                "the recipe still_blocked does not say how its candidates are found in a way that can be performed"
         }
 
         "a call counts its sends itself, and a value step does not" {

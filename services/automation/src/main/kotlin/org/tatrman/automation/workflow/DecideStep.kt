@@ -44,6 +44,11 @@ class DecideStep(
                 "the recipe $name decides by a switch of its own, and only a rule set can be performed yet"
             recipe.decision.engine != RecipeDecision.DUCKDB ->
                 "the recipe $name decides by the engine ${recipe.decision.engine}, which is not there"
+            bundle.pieces[name]
+                ?.recipe
+                ?.decision
+                ?.candidates == null ->
+                "the recipe $name does not say how its candidates are found in a way that can be performed"
             else -> ValuePerformers.unreadable(piece, step)
         }
     }
