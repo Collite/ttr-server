@@ -572,7 +572,8 @@ class AdmissionSpec :
                 pins.text("service") shouldBe "dev"
                 val pieces = pins.getValue("pieces").jsonArray.map { it.jsonObject }
                 val named = pieces.associateBy { it.text("kind") to it.text("name") }
-                named.size shouldBe pieces.size
+                // Two pieces of the fixture use one operation in two versions, and both are named.
+                pieces.distinctBy { listOf(it.text("kind"), it.text("name"), it.text("fingerprint")) } shouldBe pieces
                 for (name in listOf("release_comment_block", "release_payment_block", "release_stock_block")) {
                     val recipe = named.getValue("recipe" to name)
                     recipe.text("fingerprint") shouldBe
@@ -1105,7 +1106,12 @@ private fun BundleReplica.approveAll() = bundles.served!!.approveAll()
 private fun Bundle.approveAll() {
     val bundle = this
     val approver = Approver({ bundle }, LedgerBundles(), Instant::now)
-    for (piece in bundle.pieces.values.map { it.manifest }) {
+    // A recipe without a test case cannot be approved; no deployment here uses one.
+    val approvable =
+        bundle.pieces.values
+            .map { it.manifest }
+            .filter { it.kind != "recipe" || it.tests.isNotEmpty() }
+    for (piece in approvable) {
         val fps = ApprovalFps(piece.fingerprints.text, piece.fingerprints.values)
         approver.approve(piece.kind, piece.name, fps, piece.kind, "olga")
         approver.approve(piece.kind, piece.name, fps, "values", "olga")
