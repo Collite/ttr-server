@@ -87,6 +87,23 @@ outside this repo could notice is in.
   **Redis needs more memory for a write than before:** without `maxmemory` allow seven times the largest value (measured up to
   6.0 times, before 5.2), with it give the container `maxmemory` plus three times the largest value. A Redis in cluster mode refuses the script unless the key has a
   hash tag.
+- **`charon`: an object store that asks for no key can be used. Contract change.** With `CHARON_S3_ACCESS_KEY` and
+  `CHARON_S3_SECRET_KEY` both empty, requests now go unsigned. Before, the AWS SDK looked for credentials by itself, and where
+  it found none, every request to the store failed. **An installation that relies on that search (the variables
+  `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, a profile file, an instance's role) must set
+  `CHARON_S3_SDK_CREDENTIALS=true`.** Else its requests go unsigned; for the two variables a
+  warning at the start says so. One key without the other now stops charon at its start.
+- **`charon`, `transfer-core`: contract change, a store that refuses is no longer answered as "does not exist".** `Describe`
+  answered `exists=false`, and `Evict` answered as if all was done, also when the store had refused the request or failed. They
+  now answer with an error: `store_refused` (`FAILED_PRECONDITION`, new) or `endpoint_unavailable` (`UNAVAILABLE`).
+  - **What a caller notices:** one that builds an object anew on `exists=false` no longer does so because of a refusal, and
+    must handle the error. `exists=false` and `existed=false` now mean that the store has said so.
+  - `Evict` of a prefix says in its error how many objects were deleted. A repeat takes the rest.
+  - A store that cannot be reached gave a bare `UNKNOWN` for these two, as did any failure in a move of an object onto itself.
+    The latter now answers `source_not_found`, `store_refused` or `endpoint_unavailable`.
+  - Amazon S3 answers `403` for a missing object when the identity may not list the bucket. That is now `store_refused`.
+  - In Kotlin, `CharonError` has the variant `StoreRefused`, so an exhaustive `when` over it needs one more branch, and
+    `EndpointUnavailable` has a second value, `outcome`, by default "move not started".
 - **`charon`, `transfer-core`: contract change, late failures on object storage, Redis and workers are answered truly.** They
   could answer `endpoint_unavailable`, "move not started", although the data was stored. They now use the codes of the entry
   above: `write_refused` when the store, Redis or the worker itself refused, `commit_outcome_unknown` when nothing proves what

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
+import org.tatrman.charon.core.CharonError
 import org.tatrman.charon.core.CommitUnknownException
+import org.tatrman.charon.core.Either
 import org.tatrman.charon.core.Integrity
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
@@ -16,12 +18,12 @@ import org.slf4j.LoggerFactory
 import org.tatrman.transfer.v1.DescribeResult
 import org.tatrman.transfer.v1.EvictResult
 import org.tatrman.transfer.v1.SeaweedBlob
+import software.amazon.awssdk.core.exception.SdkException
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest
 import software.amazon.awssdk.services.s3.model.GetObjectRequest
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest
-import software.amazon.awssdk.services.s3.model.HeadObjectResponse
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
@@ -288,65 +290,107 @@ class SeaweedEndpoint(
 
     // --- Standalone ops ---
 
-    fun describe(blob: SeaweedBlob): DescribeResult {
+    /** `exists=false` only when the store has said so. A missing bucket looks the same to it as a missing object. */
+    fun describe(blob: SeaweedBlob): Either<CharonError, DescribeResult> {
         currentLocation = blob
-        return try {
-            val head: HeadObjectResponse =
-                client.headObject(
-                    HeadObjectRequest
-                        .builder()
-                        .bucket(blob.bucket)
-                        .key(blob.key)
-                        .build(),
-                )
-            val fp = head.metadata()?.get(SCHEMA_FP_METADATA_KEY).orEmpty()
+        val head =
+            try {
+                unlessGone { client.headObject(headOf(blob)) }
+            } catch (e: SdkException) {
+                return Either.Left(failure(e, "it is not known whether it exists"))
+            }
+        if (head == null) return Either.Right(DescribeResult.newBuilder().setExists(false).build())
+        return Either.Right(
             DescribeResult
                 .newBuilder()
                 .setExists(true)
-                .setSchemaFingerprint(fp)
+                .setSchemaFingerprint(head.metadata()?.get(SCHEMA_FP_METADATA_KEY).orEmpty())
                 .setRowCount(-1L)
                 .setRowCountExact(false)
                 .setSizeBytes(head.contentLength())
-                .build()
-        } catch (e: NoSuchKeyException) {
-            DescribeResult.newBuilder().setExists(false).build()
-        } catch (e: S3Exception) {
-            DescribeResult.newBuilder().setExists(false).build()
-        }
+                .build(),
+        )
     }
 
-    fun evict(blob: SeaweedBlob): EvictResult {
+    /** Idempotent: an object that is already gone is no error. One that the store did not delete is. */
+    fun evict(blob: SeaweedBlob): Either<CharonError, EvictResult> {
         currentLocation = blob
         // A key ending in '/' is a run-scoped staging PREFIX (FQ-6) — evict every object under it. S3 has
         // no directories, so an exact-key delete of a '<prefix>/' would be a silent no-op; the run-scoped
         // reclaim MUST enumerate the prefix and delete each object. A plain key evicts the single object.
-        return if (blob.key.endsWith("/")) {
-            evictPrefix(blob.bucket, blob.key)
-        } else {
-            evictObject(blob.bucket, blob.key)
-        }
+        return if (blob.key.endsWith("/")) evictPrefix(blob.bucket, blob.key) else evictObject(blob)
     }
 
-    private fun evictObject(
-        bucket: String,
-        key: String,
-    ): EvictResult {
+    private fun evictObject(blob: SeaweedBlob): Either<CharonError, EvictResult> {
         val existed =
             try {
-                client.headObject(
-                    HeadObjectRequest
-                        .builder()
-                        .bucket(bucket)
-                        .key(key)
-                        .build(),
-                )
-                true
-            } catch (e: NoSuchKeyException) {
-                false
-            } catch (e: S3Exception) {
-                false
+                unlessGone { client.headObject(headOf(blob)) } != null
+            } catch (e: SdkException) {
+                return Either.Left(failure(e, "it was not deleted"))
             }
         try {
+            delete(blob.bucket, blob.key)
+        } catch (e: SdkException) {
+            return Either.Left(failure(e, if (refuses(e)) "it was not deleted" else "it may still be there"))
+        }
+        return evicted(existed)
+    }
+
+    /**
+     * Evict every object under a run-scoped staging prefix (FQ-6). Lists the prefix (paginated) and deletes
+     * each object; `existed` is true iff at least one object was found. Idempotent — re-evicting an
+     * already-reclaimed prefix lists nothing and reports `existed=false`, and an object that is gone before its
+     * turn counts as deleted. When the store refuses one object, the others are still deleted; when it fails, the
+     * rest is left. Both are errors, and they say how many objects were deleted.
+     */
+    private fun evictPrefix(
+        bucket: String,
+        prefix: String,
+    ): Either<CharonError, EvictResult> {
+        var found = 0
+        var deleted = 0
+        var refusal: SdkException? = null
+        var continuationToken: String? = null
+
+        fun failed(
+            e: SdkException,
+            more: String = "",
+        ) = Either.Left(failure(e, "$deleted of $found objects were deleted$more"))
+
+        do {
+            val builder = ListObjectsV2Request.builder().bucket(bucket).prefix(prefix)
+            if (continuationToken != null) builder.continuationToken(continuationToken)
+            val page =
+                try {
+                    unlessGone { client.listObjectsV2(builder.build()) } ?: break
+                } catch (e: SdkException) {
+                    if (found == 0) return Either.Left(failure(e, "nothing could be listed, nothing was deleted"))
+                    return failed(e, ", and there may be more that could not be listed")
+                }
+            continuationToken = if (page.isTruncated == true) page.nextContinuationToken() else null
+            found += page.contents().size
+            for (obj in page.contents()) {
+                try {
+                    delete(bucket, obj.key())
+                    deleted++
+                } catch (e: SdkException) {
+                    if (!refuses(e)) {
+                        return failed(e, if (continuationToken == null) "" else ", and there are more")
+                    }
+                    refusal = e
+                }
+            }
+        } while (continuationToken != null)
+        return refusal?.let { failed(it) } ?: evicted(found > 0)
+    }
+
+    private fun evicted(existed: Boolean) = Either.Right(EvictResult.newBuilder().setExisted(existed).build())
+
+    private fun delete(
+        bucket: String,
+        key: String,
+    ) {
+        unlessGone {
             client.deleteObject(
                 DeleteObjectRequest
                     .builder()
@@ -354,51 +398,26 @@ class SeaweedEndpoint(
                     .key(key)
                     .build(),
             )
-        } catch (e: S3Exception) {
-            // Even on delete error, surface the prior-existence state.
         }
-        return EvictResult.newBuilder().setExisted(existed).build()
     }
 
-    /**
-     * Evict every object under a run-scoped staging prefix (FQ-6). Lists the prefix (paginated) and deletes
-     * each object; `existed` is true iff at least one object was found. Idempotent — re-evicting an
-     * already-reclaimed prefix lists nothing and reports `existed=false`. Best-effort like the single-object
-     * path: a list/delete error is swallowed (the S3 `shallow` retention rule or a later sweep reclaims).
-     */
-    private fun evictPrefix(
-        bucket: String,
-        prefix: String,
-    ): EvictResult {
-        var existed = false
-        var continuationToken: String? = null
-        do {
-            val builder = ListObjectsV2Request.builder().bucket(bucket).prefix(prefix)
-            if (continuationToken != null) builder.continuationToken(continuationToken)
-            val resp =
-                try {
-                    client.listObjectsV2(builder.build())
-                } catch (e: S3Exception) {
-                    return EvictResult.newBuilder().setExisted(existed).build()
-                }
-            for (obj in resp.contents()) {
-                existed = true
-                try {
-                    client.deleteObject(
-                        DeleteObjectRequest
-                            .builder()
-                            .bucket(bucket)
-                            .key(obj.key())
-                            .build(),
-                    )
-                } catch (e: S3Exception) {
-                    // best-effort per object — a missed delete is reclaimed by the retention rule.
-                }
-            }
-            continuationToken = if (resp.isTruncated == true) resp.nextContinuationToken() else null
-        } while (continuationToken != null)
-        return EvictResult.newBuilder().setExisted(existed).build()
-    }
+    /** Null when the store says that there is no such thing. Any other failure is thrown. */
+    private fun <T> unlessGone(call: () -> T): T? =
+        try {
+            call()
+        } catch (e: S3Exception) {
+            if (e is NoSuchKeyException || e.statusCode() == 404) null else throw e
+        }
+
+    private fun failure(
+        e: SdkException,
+        outcome: String,
+    ): CharonError =
+        if (refuses(e)) {
+            CharonError.StoreRefused(ref(), outcome, e.message.orEmpty())
+        } else {
+            CharonError.EndpointUnavailable("${ref()}: ${e.message}", outcome)
+        }
 
     fun setLocation(loc: SeaweedBlob) {
         currentLocation = loc
