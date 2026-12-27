@@ -281,7 +281,11 @@ class DecideStepsSpec :
                 // Raises once, at the first new verdict row; a sequence is not rolled back.
                 b.rig.execute("CREATE SEQUENCE automation.lost")
                 b.rig.execute(
+                    // Only its own transaction sees the end of the step: rows of another one are refused.
                     "CREATE FUNCTION automation.lose() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN " +
+                        "IF NOT EXISTS (SELECT 1 FROM automation.effects WHERE run_id = NEW.run_id " +
+                        "AND step_path = NEW.step_path AND state <> ''started'') " +
+                        "THEN RAISE EXCEPTION ''apart''; END IF; " +
                         "IF nextval(''automation.lost'') = 1 THEN RAISE EXCEPTION ''lost''; END IF; RETURN NEW; END'",
                 )
                 b.rig.execute(
