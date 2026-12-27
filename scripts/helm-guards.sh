@@ -104,7 +104,13 @@ expect_lines() {
 owner="- name: HOSTNAME~ +valueFrom:~ +fieldRef:~ +fieldPath: metadata.name~"
 expect_lines "automation: one replica with Recreate" "$(automation_deployment)" \
   '~  replicas: 1~' '~  strategy:~    type: Recreate~' '~      terminationGracePeriodSeconds: 150~' "$owner" \
-  '- name: AUTOMATION_REPLICAS~ +value: "1"~' '- name: AUTOMATION_ENGINE_LONGEST_STEP_SECONDS~ +value: "120"~'
+  '- name: AUTOMATION_REPLICAS~ +value: "1"~' '- name: AUTOMATION_ENGINE_LONGEST_STEP_SECONDS~ +value: "120"~' \
+  '- name: AUTOMATION_STAGING_EXPIRY_HOURS~ +value: "72"~' \
+  '- name: AUTOMATION_STAGING_MAX_OUTPUT_BYTES~ +value: "16777216"~'
+expect_lines "automation: the staging store's bounds as set" \
+  "$(automation_deployment --set automation.staging.expiryHours=100 --set automation.staging.maxOutputBytes=33554432)" \
+  '- name: AUTOMATION_STAGING_EXPIRY_HOURS~ +value: "100"~' \
+  '- name: AUTOMATION_STAGING_MAX_OUTPUT_BYTES~ +value: "33554432"~'
 expect_lines "automation: a rolling update of one replica on a shared store" \
   "$(automation_deployment "${SHARED[@]}" --set automation.strategy.type=RollingUpdate)" \
   '~  replicas: 1~' '~  strategy:~    type: RollingUpdate~'

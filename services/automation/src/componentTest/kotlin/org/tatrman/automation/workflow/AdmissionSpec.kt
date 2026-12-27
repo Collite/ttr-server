@@ -8,6 +8,7 @@ import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.module
 import org.tatrman.automation.LedgerTestDb
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -24,6 +25,7 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -57,6 +59,7 @@ import org.tatrman.automation.api.requestRoutes
 import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
@@ -610,11 +613,39 @@ class AdmissionSpec :
             }
         }
 
-        "the service as it is built admits no workflow" {
-            served(NotBuilt) { r ->
-                for (name in listOf("format_release", "answer_only", "release_blocked_order", "release_order")) {
-                    ask(plain.copy(workflow = name)).code() shouldBe "workflow_not_supported"
+        "the service as it is built admits a workflow all of whose steps it can carry out, and no other" {
+            served(ValuePerformers) { r ->
+                for ((asked, step) in listOf(blocked to "block", plain.copy(workflow = "release_order") to "blocks")) {
+                    val answer = ask(asked)
+                    answer.status.value to answer.code() shouldBe (501 to "workflow_not_supported")
+                    answer.detail().text("step") shouldBe step
                 }
+                // The other workflow would run; the step that runs it is what cannot be carried out.
+                val first = ask(plain.copy(workflow = "ask_first", key = TEXTS, more = """, "deployment": "ask_a""""))
+                first.detail().text("step") shouldBe "answer"
+                r.nothingStarted()
+                ask(plain).status.value shouldBe 202
+                ask(plain.copy(id = "r-2", workflow = "answer_only", key = TEXTS)).status.value shouldBe 202
+            }
+        }
+
+        "a step that reads a set, or one value of a set, is refused before the run, also when the set can be read" {
+            val reads =
+                object : Performers by ValuePerformers {
+                    override fun lacks(
+                        piece: LoadedPiece,
+                        step: WorkflowStep,
+                    ) = if (step.kind in setOf("call", "decide")) null else ValuePerformers.lacks(piece, step)
+                }
+            served(reads) { r ->
+                val whole = ask(Ask(chat, workflow = "trailing_names", key = ORDER, more = PLAIN_NAMES))
+                whole.status.value to whole.code() shouldBe (501 to "workflow_not_supported")
+                whole.detail().text("step") shouldBe "b_"
+                whole.detail().text("lacks") shouldBe "it reads the set a_, and no step reads a set yet"
+                val one = ask(blocked)
+                one.status.value to one.code() shouldBe (501 to "workflow_not_supported")
+                one.detail().text("step") shouldBe "by_type"
+                one.detail().text("lacks") shouldBe "it reads block.block_type from a set, and no step reads a set yet"
                 r.nothingStarted()
             }
         }
@@ -663,7 +694,7 @@ class AdmissionSpec :
             read: (ResultSet) -> T,
         ): List<T> = LedgerTestDb.ready().getDataSource().readCommitted { it.query(sql, read = read) }
 
-        "the running service performs no step, so it starts no run, with everything else in order" {
+        "the running service carries out a workflow of values, and starts no run of one with another step" {
             val owner = PersonIdent("Process Owner", "owner@example.org")
             Git.init().setDirectory(dir.toFile()).setInitialBranch("master").call().use {
                 it.add().addFilepattern(".").call()
@@ -680,16 +711,31 @@ class AdmissionSpec :
                 withTimeout(30_000) {
                     while (rows("SELECT 1 FROM automation.served_bundles") { it.getInt(1) }.isEmpty()) delay(50)
                 }
-                for (name in listOf("format_release", "release_blocked_order")) {
-                    val asked = if (name == blocked.workflow) blocked else plain
-                    val answer = ask(asked)
-                    withClue(answer.bodyAsText()) {
-                        answer.status.value to answer.code() shouldBe (501 to "workflow_not_supported")
+                val refused = ask(blocked)
+                refused.status.value to refused.code() shouldBe (501 to "workflow_not_supported")
+                rows("SELECT count(*) FROM automation.runs") { it.getInt(1) } shouldBe listOf(0)
+
+                val asked = ask(plain.copy(key = """{"route": "keep", "because": "the order is not paid"}"""))
+                withClue(asked.bodyAsText()) { asked.status.value shouldBe 202 }
+                val result =
+                    withTimeout(20_000) {
+                        val read =
+                            suspend { client.get(asked.headers["Location"]!!) { bearerAuth(plain.token) }.json() }
+                        var now = read()
+                        while (now.text("status") == "running") {
+                            delay(50)
+                            now = read()
+                        }
+                        now
                     }
-                }
-            }
-            for (table in listOf("automation.runs", "automation.effects", "engine.act_ru_execution")) {
-                withClue(table) { rows("SELECT count(*) FROM $table") { it.getInt(1) } shouldBe listOf(0) }
+                result.text("status") shouldBe "done"
+                result.getValue("returned") shouldBe
+                    JsonObject(
+                        mapOf(
+                            "outcome" to JsonPrimitive("not resolved"),
+                            "message" to JsonPrimitive("the order is not paid"),
+                        ),
+                    )
             }
         }
 
@@ -883,11 +929,13 @@ private class Refused(
     val client: String? = "process-engine",
 )
 
-private fun lacking(which: (org.tatrman.automation.bundle.WorkflowStep) -> Boolean): Performers {
+private fun lacking(which: (WorkflowStep) -> Boolean): Performers {
     val all = BundleReplica.answering()
     return object : Performers by all {
-        override fun lacks(step: org.tatrman.automation.bundle.WorkflowStep) =
-            if (which(step)) "nothing performs it" else null
+        override fun lacks(
+            piece: LoadedPiece,
+            step: WorkflowStep,
+        ) = if (which(step)) "nothing performs it" else null
     }
 }
 

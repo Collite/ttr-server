@@ -3,7 +3,9 @@ package org.tatrman.automation.staging
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.longs.shouldBeInRange
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldStartWith
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -96,7 +98,57 @@ class RemoteStagingSpec :
             anonymous = true,
         )
 
+        "what redis holds expires, and the same bytes put again do not renew it" {
+            val c = config("redis").copy(expiryHours = 30)
+            val path = "runs/${UUID.randomUUID()}/i.rows.arrow"
+            StagingStores.open(c).use { store ->
+                store.putIfAbsent(path, byteArrayOf(1)) shouldBe true
+                val client = RedisClient.create(redisUrl)
+                try {
+                    val redisCommands = client.connect().sync()
+                    val key = "${c.prefix}/$path"
+                    redisCommands.ttl(key) shouldBeInRange (30 * 3600L - 60..30 * 3600L)
+                    redisCommands.expire(key, 1000)
+                    store.putIfAbsent(path, byteArrayOf(1)) shouldBe false
+                    redisCommands.ttl(key) shouldBeInRange (900L..1000L)
+                } finally {
+                    client.shutdown()
+                }
+            }
+        }
+
+        "a full redis refuses an output, and what it holds stays" {
+            val client = RedisClient.create(redisUrl)
+            val c = config("redis")
+            val run = UUID.randomUUID()
+            try {
+                val redisCommands = client.connect().sync()
+                StagingStores.open(c).use { store ->
+                    store.putIfAbsent("runs/$run/a.rows.arrow", byteArrayOf(1))
+                    redisCommands.configSet("maxmemory", "1mb")
+                    try {
+                        shouldThrow<StagingRefused> { store.putIfAbsent("runs/$run/b.rows.arrow", byteArrayOf(2)) }
+                            .message!! shouldStartWith "the store refuses its 1 bytes: OOM"
+                    } finally {
+                        redisCommands.configSet("maxmemory", "0")
+                    }
+                    store.get("runs/$run/a.rows.arrow").toList() shouldBe listOf<Byte>(1)
+                    shouldThrow<Exception> { store.get("runs/$run/b.rows.arrow") }
+                }
+            } finally {
+                client.shutdown()
+            }
+        }
+
         for (kind in listOf("redis", "seaweed")) {
+            "$kind refuses an output over the bound and writes nothing" {
+                val path = "runs/${UUID.randomUUID()}/i.rows.arrow"
+                StagingStores.open(config(kind).copy(maxOutputBytes = 10)).use { store ->
+                    shouldThrow<StagingRefused> { store.putIfAbsent(path, ByteArray(11)) }
+                    shouldThrow<Exception> { store.get(path) }
+                }
+            }
+
             "$kind concurrent puts preserve one immutable byte sequence" {
                 val c = config(kind)
                 val stores = (1..4).map { StagingStores.open(c) }
@@ -200,7 +252,7 @@ class RemoteStagingSpec :
             }
         }
 
-        "Redis values have no implicit TTL and prefix deletion scans beyond one page" {
+        "prefix deletion in Redis scans beyond one page" {
             val c = config("redis")
             val id = UUID.randomUUID()
             val path = "runs/$id/i.rows.arrow"
@@ -210,7 +262,6 @@ class RemoteStagingSpec :
                 try {
                     client.connect().use { connection ->
                         val sync = connection.sync()
-                        sync.pttl("${c.prefix}/$path") shouldBe -1L
                         repeat(1100) { sync.set("${c.prefix}/runs/$id/orphan-$it", "x") }
                         sync.set("${c.prefix}/runs/$id-sibling/keep", "safe")
                         store.deleteRun(id)

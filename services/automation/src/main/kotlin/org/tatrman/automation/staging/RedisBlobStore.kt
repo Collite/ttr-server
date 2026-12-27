@@ -8,10 +8,15 @@ import io.lettuce.core.SetArgs
 import io.lettuce.core.api.StatefulRedisConnection
 import org.tatrman.charon.core.ImmutableBlobStore
 import java.nio.file.NoSuchFileException
+import java.time.Duration
 
-/** Atomic SET NX, raw IPC bytes, no TTL/sidecar. Retention is exclusively the owning run's lifecycle. */
+/**
+ * Atomic SET NX EX, raw IPC bytes, no sidecar. Retention is the owning run's lifecycle; [expiry] is a net under it, for a
+ * service that stays down or a ledger made anew. It counts from the first write.
+ */
 class RedisBlobStore(
     private val connection: StatefulRedisConnection<ByteArray, ByteArray>,
+    private val expiry: Duration,
     private val client: RedisClient? = null,
 ) : ImmutableBlobStore {
     private val commands get() = connection.sync()
@@ -20,7 +25,7 @@ class RedisBlobStore(
         key: String,
         bytes: ByteArray,
     ): Boolean {
-        if (commands.set(key.toByteArray(Charsets.UTF_8), bytes, SetArgs.Builder.nx()) == "OK") return true
+        if (commands.set(key.toByteArray(Charsets.UTF_8), bytes, SetArgs.Builder.nx().ex(expiry)) == "OK") return true
         check(get(key).contentEquals(bytes)) { "a staged output cannot change within one pinned run" }
         return false
     }

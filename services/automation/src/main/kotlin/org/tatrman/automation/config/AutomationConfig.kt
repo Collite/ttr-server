@@ -157,6 +157,10 @@ data class StagingConfig(
     val prefix: String = "automation/staging",
     val region: String = "us-east-1",
     val anonymous: Boolean = false,
+    /** What is written to `redis` goes by itself after this time, when the service's own clean-up did not come to it. */
+    val expiryHours: Long = 72,
+    /** The largest output a step may stage, in any kind of store. */
+    val maxOutputBytes: Long = 16L * 1024 * 1024,
 ) {
     init {
         require(
@@ -165,6 +169,8 @@ data class StagingConfig(
         require(prefix.split('/').all { it.matches(Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]*")) && it != ".." }) {
             "automation.staging.prefix must be a nonempty relative namespace"
         }
+        require(expiryHours > 0) { "automation.staging.expiryHours must be positive" }
+        require(maxOutputBytes > 0) { "automation.staging.maxOutputBytes must be positive" }
         if (kind == "local") {
             require(!path.isNullOrBlank()) { "automation.staging.path is required for local storage" }
         } else {
@@ -208,7 +214,8 @@ data class StagingConfig(
     // Redis URLs may contain credentials. Never include the URL in bootstrap diagnostics.
     override fun toString(): String =
         "StagingConfig(kind=$kind, path=$path, url=${if (url == null) null else "<configured>"}, " +
-            "bucket=$bucket, prefix=$prefix, region=$region, anonymous=$anonymous)"
+            "bucket=$bucket, prefix=$prefix, region=$region, anonymous=$anonymous, " +
+            "expiryHours=$expiryHours, maxOutputBytes=$maxOutputBytes)"
 }
 
 /**
@@ -412,6 +419,10 @@ data class AutomationConfig(
             "automation.staging.kind = local keeps a run's rows in one replica's own directory; with " +
                 "automation.replicas = $replicas it must be redis or seaweed"
         }
+        require(staging.kind != "redis" || staging.expiryHours > retention.stagingHours) {
+            "automation.staging.expiryHours (${staging.expiryHours}) must be longer than " +
+                "automation.retention.stagingHours (${retention.stagingHours})"
+        }
         require(auth.audience != null || ops == OpsConfig()) { "automation.ops requires automation.auth.audience" }
     }
 
@@ -496,6 +507,8 @@ data class AutomationConfig(
                         prefix = c.optString("staging.prefix") ?: "automation/staging",
                         region = c.optString("staging.region") ?: "us-east-1",
                         anonymous = c.hasPath("staging.anonymous") && c.getBoolean("staging.anonymous"),
+                        expiryHours = c.getLong("staging.expiryHours"),
+                        maxOutputBytes = c.getLong("staging.maxOutputBytes"),
                     ),
                 retention =
                     RetentionConfig(

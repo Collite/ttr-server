@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.config.WorkflowConfig
@@ -22,6 +23,8 @@ import kotlin.io.path.readLines
 class HeldProcess(
     val dir: Path,
     hold: String = "",
+    /** What runs in the process, with the database's host and port, [dir] and [hold] as its arguments. */
+    main: Class<*> = Main::class.java,
 ) : AutoCloseable {
     private val log = File.createTempFile("held-process", ".log")
     private val process: Process
@@ -34,7 +37,7 @@ class HeldProcess(
                 "-Xmx512m",
                 "-cp",
                 System.getProperty("java.class.path"),
-                Main::class.java.name,
+                main.name,
                 db.getString("host"),
                 db.getString("port"),
                 dir.toString(),
@@ -61,10 +64,7 @@ class HeldProcess(
         @JvmStatic
         fun main(args: Array<String>) {
             val (host, port, dir, hold) = args
-            val db =
-                ConfigFactory.parseString(
-                    """{type = POSTGRES, host = "$host", port = "$port", database = automation, user = automation, password = automation}""",
-                )
+            val db = database(host, port)
             val service = DatabaseConnection(db).also { it.init() }.getDataSource()
             WorkflowEngine(db, service, workflows(Path.of(dir), hold), WorkflowConfig("replica-0")).start()
             Thread.sleep(Long.MAX_VALUE)
@@ -72,6 +72,15 @@ class HeldProcess(
     }
 
     companion object {
+        /** The specs' database, for a process that did not start it. */
+        fun database(
+            host: String,
+            port: String,
+        ): Config =
+            ConfigFactory.parseString(
+                """{type = POSTGRES, host = "$host", port = "$port", database = automation, user = automation, password = automation}""",
+            )
+
         const val CALLED = "wf_demo_orders_fetch_111111111111"
 
         /** A read, a write in a workflow it calls, a write of its own and a read. */

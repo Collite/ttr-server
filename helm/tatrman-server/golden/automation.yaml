@@ -734,6 +734,10 @@ spec:
                   fieldPath: metadata.name
             - name: AUTOMATION_ENGINE_LONGEST_STEP_SECONDS
               value: "120"
+            - name: AUTOMATION_STAGING_EXPIRY_HOURS
+              value: "72"
+            - name: AUTOMATION_STAGING_MAX_OUTPUT_BYTES
+              value: "16777216"
             - name: AUTOMATION_PAUSED
               value: "false"
             - name: TTR_CONN_AUTOMATION

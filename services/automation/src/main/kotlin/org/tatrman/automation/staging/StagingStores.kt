@@ -16,14 +16,18 @@ import java.time.Duration
 
 /** Application owns the result and closes it after run workers/readers have drained. */
 object StagingStores {
-    fun open(config: StagingConfig): StagingStore =
+    fun open(config: StagingConfig): StagingStore = BoundedStagingStore(connect(config), config.maxOutputBytes)
+
+    private fun connect(config: StagingConfig): StagingStore =
         when (config.kind) {
             "local" -> LocalStagingStore(Path.of(requireNotNull(config.path)))
             "redis" -> {
                 val uri = RedisURI.create(config.url).apply { timeout = Duration.ofSeconds(10) }
                 val client = RedisClient.create(uri)
                 try {
-                    TransferStagingStore(RedisBlobStore(client.connect(ByteArrayCodec.INSTANCE), client), config.prefix)
+                    val connection = client.connect(ByteArrayCodec.INSTANCE)
+                    val blobs = RedisBlobStore(connection, Duration.ofHours(config.expiryHours), client)
+                    TransferStagingStore(blobs, config.prefix)
                 } catch (e: Exception) {
                     client.shutdown()
                     throw e

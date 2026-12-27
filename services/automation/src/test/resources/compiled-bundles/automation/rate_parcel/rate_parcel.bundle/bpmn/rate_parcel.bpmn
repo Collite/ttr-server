@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions targetNamespace="http://tatrman.org/ttr-w" xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <process camunda:historyTimeToLive="P30D" id="wf_rate_parcel_3811ac7b3f30" isExecutable="true">
+    <startEvent id="ttr_begin" />
+    <sequenceFlow id="ttr_f_begin" sourceRef="ttr_begin" targetRef="ttr_steps" />
+    <subProcess id="ttr_steps">
+      <startEvent id="ttr_start" />
+      <sequenceFlow id="ttr_f_start" sourceRef="ttr_start" targetRef="rate" />
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="rate" />
+      <sequenceFlow id="rate__gate_in" sourceRef="rate" targetRef="rate__gate" />
+      <exclusiveGateway default="rate__gate_ok" id="rate__gate" />
+      <sequenceFlow id="rate__gate_failed" sourceRef="rate__gate" targetRef="rate__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_rate_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="rate__gate_end" sourceRef="rate__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_rate_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="rate__gate_ok" sourceRef="rate__gate" targetRef="inverse" />
+      <endEvent id="rate__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'rate')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="inverse" />
+      <sequenceFlow id="inverse__gate_in" sourceRef="inverse" targetRef="inverse__gate" />
+      <exclusiveGateway default="inverse__gate_ok" id="inverse__gate" />
+      <sequenceFlow id="inverse__gate_failed" sourceRef="inverse__gate" targetRef="inverse__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_inverse_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="inverse__gate_end" sourceRef="inverse__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_inverse_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="inverse__gate_ok" sourceRef="inverse__gate" targetRef="ninth" />
+      <endEvent id="inverse__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'inverse')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="ninth" />
+      <sequenceFlow id="ninth__gate_in" sourceRef="ninth" targetRef="ninth__gate" />
+      <exclusiveGateway default="ninth__gate_ok" id="ninth__gate" />
+      <sequenceFlow id="ninth__gate_failed" sourceRef="ninth__gate" targetRef="ninth__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_ninth_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="ninth__gate_end" sourceRef="ninth__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_ninth_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="ninth__gate_ok" sourceRef="ninth__gate" targetRef="rate_is" />
+      <endEvent id="ninth__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'ninth')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="rate_is" />
+      <sequenceFlow id="rate_is__gate_in" sourceRef="rate_is" targetRef="rate_is__gate" />
+      <exclusiveGateway default="rate_is__gate_ok" id="rate_is__gate" />
+      <sequenceFlow id="rate_is__gate_failed" sourceRef="rate_is__gate" targetRef="rate_is__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_rate_is_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="rate_is__gate_end" sourceRef="rate_is__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_rate_is_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="rate_is__gate_branch_case_1" sourceRef="rate_is__gate" targetRef="half">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_rate_is_branch == 'case_1'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="rate_is__gate_ok" sourceRef="rate_is__gate" targetRef="other" />
+      <endEvent id="rate_is__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'rate_is')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="half" />
+      <sequenceFlow id="half__gate_in" sourceRef="half" targetRef="half__gate" />
+      <exclusiveGateway default="half__gate_ok" id="half__gate" />
+      <sequenceFlow id="half__gate_failed" sourceRef="half__gate" targetRef="half__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_half_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="half__gate_end" sourceRef="half__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_half_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="half__gate_ok" sourceRef="half__gate" targetRef="amount_is" />
+      <endEvent id="half__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'half')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="other" />
+      <sequenceFlow id="other__gate_in" sourceRef="other" targetRef="other__gate" />
+      <exclusiveGateway default="other__gate_ok" id="other__gate" />
+      <sequenceFlow id="other__gate_failed" sourceRef="other__gate" targetRef="other__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_other_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="other__gate_end" sourceRef="other__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_other_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="other__gate_ok" sourceRef="other__gate" targetRef="amount_is" />
+      <endEvent id="other__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'other')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="amount_is" />
+      <sequenceFlow id="amount_is__gate_in" sourceRef="amount_is" targetRef="amount_is__gate" />
+      <exclusiveGateway default="amount_is__gate_ok" id="amount_is__gate" />
+      <sequenceFlow id="amount_is__gate_failed" sourceRef="amount_is__gate" targetRef="amount_is__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_amount_is_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="amount_is__gate_end" sourceRef="amount_is__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_amount_is_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="amount_is__gate_branch_case_1" sourceRef="amount_is__gate" targetRef="exact">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_amount_is_branch == 'case_1'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="amount_is__gate_ok" sourceRef="amount_is__gate" targetRef="near" />
+      <endEvent id="amount_is__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'amount_is')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="exact" />
+      <sequenceFlow id="exact__gate_in" sourceRef="exact" targetRef="exact__gate" />
+      <exclusiveGateway default="exact__gate_ok" id="exact__gate" />
+      <sequenceFlow id="exact__gate_failed" sourceRef="exact__gate" targetRef="exact__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_exact_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="exact__gate_end" sourceRef="exact__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_exact_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="exact__gate_ok" sourceRef="exact__gate" targetRef="by_rate" />
+      <endEvent id="exact__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'exact')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="near" />
+      <sequenceFlow id="near__gate_in" sourceRef="near" targetRef="near__gate" />
+      <exclusiveGateway default="near__gate_ok" id="near__gate" />
+      <sequenceFlow id="near__gate_failed" sourceRef="near__gate" targetRef="near__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_near_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="near__gate_end" sourceRef="near__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_near_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="near__gate_ok" sourceRef="near__gate" targetRef="by_rate" />
+      <endEvent id="near__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'near')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="by_rate" />
+      <sequenceFlow id="by_rate__gate_in" sourceRef="by_rate" targetRef="by_rate__gate" />
+      <exclusiveGateway default="by_rate__gate_ok" id="by_rate__gate" />
+      <sequenceFlow id="by_rate__gate_failed" sourceRef="by_rate__gate" targetRef="by_rate__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_by_rate_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="by_rate__gate_end" sourceRef="by_rate__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_by_rate_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="by_rate__gate_ok" sourceRef="by_rate__gate" targetRef="by_amount" />
+      <endEvent id="by_rate__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'by_rate')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="by_amount" />
+      <sequenceFlow id="by_amount__gate_in" sourceRef="by_amount" targetRef="by_amount__gate" />
+      <exclusiveGateway default="by_amount__gate_ok" id="by_amount__gate" />
+      <sequenceFlow id="by_amount__gate_failed" sourceRef="by_amount__gate" targetRef="by_amount__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_by_amount_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="by_amount__gate_end" sourceRef="by_amount__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_by_amount_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="by_amount__gate_ok" sourceRef="by_amount__gate" targetRef="ttr_return_1" />
+      <endEvent id="by_amount__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'by_amount')}" />
+        </extensionElements>
+      </endEvent>
+      <endEvent id="ttr_return_1">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.done(execution)}" />
+        </extensionElements>
+      </endEvent>
+      <endEvent id="ttr_end">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.done(execution)}" />
+        </extensionElements>
+      </endEvent>
+    </subProcess>
+    <sequenceFlow id="ttr_f_finish" sourceRef="ttr_steps" targetRef="ttr_finish" />
+    <endEvent id="ttr_finish" />
+    <boundaryEvent attachedToRef="ttr_steps" cancelActivity="true" id="ttr_expired">
+      <timerEventDefinition camunda:exclusive="false" id="ttr_timer">
+        <timeDuration xsi:type="tFormalExpression">${ttr_deadline}</timeDuration>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <sequenceFlow id="ttr_f_too_late" sourceRef="ttr_expired" targetRef="ttr_too_late" />
+    <endEvent id="ttr_too_late">
+      <extensionElements>
+        <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'deadline', '')}" />
+      </extensionElements>
+    </endEvent>
+  </process>
+</definitions>

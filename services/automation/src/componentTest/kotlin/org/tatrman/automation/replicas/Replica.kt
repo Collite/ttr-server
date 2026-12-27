@@ -12,6 +12,7 @@ import org.tatrman.automation.workflow.await
 import org.tatrman.automation.workflow.read
 import org.tatrman.automation.workflow.write
 import java.io.File
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
@@ -35,7 +36,8 @@ class Replica(
     private val realm: TestRealm,
     settings: String = "",
 ) : AutoCloseable {
-    private val port = ServerSocket(0).use { it.localPort }
+    // Asked on the address it is called at: a port that is free elsewhere may be another process's there.
+    private val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
     private val log: File = dir.resolve("$name.log").toFile()
     private val process: Process
 

@@ -16,6 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a workflow of `let`, `if`, `switch`, `return` and `fail` runs.** It is admitted when all of its steps are
+  of these kinds and read single values. The result has the mapped values in `returned`, or the `fail`'s message. A decimal
+  is rounded by the type the text gives it. More in the
+  [reference](docs/reference/units/automation.md#values-between-steps).
+- **`automation`: outputs kept in a staging store have an expiry and a largest size.** What is written to `redis` goes by
+  itself after `staging.expiryHours` (72). **With `redis` the service does not start when `retention.stagingHours` is as long or
+  longer**: where you set that to 72 or more, set the new value higher with the update. An output over
+  `staging.maxOutputBytes` (16 MiB) fails its step. The chart has both as `automation.staging.expiryHours` and
+  `automation.staging.maxOutputBytes`.
 - **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
   first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
   itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and
@@ -36,7 +45,7 @@ outside this repo could notice is in.
 - **`automation`: a request for a workflow run is checked before it starts.** The world must declare the client
   (`def client`), a deployment and a grant, and everything the run uses must be approved. `POST /automation/requests` has new
   answers for it, all listed in the [reference](docs/reference/units/automation.md#who-may-ask-for-a-run). A client that may
-  impersonate sends its user's token in `X-Ttr-On-Behalf-Of`. No run starts yet: a workflow that is served and deployed is
+  impersonate sends its user's token in `X-Ttr-On-Behalf-Of`. A workflow with a step this version cannot carry out is
   answered `501 workflow_not_supported`, which was `404 workflow_unknown`. `dryRun` and `slot` in a request are
   refused with `400`; before, they were passed over.
 - **`automation`: approvals of workflows, rule sets and shared contexts.** `POST /automation/dev/approvals` takes them, and no

@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import kotlinx.serialization.json.JsonObject
+import java.sql.Connection
 import java.time.Duration
 import java.util.UUID
 
@@ -25,13 +26,30 @@ data class StepCall(
 
 /** A step's answer. A step that throws has no answer: the engine enters it again. */
 sealed interface StepAnswer {
+    /** What the step's entry of the protocol says beside its outcome. */
+    val evaluation: JsonObject?
+
     data class Done(
         val output: JsonObject? = null,
+        override val evaluation: JsonObject? = null,
     ) : StepAnswer
 
     data class Failed(
         val message: String,
+        override val evaluation: JsonObject? = null,
     ) : StepAnswer
+}
+
+/** What the text says of an end: the `return` or the `fail` behind it. */
+sealed interface WorkflowEnd {
+    data class Fail(
+        val message: String,
+    ) : WorkflowEnd
+
+    /** [values] reads them on the connection that seals the run. */
+    class Return(
+        val values: (Connection) -> JsonObject,
+    ) : WorkflowEnd
 }
 
 /**
@@ -67,6 +85,13 @@ interface Workflows {
         processKey: String,
         activity: String,
     ): Step?
+
+    /** The end behind an end event of a process, for this run; null for an end that the text does not write. */
+    fun end(
+        run: UUID,
+        processKey: String,
+        event: String,
+    ): WorkflowEnd? = null
 
     /**
      * The process that the `do` behind an activity runs, for this run: two runs of one file may be pinned to different

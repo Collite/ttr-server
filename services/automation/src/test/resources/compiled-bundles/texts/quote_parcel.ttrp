@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+// Nothing but values: branches of every kind, a value of a branch that was not taken, and more than one end.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow quote_parcel {
+    request: parcel_request
+    result:  parcel_quote
+
+    if request.weight > 30 { fail "a parcel weighs 30 kg at the most" }
+    if request.weight = 0 {
+        let nowhere := "none"
+        return { price: request.weight, zone: nowhere }
+    }
+
+    if request.express { let surcharge := 2.50 } else { let discount := 0.10 }
+    by_country := switch request.country {
+        case "CZ": { let home := 4.10 }
+        case "SK": { let near := 6.20 }
+        else:      { let far := 19.90 }
+    }
+    by_pieces := switch request.pieces {
+        case 2: { let second := 1.05 }
+        case 3: { let third := 1.95 }
+    }
+    let zone  := case when home is not null then "home" when near is not null then "near" else "far" end
+    let price := coalesce(home, near, far) + coalesce(surcharge, 0) - coalesce(discount, 0) + coalesce(second, third, 0)
+    let declared := request.declared
+    return { price: price, zone: zone, declared: declared }
+}

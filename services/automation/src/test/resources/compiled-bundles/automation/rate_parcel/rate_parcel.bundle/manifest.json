@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.0",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "rate_parcel",
+  "fingerprints": {
+    "text": "sha256:dc6b43f0038cf4004ee9b5b56321e0f4b53b65a73b3e7dbef3c9e835ce2036df",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [],
+  "files": [
+    {
+      "path": "bpmn/rate_parcel.bpmn",
+      "sha256": "sha256:f1c71d11b44c7b820e34c01759f4329095a0eba7efa6ebda0b1041f4efe8c625"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rate"
+      ],
+      "properties": {
+        "rate": {
+          "type": "number"
+        },
+        "amount": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rate",
+        "inverse",
+        "by_rate",
+        "by_amount"
+      ],
+      "properties": {
+        "rate": {
+          "type": "number"
+        },
+        "inverse": {
+          "type": "number"
+        },
+        "by_rate": {
+          "type": "string"
+        },
+        "by_amount": {
+          "type": "string"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/rate_parcel.bpmn",
+      "sha256": "sha256:f1c71d11b44c7b820e34c01759f4329095a0eba7efa6ebda0b1041f4efe8c625",
+      "binding": 1,
+      "processKey": "wf_rate_parcel_3811ac7b3f30"
+    },
+    "steps": [
+      {
+        "kind": "let",
+        "name": "rate",
+        "path": "rate",
+        "expr": "CAST(CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION)",
+        "in": {
+          "request_rate": {
+            "ref": "request.rate",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "inverse",
+        "path": "inverse",
+        "expr": "CAST((CAST(CAST(1 AS BIGINT) AS DOUBLE PRECISION) / NULLIF(CAST(CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION), 0)) AS DOUBLE PRECISION)",
+        "in": {
+          "request_rate": {
+            "ref": "request.rate",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "ninth",
+        "path": "ninth",
+        "expr": "CAST(CAST(CAST(CAST(CAST(CAST(CAST(CAST(CAST(CAST(:request_rate AS DOUBLE PRECISION) * CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION) * CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION) * CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION) * CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION) * CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION) * CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION) * CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION) * CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION) AS DOUBLE PRECISION)",
+        "in": {
+          "request_rate": {
+            "ref": "request.rate",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "number"
+        }
+      },
+      {
+        "kind": "switch",
+        "name": "rate_is",
+        "path": "rate_is",
+        "expr": "CAST(CAST(:request_rate AS DOUBLE PRECISION) AS DOUBLE PRECISION)",
+        "in": {
+          "request_rate": {
+            "ref": "request.rate",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": 0.5,
+            "branch": "case_1",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "half",
+                "path": "half",
+                "expr": "CAST('half' AS TEXT)",
+                "in": {},
+                "out": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "other",
+                "path": "other",
+                "expr": "CAST('other' AS TEXT)",
+                "in": {},
+                "out": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "switch",
+        "name": "amount_is",
+        "path": "amount_is",
+        "expr": "CAST(CAST(:request_amount AS DECIMAL(19,2)) AS DECIMAL(19,2))",
+        "in": {
+          "request_amount": {
+            "ref": "request.amount",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": 1.5,
+            "branch": "case_1",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "exact",
+                "path": "exact",
+                "expr": "CAST('exact' AS TEXT)",
+                "in": {},
+                "out": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": [
+              {
+                "kind": "let",
+                "name": "near",
+                "path": "near",
+                "expr": "CAST('near' AS TEXT)",
+                "in": {},
+                "out": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "let",
+        "name": "by_rate",
+        "path": "by_rate",
+        "expr": "CAST(CAST(COALESCE(CAST(:half AS TEXT), CAST(:other AS TEXT)) AS TEXT) AS TEXT)",
+        "in": {
+          "half": {
+            "ref": "half",
+            "set": false
+          },
+          "other": {
+            "ref": "other",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "by_amount",
+        "path": "by_amount",
+        "expr": "CAST(CAST(COALESCE(CAST(:exact AS TEXT), CAST(:near AS TEXT)) AS TEXT) AS TEXT)",
+        "in": {
+          "exact": {
+            "ref": "exact",
+            "set": false
+          },
+          "near": {
+            "ref": "near",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "rate": "rate",
+          "inverse": "inverse",
+          "by_rate": "by_rate",
+          "by_amount": "by_amount"
+        }
+      }
+    ]
+  }
+}

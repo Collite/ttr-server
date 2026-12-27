@@ -48,7 +48,7 @@
       ],
       "properties": {
         "outcome": {
-          "type": "string"
+          "type": "integer"
         }
       }
     },

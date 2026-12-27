@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import kotlinx.serialization.json.JsonPrimitive
 import org.cibseven.bpm.engine.delegate.DelegateExecution
 import org.cibseven.bpm.engine.delegate.DelegateVariableMapping
 import org.cibseven.bpm.engine.delegate.JavaDelegate
@@ -8,6 +9,7 @@ import org.cibseven.bpm.engine.delegate.VariableScope
 import org.cibseven.bpm.engine.impl.context.Context
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity
 import org.cibseven.bpm.engine.variable.VariableMap
+import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.Entry
 import org.tatrman.automation.journal.Journal
@@ -43,11 +45,16 @@ internal class TtrStep(
         val process = processOf(execution)
         val run = runOf(execution)
         val step = checkNotNull(workflows.step(run, process, name)) { "process $process has no step $name" }
-        val outcome =
+        val answer =
             internals.hold(Context.getCommandContext().currentJob?.id) {
                 perform(run, pathOf(execution, name), step, execution.processInstanceId)
             }
-        execution.setVariable("ttr_${name}_outcome", outcome)
+        execution.setVariable("ttr_${name}_outcome", answer.outcome)
+        // Always there, or the gateway's condition could not be read; empty when no branch was taken.
+        if (step.kind in WorkflowStep.BRANCHING) {
+            val branch = answer.output?.get(ValuePerformers.BRANCH) as? JsonPrimitive
+            execution.setVariable("ttr_${name}_branch", branch?.content.orEmpty())
+        }
     }
 
     private fun perform(
@@ -55,13 +62,14 @@ internal class TtrStep(
         path: String,
         step: Step,
         instance: String,
-    ): String =
+    ): Entry.Answered =
         when (val entry = journal.enter(run, path, step, instance)) {
-            is Entry.Answered -> entry.outcome
+            is Entry.Answered -> entry
             is Entry.Perform ->
                 try {
                     val answer = step.perform(StepCall(run, path, entry.attempt))
-                    journal.finish(run, path, step, entry.attempt, answer)
+                    val outcome = journal.finish(run, path, step, entry.attempt, answer)
+                    Entry.Answered(outcome, (answer as? StepAnswer.Done)?.output)
                 } catch (e: Exception) {
                     runCatching { journal.broke(run, path, e) }.exceptionOrNull()?.let(e::addSuppressed)
                     throw e
@@ -78,14 +86,24 @@ class TtrRuns(
     private val sealing: Sealing,
 ) {
     fun done(execution: DelegateExecution) {
-        if (callerOf(execution) == null) sealing.seal(runOf(execution), null, null)
+        if (callerOf(execution) != null) return
+        val end = endOf(execution) as? WorkflowEnd.Return
+        sealing.seal(runOf(execution), null, execution.currentActivityId, returned = end?.values)
     }
 
     fun end(
         execution: DelegateExecution,
         kind: String,
         step: String,
-    ) = sealing.seal(runOf(execution), kind, step.ifEmpty { null }?.let { pathOf(execution, it) })
+    ) = sealing.seal(
+        runOf(execution),
+        kind,
+        step.ifEmpty { null }?.let { pathOf(execution, it) },
+        message = if (kind == "fail") (endOf(execution) as? WorkflowEnd.Fail)?.message else null,
+    )
+
+    private fun endOf(execution: DelegateExecution): WorkflowEnd? =
+        workflows.end(runOf(execution), processOf(execution), execution.currentActivityId)
 
     /** Evaluated in the transaction of the step before the `do`; an exception here sends the run back to that step. */
     fun called(execution: DelegateExecution): String {
