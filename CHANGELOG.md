@@ -65,8 +65,10 @@ outside this repo could notice is in.
   a write ends `failed` with the new kind `paused`. Until now `AUTOMATION_PAUSED` refused queries only. `503 paused` now has
   `Retry-After: 30` and is answered before the token is checked.
 - **`automation`: a run that its deadline ends between two sends of a write says what became of them**: no effect when none of them
-  left, `why: no_answer` when an answer was lost. The update brings one migration, `V23`. **Update with all replicas stopped
-  (`Recreate`)**: an older replica does not know the pause and holds no write.
+  left, `why: no_answer` when an answer was lost. The update brings one migration, `V23`, which changes `automation.effects`. **Update
+  with no older replica running (`Recreate`).** Under `RollingUpdate` the migration can wait behind a workflow step in flight on an
+  older replica, and a write that was done can then read `done_not_confirmed`; an older replica also does not know the pause and holds
+  no write. **Stay on `Recreate` for later updates too**, until the changelog says that a rolling update is supported.
 - **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
   first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
   itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and
