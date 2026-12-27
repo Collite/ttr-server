@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.ttr.metadata.model.Model
 import java.nio.file.Files
@@ -43,6 +47,20 @@ object WorkflowBundles {
         bundle.toFile().deleteRecursively()
         copyFixtureTree(fixtures.resolve("next/format_answer.bundle"), bundle)
         edit(manifest("settle_order")) { it.replace(FORMAT_ANSWER, NEXT_FORMAT_ANSWER) }
+    }
+
+    /** Adds [keys] to the declaration at [at], as `request.properties.weight`, in the manifest of the workflow [name]. */
+    fun Path.declare(
+        name: String,
+        at: String,
+        keys: String,
+    ) = edit(manifest(name)) { text ->
+        fun JsonObject.with(path: List<String>): JsonObject {
+            if (path.isEmpty()) return JsonObject(this + Json.parseToJsonElement(keys).jsonObject)
+            val inner: JsonElement = getValue(path.first())
+            return JsonObject(this + (path.first() to inner.jsonObject.with(path.drop(1))))
+        }
+        "${Json.parseToJsonElement(text).jsonObject.with(listOf("workflow") + at.split('.'))}"
     }
 
     /** Changes a workflow's file and names the changed file in its manifest. */
