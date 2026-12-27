@@ -1,0 +1,35 @@
+{
+    "programs": {
+        "morning_release": { "recipe": "release_order", "port": "none", "mode": "batch", "as_of": "run" },
+        "release_on_placement": { "recipe": "release_order", "port": "key", "mode": "on_event", "as_of": "event" },
+        "decide_on_request": { "recipe": "decide_return", "port": "key", "mode": "on_event", "as_of": "event" },
+        "decide_catch_up": { "recipe": "decide_return", "port": "none", "mode": "batch", "as_of": "run" },
+        "inbound_on_receipt": { "recipe": "monitor_inbound", "port": "key", "mode": "on_event", "as_of": "event" },
+        "inbound_daily": { "recipe": "monitor_inbound", "port": "none", "mode": "batch", "as_of": "run" },
+        "settle_on_document": { "recipe": "settle", "port": "key", "mode": "on_event", "as_of": "event" },
+        "settle_daily": { "recipe": "settle", "port": "none", "mode": "batch", "as_of": "run" }
+    },
+    "worlds": {
+        "demo": {
+            "grants": [
+                { "who": "role.ops", "program": "*", "as": "identity.automation_decider" },
+                { "who": "role.sales_manager", "program": "release_on_placement", "as": "identity.automation_decider" },
+                { "who": "role.process_owner", "program": "*", "as": "identity.automation_decider" },
+                { "who": "*", "program": "decide_on_request", "as": "author" }
+            ],
+            "deployments": {
+                "release_native_morning": { "program": "morning_release", "target": "native", "run_as": "identity.automation_decider" },
+                "release_native_event": { "program": "release_on_placement", "target": "native", "run_as": "identity.automation_decider" },
+                "release_n8n": { "program": "release_on_placement", "target": "n8n", "run_as": "identity.automation_decider", "granularity": "parts" },
+                "release_py": { "program": "release_on_placement", "target": "py", "run_as": "identity.automation_decider" },
+                "release_bpmn": { "program": "release_on_placement", "target": "bpmn", "run_as": "identity.automation_decider" },
+                "decide_native_event": { "program": "decide_on_request", "target": "native", "run_as": "identity.automation_decider" },
+                "decide_native_batch": { "program": "decide_catch_up", "target": "native", "run_as": "identity.automation_decider" },
+                "inbound_native_event": { "program": "inbound_on_receipt", "target": "native", "run_as": "identity.automation_decider" },
+                "inbound_native_batch": { "program": "inbound_daily", "target": "native", "run_as": "identity.automation_decider" },
+                "settle_native_event": { "program": "settle_on_document", "target": "native", "run_as": "identity.automation_decider" },
+                "settle_native_batch": { "program": "settle_daily", "target": "native", "run_as": "identity.automation_decider" }
+            }
+        }
+    }
+}

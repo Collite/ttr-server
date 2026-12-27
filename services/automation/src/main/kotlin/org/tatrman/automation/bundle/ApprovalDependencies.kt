@@ -159,12 +159,6 @@ object ApprovalDependencies {
                 evidence?.let {
                     index.automationScope(it.imports.map { raw -> ModelIndex.importScope(raw.split('.'), raw) })
                 }
-            scope?.missingImports?.firstOrNull()?.let {
-                return refuse(
-                    CoverageKind.UNRESOLVED,
-                    "recorded import `$it.*` resolves to no loader package in the pinned model",
-                )
-            }
             val actions = linkedMapOf<String, AutomationAction>()
             for (name in recipe.wiring.map { it.action }.distinct()) {
                 when (
@@ -195,7 +189,7 @@ object ApprovalDependencies {
                 }
             }
             if (evidence == null) {
-                return if (actions.values.none(AutomationScope::hasDefaults)) {
+                return if (actions.values.none { action -> action.properties.any { it.first == "writer_defaults" } }) {
                     Checked(actions)
                 } else {
                     Checked(

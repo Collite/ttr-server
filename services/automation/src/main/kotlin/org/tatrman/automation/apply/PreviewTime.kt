@@ -81,7 +81,6 @@ internal object PreviewTime {
                             decision = null,
                             routes = emptyList(),
                             switchMode = null,
-                            wirings = emptyList(),
                             parameters = emptyList(),
                             mode = RecipeMode.PER_CANDIDATE,
                             programs = emptyList(),

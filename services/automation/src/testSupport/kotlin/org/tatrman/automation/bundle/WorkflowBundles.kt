@@ -2,6 +2,7 @@
 package org.tatrman.automation.bundle
 
 import org.tatrman.automation.identity.AuthorMap
+import org.tatrman.ttr.metadata.model.Model
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -25,6 +26,12 @@ object WorkflowBundles {
         copyFixtureTree(fixtures.resolve("automation"), target.resolve("automation"))
         return target
     }
+
+    /** What the compiler made of the sample workflows, as a commit has it (README there). */
+    fun compiled(): Path =
+        Files.createTempDirectory("compiled-bundles").also {
+            copyFixtureTree(Path.of("src/test/resources/compiled-bundles").toAbsolutePath(), it)
+        }
 
     fun manifest(name: String) = "automation/$name/$name.bundle/manifest.json"
 
@@ -55,7 +62,12 @@ object WorkflowBundles {
     ) = Checkout(dir, branch, commit, "Process Owner", "owner@example.org")
 
     fun loader(longestStep: Duration = Duration.ofSeconds(120)) =
-        BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), longestStep)
+        object : BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), longestStep) {
+            override fun reconciled(
+                automationRoot: Path,
+                model: Model,
+            ): Model = ProgramData.addTo(automationRoot, model)
+        }
 
     fun load(
         dir: Path,

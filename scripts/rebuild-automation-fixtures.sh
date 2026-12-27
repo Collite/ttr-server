@@ -1,86 +1,55 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Rebuild the AU fixture bundles on bp-dsk using the published grammar CLI.
+# Rebuild services/automation/src/test/resources/compiled-bundles: the bundles `ttrp build` makes of the sample workflows of
+# Collite/ttr-core at the tag of this repository's grammar pin, and of the texts beside them in texts/.
+#
+#   scripts/rebuild-automation-fixtures.sh <ttrp-cli> <checkout of Collite/ttr-core>
+#
+# The CLI is org.tatrman:ttrp-cli:<pin>:dist@zip in the Maven registry this build takes org.tatrman from. The result is
+# committed and never edited by hand.
 set -euo pipefail
 
-cli="${1:?usage: scripts/rebuild-automation-fixtures.sh /path/to/ttrp-cli}"
+usage="usage: $0 <ttrp-cli> <checkout of Collite/ttr-core>"
+cli="${1:?$usage}"
+core="${2:?$usage}"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-fixture="$repo_root/services/automation/src/test/resources/bundles/hartland"
-grammar_version="$(awk -F '"' '/^tatrman-grammar[[:space:]]*=/ { print $2 }' "$repo_root/gradle/libs.versions.toml")"
-if [ "$("$cli" --version)" != "ttrp $grammar_version" ]; then
-    echo "The fixture compiler must match the grammar pin $grammar_version" >&2
+target="$repo_root/services/automation/src/test/resources/compiled-bundles"
+pin="$(awk -F '"' '/^tatrman-grammar[[:space:]]*=/ { print $2 }' "$repo_root/gradle/libs.versions.toml")"
+tag="grammar/v$pin"
+sample="packages/kotlin/ttrp-graph/src/test/resources/fixtures/recipes/hero/hartland"
+
+if [ "$("$cli" --version)" != "ttrp $pin" ]; then
+    echo "the compiler must be the grammar pin's, $pin" >&2
     exit 1
 fi
+git -C "$core" rev-parse --verify --quiet "refs/tags/$tag^{commit}" > /dev/null || {
+    echo "$core has no tag $tag" >&2
+    exit 1
+}
+
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-# review-247 N1: every bundle is built under $scratch, the guards run on that output, and only then is the repo
-# changed — in one install step. A failing guard leaves bundles/ and approval-evidence/ untouched.
-built=()   # pairs: <built bundle dir> <repo bundle dir it replaces>
+project="$scratch/project"
+texts="$project/models/hartland"
+commit="$scratch/commit"
+mkdir -p "$project/models" "$commit/model/queries" "$commit/model/worlds" "$commit/automation"
+git -C "$core" archive "refs/tags/$tag" "$sample" | tar -x -C "$scratch"
+mv "$scratch/$sample" "$texts"
+cp "$target/texts/"*.ttrp "$texts/workflows/"
+printf '[ttrp]\nworld = "hartland.worlds.hero"\n' > "$project/modeler.toml"
 
-mkdir -p "$scratch/models/hartland/automation"
-cp -R "$fixture/model/." "$scratch/models/hartland/"
-cp "$fixture/automation/"*.ttrm "$scratch/models/hartland/automation/"
-printf '[ttrp]\nworld = "hartland.worlds.demo"\n' > "$scratch/modeler.toml"
-
-for recipe in release_order decide_return monitor_inbound settle; do
-    cp "$fixture/automation/$recipe/$recipe.ttrp" "$scratch/$recipe.ttrp"
-    "$cli" build "$scratch/$recipe.ttrp" --out "$scratch/out/$recipe"
-    built+=("$scratch/out/$recipe/$recipe.bundle" "$fixture/automation/$recipe/$recipe.bundle")
+# As a commit of a model repository has them.
+cp "$texts/model/"*.ttrm "$commit/model/"
+cp "$texts/queries/"*.ttrm "$commit/model/queries/"
+cp "$texts/worlds/"*.ttrm "$commit/model/worlds/"
+cp "$texts/automation/"*.ttrm "$commit/automation/"
+for text in "$texts/workflows/"*.ttrp; do
+    name="$(basename "$text" .ttrp)"
+    "$cli" build "$text" --out "$scratch/out/$name"
+    mkdir "$commit/automation/$name"
+    cp -R "$scratch/out/$name/$name.bundle" "$commit/automation/$name/"
 done
 
-# Evidence-bearing writer cases use their own ER, binding and database slice.
-evidence="$fixture/../../approval-evidence"
-for variant in base generated-ids obligations conflict fulfilment unqualified; do
-    resource="$evidence/$variant"
-    [ "$variant" != base ] || resource="$evidence"
-    [ "$variant" != conflict ] || resource="$evidence/obligations"
-    input="$scratch/$variant"
-    mkdir -p "$input/models/hartland/automation"
-    cp -R "$fixture/model/." "$input/models/hartland/"
-    rm -rf "$input/models/hartland/er" "$input/models/hartland/binding" "$input/models/hartland/db"
-    mkdir -p "$input/models/hartland/er" "$input/models/hartland/binding" "$input/models/hartland/db"
-    cp "$evidence/model.ttrm" "$input/models/hartland/er/orders.ttrm"
-    cp "$evidence/binding.ttrm" "$input/models/hartland/binding/er2db.ttrm"
-    cp "$evidence/db.ttrm" "$input/models/hartland/db/orders.ttrm"
-    cp "$fixture/automation/"*.ttrm "$input/models/hartland/automation/"
-    cp "$resource/automation.ttrm" "$input/models/hartland/automation/automation.ttrm"
-    if [ "$variant" = generated-ids ]; then
-        cp "$resource/proposal.ttrm" "$input/models/hartland/er/proposal.ttrm"
-        cp "$resource/binding.ttrm" "$input/models/hartland/binding/proposal.ttrm"
-        cp "$resource/db.ttrm" "$input/models/hartland/db/proposal.ttrm"
-    fi
-    source="$resource/release_order.ttrp"
-    [ "$variant" != unqualified ] || source="$evidence/release_order.ttrp"
-    [ "$variant" != conflict ] || resource="$resource/conflict"
-    [ "$variant" != conflict ] || source="$resource/release_order.ttrp"
-    cp "$source" "$input/release_order.ttrp"
-    cp "$scratch/modeler.toml" "$input/modeler.toml"
-    "$cli" build "$input/release_order.ttrp" --out "$input/out"
-    built+=("$input/out/release_order.bundle" "$resource/release_order.bundle")
-done
-
-# The durable approval fixture must approve this exact compiler output; retain its superseded negative case.
-manifest="$scratch/fulfilment/out/release_order.bundle/manifest.json"
-approvals="$evidence/fulfilment/approvals.json"
-text_fp="$(awk -F '"' '/"text": "sha256:/ { print $4; exit }' "$manifest")"
-values_fp="$(awk -F '"' '/"values": "sha256:/ { print $4; exit }' "$manifest")"
-superseded="$(awk -F '"' '/"supersededText"/ { print $4 }' "$approvals")"
-[ -n "$text_fp" ] || { echo "no text fingerprint in $manifest" >&2; exit 1; }
-[ -n "$values_fp" ] || { echo "no values fingerprint in $manifest" >&2; exit 1; }
-[ -n "$superseded" ] || { echo "no superseded text fingerprint in $approvals" >&2; exit 1; }
-[ "$text_fp" != "$superseded" ] || { echo "text fingerprint is still superseded in $manifest" >&2; exit 1; }
-cat > "$scratch/approvals.json" <<EOF
-{
-  "recipe": "release_order",
-  "text": "$text_fp",
-  "values": "$values_fp",
-  "supersededText": "$superseded"
-}
-EOF
-
-# Every guard passed: install the rebuilt bundles and the approval fingerprints together.
-for ((i = 0; i < ${#built[@]}; i += 2)); do
-    rm -rf "${built[i + 1]}"
-    cp -R "${built[i]}" "${built[i + 1]}"
-done
-cp "$scratch/approvals.json" "$approvals"
+# Everything is built: only now is the repository changed.
+rm -rf "${target:?}/model" "${target:?}/automation"
+cp -R "$commit/model" "$commit/automation" "$target/"
