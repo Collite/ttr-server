@@ -13,8 +13,11 @@ data class NeededApproval(
 )
 
 internal object NeededApprovals {
-    /** The kinds that are approved on the fingerprint an entry of `uses` holds; those not named here have no approval. */
-    private val ON_THE_ENTRY = setOf("rule_set", "context", "llm_call")
+    /**
+     * The kinds that are asked nowhere: a workflow's `values` cover its operations, an LLM call covers its lists. Every
+     * other kind is asked, also one this service does not know: nobody can have approved it, so it is refused.
+     */
+    private val COVERED = setOf("operation", "closed_list", "template_list")
 
     /**
      * What must be approved for a run of [piece]: the piece, and everything reached from it through `uses`, to any depth.
@@ -45,7 +48,7 @@ internal object NeededApprovals {
                             walk(served)
                         }
                     }
-                    in ON_THE_ENTRY -> asked += NeededApproval(use.kind, use.name, use.fingerprint)
+                    !in COVERED -> asked += NeededApproval(use.kind, use.name, use.fingerprint)
                 }
             }
         }

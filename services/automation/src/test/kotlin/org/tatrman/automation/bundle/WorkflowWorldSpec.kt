@@ -81,6 +81,21 @@ class WorkflowWorldSpec :
                 fingerprint(asWritten)
         }
 
+        "the target, and a property this service does not know, are in a deployment's fingerprint too" {
+            val written =
+                asWritten.worlds.values
+                    .single()
+                    .workflowDeployments
+                    .single()
+            val later = "later" to written.properties.first().second
+            listOf(
+                written,
+                written.copy(target = "engine"),
+                written.copy(target = "elsewhere"),
+                written.copy(properties = written.properties + later),
+            ).map(Fingerprints::deployment).toSet().size shouldBe 4
+        }
+
         "an approval speaks for the worlds whose deployments need it" {
             for ((kind, name) in listOf(
                 "workflow" to "release_blocked_order",
@@ -118,7 +133,14 @@ class WorkflowWorldSpec :
             asked(
                 piece("a", "workflow", "workflow" to "b", "recipe" to "r", "operation" to "o", "closed_list" to "l"),
                 piece("b", "workflow", "workflow" to "c", "recipe" to "r"),
-                piece("c", "workflow", "recipe" to "s", "workflow" to "gone"),
+                piece(
+                    "c",
+                    "workflow",
+                    "recipe" to "s",
+                    "workflow" to "gone",
+                    "template_list" to "m",
+                    "new_kind" to "n",
+                ),
                 piece("r", "recipe", "rule_set" to "rules", "context" to "history", "llm_call" to "ask"),
                 piece("s", "recipe", "rule_set" to "rules", "recipe" to "r", texts = mapOf("r" to "t-older")),
             ) shouldContainExactly
@@ -134,6 +156,7 @@ class WorkflowWorldSpec :
                     "rule_set rules t-rules",
                     "recipe r t-older not served",
                     "workflow gone t-gone not served",
+                    "new_kind n t-n",
                     "recipe r t-r",
                     "values r v-r",
                     "context history t-history",

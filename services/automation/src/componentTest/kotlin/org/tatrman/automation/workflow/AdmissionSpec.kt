@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import java.sql.ResultSet
+import java.nio.file.Files
+import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.journal.query
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.module
+import org.tatrman.automation.LedgerTestDb
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.eclipse.jgit.lib.PersonIdent
+import org.eclipse.jgit.api.Git
+import kotlinx.coroutines.withTimeoutOrNull
+import com.typesafe.config.ConfigFactory
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -195,7 +209,7 @@ class AdmissionSpec :
                     "a grant for another identity than the deployment's",
                     403,
                     "no_grant",
-                    plain.copy(workflow = "trailing_names", key = ORDER, more = """, "deployment": "names_plain""""),
+                    plain.copy(workflow = "trailing_names", key = ORDER, more = PLAIN_NAMES),
                 ),
                 Refused("a key that does not fit", 422, "key_invalid", plain.copy(key = """{"route": 1}""")),
                 Refused(
@@ -259,12 +273,14 @@ class AdmissionSpec :
             }
         }
 
-        "a used piece of another build, and one of a kind that has no approval, are not approved" {
+        "a used piece of another build, and one of a kind that cannot be approved or is not known, are not approved" {
             for ((change, piece) in listOf<Pair<(String) -> String, String>>(
                 { it: String -> it.replace(Regex("(\"text\": \"sha256:)."), "$1x") } to
                     "recipe release_comment_block",
                 { it: String -> it.replace("\"kind\": \"context\"", "\"kind\": \"llm_call\"") } to
                     "llm_call payment_history",
+                { it: String -> it.replace("\"kind\": \"rule_set\"", "\"kind\": \"decision_table\"") } to
+                    "decision_table who_may_release",
             )) {
                 dir.recipes(change)
                 served {
@@ -565,6 +581,116 @@ class AdmissionSpec :
             }
         }
 
+        /** The service as it is started, with nothing in the place of anything, on the specs' database. */
+        suspend fun started(
+            settings: String = "",
+            block: suspend ApplicationTestBuilder.() -> Unit,
+        ) {
+            val own = Files.createTempDirectory("admission-service-")
+            val config =
+                """
+                telemetry.enabled = false
+                automation.door.queryUrl = "127.0.0.1:1"
+                automation.door.metadataUrl = "127.0.0.1:1"
+                automation.auth.jwksUrl = "${realm.jwksUrl}"
+                automation.auth.issuer = "${TestRealm.ISSUER}"
+                automation.pgSchemas = "hero=admission_hero"
+                automation.staging.path = "${own.resolve("staging")}"
+                automation.bundle.git.checkoutDir = "${own.resolve("checkout")}"
+                automation.db { ${LedgerTestDb.config.root().render().trim().removeSurrounding("{", "}")} }
+                """.trimIndent()
+            try {
+                testApplication {
+                    application {
+                        module(
+                            ConfigFactory
+                                .parseString("$config\n$settings")
+                                .withFallback(ConfigFactory.parseResources("application.conf"))
+                                .resolve(),
+                        )
+                    }
+                    startApplication()
+                    block()
+                }
+            } finally {
+                // The service has closed the pool it made; the other specs go on with theirs.
+                Database.connect(LedgerTestDb.ready().getDataSource())
+                transaction { exec("DROP SCHEMA IF EXISTS admission_hero CASCADE") }
+                own.toFile().deleteRecursively()
+            }
+        }
+
+        fun <T> rows(
+            sql: String,
+            read: (ResultSet) -> T,
+        ): List<T> = LedgerTestDb.ready().getDataSource().readCommitted { it.query(sql, read = read) }
+
+        "the running service performs no step, so it starts no run, with everything else in order" {
+            val owner = PersonIdent("Process Owner", "owner@example.org")
+            Git.init().setDirectory(dir.toFile()).setInitialBranch("master").call().use {
+                it.add().addFilepattern(".").call()
+                it
+                    .commit()
+                    .setMessage("all")
+                    .setAuthor(owner)
+                    .setCommitter(owner)
+                    .setSign(false)
+                    .call()
+            }
+            WorkflowBundles.load(dir).approveAll()
+            started("""automation.bundle.git.url = "${dir.toUri()}"""") {
+                withTimeout(30_000) {
+                    while (rows("SELECT 1 FROM automation.served_bundles") { it.getInt(1) }.isEmpty()) delay(50)
+                }
+                for (name in listOf("format_release", "release_blocked_order")) {
+                    val asked = if (name == blocked.workflow) blocked else plain
+                    val answer = ask(asked)
+                    withClue(answer.bodyAsText()) {
+                        answer.status.value to answer.code() shouldBe (501 to "workflow_not_supported")
+                    }
+                }
+            }
+            for (table in listOf("automation.runs", "automation.effects", "engine.act_ru_execution")) {
+                withClue(table) { rows("SELECT count(*) FROM $table") { it.getInt(1) } shouldBe listOf(0) }
+            }
+        }
+
+        "the running service deletes a refusal when the protocols of its time are over, and not before" {
+            for ((client, days) in listOf("old" to 3, "young" to 1)) {
+                LedgerTestDb.ready().getDataSource().readCommitted {
+                    it.exec(
+                        "INSERT INTO automation.admission_refusals (at, client, principal, code) " +
+                            "VALUES (now() - ? * interval '1 day', ?, 'p', 'no_grant')",
+                        days,
+                        client,
+                    )
+                }
+            }
+
+            fun kept() = rows("SELECT client FROM automation.admission_refusals") { it.getString(1) }
+            started("automation.retention.protocolDays = 2") {
+                withTimeoutOrNull(10_000) { while ("old" in kept()) delay(50) }
+                kept() shouldBe listOf("young")
+            }
+        }
+
+        "a grant on every recipe opens no workflow" {
+            val onRecipes = "    def grant { who: role.order_desk, recipe: *, as: identity.automation_decider }"
+            dir.world { it.replaceFirst("    def grant {", "$onRecipes\n    def grant {") }
+            served {
+                ask(plain.copy(workflow = "trailing_names", key = ORDER, more = PLAIN_NAMES)).code() shouldBe "no_grant"
+            }
+        }
+
+        "a client is served the deployments of its own world only" {
+            dir.resolve("model/worlds/other.ttrm").writeText(OTHER_WORLD)
+            val there = """, "deployment": "format_elsewhere""""
+            served {
+                ask(plain.copy(more = there)).code() shouldBe "workflow_unknown"
+                ask(Ask(realm.service("elsewhere", desk), more = there)).code() shouldBe "no refusal, 202"
+            }
+        }
+
         "a replica that serves nothing yet says so" {
             replica().use { r ->
                 r.api {
@@ -653,6 +779,7 @@ private const val TEXTS = """{"outcome": "a", "message": "b"}"""
 private const val ORDER = """{"order": 1}"""
 private const val FOR_USER = """, "deployment": "names_for_user""""
 
+private const val PLAIN_NAMES = """, "deployment": "names_plain""""
 private const val AS_CALLER = """, "deployment": "names_as_caller""""
 
 private fun callback(address: String) = """, "callback": {"address": "$address"}"""
@@ -682,6 +809,19 @@ private val MORE =
     def deployment names_as_caller { workflow: trailing_names, run_as: caller }
     def deployment names_plain { workflow: trailing_names, run_as: identity.automation_decider }
     """.trimEnd()
+
+private val OTHER_WORLD =
+    """
+    package hartland.worlds
+    model world
+
+    def world other {
+        def identity automation_decider { principal: "svc-other", credential: TTR_CONN_OTHER }
+        def client elsewhere { keycloak_client: "elsewhere", delivery: poll }
+        def grant { who: role.order_desk, workflow: format_release, as: identity.automation_decider }
+        def deployment format_elsewhere { workflow: format_release, run_as: identity.automation_decider }
+    }
+    """.trimIndent()
 
 private data class Ask(
     val token: String,
@@ -793,8 +933,10 @@ private fun BundleReplica.nothingStarted() {
 }
 
 /** Every piece and every deployment of the served bundle, under what it is now. */
-private fun BundleReplica.approveAll() {
-    val bundle = bundles.served!!
+private fun BundleReplica.approveAll() = bundles.served!!.approveAll()
+
+private fun Bundle.approveAll() {
+    val bundle = this
     val approver = Approver({ bundle }, LedgerBundles(), Instant::now)
     for (piece in bundle.pieces.values.map { it.manifest }) {
         val fps = ApprovalFps(piece.fingerprints.text, piece.fingerprints.values)
