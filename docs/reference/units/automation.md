@@ -62,7 +62,7 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
 | GET | `/automation/programs/{p}/manifest` | The program's recipe `manifest.json`, byte for byte, with an ETag. `?bundle=<id>` reads a preview bundle. |
-| POST | `/automation/refresh` | Reload the served bundle from git, for every replica: `{bundle, commit, changed, warnings}`. A commit with a bundle that is wrong is `422 bundle-invalid`, and `diagnostics` names every finding ([what is loaded](#what-is-loaded)). `409 refresh-in-progress` while another refresh runs, or when one on another replica was quicker. `?branch=<name>` loads an authorized preview. Needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, else `403 refresh-forbidden`. An authorized new preview at capacity receives `429 previews-full`. |
+| POST | `/automation/refresh` | Reload the served bundle from git, for every replica: `{bundle, commit, changed, warnings}`. A commit with a bundle that is wrong is `422 bundle-invalid`, and `diagnostics` names every finding ([what is loaded](#what-is-loaded)). `409 refresh-in-progress` while another refresh runs, or when one on another replica was quicker. `?branch=<name>` loads an authorized preview. The served bundle needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, a preview one in `AUTOMATION_PREVIEWS_REFRESH_ROLES`, else `403 refresh-forbidden` ([who refreshes what](#who-refreshes-what)). An authorized new preview at capacity receives `429 previews-full`. |
 
 **Past runs** (reads only; nothing here starts or changes a run)
 
@@ -798,6 +798,25 @@ stored is served as before, and the runs started with it go on. On a stop, a ste
 is left to the other replicas, and a write among them ends as `done_not_confirmed` unless it may be repeated. A statement of
 the database is cut off by the new value too.
 
+### Who refreshes what
+
+| Refresh | Role | Whose it is |
+|---|---|---|
+| the served bundle: no `?branch=`, or the served branch by its name | `auth.refreshRoles` | everybody's |
+| a preview, with a person's token | `previews.refreshRoles` | that person's; only a change of their own is authorized |
+| a preview, with a service's token | `previews.refreshRoles` | the person's who made the change, as if they had refreshed it. The service that asked cannot read it |
+
+For a service's token the preview authority is asked without a `person`, and its answer names the person as
+`creator: {issuer, subject}`; an answer without one is `403 refresh-forbidden`. Everything after that is asked for the
+creator, as for a refresh of their own. A field of the authority's answer that the service does not know is passed over.
+
+**Without `previews.refreshRoles` the roles of `auth.refreshRoles` refresh both.** The roles say who refreshes. Seeing and using
+a preview asks none: the person whose preview it is lists and reads it with their own token, as long as the preview authority
+confirms them, which is asked at every use. For anybody else, and for every service, the list is empty and the bundle is `404`.
+
+In a configuration file the key is `automation.previews.refreshRoles`, one text with commas. The other settings of previews are
+under `bundle.previews`; written there, this one is passed over without a word and the roles of `auth.refreshRoles` stay in force.
+
 ## Configuration
 
 `automation.*` in
@@ -826,7 +845,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_AUTH_AUDIENCE` (`auth.audience`) | unset | Required `aud` when set. |
 | `AUTOMATION_AUTH_TOKEN_URL` (`auth.tokenUrl`) | the JWKS URL's sibling token endpoint | Where named identities exchange client credentials for tokens. |
 | `AUTOMATION_AUTHOR_MAP` (`auth.authorMap`) | empty | `author=principal` pairs mapping a commit author (e-mail, else name) to a deployment's author principal. |
-| `AUTOMATION_AUTH_REFRESH_ROLES` (`auth.refreshRoles`) | `ops` | Realm roles that may call `POST /automation/refresh`, comma-separated. |
+| `AUTOMATION_AUTH_REFRESH_ROLES` (`auth.refreshRoles`) | `ops` | Realm roles that may refresh the served bundle with `POST /automation/refresh`, comma-separated. |
+| `AUTOMATION_PREVIEWS_REFRESH_ROLES` (`previews.refreshRoles`) | the value of `auth.refreshRoles` | Realm roles that may refresh a preview, comma-separated. See [who refreshes what](#who-refreshes-what). |
 | `TTR_CONN_<NAME>` (`connections.<NAME>`) | none | A named identity's or connector's client credentials, `<client id>:<client secret>`. Never logged. |
 | `AUTOMATION_BUNDLE_GIT_URL` (`bundle.git.url`) | unset | The model repository bundles are read from. Unset serves nothing. |
 | `AUTOMATION_BUNDLE_GIT_BRANCH` / `_PATH` / `_TOKEN` | `master` / empty / unset | Served branch, path inside the repository, read token. |
@@ -835,7 +855,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_BUNDLE_METADATA_SOURCE` (`bundle.metadataSource`) | unset | The `metadata` source that must serve this repository's model; unset accepts any. |
 | `bundle.previews.allowedBranches` / `idleEvictHours` | `[]` / `24` | Preview branches that may be loaded (exact names or prefixes). The service sweeps idle entries every minute even when served-bundle polling is off. |
 | `bundle.previews.max` | `16` | Positive limit on loaded preview branches, for all replicas together. Expiry frees a slot, and refreshing an active branch does not consume another slot. |
-| `AUTOMATION_CHANGE_PREVIEW_AUTHORITY_URL`, `_REPOSITORY_ID`, `_CREDENTIAL`, `_AUTHORITY_CA_FILE`, `_TOKEN_URL`, `_TOKEN_CA_FILE` (`bundle.previews.authority.*`) | unset | The external service that authorizes preview branches for a verified person. All unset disables it; when set, the origin, a numeric repository id, a client credential and an HTTPS token URL are required. |
+| `AUTOMATION_CHANGE_PREVIEW_AUTHORITY_URL`, `_REPOSITORY_ID`, `_CREDENTIAL`, `_AUTHORITY_CA_FILE`, `_TOKEN_URL`, `_TOKEN_CA_FILE` (`bundle.previews.authority.*`) | unset | The external service that authorizes preview branches for a verified person, and says whose a branch is when a service refreshes it. All unset disables it; when set, the origin, a numeric repository id, a client credential and an HTTPS token URL are required. |
 | `AUTOMATION_REPLICAS` (`replicas`) | `1` | How many processes serve this ledger together. Above 1 the service starts only with `redis` or `seaweed` as its staging store. |
 | `AUTOMATION_STAGING_KIND` (`staging.kind`) | `local` | `local`, `redis` or `seaweed` (S3). |
 | `AUTOMATION_STAGING_PATH` | `/tmp/automation-staging` | Local staging root. |

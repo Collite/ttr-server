@@ -65,7 +65,8 @@ data class QueryConfig(
  * Bearer verification and the identities' token exchange (§7). [tokenUrl] defaults to the JWKS URL's
  * sibling — Keycloak serves `…/protocol/openid-connect/certs` and `…/token` side by side. [authorMap] is
  * `AUTOMATION_AUTHOR_MAP` parsed: commit author (e-mail or name) → principal. [refreshRoles] are the realm roles
- * that may call `POST /automation/refresh` (the CI's service principal and operators: `role.ops`, S4.3).
+ * that may refresh the served bundle with `POST /automation/refresh` (the CI's service principal and operators:
+ * `role.ops`, S4.3).
  */
 data class AuthConfig(
     val jwksUrl: String,
@@ -95,11 +96,13 @@ data class BundleGitConfig(
     val metadataSource: String? = null,
 )
 
+/** [refreshRoles]: the realm roles that may refresh a preview; by default those of [AuthConfig]. */
 data class PreviewsConfig(
     val allowedBranches: List<String>,
     val idleEvictHours: Long,
     val authority: ChangePreviewAuthorityConfig? = null,
     val max: Int = 16,
+    val refreshRoles: Set<String> = setOf(AuthConfig.DEFAULT_REFRESH_ROLE),
 ) {
     init {
         require(max > 0) { "automation.bundle.previews.max must be positive" }
@@ -544,6 +547,9 @@ data class AutomationConfig(
                                 c.stringOrNull("bundle.previews.authority.caFile"),
                                 c.stringOrNull("bundle.previews.authority.tokenCaFile"),
                             ),
+                        refreshRoles =
+                            names(c.optString("previews.refreshRoles").orEmpty())
+                                .ifEmpty { refreshRoles(c.optString("auth.refreshRoles")) },
                     ),
                 staging =
                     StagingConfig(
