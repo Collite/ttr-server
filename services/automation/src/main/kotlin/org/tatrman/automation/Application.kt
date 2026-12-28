@@ -422,6 +422,7 @@ fun Application.module(
                     metadata = MetadataHandshake(metadataStatus, automation.bundleGit.metadataSource),
                     paused = pause::holds,
                     refreshRoles = automation.auth.refreshRoles,
+                    defaultDeadline = automation.workflow.defaultDeadline,
                     deploymentDefinitions =
                         automation.engine.url?.let {
                             DeploymentDefinitions(

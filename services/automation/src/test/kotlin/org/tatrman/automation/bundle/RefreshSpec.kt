@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import io.kotest.assertions.withClue
+import java.util.concurrent.CopyOnWriteArrayList
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TokenKind
 
@@ -196,7 +198,7 @@ class RefreshSpec :
             val published = bundles.refresh(branch, owner).bundle
             book.rows.keys shouldBe setOf(published.id)
             val receipt = book.rows.getValue(published.id)
-            bundles.visiblePreviews(owner) shouldBe emptyList()
+            bundles.visiblePreviews(owner).previews shouldBe emptyList()
             shouldThrow<AutomationException> { bundles.previewFor(published.id, owner) }.code shouldBe
                 ErrorCode.BUNDLE_UNKNOWN
             shouldThrow<AutomationException> { bundles.refresh(branch, owner) }.code shouldBe
@@ -217,7 +219,11 @@ class RefreshSpec :
             shouldThrow<AutomationException> { bundles.previewFor(first.id, stranger) }.code shouldBe
                 ErrorCode.BUNDLE_UNKNOWN
             book.rows.getValue(first.id).second shouldBe first.loadedAt
-            bundles.visiblePreviews(fixture.owner).single().lastUsedAt shouldBe first.loadedAt
+            bundles
+                .visiblePreviews(fixture.owner)
+                .previews
+                .single()
+                .lastUsedAt shouldBe first.loadedAt
             bundles.previewFor(first.id, fixture.owner) shouldBe first
             book.rows.getValue(first.id).second shouldBe clock.instant()
 
@@ -305,11 +311,72 @@ class RefreshSpec :
                         release.countDown()
                     }
 
-                val visible = listing.await().single()
+                val visible = listing.await().previews.single()
                 visible.lastUsedAt shouldBe current.lastUsedAt
                 (visible.bundle === current.bundle) shouldBe true
                 bundles.previews().single().lastUsedAt shouldBe current.lastUsedAt
                 book.rows.getValue(current.bundle.id).second shouldBe current.lastUsedAt
+            }
+        }
+
+        "the lookups of one list are asked together under one bound, and what did not answer is left out and said" {
+            val asked = CopyOnWriteArrayList<String>()
+            var slow = emptySet<String>()
+            val never = CountDownLatch(1)
+            val fixture =
+                PreviewFixture(
+                    PreviewClock(),
+                    MemoryBook(),
+                    listBound = Duration.ofMillis(400),
+                    askedFor = { ref ->
+                        asked += ref
+                        if (ref in slow) never.await(20, TimeUnit.SECONDS)
+                    },
+                )
+            val bundles = fixture.bundles
+            val both = listOf(PreviewFixture.FIRST, PreviewFixture.SECOND)
+            for (branch in both) bundles.refresh(branch, fixture.owner)
+            bundles.visiblePreviews(fixture.owner).let {
+                it.previews.map { p -> p.bundle.branch } shouldBe both
+                it.incomplete shouldBe false
+            }
+
+            slow = setOf("refs/heads/${PreviewFixture.FIRST}")
+            bundles.visiblePreviews(fixture.owner).let {
+                it.previews.map { p -> p.bundle.branch } shouldBe listOf(PreviewFixture.SECOND)
+                it.incomplete shouldBe true
+            }
+            // Both are slow, and it is one bound: were they asked in turn, the second would not have been asked.
+            slow = both.map { "refs/heads/$it" }.toSet()
+            asked.clear()
+            bundles.visiblePreviews(fixture.owner) shouldBe VisiblePreviews(emptyList(), incomplete = true)
+            asked.toSet() shouldBe slow
+
+            // Of another person's preview the lookup is not asked, and nothing is said.
+            asked.clear()
+            bundles.visiblePreviews(fixture.owner.copy(sub = "sub-other")) shouldBe
+                VisiblePreviews(emptyList(), incomplete = false)
+            asked.toList() shouldBe emptyList()
+        }
+
+        "a lookup that cannot be reached is no answer, and one that says no is one" {
+            var refusal: ErrorCode? = null
+            val fixture =
+                PreviewFixture(
+                    PreviewClock(),
+                    MemoryBook(),
+                    askedFor = { refusal?.let { throw AutomationException(it, "no") } },
+                )
+            fixture.bundles.refresh(PreviewFixture.FIRST, fixture.owner)
+            for ((code, incomplete) in listOf(
+                ErrorCode.CHANGE_AUTHORITY_UNAVAILABLE to true,
+                ErrorCode.REFRESH_FORBIDDEN to false,
+                ErrorCode.CHANGE_HEAD_CHANGED to false,
+            )) {
+                refusal = code
+                withClue(code) {
+                    fixture.bundles.visiblePreviews(fixture.owner) shouldBe VisiblePreviews(emptyList(), incomplete)
+                }
             }
         }
 
@@ -423,7 +490,9 @@ private class PreviewFixture(
     clock: Clock,
     book: BundleBook,
     max: Int = 16,
+    listBound: Duration = Duration.ofSeconds(20),
     beforeAuthorize: () -> Unit = {},
+    askedFor: (String) -> Unit = {},
     beforeLoad: (String) -> Unit = {},
 ) {
     val owner = Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = "https://realm.test")
@@ -439,6 +508,7 @@ private class PreviewFixture(
                 ChangePreviewAuthority { person, ref, _ ->
                     if (person.subject != owner.sub) previewForbidden()
                     beforeAuthorize()
+                    askedFor(ref)
                     ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", ref, head, 1)
                 },
             previewSource =
@@ -449,6 +519,7 @@ private class PreviewFixture(
                 },
             clock = clock,
             maxPreviews = max,
+            listBound = listBound,
         )
 
     companion object {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.api
 
+import org.tatrman.automation.bundle.VisiblePreviews
 import com.sun.net.httpserver.HttpServer
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
@@ -215,7 +216,7 @@ class PreviewRefreshSpec :
                             MAYA_CALLER.copy(issuer = " "),
                         )
                     for (other in others) {
-                        it.bundles.visiblePreviews(other).shouldBeEmpty()
+                        it.bundles.visiblePreviews(other) shouldBe VisiblePreviews(emptyList(), incomplete = false)
                         shouldThrow<AutomationException> { it.bundles.previewAccess(id, other) }.code shouldBe
                             ErrorCode.BUNDLE_UNKNOWN
                     }

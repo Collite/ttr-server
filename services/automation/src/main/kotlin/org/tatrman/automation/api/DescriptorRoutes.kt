@@ -43,6 +43,7 @@ import org.tatrman.automation.identity.caller
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.ttr.metadata.model.AutomationProgram
 import org.tatrman.ttr.metadata.model.WorldDeployment
+import java.time.Duration
 
 /**
  * `GET /automation/` (AU contracts §1.1): what is served, and what may run where. The shape is frozen at S0.2 —
@@ -57,6 +58,10 @@ data class Descriptor(
     val served: ServedBundle?,
     val latest: LatestCommit?,
     val previews: List<PreviewDescriptor>,
+    /** Only when it is true: the lookup gave no answer about a preview of the caller's own, which [previews] is without. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val previewsIncomplete: Boolean = false,
     val recipes: List<RecipeDescriptor>,
     val programs: List<ProgramDescriptor>,
     val deployments: List<DeploymentDescriptor>,
@@ -141,6 +146,15 @@ data class WorkflowDeploymentDescriptor(
     val workflow: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val recipe: String? = null,
+    val runAs: String,
+    /** `gates_writes`, or null when it takes no user. */
+    val user: String?,
+    /** How long a run may take, ISO-8601: the service's own when the deployment names none. */
+    val deadline: String,
+    val enabled: Boolean,
+    val dryRun: Boolean,
+    /** By route the name of the parameter that says how many are reviewed. */
+    val review: Map<String, String>,
     val asks: List<AskedApproval>,
 )
 
@@ -208,6 +222,8 @@ class DescriptorSources(
     val metadata: MetadataHandshake?,
     val paused: () -> Boolean,
     val refreshRoles: Set<String>,
+    /** Of a run whose deployment names no deadline. */
+    val defaultDeadline: Duration,
     val deploymentDefinitions: DeploymentDefinitions? = null,
     val previewRefreshRoles: Set<String> = refreshRoles,
 )
@@ -317,13 +333,15 @@ suspend fun describe(
             }
         } ?: sources.approvals
     val runAs = bundle?.let { runAsByWorld(it, sources) }.orEmpty()
+    val visible = bundles.visiblePreviews(caller)
     return Descriptor(
         served = served?.let { ServedBundle(it.id, it.commit, it.modelFp, it.loadedAt.toString()) },
         latest = bundles.latestCommit?.let { LatestCommit(it) },
         previews =
-            withContext(Dispatchers.IO) { bundles.visiblePreviews(caller) }.map {
+            visible.previews.map {
                 PreviewDescriptor(it.bundle.branch, it.bundle.id, it.bundle.commit, it.lastUsedAt.toString())
             },
+        previewsIncomplete = visible.incomplete,
         recipes =
             bundle
                 ?.recipes
@@ -343,7 +361,7 @@ suspend fun describe(
                 ?.map { d ->
                     deploymentOf(bundle, d, runAs, caller, Staleness.of(bundle, d.qname.name, approvals).stale)
                 }.orEmpty(),
-        workflows = bundle?.let(::workflowsOf).orEmpty(),
+        workflows = bundle?.let { workflowsOf(it, sources.defaultDeadline) }.orEmpty(),
         connectors = emptyList(),
         registry = bundle?.let { sources.registry.grid(it) }.orEmpty(),
         modelDrift = served?.let { sources.metadata?.drift(it.commit) },
@@ -354,7 +372,10 @@ suspend fun describe(
     )
 }
 
-private fun workflowsOf(bundle: Bundle): List<WorkflowDeploymentDescriptor> =
+private fun workflowsOf(
+    bundle: Bundle,
+    defaultDeadline: Duration,
+): List<WorkflowDeploymentDescriptor> =
     bundle.worlds.values
         .flatMap { it.workflowDeployments }
         .map { d ->
@@ -362,6 +383,12 @@ private fun workflowsOf(bundle: Bundle): List<WorkflowDeploymentDescriptor> =
                 deployment = d.qname.name,
                 workflow = d.workflow,
                 recipe = d.recipe,
+                runAs = BundleLoader.runAs(d.runAs).wire,
+                user = if (d.userGatesWrites) "gates_writes" else null,
+                deadline = (d.deadline?.let(BundleLoader::duration) ?: defaultDeadline).toString(),
+                enabled = d.enabled,
+                dryRun = d.dryRun,
+                review = d.review.toMap(),
                 asks =
                     NeededApprovals.ofDeployment(d, bundle).map {
                         // The values are a workflow's or a recipe's; every other kind is an object's own.

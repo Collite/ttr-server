@@ -7,8 +7,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.api.AutomationException
@@ -84,6 +86,12 @@ data class Preview(
     val proof: ChangePreviewProof,
 )
 
+/** The previews a person sees; [incomplete] when the lookup gave no answer about one of their own. */
+data class VisiblePreviews(
+    val previews: List<Preview>,
+    val incomplete: Boolean,
+)
+
 /** Selection proves visibility. [confirm] proves entitlement again immediately before a run claim. */
 class PreviewAccess(
     val bundle: Bundle,
@@ -127,6 +135,8 @@ class Bundles(
     private val previewSource: PreviewBundleSource? = source as? PreviewBundleSource,
     /** Who may refresh a preview; to see and use one's own asks no role. The route asks the role for the served branch. */
     private val refreshRoles: Set<String> = emptySet(),
+    /** How long the lookups of one list of previews may take together. */
+    private val listBound: Duration = Duration.ofSeconds(7),
 ) {
     @Volatile
     var served: Bundle? = null
@@ -256,24 +266,47 @@ class Bundles(
 
     fun previews(): List<Preview> = previews.values.sortedBy { it.bundle.branch }
 
-    fun visiblePreviews(caller: Caller): List<Preview> {
-        val person = caller.previewPerson() ?: return emptyList()
-        followPreviews(person)
+    /**
+     * The caller's own previews. The owner comes first: the lookup is asked for no other. Those of one list are asked
+     * together under one bound; a preview whose lookup gave no answer is left out, and the list says that it lacks one.
+     */
+    suspend fun visiblePreviews(caller: Caller): VisiblePreviews {
+        val person = caller.previewPerson() ?: return VisiblePreviews(emptyList(), incomplete = false)
+        withContext(Dispatchers.IO) { followPreviews(person) }
         val now = clock.instant()
-        return previews().mapNotNull { entry ->
-            val branch = entry.bundle.branch
-            if (entry.owner != person || expired(entry, now) || !allowed(branch)) return@mapNotNull null
-
-            try {
-                revalidate(person, entry.proof)
-                previews[branch]?.takeIf { current ->
-                    current.owner == person && current.proof == entry.proof && !expired(current, clock.instant())
+        val own = previews().filter { it.owner == person && !expired(it, now) && allowed(it.bundle.branch) }
+        val answers = ConcurrentHashMap<String, Boolean>()
+        withTimeoutOrNull(listBound.toMillis()) {
+            for (entry in own) {
+                launch(Dispatchers.IO) {
+                    runInterruptible { sees(person, entry.proof) }?.let { answers[entry.bundle.branch] = it }
                 }
-            } catch (_: AutomationException) {
-                null
             }
         }
+        val silent = own.map { it.bundle.branch }.filterNot(answers::containsKey)
+        if (silent.isNotEmpty()) {
+            log.warn("automation: the lookup did not answer in time for {}; a list of previews is without them", silent)
+        }
+        val seen =
+            own.filter { answers[it.bundle.branch] == true }.mapNotNull { entry ->
+                previews[entry.bundle.branch]?.takeIf {
+                    it.owner == person && it.proof == entry.proof && !expired(it, clock.instant())
+                }
+            }
+        return VisiblePreviews(seen, incomplete = silent.isNotEmpty())
     }
+
+    /** What the lookup says; null when it could not be asked. */
+    private fun sees(
+        person: PreviewPerson,
+        proof: ChangePreviewProof,
+    ): Boolean? =
+        try {
+            revalidate(person, proof)
+            true
+        } catch (e: AutomationException) {
+            if (e.code == ErrorCode.CHANGE_AUTHORITY_UNAVAILABLE) null else false
+        }
 
     fun previewFor(
         id: String,

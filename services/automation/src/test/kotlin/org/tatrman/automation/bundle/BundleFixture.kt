@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import java.time.Duration
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.PersonIdent
 import org.tatrman.automation.api.DescriptorSources
@@ -107,6 +108,7 @@ object BundleFixture {
         clock: Clock = this.clock,
         maxPreviews: Int = 16,
         previewRoles: Set<String> = setOf("ops"),
+        listBound: Duration = Duration.ofSeconds(20),
     ) = Bundles(
         "master",
         PreviewsConfig(allowed, 24, max = maxPreviews),
@@ -117,6 +119,7 @@ object BundleFixture {
         previewAuthority = authority,
         previewSource = previewSource,
         refreshRoles = previewRoles,
+        listBound = listBound,
     )
 
     fun sources(
@@ -134,6 +137,7 @@ object BundleFixture {
         metadata = metadata,
         paused = { false },
         refreshRoles = refreshRoles,
+        defaultDeadline = Duration.ofMinutes(2),
         deploymentDefinitions = deploymentDefinitions,
         previewRefreshRoles = previewRefreshRoles,
     )
