@@ -116,6 +116,13 @@ class Decisions(
         }
     }
 
+    fun again(
+        name: String,
+        recipe: RecipePiece,
+        record: JsonObject,
+        timeout: Duration,
+    ): Decided = TODO("$name $recipe $record $timeout")
+
     private inner class Evaluation(
         private val ask: DecisionAsk,
     ) {

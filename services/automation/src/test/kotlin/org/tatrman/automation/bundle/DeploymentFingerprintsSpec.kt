@@ -68,6 +68,35 @@ class DeploymentFingerprintsSpec :
             approvalWorlds(payment, "deployment", "picked").map { it.name } shouldBe listOf("hero")
         }
 
+        "the fingerprint of a recipe's deployment stays what it is, and names the recipe once" {
+            val b =
+                with(
+                    "def deployment pick_payment { recipe: release_payment_block, run_as: author }",
+                    "def deployment pick_stock { recipe: release_stock_block, run_as: identity.automation_decider, " +
+                        "deadline: 2 hours, review: { release: released_sample } }",
+                )
+            b.deploymentFps.getValue("pick_payment") shouldBe
+                Fingerprints.sha256(
+                    """
+                    deployment pick_payment
+                    world=hero
+                    recipe=release_payment_block
+                    run_as=author
+                    user=null
+                    deadline=null
+                    enabled=true
+                    dry_run=false
+                    review={}
+                    target=null
+                    {}
+                    """.trimIndent(),
+                )
+            b.deploymentFps.getValue("pick_payment") shouldBe
+                "sha256:ffcd0b5a207104321190c75510c50c0ab10f65db0ea2fdfe423b7817f0d60c88"
+            b.deploymentFps.getValue("pick_stock") shouldBe
+                "sha256:2d2b2ab392a9d0204f3f423bb6a3bea83cc5ea73fd55f0373e645783f1b60355"
+        }
+
         "a deployment of both, and one of neither, refuse the commit" {
             for (says in listOf(
                 "workflow: answer_only, recipe: release_payment_block, run_as: author",
