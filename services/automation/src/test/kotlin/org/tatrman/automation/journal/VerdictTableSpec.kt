@@ -333,6 +333,19 @@ class VerdictTableSpec :
             }
         }
 
+        "a time with an offset is written as the same moment in UTC" {
+            for ((type, given, bound) in listOf(
+                Triple("timestamp", "2026-01-02T00:30:00+02:00", "2026-01-01T22:30"),
+                Triple("timestamptz", "2026-02-28T20:15:30.250-05:00", "2026-03-01T01:15:30.250"),
+                Triple("timestamp", "2026-03-01T00:30:00Z", "2026-03-01T00:30"),
+                Triple("timestamp", "2026-03-01T00:30:00", "2026-03-01T00:30"),
+            )) {
+                withClue(given) {
+                    VerdictValues.literal("r", "at", type, JsonPrimitive(given)).datetimeValue shouldBe bound
+                }
+            }
+        }
+
         "more rows than could be read back are not sent" {
             val full = Rig(ceiling = 2)
             val kept = full.replace(writing(listOf(row(1), row(1, ordinal = 1))))
