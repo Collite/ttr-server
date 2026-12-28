@@ -128,6 +128,10 @@ class WorkflowEngine(
         }
     }
 
+    /** The file that the engine holds under a process [key]; null when there is none. */
+    fun held(key: String): ByteArray? =
+        configuration.commandExecutorTxRequired.execute(Command { _ -> EngineInternals.held(key) })
+
     /**
      * One transaction: [claim] writes the run's row on the engine's connection, then the instance is started with the
      * run's id as its business key. Nothing is started, and the answer is false, when [claim] is.

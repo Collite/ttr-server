@@ -44,13 +44,16 @@ data class SharedPreview(
  * The part of the registry all replicas share, in the ledger: one row per loaded bundle, the files it was loaded from,
  * and the slots that say which bundle is served; a preview's `last_used_at` moves on use.
  */
-interface BundleBook {
+interface BundleBook : HeldFiles {
     /** What the replicas serve; null when no refresh has ended yet. */
     fun served(): BundleSlot?
 
     fun previews(): List<BundleSlot>
 
-    /** Stores the bundle and serves it, unless another replica has moved the slot on from [expected]. */
+    /**
+     * Stores the bundle and serves it, unless another replica has moved the slot on from [expected]. As [publishPreview],
+     * it refuses a bundle with a file under a key that is held with other content by then.
+     */
     fun publish(
         bundle: Bundle,
         files: List<BundleFile>,
@@ -428,7 +431,13 @@ class Bundles(
             refuse(checkout, BundleKind.SERVED, e)
         }
         synchronized(following) {
-            if (!book.publish(bundle, BundleFiles.read(checkout.root, bundle.passedOver), expected)) {
+            val published =
+                try {
+                    book.publish(bundle, BundleFiles.read(checkout.root, bundle.passedOver), expected)
+                } catch (e: BundleInvalidException) {
+                    refuse(checkout, BundleKind.SERVED, e)
+                }
+            if (!published) {
                 throw AutomationException(
                     ErrorCode.REFRESH_IN_PROGRESS,
                     "another replica has refreshed in the meantime; retry",
@@ -484,7 +493,11 @@ class Bundles(
         revalidate(person, proof)
         val now = clock.instant()
         synchronized(following) {
-            book.publishPreview(bundle, files, SharedPreview(person, proof), now)
+            try {
+                book.publishPreview(bundle, files, SharedPreview(person, proof), now)
+            } catch (e: BundleInvalidException) {
+                refuse(branch, proof.head, BundleKind.PREVIEW, e)
+            }
             previews[branch] = Preview(bundle, now, person, proof)
         }
         return RefreshOutcome(bundle, changed = true)
@@ -512,12 +525,19 @@ class Bundles(
         checkout: Checkout,
         kind: BundleKind,
         e: BundleInvalidException,
+    ): Nothing = refuse(checkout.branch, checkout.commit, kind, e)
+
+    private fun refuse(
+        branch: String,
+        commit: String,
+        kind: BundleKind,
+        e: BundleInvalidException,
     ): Nothing {
         if (kind == BundleKind.SERVED) refreshFailed = true
-        log.warn("automation: {} at {} refused: {}", checkout.branch, checkout.commit.take(12), e.diagnostics)
+        log.warn("automation: {} at {} refused: {}", branch, commit.take(12), e.diagnostics)
         throw AutomationException(
             ErrorCode.BUNDLE_INVALID,
-            "the bundle at ${checkout.commit.take(12)} is invalid (${e.diagnostics.size} finding(s))",
+            "the bundle at ${commit.take(12)} is invalid (${e.diagnostics.size} finding(s))",
             buildJsonObject { put("diagnostics", JsonArray(e.diagnostics.map { JsonPrimitive(it) })) },
         )
     }

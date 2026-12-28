@@ -147,13 +147,16 @@ object WorkflowBundles {
         branch: String = "master",
     ) = Checkout(dir, branch, commit, "Process Owner", "owner@example.org")
 
-    fun loader(longestStep: Duration = Duration.ofSeconds(120)) =
-        object : BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), longestStep) {
-            override fun reconciled(
-                automationRoot: Path,
-                model: Model,
-            ): Model = ProgramData.addTo(automationRoot, model)
-        }
+    /** [held] are the places that keep process files. */
+    fun loader(
+        longestStep: Duration = Duration.ofSeconds(120),
+        held: List<HeldFiles> = emptyList(),
+    ) = object : BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), longestStep, held) {
+        override fun reconciled(
+            automationRoot: Path,
+            model: Model,
+        ): Model = ProgramData.addTo(automationRoot, model)
+    }
 
     fun load(
         dir: Path,

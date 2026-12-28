@@ -19,7 +19,7 @@ import kotlin.io.path.readText
 class RecipeLoader(
     authorMap: AuthorMap,
     clock: Clock = Clock.systemUTC(),
-) : BundleLoader(authorMap, clock, Duration.ofSeconds(120)) {
+) : BundleLoader(authorMap, clock, Duration.ofSeconds(120), emptyList()) {
     override fun reconciled(
         automationRoot: Path,
         model: Model,

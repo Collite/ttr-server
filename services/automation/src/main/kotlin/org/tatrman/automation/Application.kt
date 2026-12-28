@@ -29,6 +29,7 @@ import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.ExecutorType
 import org.tatrman.automation.bundle.GitBundleSource
 import org.tatrman.automation.bundle.GrpcMetadataStatus
+import org.tatrman.automation.bundle.HeldFiles
 import org.tatrman.automation.bundle.Registry
 import org.tatrman.automation.bundle.MetadataHandshake
 import org.tatrman.automation.bundle.StudioChangePreviewAuthority
@@ -170,7 +171,7 @@ fun Application.module(
     config: Config,
     workflowsOf: (Bundles, Performers) -> Workflows = ::ServedWorkflows,
     admissionOf: (Admission) -> Admission = { it },
-    loaderOf: (AutomationConfig, Clock) -> BundleLoader = ::bundleLoader,
+    loaderOf: (AutomationConfig, Clock, List<HeldFiles>) -> BundleLoader = ::bundleLoader,
 ) {
     val automation = AutomationConfig.load(config)
     val previewAuthority =
@@ -228,12 +229,13 @@ fun Application.module(
             automation.pgDoorRole,
         )
     lateinit var workflowEngine: WorkflowEngine
+    val inEngine = HeldFiles { _, key -> workflowEngine.held(key) }
     val bundles =
         Bundles(
             servedBranch = automation.bundleGit.branch,
             previewsConfig = automation.previews,
             source = GitBundleSource(automation.bundleGit, Path.of(automation.bundleGit.checkoutDir)),
-            loader = loaderOf(automation, clock),
+            loader = loaderOf(automation, clock, listOf(ledgerBundles, inEngine)),
             book = ledgerBundles,
             clock = clock,
             refreshed = telemetry::refreshed,
@@ -453,7 +455,8 @@ fun Application.module(
 private fun bundleLoader(
     automation: AutomationConfig,
     clock: Clock,
-) = BundleLoader(AuthorMap(automation.auth.authorMap), clock, automation.workflow.longestStep)
+    held: List<HeldFiles>,
+) = BundleLoader(AuthorMap(automation.auth.authorMap), clock, automation.workflow.longestStep, held)
 
 /**
  * Flyway over schema `automation` (its history table lives there too); answers how many migrations ran.
