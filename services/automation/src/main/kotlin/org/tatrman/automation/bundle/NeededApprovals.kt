@@ -82,11 +82,19 @@ internal object NeededApprovals {
     fun ofDeployment(
         deployment: WorkflowDeployment,
         bundle: Bundle,
-    ): List<NeededApproval> {
-        val name = deployment.qname.name
-        return piecesOf(deployment, bundle) +
-            NeededApproval(DEPLOYMENT, name, bundle.deploymentFps.getValue(name))
-    }
+    ): List<NeededApproval> = piecesOf(deployment, bundle) + itself(deployment, bundle)
+
+    /** The approval of [deployment] itself. */
+    fun itself(
+        deployment: WorkflowDeployment,
+        bundle: Bundle,
+    ): NeededApproval = deployment.qname.name.let { NeededApproval(DEPLOYMENT, it, bundle.deploymentFps.getValue(it)) }
+
+    /** Everything that some workflow or recipe of [bundle] needs, as it is there. */
+    fun ofAll(bundle: Bundle): Set<NeededApproval> =
+        bundle.pieces.values
+            .filter { it.manifest.kind in setOf(PieceManifest.WORKFLOW, PieceManifest.RECIPE) }
+            .flatMapTo(mutableSetOf()) { bundle.approvalsOf[it.name] ?: of(it, bundle.pieces) }
 
     /** [ofDeployment] without the deployment itself. */
     fun piecesOf(

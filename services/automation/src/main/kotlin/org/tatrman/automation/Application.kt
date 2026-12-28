@@ -332,7 +332,7 @@ fun Application.module(
     }
     workflowEngine.start()
     val served = { bundles.served }
-    val admission = admissionOf(ServedAdmission(served, performers, ledgerBundles, callers))
+    val admission = admissionOf(ServedAdmission(served, performers, ledgerBundles, callers, bundles::previewAt))
     val workflowRuns =
         WorkflowRuns(
             admission,

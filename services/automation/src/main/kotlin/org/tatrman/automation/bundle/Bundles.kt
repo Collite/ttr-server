@@ -10,9 +10,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
@@ -296,20 +293,36 @@ class Bundles(
         return PreviewAccess(entry.bundle, entry.proof) { confirmAccess(id, entry) }
     }
 
+    /** The preview of [branch] as it is now, for the person it is of; null for everybody else, and when there is none. */
+    fun previewAt(
+        branch: String,
+        caller: Caller,
+    ): PreviewAccess? {
+        val entry = own(branch, caller) ?: return null
+        val id = entry.bundle.id
+        return try {
+            authorizeAccess(id, entry)
+            PreviewAccess(entry.bundle, entry.proof) { confirmAccess(id, entry) }
+        } catch (e: AutomationException) {
+            if (e.code != ErrorCode.BUNDLE_UNKNOWN) throw e
+            null
+        }
+    }
+
     private fun candidate(
         id: String,
         caller: Caller,
-    ): Preview {
-        val person = caller.previewPerson() ?: unknown(id)
-        val branch = id.substringBeforeLast('@', "").removePrefix("preview:")
+    ): Preview =
+        own(id.substringBeforeLast('@', "").removePrefix("preview:"), caller)?.takeIf { it.bundle.id == id }
+            ?: unknown(id)
+
+    private fun own(
+        branch: String,
+        caller: Caller,
+    ): Preview? {
+        val person = caller.previewPerson() ?: return null
         followPreviews(person)
-        return previews[branch]
-            ?.takeIf {
-                it.bundle.id == id &&
-                    it.owner == person &&
-                    !expired(it, clock.instant()) &&
-                    allowed(branch)
-            } ?: unknown(id)
+        return previews[branch]?.takeIf { it.owner == person && !expired(it, clock.instant()) && allowed(branch) }
     }
 
     private fun authorizeAccess(
@@ -535,11 +548,7 @@ class Bundles(
     ): Nothing {
         if (kind == BundleKind.SERVED) refreshFailed = true
         log.warn("automation: {} at {} refused: {}", branch, commit.take(12), e.diagnostics)
-        throw AutomationException(
-            ErrorCode.BUNDLE_INVALID,
-            "the bundle at ${commit.take(12)} is invalid (${e.diagnostics.size} finding(s))",
-            buildJsonObject { put("diagnostics", JsonArray(e.diagnostics.map { JsonPrimitive(it) })) },
-        )
+        throw e.refusal(commit)
     }
 
     private fun allowed(branch: String): Boolean =

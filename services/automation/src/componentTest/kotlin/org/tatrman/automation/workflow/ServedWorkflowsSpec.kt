@@ -209,6 +209,8 @@ class BundleReplica(
     val name: String,
     source: BundleSource = BundleSource { error("$name reads no git") },
     performers: Performers = answering(),
+    /** The Changes there are; without them this replica has no previews. */
+    changes: Changes? = null,
     admissionOf: (Bundles) -> Admission = { EveryClient(ServedWorkflows(it, performers)) },
 ) : AutoCloseable {
     /** The commit the next refresh finds. */
@@ -219,11 +221,14 @@ class BundleReplica(
     val bundles =
         Bundles(
             "master",
-            PreviewsConfig(emptyList(), 24),
+            PreviewsConfig(if (changes == null) emptyList() else listOf("model/*"), 24),
             { branch -> source.checkout(branch).copy(commit = commit) },
             WorkflowBundles.loader(held = listOf(LedgerBundles(), HeldFiles { _, key -> engine.held(key) })),
             LedgerBundles(),
             deploy = { bundle -> bundle.workflows().forEach(engine::deploy) },
+            previewAuthority = changes,
+            previewSource = changes,
+            refreshRoles = setOf(Changes.REFRESHER),
         )
     val rig =
         WorkflowRig(

@@ -14,6 +14,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
+import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.NUL
@@ -98,14 +99,29 @@ class WorkflowRuns(
         val client = admission.client(caller)
         val request = RunRequest.parse(body)
         val user = client.user(onBehalfOf)
-        val hash = request.contentHash(user?.principal)
+        val hash = request.contentHash(user?.principal, request.triedBy(user))
         // A repetition starts nothing, so nothing is checked again for it.
         known(db, client.client, request.requestId, hash)?.let { return it }
         val admitted = client.admit(request, user)
+        admitted.trial?.let(::give)
         val run = NewRun(UUID.randomUUID(), client.client, caller, request, hash, admitted)
         val started = engine.start(admitted.workflow, run.id, run.deadline) { c -> insert(c, run) }
         if (started) return RunView(run.id, null)
         return checkNotNull(known(db, client.client, request.requestId, hash)) { "the request id is taken by no run" }
+    }
+
+    /**
+     * The engine gets the workflows of a preview when the first trial of it is admitted, each under its own key; those it
+     * has already make no second version. What it refuses makes no run.
+     */
+    private fun give(trial: Trial) {
+        trial.confirm()
+        val bundle = trial.access.bundle
+        try {
+            bundle.workflows().forEach(engine::deploy)
+        } catch (e: BundleInvalidException) {
+            throw e.refusal(bundle.commit)
+        }
     }
 
     private inner class NewRun(
@@ -246,10 +262,12 @@ class WorkflowRuns(
                 "INSERT INTO automation.runs (id, kind, recipe, workflow, workflow_fp, bundle_id, status, client, " +
                     "request_id, content_hash, key, deployment, mode, identity, dry_run, origin, callback_address, " +
                     "callback_correlation, caller_principal, caller_roles, user_principal, user_roles, user_groups, " +
-                    "service_version, started_at, deadline) " +
+                    "service_version, slot, slot_issuer, slot_subject, world, acts_as, credential, " +
+                    "user_gates_writes, started_at, deadline) " +
                     "SELECT ?, 'workflow', ?, ?, ?, ?, 'running', ?, " +
                     "?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, " +
                     "?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb, ?, " +
+                    "?, ?, ?, ?, ?, ?, ?::boolean, " +
                     " t.at, t.at + ? * interval '1 millisecond' " +
                     "FROM (SELECT clock_timestamp() AS at) t ON CONFLICT (client, request_id) DO NOTHING",
                 run.id,
@@ -274,6 +292,13 @@ class WorkflowRuns(
                 admitted.user?.let(::roles),
                 admitted.user?.let { names(it.groups) },
                 version,
+                admitted.trial?.slot,
+                admitted.trial?.person?.issuer,
+                admitted.trial?.person?.subject,
+                admitted.acts?.world,
+                admitted.acts?.principal,
+                admitted.acts?.credential,
+                admitted.acts?.userGatesWrites,
                 run.deadline.toMillis(),
             ) == 1
         if (inserted) {
@@ -345,7 +370,10 @@ class WorkflowRuns(
             if (request.recipe == null) put("workflow", run.admitted.workflow.name) else put("recipe", request.recipe)
             put("key", request.key)
             request.deployment?.let { put("deployment", it) }
-            run.admitted.user?.let { put("user", it.principal) }
+            request.slot?.takeIf { request.trial }?.let { put("slot", it) }
+            request.bundleId?.let { put("bundleId", it) }
+            // Whose trial it is, also where that user takes no part in the run.
+            (run.admitted.trial?.user ?: run.admitted.user)?.let { put("user", it.principal) }
             request.origin?.let { put("origin", it) }
             request.callback?.let { put("callback", Json.encodeToJsonElement(RunRequest.Callback.serializer(), it)) }
         }

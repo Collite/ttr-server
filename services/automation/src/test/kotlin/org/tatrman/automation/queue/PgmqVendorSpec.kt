@@ -48,7 +48,7 @@ class PgmqVendorSpec :
             File("src/main/resources/db/LICENSE-pgmq").readText() shouldContain "The PostgreSQL License"
         }
 
-        "the migrations are ordered through V28, the direct calls" {
+        "the migrations are ordered through V29, the trials" {
             migrations.list()!!.sortedBy { it.substringAfter("V").substringBefore("__").toInt() } shouldContainExactly
                 listOf(
                     "V1__ledger.sql",
@@ -79,6 +79,7 @@ class PgmqVendorSpec :
                     "V26__verdicts.sql",
                     "V27__run_user_groups.sql",
                     "V28__direct_calls.sql",
+                    "V29__trial_runs.sql",
                 )
         }
     })

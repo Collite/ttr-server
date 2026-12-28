@@ -89,7 +89,7 @@ class ApproveAllSpec :
             val book = LedgerBundles()
             val performers = BundleReplica.answering()
             BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers) { bundles ->
-                ServedAdmission({ bundles.served }, performers, book, verifier)
+                ServedAdmission({ bundles.served }, performers, book, verifier, bundles::previewAt)
             }.use { r ->
                 r.refresh()
                 val approver = Approver({ r.bundles.served }, book, Instant::now)

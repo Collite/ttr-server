@@ -22,6 +22,7 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerCheck
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.GrantMap
+import org.tatrman.automation.identity.IdentityDecl
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.unauthenticated
 import org.tatrman.automation.identity.TokenKind
@@ -58,6 +59,8 @@ data class Admitted(
     val mode: String? = null,
     /** The named identity it runs as; null when it runs as a person or as its caller. */
     val identity: String? = null,
+    /** Where and as whom, for the run's row; null only where nothing is declared. */
+    val acts: RunsAs? = null,
     /** The user who takes part in the run; who else the request was made for is not kept. */
     val user: Caller? = null,
     val dryRun: Boolean = false,
@@ -66,6 +69,8 @@ data class Admitted(
     val settings: WorkflowDeployment? = null,
     /** Every piece the run uses, with its fingerprint and who approved it, for the protocol. */
     val pieces: JsonArray = JsonArray(emptyList()),
+    /** Null for a run of what is served. */
+    val trial: Trial? = null,
 )
 
 /**
@@ -78,12 +83,13 @@ internal fun Caller.client(): String? =
 fun Caller.requireClient(): String =
     client() ?: throw RequestRefused(RequestErrorCode.CLIENT_UNKNOWN, "the token names no client")
 
-/** Admission by what the served bundle declares. */
+/** Admission by what the served bundle declares. Of a trial the preview has the pieces, and nothing else. */
 class ServedAdmission(
     private val served: () -> Bundle?,
     private val performers: Performers,
     private val approvals: ApprovalReader,
     private val callers: CallerVerifier,
+    private val previews: PreviewSlots,
 ) : Admission {
     override fun client(caller: Caller): ClientAdmission {
         val id = caller.requireClient()
@@ -140,38 +146,48 @@ class ServedAdmission(
             request: RunRequest,
             user: Caller?,
         ): Admitted {
-            val (piece, deployment) = deployed(request)
+            val trial = previews.of(request, user)
+            // What is decided is taken from here; who may ask, and as whom it runs, from the served bundle.
+            val decides = trial?.access?.bundle ?: bundle
+            val (piece, deployment) = deployed(request, decides)
             // An empty key asks for every candidate that the recipe finds.
             val runs = if (request.recipe == null) piece else SingleRecipe.of(piece, keyed = request.key.isNotEmpty())
-            WorkflowPieces.unsupported(bundle, runs, performers)?.let { throw it }
-            val takingPart = takingPart(deployment, user)
+            WorkflowPieces.unsupported(decides, runs, performers)?.let { throw it }
+            // A request can make its run dry, never the other way.
+            val dryRun = deployment.dryRun || request.dryRun
+            val takingPart = takingPart(deployment, user, dryRun)
             val grant = granted(piece, deployment)
             val identity = identity(deployment)
-            val pieces = approved(piece, deployment)
+            val pieces = approved(piece, deployment, decides)
             checkKey(runs, request)
             request.callback?.let { checkCallback(it) }
             return Admitted(
                 workflow =
-                    checkNotNull(if (runs === piece) piece.workflow(bundle.id) else SingleRecipe.workflow(bundle.id))
+                    checkNotNull(if (runs === piece) piece.workflow(decides.id) else SingleRecipe.workflow(decides.id))
                         .copy(deadline = deployment.deadline?.let(BundleLoader::duration)),
                 fingerprint = piece.manifest.fingerprints.text,
                 deployment = deployment.qname.name,
                 mode = mode(deployment.runAs),
-                identity = identity,
+                identity = identity?.name,
+                acts = RunsAs(world.name, identity?.principal, identity?.credential, deployment.userGatesWrites),
                 user = takingPart,
-                // A request can make its run dry, never the other way.
-                dryRun = deployment.dryRun || request.dryRun,
+                dryRun = dryRun,
                 grant = grant,
                 settings = deployment,
                 pieces = pieces,
+                trial = trial,
             )
         }
 
-        private fun deployed(request: RunRequest): Pair<LoadedPiece, WorkflowDeployment> {
+        /** The piece in [decides], and its deployment as it is served. */
+        private fun deployed(
+            request: RunRequest,
+            decides: Bundle,
+        ): Pair<LoadedPiece, WorkflowDeployment> {
             val kind = if (request.recipe == null) PieceManifest.WORKFLOW else PieceManifest.RECIPE
             val name = checkNotNull(request.recipe ?: request.workflow)
             val piece =
-                bundle.pieces[name]?.takeIf { it.manifest.kind == kind } ?: unknown("no $kind $name is served")
+                decides.pieces[name]?.takeIf { it.manifest.kind == kind } ?: unknown("no $kind $name is served")
             val enabled =
                 world.workflowDeployments.filter {
                     it.enabled && (if (kind == PieceManifest.WORKFLOW) it.workflow else it.recipe) == name
@@ -199,6 +215,7 @@ class ServedAdmission(
         private fun takingPart(
             deployment: WorkflowDeployment,
             user: Caller?,
+            dryRun: Boolean,
         ): Caller? {
             val name = deployment.qname.name
             return when (deployment.runAs) {
@@ -208,10 +225,11 @@ class ServedAdmission(
                         "the deployment $name runs on behalf of a user, and the request names none",
                     )
                 is WorkflowRunAs.Identity ->
-                    if (user == null || deployment.userGatesWrites) {
-                        user
-                    } else {
-                        throw RequestRefused(
+                    when {
+                        user == null || deployment.userGatesWrites -> user
+                        // A dry run writes nothing, so there is nothing the user could be asked about.
+                        dryRun -> null
+                        else -> throw RequestRefused(
                             RequestErrorCode.USER_NOT_ACCEPTED,
                             "the deployment $name takes no request on behalf of a user",
                         )
@@ -235,12 +253,14 @@ class ServedAdmission(
         }
 
         /** The identity the run gets, null when it runs as its caller or on behalf of its user. */
-        private fun identity(deployment: WorkflowDeployment): String? =
+        private fun identity(deployment: WorkflowDeployment): IdentityDecl? =
             when (val runAs = BundleLoader.runAs(deployment.runAs)) {
-                is RunAsRef.Named -> runAs.identity
+                is RunAsRef.Named ->
+                    world.identities.firstOrNull { it.name == runAs.identity }
+                        ?: noGrant("the world ${world.name} has no identity ${runAs.identity}")
                 // Only where the author is an identity of the world.
                 RunAsRef.Author ->
-                    world.identities.firstOrNull { it.principal == bundle.author }?.name
+                    world.identities.firstOrNull { it.principal == bundle.author }
                         ?: noGrant("the author of the served bundle is no identity of the world")
                 // As a person or a client: whom, the run's row says.
                 RunAsRef.Caller, RunAsRef.OnBehalfOf -> null
@@ -248,15 +268,22 @@ class ServedAdmission(
 
         private fun noGrant(message: String): Nothing = throw RequestRefused(RequestErrorCode.NO_GRANT, message)
 
-        /** Every piece the run uses, as it is approved; refused when one is not. */
+        /**
+         * Every piece the run uses, as it is approved; refused when one is not. Of what a preview changed no approval is
+         * asked: a trial is what comes before one.
+         */
         private fun approved(
             piece: LoadedPiece,
             deployment: WorkflowDeployment,
+            decides: Bundle,
         ): JsonArray {
-            val asked = NeededApprovals.ofDeployment(deployment, bundle)
+            val asked = NeededApprovals.piecesOf(deployment, decides) + NeededApprovals.itself(deployment, bundle)
             val given = approvals.snapshot(asked.map { it.name }.distinct())
+            val same = if (decides === bundle) asked.toSet() else NeededApprovals.ofAll(bundle) + asked.last()
             val missing =
-                asked.firstOrNull { !it.served || !given.approved(it.kind, it.name, it.fingerprint) }
+                asked.firstOrNull {
+                    !it.served || (it in same && !given.approved(it.kind, it.name, it.fingerprint))
+                }
                     ?: return JsonArray(
                         asked.map {
                             pin(
@@ -269,7 +296,7 @@ class ServedAdmission(
                             NeededApprovals
                                 .covered(
                                     piece,
-                                    bundle.pieces,
+                                    decides.pieces,
                                 ).map { pin(it.kind, it.name, it.fingerprint, null) },
                     )
             throw RequestRefused(
