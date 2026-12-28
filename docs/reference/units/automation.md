@@ -39,10 +39,17 @@ realm's JWKS, the configured issuer, not expired, and the audience when `AUTOMAT
 a token the realm issued to any client verifies; the service logs a warning at start). Anything else is
 `401 unauthenticated`.
 
+**Whose token it is.** A token is a client's own when it carries the client's id (`client_id`, also written `clientId`) and the user
+name of that client's service account: exactly `service-account-<client id>`, with A to Z in lower case, as Keycloak writes it. Every
+other token is a person's, by the whole user name. Refused with `401 unauthenticated` and the `detail.reason` `unclear_holder` are
+a user name of the service account's form without the matching client id, a token without a user name, and one with two client ids
+that differ. So the token of each client must carry its `client_id` and its user name, that of a named identity too.
+
 A deployment runs **as caller** (the door sees the caller's own token), **as author** (the deployer, mapped from the
 bundle's commit author through `AUTOMATION_AUTHOR_MAP`) or **as a named identity** (`def identity` in the world,
 running on its client credentials `TTR_CONN_<NAME>` = `<client id>:<client secret>`). Running as someone else needs a
-`def grant`; the deployer may always run their own deployment as author. Run reads (status, batch, route rows)
+`def grant`; the deployer may always run their own deployment as author. An author whose name a `def identity` has as its principal is
+that service, every other a person, and the caller must be the same of the two. Run reads (status, batch, route rows)
 are owned by the verified subject that opened the run; another subject gets `403 identity`. A run's protocol is for operators
 only: whoever opened the run does not read it either.
 
@@ -222,11 +229,11 @@ A request is checked in this order, and the first refusal is the answer. A refus
 
 | Status, code | When |
 |---|---|
-| `401 unauthenticated` | the caller's token does not verify |
+| `401 unauthenticated` | the caller's token does not verify, or does not say clearly [whose it is](#identity) |
 | `403 client_unknown` | no `def client` of the served world has the token's client as its `keycloak_client` |
 | `400 bad-request` | the body is no request; `detail.problem` says why. `slot` is refused too, whatever its value: this version does not have it |
 | `403 impersonation_not_allowed` | there is a user, and the client has no `may_impersonate: true` |
-| `401 unauthenticated` | the user's token does not verify |
+| `401 unauthenticated` | the user's token does not verify, or does not say clearly [whose it is](#identity) |
 | `403 user_not_allowed` | the user's token is a service's, the client's own included, not a person's: `detail.reason` is `not_a_person`. Or the user has none of the client's `user_roles`; a client without `user_roles` admits no user |
 | | *A request id the client has used is answered here, from the run it made; nothing below is asked again.* |
 | `404 workflow_unknown` | the workflow or the recipe is not served, or the client's world has no enabled deployment of it, or several and the request names none. Also when `recipe` has a workflow's name, or `workflow` a recipe's |
