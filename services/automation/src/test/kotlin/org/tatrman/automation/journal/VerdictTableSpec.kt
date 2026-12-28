@@ -333,6 +333,19 @@ class VerdictTableSpec :
             }
         }
 
+        "more rows than could be read back are not sent" {
+            val full = Rig(ceiling = 2)
+            val kept = full.replace(writing(listOf(row(1), row(1, ordinal = 1))))
+            kept.failure!!.message shouldContain "2 verdicts, and fewer than 2 (query.maxLimit) can be kept"
+            kept.outcome() shouldBe "not_written"
+            full.door.reads.shouldBeEmpty()
+            full.door.writes.shouldBeEmpty()
+
+            val below = Rig(ceiling = 3)
+            below.replace(writing(listOf(row(1), row(1, ordinal = 1)))).failure shouldBe null
+            below.door.writes.size shouldBe 1
+        }
+
         "a storage that takes no rows is not asked" {
             for (rig in listOf(Rig(writable = emptySet()), Rig(writable = setOf("hero/erp_db")))) {
                 rig.replace().failure!!.message shouldContain "not-writable"

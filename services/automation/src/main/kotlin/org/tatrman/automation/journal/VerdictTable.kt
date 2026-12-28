@@ -149,6 +149,14 @@ class VerdictTable internal constructor(
         val sends = mutableListOf<JsonObject>()
         val target =
             try {
+                if (write.rows.size >= readCeiling) {
+                    // They could be sent once, and never read back whole and replaced.
+                    throw ValueException(
+                        "the recipe ${write.name} gave ${write.rows.size} verdicts, and fewer than $readCeiling " +
+                            "(query.maxLimit) can be kept in its table",
+                        FailureCode.OWN,
+                    )
+                }
                 Target(write)
             } catch (e: ValueException) {
                 return write.failed(checkNotNull(e.message), e.code, sends)

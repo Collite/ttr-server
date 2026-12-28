@@ -624,9 +624,9 @@ changes its type. Drop or rename the table then.
 - **How a step's rows are replaced.** The service reads the rows that the step has, and one request deletes them and inserts the
   new ones, in one transaction. So a step that is entered again leaves exactly the rows of its last evaluation. A row is deleted only
   as it was read, by its key and its `written_at`.
-- **How many rows.** The rows that a step has are read up to `query.maxLimit` (10,000). With that many or more they cannot be read whole, and a
-  step that is entered again, or sent again after a lost answer, fails. The candidates have the same limit; in a table with
-  `mode: all` one candidate can have several rows.
+- **How many rows.** A step can keep fewer than `query.maxLimit` (10,000) verdict rows: with more they could not be read back whole and
+  replaced. A `decide` that gives that many or more fails before anything is sent. The candidates have the same limit; in a table
+  with `mode: all` one candidate can have several rows.
 - **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
   is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
   refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
