@@ -19,7 +19,7 @@ import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowStep
-import org.tatrman.automation.bundle.WorkflowBundles.editBpmn
+import org.tatrman.automation.bundle.WorkflowBundles.rewrite
 import org.tatrman.automation.bundle.WorkflowBundles.withNextAnswer
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.config.WorkflowConfig
@@ -127,7 +127,7 @@ class ServedWorkflowsSpec :
             BundleReplica("r0", { WorkflowBundles.checkout(dir) }).use { a ->
                 a.refresh()
                 val served = a.bundles.served
-                dir.editBpmn("route_order") { it.replaceFirst("targetRef=\"if_1\"", "targetRef=\"nowhere\"") }
+                dir.rewrite("route_order") { it.replaceFirst("targetRef=\"if_1\"", "targetRef=\"if_1__gate_in\"") }
                 a.commit = "f".repeat(40)
                 val e = shouldThrow<AutomationException> { a.refresh() }
                 e.code shouldBe ErrorCode.BUNDLE_INVALID

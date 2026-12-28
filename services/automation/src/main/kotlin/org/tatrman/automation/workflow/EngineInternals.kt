@@ -2,16 +2,22 @@
 package org.tatrman.automation.workflow
 
 import org.cibseven.bpm.engine.OptimisticLockingException
+import org.cibseven.bpm.engine.ProcessEngineException
+import org.cibseven.bpm.engine.ProcessEngineServices
 import org.cibseven.bpm.engine.impl.cfg.StandaloneProcessEngineConfiguration
 import org.cibseven.bpm.engine.impl.cfg.TransactionState
 import org.cibseven.bpm.engine.impl.context.Context
 import org.cibseven.bpm.engine.impl.jobexecutor.DefaultJobExecutor
+import org.cibseven.bpm.engine.impl.persistence.deploy.Deployer
 import org.cibseven.bpm.engine.impl.persistence.deploy.cache.BpmnModelInstanceCache
 import org.cibseven.bpm.engine.impl.persistence.deploy.cache.CacheFactory
 import org.cibseven.bpm.engine.impl.persistence.deploy.cache.DeploymentCache
 import org.cibseven.bpm.engine.impl.persistence.deploy.cache.ProcessDefinitionCache
+import org.cibseven.bpm.engine.impl.persistence.entity.DeploymentEntity
 import org.cibseven.bpm.engine.impl.persistence.entity.ProcessDefinitionEntity
+import org.cibseven.bpm.impl.juel.ExpressionAccessPolicy
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.bundle.WorkflowFileCheck
 import org.tatrman.automation.journal.exec
 import java.sql.Connection
 import java.sql.Timestamp
@@ -27,7 +33,8 @@ import javax.sql.DataSource
  * 2. [connection], the connection of its running transaction with a rollback of our own;
  * 3. the unique index on `act_ru_execution` (V19): one instance per run;
  * 4. the drain: [DrainingJobExecutor] and [handBack];
- * 5. [WholeDefinitions]: a process definition is used only when it is loaded to the end.
+ * 5. [WholeDefinitions]: a process definition is used only when it is loaded to the end;
+ * 6. [WrittenDefinitions]: and only when its file is one the compiler writes, wherever it comes from.
  *
  * [locks] is a small pool of its own. A step's thread already holds a connection of the engine's pool; were it to wait
  * there for a second one, enough such threads would stop each other for good.
@@ -191,7 +198,37 @@ private class WholeDefinitions(
     }
 }
 
+/** The engine does not use the file of a definition. */
+internal class DefinitionRefused(
+    message: String,
+) : ProcessEngineException(message)
+
+/**
+ * The engine passes every definition through here when it is deployed, and again when it is read from the engine's tables.
+ * What is asked is what the loader asks for the file of a bundle.
+ */
+private object WrittenDefinitions : Deployer {
+    override fun deploy(deployment: DeploymentEntity) {
+        for (file in deployment.resources.values) {
+            val problem =
+                try {
+                    WorkflowFileCheck.problem(file.bytes.decodeToString(throwOnInvalidSequence = true), file.name)
+                } catch (_: CharacterCodingException) {
+                    "${file.name} is not UTF-8"
+                }
+            if (problem != null) throw DefinitionRefused(problem)
+        }
+    }
+}
+
 internal class AutomationEngineConfiguration : StandaloneProcessEngineConfiguration() {
+    init {
+        customPreDeployers = listOf(WrittenDefinitions)
+        // An expression has the beans and the values of its run.
+        deniedExpressionAccess =
+            "${ExpressionAccessPolicy.DEFAULT_DENIED_EXPRESSION_ACCESS},${ProcessEngineServices::class.java.name}"
+    }
+
     override fun initDeployers() {
         super.initDeployers()
         deploymentCache = WholeDefinitions(cacheFactory, cacheCapacity).also { it.setDeployers(deployers) }

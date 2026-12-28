@@ -88,7 +88,7 @@ class HeldProcess(
                 """{type = POSTGRES, host = "$host", port = "$port", database = automation, user = automation, password = automation}""",
             )
 
-        const val CALLED = "wf_demo_orders_fetch_111111111111"
+        private const val CALLED = "wf_demo_orders_fetch_000000000000"
 
         /** A read, a write in a workflow it calls, a write of its own and a read. */
         fun workflows(
@@ -107,6 +107,8 @@ class HeldProcess(
                     StepAnswer.Done()
                 }
             val time = Duration.ofMinutes(5)
+            val fetch =
+                StandIns(linkedMapOf("read_a" to read(), "write_y" to write), time, "demo.orders.fetch", CALLED)
             return Served(
                 StandIns(
                     linkedMapOf(
@@ -117,8 +119,8 @@ class HeldProcess(
                     ),
                     time,
                 ),
-                StandIns(linkedMapOf("read_a" to read(), "write_y" to write), time, "demo.orders.fetch", CALLED),
-                called = { CALLED },
+                fetch,
+                called = { fetch.workflow.processKey },
             )
         }
 

@@ -800,11 +800,53 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | a step's `retry` is neither `none` nor a number above zero | |
 | a step's time-out is above `engine.longestStepSeconds` | or in a unit the service does not know |
 | a text of the model uses what the grammar has cut | since 0.12.0 also `def program`, `program:` of a grant or a deployment, and `def approval program`; the finding names what replaces it |
-| two bundles have a process of one key | |
+| the process file has something in it that the compiler does not write for these steps | see [the forms of a process file](#the-forms-of-a-process-file); the finding names the line |
+| the key of a process does not belong to its file | also when the file has the key with zeros for its digits |
+| the name of a step or a branch is not one of the language | letters that an id in XML can hold, digits and `_`, no digit first, no `__` in it, at most 64 characters; it is not `request` and does not begin with `ttr` |
 | a workflow's process has the key `ttr_recipe` | it is the service's own, for a recipe asked for by itself |
 | the engine refuses the process file | |
 
+#### The forms of a process file
+
+The loader checks a workflow's file against the forms the compiler writes, and its key against its content. A file that was
+written or changed by hand is refused. A later compiler that writes another form needs a version of the service that has it.
+
+The key is `wf_<workflow>_<12 digits>`: the first 12 hexadecimal digits of the SHA-256 of the file, taken with zeros in their
+place wherever the key stands. The process of a loop has the workflow's key, `__` and the loop's name.
+
+The file is UTF-8, begins with `<?xml version="1.0" encoding="UTF-8"?>` and has no comment, no processing instruction, no
+CDATA and no document type. Its namespaces are those of BPMN 2.0 (without a prefix), `xsi` and `camunda`. It has these elements,
+each with these attributes and no other; `<step>` is a name of the manifest:
+
+| Element | In | Attributes and text |
+|---|---|---|
+| `definitions` | | `targetNamespace="http://tatrman.org/ttr-w"` |
+| `process` | `definitions` | `id`: the key; `isExecutable="true"`, `camunda:historyTimeToLive="P30D"` |
+| `subProcess` | the workflow's process | `id="ttr_steps"` |
+| `startEvent` | a process, `ttr_steps` | `id`: `ttr_begin`, `ttr_start`, `<loop>__start` |
+| `endEvent` | a process, `ttr_steps` | `id`: `ttr_finish`, `ttr_too_late`, `ttr_end`, `ttr_return_<n>`, `ttr_fail_<n>`, `<step>__failed`, `<loop>__done` |
+| `boundaryEvent` | the workflow's process | `id="ttr_expired"`, `attachedToRef="ttr_steps"`, `cancelActivity="true"` |
+| `timerEventDefinition` | `boundaryEvent` | `id="ttr_timer"`, `camunda:exclusive="false"` |
+| `timeDuration` | `timerEventDefinition` | `xsi:type="tFormalExpression"`; `${ttr_deadline}` |
+| `serviceTask` | `ttr_steps`, a loop's process | `id`: `<step>`, `<loop>__close`; `camunda:asyncBefore="true"`, `camunda:delegateExpression="${ttrStep}"` |
+| `callActivity` | `ttr_steps`, a loop's process | `id`: `<step>`; `calledElement`: `${ttrRuns.called(execution)}` of a `do`, the key of its process of a loop; `camunda:variableMappingDelegateExpression="${ttrRound}"` |
+| `multiInstanceLoopCharacteristics` | the `callActivity` of a loop | `isSequential="true"`, `camunda:collection="${ttrSets.of(execution)}"`, `camunda:elementVariable="ttr_item"` |
+| `exclusiveGateway` | `ttr_steps`, a loop's process | `id`: `<step>__gate`; `default`: `<step>__gate_ok` |
+| `sequenceFlow` | a process, `ttr_steps` | `sourceRef`, `targetRef`; `id`: `ttr_f_begin`, `ttr_f_start`, `ttr_f_finish`, `ttr_f_too_late`, `<loop>__f_start`, `<loop>__f_close`, `<step>__gate_in`, `_ok`, `_failed`, `_end`, `_branch_<branch>` |
+| `conditionExpression` | the `sequenceFlow` of `_failed`, `_end` and `_branch_<branch>` | `xsi:type="tFormalExpression"`; `${ttr_<step>_outcome == 'failed'}`, `${ttr_<step>_outcome == 'end'}`, `${ttr_<step>_branch == '<branch>'}` |
+| `extensionElements` | `endEvent`, `callActivity` | |
+| `camunda:executionListener` | every `endEvent` but `ttr_finish` | `event="start"`; `expression`: `${ttrRuns.done(execution)}`, or `${ttrRuns.end(execution, '<why>', '<where>')}` with `'deadline', ''`, `'step', '<step>'` or `'fail', 'ttr_fail_<n>'` |
+| `camunda:in` | `callActivity` | `businessKey="${execution.processBusinessKey}"` |
+
 Every replica gives the engine the process files of a bundle before it serves the bundle; the same file is deployed once.
+
+A bundle that is already stored is checked too, whenever it is loaded. If it is refused, the service starts and does not serve it. A
+run that was started with it tries its step until its deadline and ends as failed, unless the engine refuses the definition of the
+run too.
+
+The engine asks the same two checks of every definition it reads, also of one that is stored in its tables. If it refuses the
+definition of a run, that run goes no further, and its deadline does not end it. The service cannot end it either; an operator does,
+with the tools of the engine's vendor.
 
 **A lower `engine.longestStepSeconds`** judges the commits that are loaded for the first time from then on. A bundle that is
 stored is served as before, and the runs started with it go on. On a stop, a step of it that takes longer than the new value

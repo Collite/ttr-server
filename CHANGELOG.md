@@ -26,6 +26,9 @@ outside this repo could notice is in.
 - **`automation`: the protocol has what a confirmed write put out.** The step's entry of a procedure call has `returned`, the outputs the
   procedure gave, for every code; until now it was left out for a code that is a success. This holds for a workflow's run too. A
   workflow's result does not change: what its `return` names.
+- **`automation`: the loader checks a workflow's file against the forms the compiler writes, and its key against its content.** A
+  commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
+  [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
 - **`automation`: a preview's refresh can have roles of its own, and a service can refresh a preview for the person who made
   the change.** The new `previews.refreshRoles` (`AUTOMATION_PREVIEWS_REFRESH_ROLES`, in the chart
   `automation.previews.refreshRoles`) says who may call `POST /automation/refresh?branch=…`; `auth.refreshRoles` then gates the served

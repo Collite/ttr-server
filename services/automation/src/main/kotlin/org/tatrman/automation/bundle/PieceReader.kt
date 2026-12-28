@@ -8,8 +8,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import org.tatrman.automation.workflow.RequestKey
-import org.tatrman.automation.workflow.DirectProcess
-import org.tatrman.automation.workflow.SingleRecipe
 import org.w3c.dom.Element
 import org.xml.sax.helpers.DefaultHandler
 import java.nio.file.Files
@@ -87,7 +85,7 @@ internal class PieceReader(
             }
         }
         warnings += passedOver.values
-        findings += callsWithoutProcess(pieces, broken) + sharedKeys(pieces)
+        findings += callsWithoutProcess(pieces, broken)
         return PiecesRead(pieces, passedOver)
     }
 
@@ -121,10 +119,17 @@ internal class PieceReader(
         problems += sums.mapNotNull { (path, sum) -> fileProblem(dir, path, sum) }.distinct()
         val bpmn = manifest.workflow?.bpmn?.file
         if (problems.isEmpty() && bpmn != null) {
-            val piece = LoadedPiece(manifest, dir.resolve(bpmn).readBytes().decodeToString())
+            val text =
+                try {
+                    dir.resolve(bpmn).readBytes().decodeToString(throwOnInvalidSequence = true)
+                } catch (_: CharacterCodingException) {
+                    refuse("$bpmn is not UTF-8")
+                }
+            val piece = LoadedPiece(manifest, text)
             problems +=
                 processProblems(piece, bpmn) + piece.steps.mapNotNull(::callProblem) +
                 piece.steps.mapNotNull { timeoutProblem(it, limited) } + piece.steps.mapNotNull(::retryProblem)
+            if (problems.isEmpty()) problems += listOfNotNull(WorkflowFileCheck.problem(piece, bpmn))
             if (problems.isEmpty()) return piece
         }
         problems += recipe?.let(RecipePiece::problems).orEmpty()
@@ -210,13 +215,9 @@ internal class PieceReader(
             (inFile.keys - piece.stepsOf.keys).map { "$file has the process $it, which the manifest does not name" } +
                 (piece.stepsOf.keys - inFile.keys).map { "$file has no process $it" } +
                 // Deployed, it would take the place of the one that performs a recipe asked for by itself.
-                (
-                    piece.stepsOf.keys intersect
-                        setOf(
-                            SingleRecipe.PROCESS,
-                            DirectProcess.PROCESS,
-                        )
-                ).map { "the process $it is the service's own" } +
+                (piece.stepsOf.keys intersect WorkflowFileCheck.OWN_PROCESSES).map {
+                    "the process $it is the service's own"
+                } +
                 stepProblems(piece.steps)
         return problems.ifEmpty { inFile.flatMap { (key, process) -> disagreements(piece, key, process) } }
     }
@@ -375,13 +376,6 @@ internal class PieceReader(
                 }
             }
         }
-
-    private fun sharedKeys(pieces: Map<String, LoadedPiece>): List<String> =
-        pieces.values
-            .flatMap { piece -> piece.processes.keys.map { it to piece.name } }
-            .groupBy({ it.first }, { it.second })
-            .filterValues { it.size > 1 }
-            .map { (key, names) -> "the process $key is in the bundles ${names.joinToString(" and ")}" }
 
     private fun refuse(message: String): Nothing = throw BundleInvalidException(listOf(message))
 

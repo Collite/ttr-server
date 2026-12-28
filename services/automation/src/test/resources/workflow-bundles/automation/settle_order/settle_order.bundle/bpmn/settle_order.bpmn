@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" targetNamespace="http://tatrman.org/ttr-w">
-  <process id="wf_settle_order_3a1b2c3d4e5f" isExecutable="true" camunda:historyTimeToLive="P30D">
+  <process id="wf_settle_order_9dd2b129bed3" isExecutable="true" camunda:historyTimeToLive="P30D">
     <startEvent id="ttr_begin"/>
     <sequenceFlow id="ttr_f_begin" sourceRef="ttr_begin" targetRef="ttr_steps"/>
     <subProcess id="ttr_steps">
