@@ -117,9 +117,10 @@ internal class LedgerEntries(
 }
 
 /**
- * The verdicts of a run's decisions in the model's own verdict table, written through the door. Each send reads the keys
- * that the step has there, and one request deletes those rows and inserts the new ones: whatever an earlier send or an
- * interrupted entry left, exactly the rows of this evaluation stay. The journal's row and the run's result are the truth,
+ * The verdicts of a run's decisions in the model's own verdict table, written through the door. Each send reads the rows
+ * that the step has there, and one request deletes those and inserts the new ones: whatever an earlier send or an
+ * interrupted entry left, exactly the rows of this evaluation stay. A request that comes after a later entry's rows
+ * finds none of those it read, and fails whole on the first key that is there. The journal's row and the run's result are the truth,
  * and the table is their copy.
  */
 class VerdictTable internal constructor(
@@ -198,7 +199,8 @@ class VerdictTable internal constructor(
         val there = runBlocking { target.keys(rest(end, write)) }
         val request = Request(target)
         there.forEach(request::delete)
-        write.rows.forEach { request.insert(it, clock().truncatedTo(ChronoUnit.MICROS)) }
+        val at = clock().truncatedTo(ChronoUnit.MICROS)
+        write.rows.forEach { request.insert(it, at) }
         if (!entries.maySend(write, again)) return false
         if (request.rows.isEmpty()) return true
         runBlocking {
@@ -327,7 +329,7 @@ class VerdictTable internal constructor(
             return storages.singleOrNull()
         }
 
-        /** The keys of the rows that the step has there, by the columns of [key]. */
+        /** The rows that the step has there: the columns of [key], and when each was written. */
         suspend fun keys(timeout: Duration): List<Map<String, JsonElement>> {
             val answer =
                 door.read(
@@ -337,7 +339,11 @@ class VerdictTable internal constructor(
                         world = write.scope.world,
                         storage = storage,
                         sql =
-                            "SELECT ${key.joinToString { quoted(it) }} FROM ${quoted(entity)} " +
+                            // As text: a time without a zone comes through a worker in the zone of its machine.
+                            "SELECT ${key.joinToString { quoted(it) }}, " +
+                                "CAST(${quoted(
+                                    WRITTEN_AT,
+                                )} AS VARCHAR) AS ${quoted(WRITTEN_AT)} FROM ${quoted(entity)} " +
                                 "WHERE ${quoted(RUN)} = :$RUN AND ${quoted(STEP)} = :$STEP",
                         bindings =
                             mapOf(
@@ -347,7 +353,7 @@ class VerdictTable internal constructor(
                         identity = writer(write.scope),
                         modelFp = write.bundle.modelFp,
                         readCeiling = readCeiling,
-                        columns = key.map { ManifestColumn(it, type(it)) },
+                        columns = key.map { ManifestColumn(it, type(it)) } + ManifestColumn(WRITTEN_AT, "text"),
                         timeout = timeout,
                         objectsRead = setOf("er.entity.$entity"),
                     ),
@@ -359,7 +365,13 @@ class VerdictTable internal constructor(
                 )
             }
             return answer.table.rows.map { row ->
-                key.zip(row.map { Values.json(if (it is OffsetDateTime) it.toInstant().toString() else it) }).toMap()
+                val at = checkNotNull(row.last()) { "a row of $entity says no time" }.toString().replace(' ', 'T')
+                val keys =
+                    row
+                        .dropLast(
+                            1,
+                        ).map { Values.json(if (it is OffsetDateTime) it.toInstant().toString() else it) }
+                key.zip(keys).toMap() + (WRITTEN_AT to JsonPrimitive(at))
             }
         }
 
@@ -380,9 +392,10 @@ class VerdictTable internal constructor(
         private val step =
             mapOf(RUN to JsonPrimitive(write.scope.run.toString()), STEP to JsonPrimitive(write.path))
 
-        fun delete(key: Map<String, JsonElement>) {
+        /** Only the row that was read: one that a later entry has put in its place stays, and the insert beside it fails. */
+        fun delete(read: Map<String, JsonElement>) {
             val equal =
-                (step + key).map { (name, value) ->
+                (step + read).map { (name, value) ->
                     call(
                         "eq",
                         Expression.newBuilder().setColumnRef(ColumnRef.newBuilder().setName(name)).build(),
@@ -405,7 +418,7 @@ class VerdictTable internal constructor(
                     "verdict_reason" to Values.json(verdict.because),
                     "parameters_fp" to JsonPrimitive(write.parameters),
                     "run_as" to JsonPrimitive(write.scope.identity.principal),
-                    "written_at" to JsonPrimitive(at.toString()),
+                    WRITTEN_AT to JsonPrimitive(at.toString()),
                 )
             rows +=
                 row(RowWriteOp.INSERT)
@@ -461,6 +474,7 @@ class VerdictTable internal constructor(
         const val RUN = "run"
         const val STEP = "step"
         const val ORDINAL = "ordinal"
+        const val WRITTEN_AT = "written_at"
 
         /** What [FailureCode]'s sentence calls "no answer came in time". */
         private const val NO_ANSWER = "deadline-exceeded"

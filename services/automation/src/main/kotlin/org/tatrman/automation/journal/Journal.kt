@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.workflow.Counting
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
@@ -367,6 +368,11 @@ class Journal(
                     aside(c, run, path, step, own, end, answer.evaluation, sealed = false)
                     return@readCommitted null
                 }
+            }
+            if (step.kind == WorkflowStep.DECIDE) {
+                // The model's verdict table has the rows of the latest entry, so the run's result has its decision too.
+                val row = checkNotNull(row(c, run, path)) { "the step $path was not entered" }
+                if (row.state == "started" && row.attempt > attempt) return@readCommitted null
             }
             val finished =
                 c.exec(

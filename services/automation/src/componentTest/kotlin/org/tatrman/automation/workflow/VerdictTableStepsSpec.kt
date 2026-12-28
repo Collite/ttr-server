@@ -27,7 +27,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
-import kotlin.io.path.writeText
 
 /** Compiled workflows that decide, with their verdicts in the model's own table: from the request to its rows. */
 class VerdictTableStepsSpec :
@@ -40,7 +39,6 @@ class VerdictTableStepsSpec :
             WorkflowRig.reset()
             sql("DROP SCHEMA IF EXISTS ${VerdictRuns.SCHEMA} CASCADE")
             dir = WorkflowBundles.compiledNow()
-            dir.resolve("automation/service_tables.ttrm").writeText(SERVICE_TABLES)
         }
         afterEach { dir.toFile().deleteRecursively() }
         afterSpec { sql("DROP SCHEMA IF EXISTS ${VerdictRuns.SCHEMA} CASCADE") }
@@ -247,10 +245,13 @@ class VerdictTableStepsSpec :
                         b.ended(run).text("status") shouldBe "done"
                         rows(run, "release_stock_block").map { it.substringBefore(" 0") } shouldContainExactly
                             listOf("verdicts 1", "verdicts 2")
+                        // The rows that were read back were deleted: their time compares equal.
                         b
                             .table(run)
                             .getValue("lost")
-                            .jsonArray.size shouldBe 1
+                            .jsonArray
+                            .map { it.jsonObject.text("outcome") } shouldBe
+                            listOf(if (lost == Answer.ROW_FAILED) "row_failed" else "no_answer")
                         b.rig.journal(run).first() shouldBe "verdicts finished ok - 1"
                     }
                     WorkflowRig.reset()
@@ -315,6 +316,69 @@ class VerdictTableStepsSpec :
             }
         }
 
+        "a request that comes after a later entry's rows is rolled back whole" {
+            val parts = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            served(parts) { b, door ->
+                fun put(
+                    run: UUID,
+                    block: Int,
+                    route: String,
+                    at: String,
+                ) = b.rig.execute(
+                    "INSERT INTO ${VerdictRuns.SCHEMA}.still_blocked_verdict " +
+                        "(run, step, block_id, ordinal, route, as_of, parameters_fp, run_as, written_at) " +
+                        "VALUES (?, 'verdict', ?, 0, ?, now(), 'f', 'svc', ?::timestamp)",
+                    run.toString(),
+                    block,
+                    route,
+                    at,
+                )
+                val left = mutableListOf<List<String>>()
+                parts.onRead = {
+                    // What an entry before this one left, and later what this one's request left.
+                    if (left.isEmpty()) put(it.run, 1, "earlier", "2026-01-02 03:04:05.000001")
+                    left += rows(it.run, "still_blocked")
+                }
+                door.onWrite = {
+                    if (door.requests.isEmpty()) {
+                        b.rig.execute("UPDATE automation.effects SET attempt = attempt + 1 WHERE run_id = ?", it.run)
+                        b.rig.execute(
+                            "DELETE FROM ${VerdictRuns.SCHEMA}.still_blocked_verdict WHERE run = ?",
+                            it.run.toString(),
+                        )
+                        put(it.run, 1, "later", "2026-01-02 03:04:05.000002")
+                        put(it.run, 2, "later", "2026-01-02 03:04:05.000002")
+                    }
+                }
+                val run = b.ask("decide_state", """{"block": 1}""")
+                b.ended(run).text("status") shouldBe "done"
+                left shouldBe
+                    listOf(
+                        listOf("verdict 1 0 earlier -"),
+                        listOf("verdict 1 0 later -", "verdict 2 0 later -"),
+                    )
+                door.requests.size shouldBe 2
+                rows(run, "still_blocked") shouldContainExactly listOf("verdict 1 0 active -")
+            }
+        }
+
+        "an entry that was overtaken after its request does not end the step" {
+            val parts = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "removed")))
+            served(parts) { b, door ->
+                door.onWritten = {
+                    if (door.requests.size == 1) {
+                        door.parts = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+                        b.rig.execute("UPDATE automation.effects SET attempt = attempt + 1 WHERE run_id = ?", it.run)
+                    }
+                }
+                val run = b.ask("decide_state", """{"block": 1}""")
+                val result = b.ended(run)
+                result.getValue("decisions").jsonArray.map { it.jsonObject.text("route") } shouldBe listOf("active")
+                rows(run, "still_blocked") shouldContainExactly listOf("verdict 1 0 active -")
+                door.requests.size shouldBe 2
+            }
+        }
+
         "a dry run decides, and leaves no row" {
             served(PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))) { b, door ->
                 val run = b.ask("decide_state", """{"block": 1}""", dry = true)
@@ -363,19 +427,6 @@ class VerdictTableStepsSpec :
     })
 
 private const val CEILING = 5_000
-
-/** The two tables that the service keeps beside the verdicts: a commit without them is refused. */
-private const val SERVICE_TABLES = """
-package hartland.automation
-model er
-def entity obligation { attributes: [
-    def attribute entity { type: text, isKey: true }, def attribute key { type: text, isKey: true },
-    def attribute kind { type: text, isKey: true }, def attribute state { type: text }
-] }
-def entity state_history { attributes: [
-    def attribute entity { type: text, isKey: true }, def attribute key { type: text, isKey: true }
-] }
-"""
 
 private val BLOCKS = listOf("block_id", "order_number", "state")
 private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")

@@ -39,6 +39,7 @@ import org.tatrman.translator.orchestrator.Translator
 import org.tatrman.translator.orchestrator.UnparseResult
 import org.tatrman.translator.params.SqlParam
 import org.tatrman.worker.v1.ResultBatch
+import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -57,9 +58,13 @@ class VerdictRuns(
     val answers = CopyOnWriteArrayList<Answer>()
     val requests: List<RunRequest> get() = writer.writes.toList()
 
-    /** Runs before each request. */
+    /** Runs before each request, when the writer has made it. */
     @Volatile
-    var onWrite: () -> Unit = {}
+    var onWrite: (DoorWrite) -> Unit = {}
+
+    /** Runs after each request that was answered. */
+    @Volatile
+    var onWritten: (DoorWrite) -> Unit = {}
 
     enum class Answer {
         DONE,
@@ -111,8 +116,8 @@ class VerdictRuns(
         if (read.island.endsWith("/verdicts")) door.read(read) else parts.read(read)
 
     override suspend fun write(write: DoorWrite): WriteResult {
-        onWrite()
-        return door.write(write)
+        onWrite(write)
+        return door.write(write).also { onWritten(write) }
     }
 
     companion object {
@@ -169,7 +174,12 @@ private class VerdictReads(
                         statement.executeQuery().use { rs ->
                             val columns =
                                 (1..rs.metaData.columnCount).map {
-                                    val type = if (rs.metaData.getColumnTypeName(it) == "text") "text" else "bigint"
+                                    val type =
+                                        when (rs.metaData.getColumnTypeName(it)) {
+                                            "text", "varchar" -> "text"
+                                            "timestamp" -> "timestamp"
+                                            else -> "bigint"
+                                        }
                                     ManifestColumn(rs.metaData.getColumnLabel(it), type)
                                 }
                             Table(
@@ -178,7 +188,17 @@ private class VerdictReads(
                                     while (rs.next()) {
                                         add(
                                             columns.mapIndexed { i, column ->
-                                                if (column.type == "text") rs.getString(i + 1) else rs.getLong(i + 1)
+                                                when (column.type) {
+                                                    "text" -> rs.getString(i + 1)
+                                                    // As the worker reads it: in the zone of its own machine.
+                                                    "timestamp" ->
+                                                        rs
+                                                            .getTimestamp(i + 1)
+                                                            .toInstant()
+                                                            .atOffset(ZoneOffset.UTC)
+                                                            .toLocalDateTime()
+                                                    else -> rs.getLong(i + 1)
+                                                }
                                             },
                                         )
                                     }

@@ -608,13 +608,18 @@ adds missing columns, removes nothing, and refuses a commit when a table of that
   written to for the entity, the step fails with `not-writable` and nothing is sent.
 - **A recipe of an older compiler** has a table without the columns `step` and `ordinal`. A workflow with it is
   `501 workflow_not_supported` until it is built again; with `verdicts.sink: direct` it is performed.
-- **How a step's rows are replaced.** The service reads the keys of the rows that the step has, and one request deletes them and inserts the
-  new ones, in one transaction. So a step that is entered again leaves exactly the rows of its last evaluation.
+- **How a step's rows are replaced.** The service reads the rows that the step has, and one request deletes them and inserts the
+  new ones, in one transaction. So a step that is entered again leaves exactly the rows of its last evaluation. A row is deleted only
+  as it was read, by its key and its `written_at`.
 - **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
   is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
   refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
-- **The table is a copy.** What was decided is in the run's result and in the ledger. The rows are written before the step ends, so a run that is
-  sealed in between has rows and no decision. Two live processes that both perform one step can leave the rows of the earlier one.
+- **The table is a copy of the journal.** The run's result and `automation.ops` say whether a decision of a run stands. The rows are
+  written before the step ends, so a run that was sealed in between, or whose step failed after it, can have rows of a decision that its
+  result does not have. Nothing takes them back; when the step is entered again, its new rows replace them.
+- **When two processes perform one step**, the later one ends it, and the request of the earlier one fails as soon as one of its
+  keys is in the table. Only when none is can it still be written: then the table has, beside all the rows of the later one, rows for
+  candidates that the later one did not decide.
 - **A dry run writes no rows.** Its decisions are in its result and its protocol.
 - **Numbers.** A decimal with more than 15 significant digits fails the step: the table could not be given it exactly.
 

@@ -146,14 +146,15 @@ class VerdictTableSpec :
                 }
 
         "the rows that the step has are deleted by their whole key, and the new ones inserted, in one request" {
-            val rig = Rig(TableDoor(listOf(listOf(1L, 0L), listOf(7L, 1L))))
+            val rig = Rig(TableDoor(listOf(listOf(1L, 0L, WRITTEN), listOf(7L, 1L, WRITTEN))))
             val kept = rig.replace(writing(listOf(row(1), row(2))))
             kept.failure shouldBe null
             kept.outcome() shouldBe "written"
 
             val read = rig.door.reads.single()
             read.sql shouldBe
-                "SELECT \"block_id\", \"ordinal\" FROM \"${NAME}_verdict\" WHERE \"run\" = :run AND \"step\" = :step"
+                "SELECT \"block_id\", \"ordinal\", CAST(\"written_at\" AS VARCHAR) AS \"written_at\" " +
+                "FROM \"${NAME}_verdict\" WHERE \"run\" = :run AND \"step\" = :step"
             read.bindings.mapValues { it.value.value } shouldBe
                 mapOf("run" to scope.run.toString(), "step" to "each/verdict")
             read.storage shouldBe "automation_db"
@@ -168,7 +169,13 @@ class VerdictTableSpec :
             rows.map { it.target.schemaCode to it.target.name }.distinct() shouldBe
                 listOf(SchemaCode.ER to "${NAME}_verdict")
             write.where(0) shouldBe
-                mapOf("run" to "${scope.run}", "step" to "each/verdict", "block_id" to "1", "ordinal" to "0")
+                mapOf(
+                    "run" to "${scope.run}",
+                    "step" to "each/verdict",
+                    "block_id" to "1",
+                    "ordinal" to "0",
+                    "written_at" to "2026-01-02T03:04:07.120001",
+                )
             write.where(1).getValue("block_id") shouldBe "7"
             write.values(2) shouldBe
                 mapOf(
@@ -216,7 +223,7 @@ class VerdictTableSpec :
         }
 
         "an evaluation without rows clears what an entry before it left" {
-            val rig = Rig(TableDoor(listOf(listOf(1L, 0L))))
+            val rig = Rig(TableDoor(listOf(listOf(1L, 0L, WRITTEN))))
             rig.replace(writing(emptyList())).failure shouldBe null
             rig.door.writes
                 .single()
@@ -227,7 +234,7 @@ class VerdictTableSpec :
         "a send after a lost answer reads again, so a request that was committed is replaced" {
             val door = TableDoor()
             door.answers += {
-                door.rows = listOf(listOf(1L, 0L))
+                door.rows = listOf(listOf(1L, 0L, WRITTEN))
                 throw DoorWriteFailure.Unknown("worker_stream_failed", "gone")
             }
             val rig = Rig(door)
@@ -307,7 +314,7 @@ class VerdictTableSpec :
 
         "keys that may not be all there are fail the step" {
             for ((rig, why) in listOf(
-                Rig(TableDoor(listOf(listOf(1L, 0L), listOf(2L, 0L))), ceiling = 2) to "the ceiling",
+                Rig(TableDoor(listOf(listOf(1L, 0L, WRITTEN), listOf(2L, 0L, WRITTEN))), ceiling = 2) to "the ceiling",
                 Rig(TableDoor(warnings = setOf("top_n_applied"))) to "a cut",
                 Rig(TableDoor(warnings = setOf("security_predicate_applied"))) to "a row policy",
             )) {
@@ -369,6 +376,9 @@ class VerdictTableSpec :
     })
 
 private const val NAME = "release_payment_block"
+
+/** A time as PostgreSQL casts it to text. */
+private const val WRITTEN = "2026-01-02 03:04:07.120001"
 
 /** A door to one verdict table: [rows] are the keys it reads. */
 private class TableDoor(
