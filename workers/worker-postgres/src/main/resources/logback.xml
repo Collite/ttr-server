@@ -1,8 +1,8 @@
 <configuration>
     <!--
       LOG_LEVEL env var controls verbosity of OUR code + the gRPC call interceptors.
-      Default INFO: every incoming RPC is logged with its full payload.
-      Set LOG_LEVEL=DEBUG to additionally see outgoing gRPC calls pre/post-flight.
+      Default INFO: every incoming RPC is logged by method (no payload).
+      Set LOG_LEVEL=DEBUG to additionally log requests and answers (secrets and values masked) and outgoing gRPC calls.
       Library loggers (hikari, arrow) stay pinned below to keep noise out of the default view.
     -->
     <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
@@ -23,9 +23,9 @@
         <appender-ref ref="OTEL"/>
     </root>
 
-    <logger name="org.tatrman.worker.postgres" level="${LOG_LEVEL:-DEBUG}"/>
-    <logger name="grpc.in" level="${LOG_LEVEL:-DEBUG}"/>
-    <logger name="grpc.out" level="${LOG_LEVEL:-DEBUG}"/>
+    <logger name="org.tatrman.worker.postgres" level="${LOG_LEVEL:-INFO}"/>
+    <logger name="grpc.in" level="${LOG_LEVEL:-INFO}"/>
+    <logger name="grpc.out" level="${LOG_LEVEL:-INFO}"/>
 
     <!-- Libraries: pinned, immune to LOG_LEVEL / root DEBUG. -->
     <logger name="com.zaxxer.hikari" level="INFO"/>

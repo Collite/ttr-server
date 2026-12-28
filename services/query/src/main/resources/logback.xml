@@ -17,10 +17,10 @@
         <appender-ref ref="OTEL"/>
     </root>
 
-    <logger name="org.tatrman.query" level="${LOG_LEVEL:-DEBUG}"/>
+    <logger name="org.tatrman.query" level="${LOG_LEVEL:-INFO}"/>
     <!-- gRPC interceptor loggers: request/response CONTENT (in-band errors live here). -->
-    <logger name="grpc.in" level="${LOG_LEVEL:-DEBUG}"/>
-    <logger name="grpc.out" level="${LOG_LEVEL:-DEBUG}"/>
+    <logger name="grpc.in" level="${LOG_LEVEL:-INFO}"/>
+    <logger name="grpc.out" level="${LOG_LEVEL:-INFO}"/>
 
     <!-- Libraries: pinned so HTTP/2 frame DEBUG (PING/HEADERS/DATA) doesn't flood.
          grpc bundles a *shaded* netty whose logger is io.grpc.netty.shaded.io.grpc.netty.*
