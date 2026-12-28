@@ -19,11 +19,11 @@ outside this repo could notice is in.
 - **`automation`: a preview's refresh can have roles of its own, and a service can refresh a preview for the person who made
   the change.** The new `previews.refreshRoles` (`AUTOMATION_PREVIEWS_REFRESH_ROLES`, in the chart
   `automation.previews.refreshRoles`) says who may call `POST /automation/refresh?branch=…`; `auth.refreshRoles` then gates the served
-  bundle alone. Unset, nothing changes for a person. With a service's token, until now always `403 refresh-forbidden`, the
-  preview authority is asked whose the change is, and the preview is that person's; the service cannot read it. It needs a
-  preview authority that answers a question without a `person`. A field of its answer that the service does not know no
-  longer fails the refresh. **The person whose preview it is now sees and uses it without a refresh role**; until now that asked
-  one too. More in the [reference](docs/reference/units/automation.md#who-refreshes-what).
+  bundle alone. Unset, the roles of `auth.refreshRoles` refresh both, as before. With a service's token, until now always
+  `403 refresh-forbidden`, the preview authority is asked whose the change is, and the preview is that person's; the service
+  cannot read it. It needs a preview authority that answers a question without a `person`. A field of its answer that the
+  service does not know no longer fails the refresh. **The person whose preview it is now sees and uses it without a refresh
+  role**; until now that asked one too. More in the [reference](docs/reference/units/automation.md#who-refreshes-what).
 - **`automation`: a recipe can be asked for by itself.** `POST /automation/requests` takes `recipe` in place of `workflow`, for a
   recipe with a deployment of its own and a grant on `recipe:`. The key has all of the recipe's key columns, or is empty for
   every candidate. The result has `recipe` in place of `workflow` and no `returned`. More in the

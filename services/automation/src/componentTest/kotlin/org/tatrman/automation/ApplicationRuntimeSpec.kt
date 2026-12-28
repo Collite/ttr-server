@@ -597,7 +597,7 @@ class ApplicationRuntimeSpec :
                     serving = serving,
                 ) { _ ->
                     val studio = realm.service(clientId = "studio", roles = listOf("analysts"))
-                    val maya = realm.person(roles = listOf("analysts"))
+                    val maya = realm.person(roles = emptyList())
 
                     suspend fun previews(token: String) =
                         Json
