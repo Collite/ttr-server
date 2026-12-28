@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -27,6 +28,7 @@ import org.tatrman.automation.bundle.LoadedRecipe
 import org.tatrman.automation.bundle.ManifestRecipe
 import org.tatrman.automation.bundle.ManifestFingerprints
 import org.tatrman.automation.bundle.ManifestVerdictSchema
+import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.Registry
 import org.tatrman.automation.bundle.RegistryCell
 import org.tatrman.automation.bundle.Staleness
@@ -47,7 +49,8 @@ import org.tatrman.ttr.metadata.model.WorldDeployment
  * fields a later stage fills are present now as `null` / empty (`approved` until P2, `connectors` until S3.1),
  * so the Studio contract reads one shape throughout. [modelDrift] (T6) = Metadata serves another commit of the
  * model than the served bundle's (null = not known). With `?bundle=<id>`, [bundle] names the caller's exact
- * preview and its lists describe that preview. [served] still names the shared served bundle.
+ * preview and its lists describe that preview. [served] still names the shared served bundle. [workflows] has the
+ * deployments of workflows and of single recipes; [deployments] and [recipes] are of programs.
  */
 @Serializable
 data class Descriptor(
@@ -57,6 +60,7 @@ data class Descriptor(
     val recipes: List<RecipeDescriptor>,
     val programs: List<ProgramDescriptor>,
     val deployments: List<DeploymentDescriptor>,
+    val workflows: List<WorkflowDeploymentDescriptor>,
     val connectors: List<JsonObject>,
     val registry: List<RegistryCell>,
     val modelDrift: Boolean?,
@@ -126,6 +130,34 @@ data class DeploymentDescriptor(
     val stale: Boolean,
     val granted: Boolean,
     val fingerprint: String,
+)
+
+/** A deployment of a workflow or of a single recipe, with everything that must be approved for a run of it. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class WorkflowDeploymentDescriptor(
+    val deployment: String,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val workflow: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val recipe: String? = null,
+    val asks: List<AskedApproval>,
+)
+
+/**
+ * One approval as admission asks for it. [served] is written only when it is false: the bundle does not serve this piece
+ * as its user names it. A piece that is not there at all has no [fingerprint].
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class AskedApproval(
+    val objectKind: String,
+    @SerialName("object") val obj: String,
+    val kind: String,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val fingerprint: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val served: Boolean = true,
 )
 
 /** `GET /automation/recipes/{r}`: the manifest's recipe object, its approvals (P2) and the verdict schema. */
@@ -307,6 +339,7 @@ suspend fun describe(
                 ?.map { d ->
                     deploymentOf(bundle, d, runAs, caller, Staleness.of(bundle, d.qname.name, approvals).stale)
                 }.orEmpty(),
+        workflows = bundle?.let(::workflowsOf).orEmpty(),
         connectors = emptyList(),
         registry = bundle?.let { sources.registry.grid(it) }.orEmpty(),
         modelDrift = served?.let { sources.metadata?.drift(it.commit) },
@@ -316,6 +349,31 @@ suspend fun describe(
         bundle = preview?.id,
     )
 }
+
+private fun workflowsOf(bundle: Bundle): List<WorkflowDeploymentDescriptor> =
+    bundle.worlds.values
+        .flatMap { it.workflowDeployments }
+        .map { d ->
+            WorkflowDeploymentDescriptor(
+                deployment = d.qname.name,
+                workflow = d.workflow,
+                recipe = d.recipe,
+                asks =
+                    NeededApprovals.ofDeployment(d, bundle).map {
+                        // The values are a workflow's or a recipe's; every other kind is an object's own.
+                        val owner = if (it.kind == VALUES) bundle.pieces[it.name]?.manifest?.kind else null
+                        AskedApproval(
+                            objectKind = owner ?: it.kind,
+                            obj = it.name,
+                            kind = it.kind,
+                            fingerprint = it.fingerprint.ifEmpty { null },
+                            served = it.served,
+                        )
+                    },
+            )
+        }
+
+private const val VALUES = "values"
 
 private fun recipeOf(r: LoadedRecipe): RecipeDescriptor =
     RecipeDescriptor(
