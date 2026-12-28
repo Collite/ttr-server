@@ -111,6 +111,9 @@ object FailureTexts {
             "procedure_plan_changed" to "the call was changed on its way, and was not made",
             "procedure_request_invalid" to "the call carried what a procedure call cannot have",
             "procedure_not_decided" to "the policy gave no decision on the call",
+            "row_writes_principal" to "the run's identity may not write rows",
+            "write_under_row_policy" to "rows cannot be written where a row policy holds",
+            "connection_read_only" to "the connection of this storage takes no rows",
         )
 
     fun of(code: String?): String {

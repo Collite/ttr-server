@@ -16,6 +16,12 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the verdicts of a workflow go to the model's verdict table.** With `verdicts.sink: door`, the default, a workflow with a
+  `decide` is no longer answered `501`: its verdicts are written through `query`, as the run's identity, to the table of
+  `<recipe>_verdict`, which the service creates. It needs a read and a write route for that storage
+  (`AUTOMATION_DOOR_ROUTES`, `AUTOMATION_DOOR_WRITE_ROUTES`) and recipes built with compiler 0.23.2 or later. **A table of that name from an earlier version has another key, and a commit is
+  refused while it is there**: drop or rename it before the update. `verdicts.sink: direct` works as before. More in the
+  [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`automation`: a workflow can write, by a stored procedure.** A `call` of an operation of the kind `procedure` is no longer answered
   `501` when it writes. It goes through `query`, where the policy decides; the result's `effects` say what became of it. **Set
   `AUTOMATION_DOOR_PROCEDURE_ROUTES`** (in the chart `door.procedureRoutes`) for each database that is written to: without an entry

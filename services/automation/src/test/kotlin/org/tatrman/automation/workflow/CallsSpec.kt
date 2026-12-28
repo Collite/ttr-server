@@ -12,6 +12,7 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.RunIdentity
 import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.journal.VerdictTable
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.ReadResult
@@ -170,11 +171,18 @@ class CallsSpec :
 
             fun lacks(
                 workflow: String,
-                direct: Boolean = true,
+                decides: Boolean = true,
                 bundle: Bundle = served,
+                table: VerdictTable? = null,
             ): String? {
                 val piece = bundle.pieces.getValue(workflow)
-                val decide = DecideStep(Decisions(NoDoor, 1, 1), NO_STAGING, Duration.ofSeconds(1)).takeIf { direct }
+                val decide =
+                    DecideStep(
+                        Decisions(NoDoor, 1, 1),
+                        NO_STAGING,
+                        Duration.ofSeconds(1),
+                        table,
+                    ).takeIf { decides }
                 return ServicePerformers(QueryCall(NoDoor, emptySet(), NO_STAGING, 1), CallDefaults(), decide)
                     .within(bundle)
                     .lacks(piece, piece.steps.first { it.kind == "decide" })
@@ -192,8 +200,18 @@ class CallsSpec :
                 "the recipe switch_block decides by a switch of its own, and only a rule set can be performed yet"
             lacks("decide_typed") shouldBe "the recipe release_comment_block asks an LLM, and none can be asked yet"
             lacks("decide_given") shouldBe "the recipe missing_given is given a set, and no step reads a set yet"
-            lacks("decide_state", direct = false) shouldBe
-                "its verdicts would be written through the door (verdicts.sink), which cannot be done yet"
+            lacks("decide_state", decides = false) shouldBe "nothing says where its verdicts go"
+            val table = VerdictTable(NoDoor, { _, _ -> true }, emptySet(), 1)
+            val older =
+                WorkflowBundles.compiledNow().also { dir ->
+                    dir.resolve(WorkflowBundles.manifest("still_blocked")).let {
+                        it.writeText(it.readText().replace("\"name\": \"step\"", "\"name\": \"gone\""))
+                    }
+                }
+            lacks("decide_state", bundle = WorkflowBundles.load(older), table = table) shouldBe
+                "the recipe still_blocked has a verdict table without a place for each step's rows: " +
+                "build it with a newer compiler"
+            lacks("decide_state", bundle = WorkflowBundles.load(older)) shouldBe null
             val ofSet = WorkflowBundles.compiledNow()
             ofSet.resolve(WorkflowBundles.manifest("decide_state")).let {
                 it.writeText(it.readText().replace("\"block_id\": \"request.block\"", "\"block_id\": \"request.gone\""))

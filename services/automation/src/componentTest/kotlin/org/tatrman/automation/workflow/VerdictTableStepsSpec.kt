@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.journal.VerdictTable
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.query
+import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.runner.PartsDoor
+import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.automation.workflow.VerdictRuns.Answer
+import org.tatrman.automation.writer.Ddl
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.util.UUID
+import kotlin.io.path.writeText
+
+/** Compiled workflows that decide, with their verdicts in the model's own table: from the request to its rows. */
+class VerdictTableStepsSpec :
+    StringSpec({
+        lateinit var dir: Path
+        val ds = LedgerTestDb.ready().getDataSource()
+
+        fun sql(text: String) = ds.readCommitted { it.exec(text) }
+        beforeEach {
+            WorkflowRig.reset()
+            sql("DROP SCHEMA IF EXISTS ${VerdictRuns.SCHEMA} CASCADE")
+            dir = WorkflowBundles.compiledNow()
+            dir.resolve("automation/service_tables.ttrm").writeText(SERVICE_TABLES)
+        }
+        afterEach { dir.toFile().deleteRecursively() }
+        afterSpec { sql("DROP SCHEMA IF EXISTS ${VerdictRuns.SCHEMA} CASCADE") }
+
+        fun served(
+            parts: PartsDoor,
+            routes: Set<String> = VerdictRuns.ROUTES,
+            longest: Duration = Duration.ofSeconds(60),
+            block: (BundleReplica, VerdictRuns) -> Unit,
+        ) {
+            sql(
+                "CREATE OR REPLACE FUNCTION automation.as_caller() RETURNS trigger LANGUAGE plpgsql AS " +
+                    "'BEGIN NEW.deployment := ''release_blocked_order''; NEW.mode := ''caller''; RETURN NEW; END'",
+            )
+            sql(
+                "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
+                    "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
+            )
+            lateinit var replica: BundleReplica
+            val door = VerdictRuns(parts) { checkNotNull(replica.bundles.served) }
+            val staging = LocalStagingStore(Files.createTempDirectory("verdict-table"))
+            val table = VerdictTable(door, ds, routes, CEILING)
+            val decide = DecideStep(Decisions(door, CEILING, 4_000_000), staging, longest, table)
+            val performers = ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
+            try {
+                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers).use {
+                    replica = it
+                    Ddl(ds, { listOf(VerdictRuns.SCHEMA) }).refresh(it.refresh())
+                    it.rig.engine.start()
+                    block(it, door)
+                }
+            } finally {
+                sql("DROP FUNCTION automation.as_caller() CASCADE")
+            }
+        }
+
+        fun BundleReplica.ask(
+            workflow: String,
+            key: String,
+            id: String = "one",
+            dry: Boolean = false,
+        ): UUID =
+            rig.runs
+                .request(
+                    WorkflowRig.CALLER,
+                    """{"workflow": "$workflow", "requestId": "$id", "key": $key${if (dry) """, "dryRun": true""" else ""}}""",
+                ).id
+
+        /** `step key ordinal route refused` per row of the verdict table of [recipe]. */
+        fun rows(
+            run: UUID,
+            recipe: String,
+            key: String = "block_id",
+        ): List<String> =
+            ds.readCommitted { c ->
+                c.query(
+                    "SELECT concat_ws(' ', step, \"$key\", ordinal, coalesce(route, '-'), coalesce(refused, '-')) " +
+                        "FROM ${VerdictRuns.SCHEMA}.${recipe}_verdict WHERE run = ? ORDER BY step, \"$key\", ordinal",
+                    run.toString(),
+                ) { it.getString(1) }
+            }
+
+        fun BundleReplica.table(run: UUID): JsonObject =
+            rig
+                .protocol(run)
+                .first { "verdictTable" in it }
+                .getValue("verdictTable")
+                .jsonObject
+
+        fun BundleReplica.inLedger() =
+            rig.rows("SELECT count(*) FROM automation.verdict_rows") { it.getInt(1) }.single()
+
+        /** The first end of the step `verdict`, or `verdicts`, is lost: its process enters the step again. */
+        fun losingTheEnd(block: () -> Unit) {
+            sql("CREATE SEQUENCE automation.lost")
+            sql(
+                "CREATE FUNCTION automation.lose() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN " +
+                    "IF nextval(''automation.lost'') = 1 THEN RAISE EXCEPTION ''lost''; END IF; RETURN NEW; END'",
+            )
+            sql(
+                "CREATE TRIGGER lose BEFORE UPDATE ON automation.effects FOR EACH ROW " +
+                    "WHEN (NEW.state = 'finished' AND NEW.step_path LIKE 'verdict%') EXECUTE FUNCTION automation.lose()",
+            )
+            try {
+                block()
+            } finally {
+                sql("DROP FUNCTION automation.lose() CASCADE")
+                sql("DROP SEQUENCE automation.lost")
+            }
+        }
+
+        /** The run's result, with every wait of the engine's between two tries cut short. */
+        fun BundleReplica.ended(
+            run: UUID,
+            within: Duration = Duration.ofSeconds(40),
+        ): JsonObject =
+            await("run $run is sealed", within) {
+                rig.execute(
+                    "UPDATE engine.act_ru_job SET duedate_ = NULL WHERE type_ <> 'timer' AND retries_ > 0 " +
+                        "AND lock_owner_ IS NULL AND duedate_ > clock_timestamp()",
+                )
+                rig.result(run)
+            }
+
+        "a decision with a key leaves one row, with all its columns, and none in the ledger" {
+            val parts =
+                PartsDoor(
+                    PAYMENT_BLOCKS to listOf(listOf(1L, 10L, "active", 7L)),
+                    INVOICES to listOf(listOf(1L, 7L, 100L, "90.10".toBigDecimal())),
+                )
+            served(parts) { b, door ->
+                val run = b.ask("decide_payment", """{"block": 1}""")
+                val result = b.ended(run)
+                withClue("$result") { result.text("status") shouldBe "done" }
+                rows(run, "release_payment_block") shouldContainExactly listOf("verdict 1 0 keep -")
+                val row =
+                    b.rig
+                        .rows(
+                            "SELECT v.verdict_reason, v.amount_owed::text, v.run_as, v.parameters_fp, " +
+                                "v.as_of = r.started_at AT TIME ZONE 'UTC', " +
+                                "abs(extract(epoch FROM v.written_at - clock_timestamp() AT TIME ZONE 'UTC')) < 60 " +
+                                "FROM ${VerdictRuns.SCHEMA}.release_payment_block_verdict v " +
+                                "JOIN automation.runs r ON r.id::text = v.run",
+                        ) { rs -> (1..6).map { rs.getObject(it) } }
+                        .single()
+                row[0] shouldBe "1 overdue invoices, 90.10 owed"
+                "${row[1]}".toBigDecimal().compareTo("90.10".toBigDecimal()) shouldBe 0
+                row[2] shouldBe WorkflowRig.CALLER.principal
+                row[3] shouldBe
+                    b.bundles.served!!
+                        .pieces
+                        .getValue("release_payment_block")
+                        .manifest.fingerprints.values
+                withClue("as_of is the run's start, in UTC") { row[4] shouldBe true }
+                withClue("written_at is now, in UTC") { row[5] shouldBe true }
+                b.table(run).text("outcome") shouldBe "written"
+                b.inLedger() shouldBe 0
+                door.requests.size shouldBe 1
+            }
+        }
+
+        "every candidate has its row, a refused one too, and every matching row of a candidate" {
+            val parts =
+                PartsDoor(
+                    LINES to listOf(listOf(1L, 5L, 1L), listOf(2L, 5L, 2L)),
+                    LIMITS to listOf(listOf(1L, 6L, 9L)),
+                    BLOCKS to listOf(listOf(1L, 95000L, "active")),
+                )
+            served(parts) { b, _ ->
+                val run = b.ask("decide_lines", """{"order": 3}""")
+                b.ended(run).text("status") shouldBe "partial"
+                rows(run, "line_fits", "line_id").let {
+                    it.size shouldBe 2
+                    it.first() shouldContain "verdicts 1 0 "
+                    it.last() shouldContain "verdicts 2 0 - {\"reason\":\"missing_input\""
+                }
+                val notices = b.ask("decide_notices", """{"block": 1}""", "notices")
+                b.ended(notices).text("status") shouldBe "done"
+                rows(notices, "notify_block") shouldContainExactly
+                    listOf("notices 1 0 desk -", "notices 1 1 warehouse -", "notices 1 2 export -")
+            }
+        }
+
+        "a step that is entered again and finds fewer candidates leaves exactly its own rows" {
+            val all = listOf(listOf(1L, 10L, "active", null), listOf(2L, 20L, "active", true))
+            val first = PartsDoor(STOCK_BLOCKS to all, MISSING to emptyList())
+            val second = PartsDoor(STOCK_BLOCKS to all.take(1), MISSING to emptyList())
+            losingTheEnd {
+                served(first) { b, door ->
+                    // The first request to the table is the end of the first evaluation.
+                    door.onWrite = { door.parts = second }
+                    val run = b.ask("decide_blocks", """{"order": 10}""")
+                    b.ended(run).text("status") shouldBe "done"
+                    b.rig.journal(run).first() shouldBe "verdicts finished ok - 2"
+                    door.requests.size shouldBe 2
+                    rows(run, "release_stock_block") shouldContainExactly listOf("verdicts 1 0 release -")
+                }
+            }
+        }
+
+        "two steps that ask one recipe keep their rows apart" {
+            served(PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active"), listOf(2L, 20L, "removed")))) { b, _ ->
+                val run = b.ask("decide_twice", """{"block": 1}""")
+                val result = b.ended(run)
+                withClue("$result") { result.text("status") shouldBe "done" }
+                rows(run, "still_blocked") shouldContainExactly
+                    listOf("again 1 0 active -", "verdict 1 0 active -")
+            }
+        }
+
+        "after a lost answer there is one row for each candidate, whether or not the request was committed" {
+            for (lost in listOf(
+                Answer.LOST_AFTER_COMMIT,
+                Answer.QUERY_LOST_AFTER_COMMIT,
+                Answer.LOST_BEFORE,
+                Answer.UNAVAILABLE,
+                Answer.ROW_FAILED,
+            )) {
+                withClue("$lost") {
+                    val blocks = listOf(listOf(1L, 10L, "active", null), listOf(2L, 20L, "active", true))
+                    served(PartsDoor(STOCK_BLOCKS to blocks, MISSING to emptyList())) { b, door ->
+                        door.answers += lost
+                        val run = b.ask("decide_blocks", """{"order": 10}""", "$lost")
+                        b.ended(run).text("status") shouldBe "done"
+                        rows(run, "release_stock_block").map { it.substringBefore(" 0") } shouldContainExactly
+                            listOf("verdicts 1", "verdicts 2")
+                        b
+                            .table(run)
+                            .getValue("lost")
+                            .jsonArray.size shouldBe 1
+                        b.rig.journal(run).first() shouldBe "verdicts finished ok - 1"
+                    }
+                    WorkflowRig.reset()
+                }
+            }
+        }
+
+        "without an answer the step fails when its time is over, and says nothing of the place" {
+            val parts = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            served(parts, longest = Duration.ofSeconds(2)) { b, door ->
+                repeat(20) { door.answers += Answer.LOST_BEFORE }
+                val run = b.ask("decide_state", """{"block": 1}""")
+                val result = b.ended(run)
+                result.text("status") shouldBe "failed"
+                result.getValue("failure").jsonObject.text("message") shouldContain "no answer came in time"
+                "$result" shouldNotContain "db1"
+                b.table(run).text("outcome") shouldBe "no_answer"
+                rows(run, "still_blocked").shouldBeEmpty()
+            }
+        }
+
+        "a row that fails twice and a refusal of the policy fail the step, and leave no row" {
+            for ((answers, code) in listOf(
+                listOf(Answer.ROW_FAILED, Answer.ROW_FAILED) to "worker_execution_failed",
+                listOf(Answer.REFUSED) to "access_denied",
+            )) {
+                withClue(code) {
+                    served(PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))) { b, door ->
+                        door.answers += answers
+                        val run = b.ask("decide_state", """{"block": 1}""", code)
+                        val failure = b.ended(run).getValue("failure").jsonObject
+                        failure.text("message") shouldContain code
+                        door.answers.shouldBeEmpty()
+                        rows(run, "still_blocked").shouldBeEmpty()
+                        b.table(run).text("outcome") shouldBe "not_written"
+                    }
+                    WorkflowRig.reset()
+                }
+            }
+        }
+
+        "an entry that another one has overtaken sends nothing" {
+            val parts = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            served(parts) { b, door ->
+                val sent = mutableListOf<Int>()
+                parts.onRead = {
+                    sent += door.requests.size
+                    // Another process entered the step meanwhile.
+                    if (sent.size == 1) {
+                        b.rig.execute("UPDATE automation.effects SET attempt = attempt + 1 WHERE run_id = ?", it.run)
+                    }
+                }
+                val run = b.ask("decide_state", """{"block": 1}""")
+                b.ended(run).text("status") shouldBe "done"
+                withClue("nothing was sent before the second evaluation") { sent shouldBe listOf(0, 0) }
+                door.requests.size shouldBe 1
+                rows(run, "still_blocked") shouldContainExactly listOf("verdict 1 0 active -")
+                b.rig
+                    .rows("SELECT error FROM automation.effects WHERE run_id = ? AND step_path = 'verdict'", run) {
+                        it.getString(1)
+                    }.single() shouldBe null
+            }
+        }
+
+        "a dry run decides, and leaves no row" {
+            served(PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))) { b, door ->
+                val run = b.ask("decide_state", """{"block": 1}""", dry = true)
+                val result = b.ended(run)
+                result.getValue("decisions").jsonArray.size shouldBe 1
+                door.requests.shouldBeEmpty()
+                rows(run, "still_blocked").shouldBeEmpty()
+                b.inLedger() shouldBe 0
+            }
+        }
+
+        "without a write route the step fails, and nothing is asked of the table" {
+            served(PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active"))), routes = emptySet()) { b, door ->
+                val run = b.ask("decide_state", """{"block": 1}""")
+                b
+                    .ended(run)
+                    .getValue("failure")
+                    .jsonObject
+                    .text("message") shouldContain "not-writable"
+                door.requests.shouldBeEmpty()
+            }
+        }
+
+        "a table with another key refuses the commit" {
+            sql("CREATE SCHEMA ${VerdictRuns.SCHEMA}")
+            sql(
+                "CREATE TABLE ${VerdictRuns.SCHEMA}.still_blocked_verdict (run text, block_id integer, route text, " +
+                    "PRIMARY KEY (run, block_id, route))",
+            )
+            shouldThrow<AutomationException> {
+                Ddl(ds, { listOf(VerdictRuns.SCHEMA) }).refresh(WorkflowBundles.load(dir))
+            }.message!! shouldContain "destructive primary key change ${VerdictRuns.SCHEMA}.still_blocked_verdict"
+        }
+
+        "a thousand candidates, and the same entered again" {
+            val blocks = (1L..1000L).map { listOf(it, 10L, "active", true) }
+            losingTheEnd {
+                served(PartsDoor(STOCK_BLOCKS to blocks, MISSING to emptyList())) { b, door ->
+                    val run = b.ask("decide_blocks", """{"order": 10}""")
+                    b.ended(run, Duration.ofSeconds(90)).text("status") shouldBe "done"
+                    door.requests.size shouldBe 2
+                    rows(run, "release_stock_block").size shouldBe 1000
+                }
+            }
+        }
+    })
+
+private const val CEILING = 5_000
+
+/** The two tables that the service keeps beside the verdicts: a commit without them is refused. */
+private const val SERVICE_TABLES = """
+package hartland.automation
+model er
+def entity obligation { attributes: [
+    def attribute entity { type: text, isKey: true }, def attribute key { type: text, isKey: true },
+    def attribute kind { type: text, isKey: true }, def attribute state { type: text }
+] }
+def entity state_history { attributes: [
+    def attribute entity { type: text, isKey: true }, def attribute key { type: text, isKey: true }
+] }
+"""
+
+private val BLOCKS = listOf("block_id", "order_number", "state")
+private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
+private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")
+private val LINES = listOf("line_id", "quantity", "item")
+private val LIMITS = listOf("line_id", "low", "high")
+private val STOCK_BLOCKS = listOf("block_id", "order_number", "state", "substitute_agreed")
+private val MISSING = listOf("block_id", "line_id", "short_quantity")
