@@ -21,8 +21,8 @@ outside this repo could notice is in.
   with them. The rendering of a request or an answer stops at the cut, and the end of the line gives the message's size in
   bytes. What is masked and what is not is in the [reference](docs/reference/libraries.md#the-call-log).
 - **`LOG_LEVEL` defaults to INFO** in `automation`, `chrono`, `dispatch`, `geo`, `grounding-mcp`, `money`, `query`, `translate`,
-  `validate`, `worker-mssql` and `worker-postgres`. It is the level of a service's own log and of its call log. A
-  word that is no level counts as INFO, in `resolver` too.
+  `validate`, `worker-mssql` and `worker-postgres`. It is the level of a service's own log, of its call log
+  and of the libraries in it that have no level of their own. A word that is no level counts as INFO, in `resolver` too.
 - **`automation`: a write without a workflow.** `POST /automation/operations/{operation}/call` performs one operation of the model, and
   `POST /automation/raw/procedure` a procedure that no model names. They need the client roles `guarded-write` and `raw-write` of the
   client that `auth.audience` names; without `auth.audience` every such call is `403`. The answer has what became of the write and what the

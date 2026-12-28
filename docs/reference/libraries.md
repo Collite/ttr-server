@@ -330,7 +330,7 @@ installs).
 
 The services take the level of the call log from `LOG_LEVEL`: `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `OFF`.
 Where it is not set, or is none of these, it is INFO. `LOG_LEVEL` is also the level of the service's own log, so its
-DEBUG lines need `LOG_LEVEL=DEBUG` too.
+DEBUG lines need `LOG_LEVEL=DEBUG` too; so do the DEBUG lines of the libraries in it.
 
 At DEBUG a request and an answer are one line of protobuf text each. The rendering stops at the cut, and the end of a
 cut line says how many bytes the message has.

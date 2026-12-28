@@ -43,6 +43,8 @@ class LogLevelDefaultTest :
                 levels(file, loggers, set = "WARNING") shouldBe all(Level.INFO)
                 levels(file, loggers, set = "DEBUG") shouldBe all(Level.DEBUG)
                 levels(file, loggers, set = "warn") shouldBe all(Level.WARN)
+                // a library without a rule of its own
+                levels(file, listOf("some.library"), set = null) shouldBe mapOf("some.library" to Level.INFO)
             }
         }
     }) {
