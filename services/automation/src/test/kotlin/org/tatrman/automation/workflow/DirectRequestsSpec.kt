@@ -177,6 +177,25 @@ class DirectRequestsSpec :
                 "action_id"
         }
 
+        "a code is written as the number it is, or it could never be the one that comes back" {
+            for (code in listOf("00", "01", "-0", "-01", "+1", "1.0", "2147483648", "-2147483649", "")) {
+                invalid(code) { raw("returns" to json("""{"$code": "done"}""")) } shouldContain "is no code"
+            }
+            for (code in listOf("0", "7", "-7", "10", "2147483647", "-2147483648")) {
+                raw("returns" to json("""{"$code": "done"}""")).returns.keys shouldBe setOf(code)
+            }
+        }
+
+        "two arguments that a database could take for one are refused, the one that takes the key above all" {
+            for ((args, key) in listOf(
+                """{"k": null, "K": "mine"}""" to JsonPrimitive("k"),
+                """{"K": "mine", "k": null}""" to JsonPrimitive("k"),
+                """{"block_id": 7, "Block_Id": 8}""" to null,
+            )) {
+                invalid(args) { raw("args" to json(args), "idempotency" to key) } shouldContain "differ only"
+            }
+        }
+
         "what was kept of a raw body is read as the body was" {
             val first = raw()
             val again = RawRequest.stored(first.content)

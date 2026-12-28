@@ -43,7 +43,7 @@ class TwoStartersSpec :
                             holder.rollback()
                         }
                         // V18…V28 by one of them, nothing by the other.
-                        starts.map { it.get(60, TimeUnit.SECONDS) } shouldContainExactlyInAnyOrder listOf(10, 0)
+                        starts.map { it.get(60, TimeUnit.SECONDS) } shouldContainExactlyInAnyOrder listOf(11, 0)
                     }
                     // A process that ends between two commits would leave a migration without its row.
                     plain.connection.use { c ->

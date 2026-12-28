@@ -79,7 +79,7 @@ internal class RawRequest private constructor(
         private val FIELDS =
             setOf("world", "connection", "procedure", "args", "outs", "code", "returns", "onError", "idempotency")
         private val ON_ERROR = setOf("not_confirmed", "refused")
-        private val CODE = Regex("-?[0-9]{1,10}")
+        private val CODE = Regex("0|-?[1-9][0-9]{0,9}")
 
         fun parse(body: String): RawRequest = of(DirectBody.of(body, FIELDS))
 
@@ -89,6 +89,9 @@ internal class RawRequest private constructor(
         private fun of(body: DirectBody): RawRequest =
             body.run {
                 val args = args()
+                args.keys.groupBy { it.lowercase() }.values.firstOrNull { it.size > 1 }?.let {
+                    invalid("args has ${it.joinToString(" and ")}, which differ only in their letters' case")
+                }
                 RawRequest(
                     world = name("world") ?: invalid("world is missing"),
                     connection = name("connection") ?: invalid("connection is missing"),
@@ -115,7 +118,10 @@ internal class RawRequest private constructor(
             code: String,
             meaning: JsonElement,
         ): OperationReturn {
-            if (!CODE.matches(code)) invalid("returns has $code, which is no code of a procedure")
+            // It is compared as it is written, with a whole number of 32 bits.
+            if (!CODE.matches(code) || code.toIntOrNull() == null) {
+                invalid("returns has $code, which is no code of a procedure")
+            }
             if (meaning is JsonPrimitive && meaning.isString && meaning.content == "done") return OperationReturn.Done
             val reason = (meaning as? JsonObject)?.takeIf { it.keys == setOf("refused") }?.get("refused")
             if (reason !is JsonPrimitive || !reason.isString) {

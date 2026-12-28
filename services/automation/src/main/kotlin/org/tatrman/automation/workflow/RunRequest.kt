@@ -140,11 +140,11 @@ data class RunRequest(
         private fun number(text: String): String =
             text
                 .takeIf { it.length <= MAX_DIGITS }
-                ?.also { if (!NUMBER.matches(it)) refuse("it holds a word or a number that JSON does not have") }
+                ?.also { if (!NUMBER.matches(it)) refuse("the body holds a word or a number that JSON does not have") }
                 ?.toBigDecimalOrNull()
                 ?.takeIf { it.scale() in -MAX_DIGITS..MAX_DIGITS }
                 ?.stripTrailingZeros()
                 ?.toString()
-                ?: refuse("it holds a number that cannot be stored")
+                ?: refuse("the body holds a number that cannot be stored")
     }
 }

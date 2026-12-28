@@ -75,7 +75,9 @@ class RunRequestSpec :
             )) {
                 for (key in listOf("""{"n": $bad}""", """{"a": [{"n": [$bad]}]}""")) {
                     withClue(key) {
-                        shouldThrow<AutomationException> { request(key).check() }.code shouldBe ErrorCode.BAD_REQUEST
+                        val refused = shouldThrow<AutomationException> { request(key).check() }
+                        refused.code shouldBe ErrorCode.BAD_REQUEST
+                        refused.message shouldBe "the body holds a word or a number that JSON does not have"
                     }
                 }
             }
