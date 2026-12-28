@@ -145,6 +145,11 @@ engine:
 # `503 paused`, and a running workflow starts no write. The route cannot end it.
 paused: false
 
+# POST /automation/raw/procedure: the call of a procedure that no model names, for a caller with the role `raw-write` of
+# the client `auth.audience`. `false` takes the route away. The policy decides on the call in either case.
+raw:
+  enabled: true
+
 # `pauseRoles`: the realm roles that may read and set the pause with /automation/pause; empty = nobody. It needs
 # `auth.audience`: without one the service does not start.
 ops:

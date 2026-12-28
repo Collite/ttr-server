@@ -123,10 +123,16 @@ class Outcomes(
         outputs: JsonObject,
     ): StepAnswer {
         val code = outcome.code?.toString()
-        // What came back with a code that is no success is in the protocol only: the workflow reads null.
+        // What came back is in the protocol by every code; the workflow reads it by one that is a success.
         val kept = JsonObject(mapOf("code" to JsonPrimitive(outcome.code), "returned" to outputs))
         return when (val meaning = code?.let(returns::get)) {
-            OperationReturn.Done -> StepAnswer.Wrote(Journal.CONFIRMED, detail("code" to code), outputs)
+            OperationReturn.Done ->
+                StepAnswer.Wrote(
+                    Journal.CONFIRMED,
+                    detail("code" to code),
+                    outputs,
+                    evaluation = kept,
+                )
             is OperationReturn.Refused ->
                 StepAnswer.Wrote(
                     REFUSED,

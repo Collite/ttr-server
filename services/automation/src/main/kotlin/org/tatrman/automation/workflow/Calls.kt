@@ -38,6 +38,15 @@ class ServicePerformers(
 ) : Performers by ValuePerformers {
     override fun within(bundle: Bundle): Performers = InBundle(bundle)
 
+    override fun raw(
+        asked: JsonObject,
+        call: StepCall,
+    ): StepAnswer {
+        val request = RawRequest.stored(asked)
+        val scope = RunScopes.raw(EngineInternals.connection(), call.run, request.world)
+        return checkNotNull(procedures).perform(request, scope, call, defaults.retry, defaults.timeout)
+    }
+
     /** An operation is looked up in the model of the bundle a run is pinned to. */
     private inner class InBundle(
         private val bundle: Bundle,
@@ -78,6 +87,12 @@ class ServicePerformers(
                 else -> language(checkNotNull(operation)) ?: ValuePerformers.unreadable(piece, step)
             }
         }
+
+        /** Needs nothing of the bundle. */
+        override fun raw(
+            asked: JsonObject,
+            call: StepCall,
+        ): StepAnswer = this@ServicePerformers.raw(asked, call)
 
         private fun language(operation: AutomationOperation): String? =
             try {
@@ -172,7 +187,7 @@ internal object RunScopes {
         c
             .query(
                 "SELECT deployment, mode, identity, caller_principal, caller_roles::text, user_principal, " +
-                    "user_roles::text FROM automation.runs WHERE id = ?",
+                    "user_roles::text, client FROM automation.runs WHERE id = ?",
                 run,
             ) { r ->
                 val stored =
@@ -182,6 +197,7 @@ internal object RunScopes {
                         r.getString(3),
                         person(r.getString(4), r.getString(5)),
                         r.getString(6)?.let { person(it, r.getString(7)) },
+                        r.getString(8),
                     )
                 of(run, bundle, stored)
             }.single()
@@ -193,8 +209,24 @@ internal object RunScopes {
         val identity: String?,
         val caller: Caller,
         val user: Caller?,
+        val client: String? = null,
     )
 
+    /** Of a raw call, which goes as its caller to the [world] it names. */
+    fun raw(
+        c: Connection,
+        run: UUID,
+        world: String,
+    ): CallScope {
+        val caller =
+            c
+                .query("SELECT caller_principal, caller_roles::text FROM automation.runs WHERE id = ?", run) {
+                    person(it.getString(1), it.getString(2))
+                }.single()
+        return CallScope(run, world, RunIdentity(caller, RunAsRef.Caller, caller.principal, credential = null))
+    }
+
+    /** A run without a deployment is a direct call: its world is the one that declares the client. */
     fun of(
         run: UUID,
         bundle: Bundle,
@@ -202,9 +234,14 @@ internal object RunScopes {
     ): CallScope {
         val world =
             bundle.worlds.values.singleOrNull { w ->
-                w.workflowDeployments.any { it.qname.name == stored.deployment }
+                if (stored.deployment == null) {
+                    w.clients.any { it.keycloakClient == stored.client }
+                } else {
+                    w.workflowDeployments.any { it.qname.name == stored.deployment }
+                }
             } ?: throw ValueException(
-                "no world of the run's bundle declares its deployment ${stored.deployment}",
+                stored.deployment?.let { "no world of the run's bundle declares its deployment $it" }
+                    ?: "no world of the run's bundle declares its client ${stored.client}",
                 FailureCode.OWN,
             )
         val identity =
@@ -229,7 +266,7 @@ internal object RunScopes {
                 else -> throw ValueException("the run does not say whom it runs as", FailureCode.OWN)
             }
         val forUser = stored.mode == "on_behalf_of"
-        val gates = world.workflowDeployments.first { it.qname.name == stored.deployment }.userGatesWrites
+        val gates = world.workflowDeployments.any { it.qname.name == stored.deployment && it.userGatesWrites }
         val gate = stored.user?.takeIf { gates && !forUser }
         return CallScope(
             run,

@@ -34,6 +34,8 @@ enum class RequestErrorCode(
     KEY_INVALID("key_invalid", HttpStatusCode.UnprocessableEntity),
     CALLBACK_ADDRESS_NOT_ALLOWED("callback_address_not_allowed", HttpStatusCode.UnprocessableEntity),
     REQUEST_UNKNOWN("request_unknown", HttpStatusCode.NotFound),
+    OPERATION_UNKNOWN("operation_unknown", HttpStatusCode.NotFound),
+    ARGS_INVALID("args_invalid", HttpStatusCode.UnprocessableEntity),
     STEP_UNKNOWN("step_unknown", HttpStatusCode.NotFound),
     CANDIDATE_UNKNOWN("candidate_unknown", HttpStatusCode.NotFound),
     INPUTS_NOT_KEPT("inputs_not_kept", HttpStatusCode.Conflict),
