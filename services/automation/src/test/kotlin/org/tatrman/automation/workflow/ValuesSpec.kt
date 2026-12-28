@@ -100,8 +100,8 @@ class ValuesSpec :
             }
             types() shouldBe listOf(ValueType.FLOAT, ValueType.NUMBER, ValueType.FLOAT, ValueType.NUMBER)
             // As a build without a version of its own names itself.
-            types { it.replace("ttrp:0.23.1", "ttrp:0.0.1-LOCAL") } shouldBe types()
-            types { it.replace("ttrp:0.23.1", "ttrp:0.23.0") } shouldBe List(4) { ValueType.NUMBER }
+            types { it.replace("ttrp:0.23.2", "ttrp:0.0.1-LOCAL") } shouldBe types()
+            types { it.replace("ttrp:0.23.2", "ttrp:0.23.0") } shouldBe List(4) { ValueType.NUMBER }
         }
 
         "a float is bound as the number it is" {

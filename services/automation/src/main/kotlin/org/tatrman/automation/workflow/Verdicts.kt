@@ -45,6 +45,8 @@ data class VerdictRow(
 data class Verdicts(
     val recipe: String,
     val rows: List<VerdictRow>,
+    /** Whether the ledger keeps the rows; false where they go to the model's own table. */
+    val inLedger: Boolean = true,
 ) {
     /** The one verdict there is, by these [names]. */
     fun only(names: Set<String>): JsonObject {

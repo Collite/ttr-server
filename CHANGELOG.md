@@ -16,6 +16,14 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the verdicts of a workflow go to the model's verdict table.** With `verdicts.sink: door`, the default, a workflow with a
+  `decide` is no longer answered `501`: its verdicts are written through `query`, as the run's identity, to the table of
+  `<recipe>_verdict`, which the service creates. It needs a read and a write route for that storage
+  (`AUTOMATION_DOOR_ROUTES`, `AUTOMATION_DOOR_WRITE_ROUTES`), the run's identity in `QUERY_ROW_WRITES_PRINCIPALS`, the entity's package
+  (`automation.generated`, or `<the recipe's package>.generated`) in `TRANSLATE_PLACED_PACKAGES`, and recipes built with compiler 0.23.2 or later. **A table of that
+  name from an earlier version has another key, and a commit is refused while it is there, with either sink**: drop or rename it before
+  the update. With `verdicts.sink: direct` the verdicts go to the service's ledger as before. More in the
+  [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`automation`: a write without a workflow.** `POST /automation/operations/{operation}/call` performs one operation of the model, and
   `POST /automation/raw/procedure` a procedure that no model names. They need the client roles `guarded-write` and `raw-write` of the
   client that `auth.audience` names; without `auth.audience` every such call is `403`. The answer has what became of the write and what the
