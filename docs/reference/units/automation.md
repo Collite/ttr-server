@@ -717,8 +717,8 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | a step's time-out is above `engine.longestStepSeconds` | or in a unit the service does not know |
 | a text of the model uses what the grammar has cut | since 0.12.0 also `def program`, `program:` of a grant or a deployment, and `def approval program`; the finding names what replaces it |
 | the process file has something in it that the compiler does not write for these steps | see [the forms of a process file](#the-forms-of-a-process-file); the finding names the line |
-| the key of a process does not belong to its file | |
-| the name of a step or a branch is not one of the language | letters, digits and `_`, no digit first, no `__` in it, at most 64 characters |
+| the key of a process does not belong to its file | also when the file has the key with zeros for its digits |
+| the name of a step or a branch is not one of the language | letters that an id in XML can hold, digits and `_`, no digit first, no `__` in it, at most 64 characters; it is not `request` and does not begin with `ttr` |
 | a workflow's process has the key `ttr_recipe` | it is the service's own, for a recipe asked for by itself |
 | the engine refuses the process file | |
 

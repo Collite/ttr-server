@@ -43,8 +43,9 @@ internal class WorkflowFileCheck private constructor(
         }
     }
 
+    /** The compiler's own rule for the name of a step. */
     private fun isName(name: String?) =
-        name != null && name.length <= LONGEST_NAME && NAME.matches(name) && "__" !in name
+        name != null && NAME.matches(name) && "__" !in name && name != "request" && !name.startsWith("ttr")
 
     private fun roundProblem(): String? =
         every
@@ -261,7 +262,7 @@ internal class WorkflowFileCheck private constructor(
             val check = WorkflowFileCheck(checkNotNull(piece.bpmn), file, key, piece.stepsOf)
             val digits = key.removePrefix("wf_${piece.name}_")
             // The key stands in the file, and the name in the key.
-            val named = NAME.matches(piece.name) && digits != key && DIGITS.matches(digits)
+            val named = NAME.matches(piece.name) && DIGITS.matches(digits)
             return check.nameProblem()
                 ?: "the key of its process is not one of the workflow ${piece.name}".takeUnless { named }
                 ?: check.roundProblem() ?: check.formProblem() ?: check.digitsProblem()
@@ -364,11 +365,17 @@ internal class WorkflowFileCheck private constructor(
         private const val STEPS = "ttr_steps"
         private const val ROUNDS = "multiInstanceLoopCharacteristics"
         private const val KEY_DIGITS = 12
-        private const val LONGEST_NAME = 64
         private val DIGITS = Regex("[0-9a-f]{$KEY_DIGITS}")
 
-        /** A name of the language. */
-        private const val NAMED = "[a-zA-Z_\\u00C0-\\u024F][a-zA-Z0-9_\\u00C0-\\u024F]*"
+        private const val LETTERS = "a-zA-Z_\\u00C0-\\u024F"
+
+        /** Letters of the language that no id in XML holds; the compiler takes them in no name of a workflow or a step. */
+        private const val NO_LETTERS =
+            "\\u00D7\\u00F7\\u0132\\u0133\\u013F\\u0140\\u0149\\u017F" +
+                "\\u01C4-\\u01CC\\u01F1-\\u01F3\\u01F6-\\u01F9\\u0218-\\u024F"
+
+        /** A name of the language, as long as the compiler takes one. */
+        private const val NAMED = "[$LETTERS&&[^$NO_LETTERS]][0-9$LETTERS&&[^$NO_LETTERS]]{0,63}"
         private val NAME = Regex(NAMED)
         private val KEY = Regex("wf_${NAMED}_[0-9a-f]{$KEY_DIGITS}")
         private val ENDS = mapOf(WorkflowStep.RETURN to Regex("ttr_return_[0-9]+"), "fail" to Regex("ttr_fail_[0-9]+"))

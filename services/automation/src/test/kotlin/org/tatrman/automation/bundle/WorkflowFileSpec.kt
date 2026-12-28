@@ -2,6 +2,7 @@
 package org.tatrman.automation.bundle
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
@@ -320,25 +321,30 @@ class WorkflowFileSpec :
 
         // ---- the file itself ----
 
-        for ((what, change) in mapOf<String, (String) -> String>(
-            "a comment" to { it.with(begin, "<!-- zzz -->$begin") },
-            "a comment behind the last element" to { "$it<!-- zzz -->\n" },
-            "a processing instruction" to { it.with(begin, "<?zzz zzz?>$begin") },
-            "a marked section" to { it.with("${'$'}{ttr_deadline}", "<![CDATA[${'$'}{ttr_deadline}]]>") },
-            "a namespace that nothing uses" to { it.with("<definitions ", "<definitions xmlns:z=\"urn:zzz\" ") },
-            "a namespace under another prefix" to { it.replace("camunda:", "c:").replace("xmlns:camunda", "xmlns:c") },
-        )) {
+        val inTheFile =
+            mapOf<String, (String) -> String>(
+                "a comment" to { it.with(begin, "<!-- zzz -->$begin") },
+                "a comment behind the last element" to { "$it<!-- zzz -->\n" },
+                "a processing instruction" to { it.with(begin, "<?zzz zzz?>$begin") },
+                "a marked section" to { it.with("${'$'}{ttr_deadline}", "<![CDATA[${'$'}{ttr_deadline}]]>") },
+                "a namespace that nothing uses" to { it.with("<definitions ", "<definitions xmlns:z=\"urn:zzz\" ") },
+                "a namespace under another prefix" to
+                    { it.replace("camunda:", "c:").replace("xmlns:camunda", "xmlns:c") },
+            )
+        for ((what, change) in inTheFile) {
             "refused: $what" {
                 refused(change = change) shouldStartWith "bundle trailing_loop: bpmn/trailing_loop.bpmn, line "
             }
         }
 
-        for ((what, change) in mapOf<String, (String) -> String>(
-            "a file without its first line" to { it.substringAfter('\n') },
-            "a first line of another encoding" to { it.with("UTF-8", "ISO-8859-1") },
-            "a first line of another version" to { it.with("version=\"1.0\"", "version=\"1.1\"") },
-            "a mark before the first line" to { Char(0xFEFF) + it },
-        )) {
+        val atItsBegin =
+            mapOf<String, (String) -> String>(
+                "a file without its first line" to { it.substringAfter('\n') },
+                "a first line of another encoding" to { it.with("UTF-8", "ISO-8859-1") },
+                "a first line of another version" to { it.with("version=\"1.0\"", "version=\"1.1\"") },
+                "a mark before the first line" to { Char(0xFEFF) + it },
+            )
+        for ((what, change) in atItsBegin) {
             "refused: $what" {
                 refused(change = change) shouldBe
                     "bundle trailing_loop: bpmn/trailing_loop.bpmn does not begin as the compiler begins it"
@@ -379,8 +385,14 @@ class WorkflowFileSpec :
             return dir
         }
 
+        val noNames =
+            listOf("b'x", "b x", "b.x", "1b", "b__x", "b".repeat(65), "b${'$'}", "request", "ttr", "ttr_b") +
+                listOf("ttr_steps", "ttr_return_1", "ttr_return_9", "ttr_fail_9", "ttr_end") +
+                // Letters of the language that no id in XML holds.
+                listOf("a×b", "a÷b", "ŉ", "aſ", "Ǆ", "bș")
+
         "refused: a step whose name is none, though the file has it too" {
-            for (name in listOf("b'x", "b x", "b.x", "1b", "b__x", "b".repeat(65), "b${'$'}")) {
+            for (name in noNames) {
                 findings(renamed(name)) shouldBe
                     listOf("bundle trailing_loop: a step has a name that no step can have")
             }
@@ -462,17 +474,6 @@ class WorkflowFileSpec :
             WorkflowFileCheck.problem(file.keyed(), "file") shouldBe "a step has a name that no step can have"
         }
 
-        "refused: more in a step, whatever the step is called" {
-            val file =
-                written()
-                    .replace("\"blocks", "\"ttr_steps")
-                    .replace("'blocks'", "'ttr_steps'")
-                    .replace("ttr_blocks_", "ttr_ttr_steps_")
-            WorkflowFileCheck.problem(file.keyed(), "file") shouldBe null
-            val other = file.with("id=\"ttr_steps\" />", "id=\"ttr_steps\"><extensionElements /></serviceTask>")
-            WorkflowFileCheck.problem(other.keyed(), "file").orEmpty() shouldStartWith "file, line 9: "
-        }
-
         "refused without its manifest: a process that belongs to no loop" {
             val file = written("answer_only")
             val main = file.substring(file.indexOf("  <process "), file.indexOf("</definitions>"))
@@ -481,6 +482,45 @@ class WorkflowFileSpec :
             WorkflowFileCheck.problem(file, "file") shouldBe null
             WorkflowFileCheck.problem(other.keyed(own), "file").orEmpty() shouldStartWith
                 "file, line ${file.lines().indexOf("</definitions>") + 1}: "
+        }
+
+        "a file is taken with its manifest and without it, or it is refused with it and without it" {
+            fun same(
+                what: String,
+                dir: Path,
+                taken: Boolean,
+            ) = withClue(what) {
+                WorkflowFileCheck.problem(dir.resolve(bpmn(loop)).readText(), "file").isNullOrEmpty() shouldBe taken
+                runCatching { WorkflowBundles.load(dir) }.isSuccess shouldBe taken
+            }
+            same("the file as it is", WorkflowBundles.compiled(), taken = true)
+            same(
+                "another file under its own key",
+                WorkflowBundles.compiled().apply { rewrite(loop, another) },
+                taken = true,
+            )
+            same(
+                "another file under the old key",
+                WorkflowBundles.compiled().apply { editBpmn(loop, another) },
+                taken = false,
+            )
+            for ((what, case) in cases) {
+                same(what, WorkflowBundles.compiled().apply { rewrite(loop, case.second) }, taken = false)
+            }
+            for ((what, change) in inTheFile + atItsBegin) {
+                same(what, WorkflowBundles.compiled().apply { rewrite(loop, change) }, taken = false)
+            }
+            for (name in noNames + "wf_trailing_loop_000000000000") same(name, renamed(name), taken = false)
+            for (name in listOf(
+                "žádost",
+                "b".repeat(64),
+                "requested",
+                "tt",
+                "_b",
+                "if_9",
+            )) {
+                same(name, renamed(name), taken = true)
+            }
         }
 
         "refused: a workflow whose name is none, though its key has it too" {
