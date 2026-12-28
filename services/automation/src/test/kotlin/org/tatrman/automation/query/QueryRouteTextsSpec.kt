@@ -29,11 +29,18 @@ import io.mockk.mockk
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.tatrman.automation.Logged
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
@@ -69,6 +76,11 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import kotlin.io.path.readText
+import kotlin.time.Duration.Companion.seconds
+
+/** The test resources of services/translate, seen from this module; an input of the test task. */
+private const val TRANSLATE = "../translate/src/test/resources"
 
 /** What the caller of `POST /automation/query` reads when it fails. The query service's every message names a host and a schema. */
 class QueryRouteTextsSpec :
@@ -305,20 +317,46 @@ class QueryRouteTextsSpec :
             reply.detail.toString() shouldBe """{"code":"validation_failed"}"""
         }
 
-        "the line of a longer statement arrives as the query service counts it" {
-            val lines =
-                listOf(
-                    "SELECT TOP 5 c.sk",
-                    "FROM customer c WITH (NOLOCK)",
-                    "WHERE c.name = {name}",
-                    "AND c.city LIKE '%{city}%'",
-                    "AND c.no_such = 1",
-                )
-            val body = """{"statement":"${lines.joinToString("\\n")}","parameters":{"name":"N","city":"C"}}"""
-            val service = Service(compiled = { refusal("validation_failed", place = 5 to 5) })
-            val reply = ask(body, service)
-            service.source shouldBe lines.joinToString("\n")
-            reply.detail.toString() shouldBe """{"code":"validation_failed","line":5}"""
+        // The cases and the lines are those of the translator: StatementLineSpec of services/translate measures them.
+        for (case in Json.parseToJsonElement(Path.of("$TRANSLATE/statement-lines.json").readText()).jsonArray) {
+            val fields = case.jsonObject
+            val line = fields.getValue("line").jsonPrimitive.int
+            val told = fields.getValue("told").jsonPrimitive.int
+            val given = fields.getValue("given").jsonPrimitive.boolean
+            "the line is ${if (given) "given" else "left out"}: ${fields.getValue("what").jsonPrimitive.content}" {
+                for (end in listOf("\n", "\r\n", "\r")) {
+                    val sent =
+                        fields
+                            .getValue("statement")
+                            .jsonPrimitive.content
+                            .replace("\n", end)
+                    val body =
+                        buildJsonObject {
+                            put("statement", sent)
+                            putJsonObject("parameters") {
+                                for (name in fields.getValue("parameters").jsonArray) {
+                                    put(name.jsonPrimitive.content.replace("\n", end), "a")
+                                }
+                            }
+                        }
+                    val service = Service(compiled = { refusal("validation_failed", place = told to 8) })
+                    val reply = ask(body.toString(), service)
+                    service.source shouldBe sent
+                    val shown = if (given) ""","line":$line""" else ""
+                    reply.detail.toString() shouldBe """{"code":"validation_failed"$shown}"""
+                }
+            }
+        }
+
+        "a statement made to be slow is answered at once" {
+            val many = 200_000
+            for (part in listOf("{", "\n", " ", "TOP\n", "WITH ", "{ ")) {
+                for (start in listOf("TOP", "WITH", "{")) {
+                    val body = buildJsonObject { put("statement", "SELECT $start" + part.repeat(many)) }
+                    val service = Service(compiled = { refusal("parse_failed", place = 1 to 1) })
+                    withTimeout(10.seconds) { ask(body.toString(), service) }.status shouldBe 400
+                }
+            }
         }
 
         "only a number can come with the code, whatever the door says" {

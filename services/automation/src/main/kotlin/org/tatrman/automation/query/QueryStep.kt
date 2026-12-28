@@ -461,13 +461,17 @@ class QueryStep(
     }
 
     /**
-     * The line of the mistake, from 1, in a statement that the caller wrote; the text of a named query is the model's. The
-     * column is not given: the translator counts it in a text in which it has already rewritten the parameters.
+     * The line of the mistake, from 1, in a statement that the caller wrote; the text of a named query is the model's. None
+     * where the translator's line can be another than the caller's ([LINE_MOVES]). The column is not given: the translator
+     * counts it in a text in which it has already rewritten the parameters.
      */
     private fun line(
         lane: Lane.Sql,
         detail: JsonObject?,
-    ): Int? = (detail?.get("line") as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 && lane.qname == null }
+    ): Int? =
+        (detail?.get("line") as? JsonPrimitive)
+            ?.intOrNull
+            ?.takeIf { it > 0 && lane.qname == null && !LINE_MOVES.containsMatchIn(lane.sql) }
 
     private sealed interface Lane {
         val observation: AdHocLane
@@ -673,6 +677,26 @@ class QueryStep(
 
     private companion object {
         val SLOT = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)}")
+
+        /**
+         * A statement in which the translator can tell another line than the caller's, because what it takes out or moves
+         * before it reads the statement can hold a line end: a `TOP` with its number, a table hint, a `{name}`. May only err
+         * towards such a statement, and looks at each character once per part.
+         *
+         * `StatementLineSpec` of services/translate measures the translator's lines, and the cases of its
+         * `statement-lines.json` are run through this pattern in QueryRouteTextsSpec: change the three together.
+         */
+        val LINE_MOVES =
+            Regex(
+                // TOP and its number on two lines.
+                """(?iu)\bTOP\b[^\w\r\n]*+[\r\n][\W&&\P{Nd}]*+\p{Nd}""" +
+                    // A digit of another script in that number: the mistake is told where the number is moved to.
+                    """|\bTOP\b[\W&&\P{Nd}]*+\d*+[\p{Nd}&&\D]""" +
+                    // A table hint, wherever it is closed.
+                    """|\bWITH\b[^\w(]*+\(""" +
+                    // A line end between the braces of a parameter.
+                    """|\{[^{}\r\n]*+[\r\n]""",
+            )
         val BREAKS = Regex("[\\s\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+")
     }
 }
