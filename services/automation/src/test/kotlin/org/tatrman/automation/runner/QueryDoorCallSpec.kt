@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
-import io.grpc.ServerBuilder
 import io.grpc.Status
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
@@ -43,6 +43,7 @@ import org.tatrman.translate.v1.Language
 import org.tatrman.worker.v1.ResultBatch
 import java.math.BigDecimal
 import java.net.ConnectException
+import java.net.InetSocketAddress
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -288,7 +289,7 @@ class QueryDoorCallSpec :
         }
 
         "a channel is ready when there is a server, and the wait for one that is not there ends" {
-            val server = ServerBuilder.forPort(0).build().start()
+            val server = NettyServerBuilder.forAddress(InetSocketAddress("127.0.0.1", 0)).build().start()
             val port = server.port
             try {
                 GrpcQueryRun("127.0.0.1:$port").use { it.ready(Duration.ofSeconds(10)) shouldBe true }
