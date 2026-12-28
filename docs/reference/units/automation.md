@@ -632,8 +632,8 @@ changes its type. Drop or rename the table then.
 - **When two processes perform one step**, the later one ends it, and the request of the earlier one fails as soon as one of its
   keys is in the table. Only when none is can it still be written: then the table has, beside all the rows of the later one, rows for
   candidates that the later one did not decide.
-- **How long it takes.** With `query` in the test process and PostgreSQL on the same machine, a request with 1,000 new rows took 0.9 s, and one that
-  replaced 1,000 rows 2.3 s. The step's time has to hold it, beside the evaluation.
+- **Where the values travel.** The values of a verdict travel inside the plan of the row write, not as parameters beside it. A plan of a
+  row write is therefore to be kept and masked as parameters are.
 - **A dry run writes no rows.** Its decisions are in its result and its protocol.
 - **Numbers.** A decimal with more than 15 significant digits fails the step: the table could not be given it exactly.
 
