@@ -243,7 +243,7 @@ class SingleRecipeSpec :
             served(PartsDoor(BLOCKS to listOf(listOf(1L, 95000L, "active")))) { b ->
                 for (key in listOf("""{"block_id": 1}""", "{}")) {
                     withClue(key) {
-                        val (_, result) = b.decided("notify_block", key, key)
+                        val (_, result) = b.decided("notify_block", key, "of ${key.length}")
                         result.text("status") shouldBe "done"
                         result.getValue("decisions").jsonArray.map { it.jsonObject.text("route") } shouldContainExactly
                             listOf("desk", "warehouse", "export")
