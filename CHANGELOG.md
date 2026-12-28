@@ -16,9 +16,13 @@ outside this repo could notice is in.
 
 ## Unreleased
 
-- **`automation`: the loader takes one file per process key and refuses a second file under a key it already holds**, with
-  `422 bundle-invalid`. A process file is held whatever its name is. A workflow's key of a reserved form is refused.
-  More in the [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
+- **`logging-config`: the call log masks the values of parameters and literals.** `GRPC_LOG_SHOW_VALUES=true` shows them. Masked
+  with them are a `source` that is not SQL, what the translator wrote (its `output`, a receipt's `statement`, a stage of
+  `Explain`), a bytes field and a field the service does not know. The rendering of a request or an answer stops at the cut, and
+  the end of the line gives the message's size in bytes. What is masked and what is not is in the [reference](docs/reference/libraries.md#the-call-log).
+- **`LOG_LEVEL` defaults to INFO** in `automation`, `chrono`, `dispatch`, `geo`, `grounding-mcp`, `money`, `query`, `translate`,
+  `validate`, `worker-mssql` and `worker-postgres`. It is the level of a service's own log, of its call log and of the libraries in it that
+  have no level of their own. A word that is no level counts as INFO, in `resolver` too.
 - **`automation`: the verdicts of a workflow go to the model's verdict table.** With `verdicts.sink: door`, the default, a workflow with a
   `decide` is no longer answered `501`: its verdicts are written through `query`, as the run's identity, to the table of
   `<recipe>_verdict`, which the service creates. It needs a read and a write route for that storage
@@ -37,9 +41,22 @@ outside this repo could notice is in.
 - **`automation`: the protocol has what a confirmed write put out.** The step's entry of a procedure call has `returned`, the outputs the
   procedure gave, for every code; until now it was left out for a code that is a success. This holds for a workflow's run too. A
   workflow's result does not change: what its `return` names.
+- **`automation`: the loader takes one file per process key and refuses a second file under a key it already holds**, with
+  `422 bundle-invalid`. A process file is held whatever its name is. A workflow's key of a reserved form is refused.
+  More in the [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
 - **`automation`: the loader checks a workflow's file against the forms the compiler writes, and its key against its content.** A
   commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
   [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
+- **`worker-postgres`: a row write with parameters no longer costs the square of its rows.** Every row is translated by a call of
+  its own, and each call carried the parameters of all rows. It now carries only those that the row names. The
+  statements, the bound values, the transaction, the answer and the receipt are as before. Two measures of 3,000 rows with seven
+  parameters each, one run each: a unit probe with a fake database sent 3.0 GB to the translator before and 1.5 MB now; the real
+  worker, called directly, with the real translate service and PostgreSQL 16 took 174 s before and 4 s now.
+- **`query`, `validate`: a plan that writes rows which stand in the plan itself stays out of receipts and of the LLM guard**: a
+  row write, a procedure call's arguments, a store over literal rows. `ExecutionReceipt.plan_omitted_reason` has a new value for
+  it, `values_in_plan`, beside `over_cap`. With the LLM guard on, `validate` does not send such a plan to the model and passes
+  it with the warning `llm_guard_not_applicable`; until now it was reviewed as a read is. A store whose rows come from a read is
+  kept and reviewed as before.
 - **`automation`: a preview's refresh can have roles of its own, and a service can refresh a preview for the person who made
   the change.** The new `previews.refreshRoles` (`AUTOMATION_PREVIEWS_REFRESH_ROLES`, in the chart
   `automation.previews.refreshRoles`) says who may call `POST /automation/refresh?branch=…`; `auth.refreshRoles` then gates the served

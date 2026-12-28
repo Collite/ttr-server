@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package shared.logging
 
+import com.google.protobuf.MessageLite
 import com.google.protobuf.MessageOrBuilder
-import com.google.protobuf.TextFormat
 import io.grpc.CallOptions
 import io.grpc.Channel
 import io.grpc.ClientCall
@@ -20,15 +20,14 @@ import io.grpc.Status
 import org.slf4j.LoggerFactory
 
 /**
- * Server-side interceptor: log every incoming gRPC call at INFO with its full request
- * payload, plus a close-status line so success/failure is visible in the same logger.
+ * Server-side interceptor: log every incoming gRPC call at INFO by its method, plus a close-status line so
+ * success/failure is visible in the same logger. The request and the answer are logged at DEBUG.
  *
  * Activates per-method loggers named `grpc.in.<fully.qualified.MethodName>` so operators
  * can tune verbosity of one RPC without touching the whole service.
  *
- * Payload formatter uses `TextFormat.shortDebugString` — a one-line protobuf rendering that
- * mirrors what the rest of the platform uses for diagnostic dumps. Non-protobuf payloads
- * fall back to `toString()`.
+ * A payload is logged as one line of protobuf text with its secrets and values masked
+ * ([PayloadRenderer]). Non-protobuf payloads fall back to `toString()`.
  */
 class IncomingCallLoggingInterceptor : ServerInterceptor {
     override fun <ReqT : Any, RespT : Any> interceptCall(
@@ -241,12 +240,20 @@ internal fun payloadCapFrom(raw: String?): Int {
 private val MAX_PAYLOAD_CHARS: Int = payloadCapFrom(System.getenv("GRPC_LOG_PAYLOAD_MAX_CHARS"))
 
 /**
- * Proto field names whose string value is a secret and must never reach a log sink
- * (RG-P6 review B). `TextFormat.shortDebugString` renders these as `token: "…"`; the
- * [SECRET_FIELD_REGEX] masks the quoted value in place while keeping the field
- * visible so a payload dump stays diagnostically useful.
+ * `GRPC_LOG_SHOW_VALUES`: whether the call log shows the values of parameters and literals ([PayloadRenderer]). Only
+ * `true` turns it on; anything else, a misspelling included, leaves them masked. Secrets stay masked either way.
  */
-private val SECRET_FIELD_NAMES =
+internal fun showValuesFrom(raw: String?): Boolean = raw?.trim() == "true"
+
+private val SHOW_VALUES: Boolean = showValuesFrom(System.getenv("GRPC_LOG_SHOW_VALUES"))
+
+/**
+ * Proto field names whose string value is a secret and must never reach a log sink
+ * (RG-P6 review B). [PayloadRenderer] writes such a field without its value; in a text that is
+ * already rendered (`token: "…"`, as an exception message can quote it) the [SECRET_FIELD_REGEX]
+ * masks the quoted value in place. The field stays visible, so a dump stays diagnostically useful.
+ */
+internal val SECRET_FIELD_NAMES =
     listOf("token", "resume_token", "authorization", "api_key", "apikey", "secret", "password")
 
 /**
@@ -273,8 +280,10 @@ internal fun redactSecrets(rendered: String): String {
         SECRET_FIELD_REGEX.replace(
             rendered,
         ) { m -> "${m.groupValues[1]}${m.groupValues[2]}\"<redacted>\"" }
-    return TTRK_KEY_REGEX.replace(fieldsMasked) { "ttrk-<redacted>" }
+    return maskVirtualKeys(fieldsMasked)
 }
+
+internal fun maskVirtualKeys(text: CharSequence): String = TTRK_KEY_REGEX.replace(text) { "ttrk-<redacted>" }
 
 /**
  * A payload as its log line shows it. Rendering runs inside the call (`sendMessage`, `onMessage`), so
@@ -282,22 +291,28 @@ internal fun redactSecrets(rendered: String): String {
  * is how ttr-server#197 closed `Resolve` as `UNKNOWN`. A payload that cannot be rendered is logged as
  * such.
  */
-internal fun formatPayload(message: Any?): String {
-    val rendered =
-        try {
-            when (message) {
-                null -> "<null>"
-                is MessageOrBuilder -> redactSecrets(TextFormat.shortDebugString(message))
-                else -> redactSecrets(message.toString())
+internal fun formatPayload(
+    message: Any?,
+    showValues: Boolean = SHOW_VALUES,
+    cap: Int = MAX_PAYLOAD_CHARS,
+): String =
+    try {
+        when (message) {
+            null -> "<null>"
+            is MessageOrBuilder -> {
+                val (text, cut) = PayloadRenderer(showValues, cap).render(message)
+                if (cut) "$text…(cut at $cap characters${sizeOf(message)})" else text
             }
-        } catch (e: RuntimeException) {
-            return "<unrenderable payload: ${e.javaClass.name}>"
-        } catch (e: StackOverflowError) {
-            return "<unrenderable payload: ${e.javaClass.name}>"
+            else -> {
+                val text = redactSecrets(message.toString())
+                if (text.length > cap) "${text.take(cap)}…(+${text.length - cap} chars truncated)" else text
+            }
         }
-    return if (rendered.length > MAX_PAYLOAD_CHARS) {
-        rendered.take(MAX_PAYLOAD_CHARS) + "…(+${rendered.length - MAX_PAYLOAD_CHARS} chars truncated)"
-    } else {
-        rendered
+    } catch (e: RuntimeException) {
+        "<unrenderable payload: ${e.javaClass.name}>"
+    } catch (e: StackOverflowError) {
+        "<unrenderable payload: ${e.javaClass.name}>"
     }
-}
+
+private fun sizeOf(message: MessageOrBuilder): String =
+    if (message is MessageLite) "; the message has ${message.serializedSize} bytes" else ""

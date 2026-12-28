@@ -7,12 +7,31 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
+import io.kotest.assertions.withClue
+import io.kotest.matchers.string.shouldNotContain
 import org.tatrman.plan.v1.ColumnRef
+import org.tatrman.plan.v1.ColumnValue
+import org.tatrman.plan.v1.Expression
+import org.tatrman.plan.v1.FilterNode
+import org.tatrman.plan.v1.LimitOffsetNode
+import org.tatrman.plan.v1.Literal
+import org.tatrman.plan.v1.NamedExpression
 import org.tatrman.plan.v1.ParameterBinding
 import org.tatrman.plan.v1.PlanNode
+import org.tatrman.plan.v1.ProcedureArg
+import org.tatrman.plan.v1.ProcedureCall
+import org.tatrman.plan.v1.ProjectNode
 import org.tatrman.plan.v1.QualifiedName
+import org.tatrman.plan.v1.Row
+import org.tatrman.plan.v1.RowWrite
+import org.tatrman.plan.v1.RowWrites
+import org.tatrman.plan.v1.SortNode
+import org.tatrman.plan.v1.StoreNode
+import org.tatrman.plan.v1.SubqueryNode
 import org.tatrman.plan.v1.TableScanNode
+import org.tatrman.plan.v1.UnionNode
 import org.tatrman.plan.v1.Value
+import org.tatrman.plan.v1.ValuesNode
 import org.tatrman.validate.v1.SecurityRuleApplied
 import org.tatrman.worker.v1.RlsOutcome
 import org.tatrman.worker.v1.StatementKind
@@ -199,6 +218,142 @@ class ExecutionReceiptBuilderSpec :
             receipt.compileMs shouldBe 12L
         }
 
+        "a plan that holds the values it writes is OMITTED" {
+            val value =
+                Literal
+                    .newBuilder()
+                    .setType("text")
+                    .setStringValue("a private value")
+                    .build()
+            val write =
+                PlanNode
+                    .newBuilder()
+                    .setRowWrites(
+                        RowWrites.newBuilder().addRows(
+                            RowWrite.newBuilder().addValues(
+                                ColumnValue
+                                    .newBuilder()
+                                    .setName("note")
+                                    .setValue(Expression.newBuilder().setLiteral(value)),
+                            ),
+                        ),
+                    ).build()
+            val call =
+                PlanNode
+                    .newBuilder()
+                    .setProcedureCall(
+                        ProcedureCall
+                            .newBuilder()
+                            .setProcedure("sales.release_order")
+                            .addArgs(ProcedureArg.newBuilder().setName("note").setValue(value)),
+                    ).build()
+
+            fun over(plan: PlanNode) =
+                PlanNode.newBuilder().setLimitOffset(LimitOffsetNode.newBuilder().setInput(plan)).build()
+
+            fun union(vararg plans: PlanNode) =
+                PlanNode.newBuilder().setUnion(UnionNode.newBuilder().addAllInputs(plans.toList())).build()
+
+            fun project(plan: PlanNode) =
+                PlanNode.newBuilder().setProject(ProjectNode.newBuilder().setInput(plan)).build()
+
+            fun sort(plan: PlanNode) = PlanNode.newBuilder().setSort(SortNode.newBuilder().setInput(plan)).build()
+
+            fun subquery(plan: PlanNode) =
+                PlanNode.newBuilder().setSubquery(SubqueryNode.newBuilder().setSubquery(plan)).build()
+            val rows =
+                PlanNode
+                    .newBuilder()
+                    .setValues(ValuesNode.newBuilder().addRows(Row.newBuilder().addCells(value)))
+                    .build()
+            val large =
+                write
+                    .toBuilder()
+                    .apply { rowWritesBuilder.addAllRows(List(10_000) { write.rowWrites.getRows(0) }) }
+                    .build()
+            large.serializedSize shouldBeGreaterThan ExecutionReceiptBuilder.MAX_PLAN_BYTES
+
+            val plans =
+                mapOf(
+                    "a row write" to write,
+                    "a procedure call" to call,
+                    "a row write over the cap" to large,
+                    "a row write under another node" to over(write),
+                    "a procedure call under another node" to over(call),
+                    "a row write as the second input of a union" to union(scan("positions"), write),
+                    "a procedure call as the second input of a union" to union(scan("positions"), call),
+                    "a store over literal rows" to store(rows),
+                    "a store over literal rows deep under other nodes" to store(over(project(sort(subquery(rows))))),
+                    "a store over literal rows under another node" to over(store(rows)),
+                    "a store over literal rows as the second input of a union" to union(scan("positions"), store(rows)),
+                    "a store over a read and literal rows" to store(union(scan("positions"), rows)),
+                )
+            for ((case, plan) in plans) {
+                withClue(case) {
+                    val receipt =
+                        ExecutionReceiptBuilder
+                            .planHalf(
+                                dispatchedPlan = plan,
+                                securityApplied = listOf(rule("rls.tenant")),
+                                effectiveSchema = "DB",
+                                cacheHit = false,
+                                compileMs = 12,
+                            ).shouldNotBeNull()
+                    receipt.hasDispatchedPlan() shouldBe false
+                    receipt.planOmittedReason shouldBe "values_in_plan"
+                    receipt.toString() shouldNotContain "a private value"
+                    // Everything else the half knows still travels.
+                    receipt.securityAppliedList shouldBe listOf(rule("rls.tenant"))
+                    receipt.effectiveSchema shouldBe "DB"
+                    receipt.compileMs shouldBe 12L
+                }
+            }
+        }
+
+        "the plan of a store whose rows come from a read is kept, and so is a read of literal rows" {
+            val constant =
+                Expression.newBuilder().setLiteral(Literal.newBuilder().setType("int").setIntValue(7)).build()
+            val readWithConstants =
+                PlanNode
+                    .newBuilder()
+                    .setProject(
+                        ProjectNode
+                            .newBuilder()
+                            .addExpressions(NamedExpression.newBuilder().setAlias("kind").setExpression(constant))
+                            .setInput(
+                                PlanNode.newBuilder().setFilter(
+                                    FilterNode.newBuilder().setCondition(constant).setInput(scan("positions")),
+                                ),
+                            ),
+                    ).build()
+            val literalRow =
+                Row.newBuilder().addCells(Literal.newBuilder().setType("int").setIntValue(1)).build()
+            val plans =
+                mapOf(
+                    "a store over a read" to store(scan("positions")),
+                    "a store over a read with constants" to store(readWithConstants),
+                    "a store over no rows at all" to
+                        store(PlanNode.newBuilder().setValues(ValuesNode.getDefaultInstance()).build()),
+                    "a read of literal rows" to
+                        PlanNode.newBuilder().setValues(ValuesNode.newBuilder().addRows(literalRow)).build(),
+                )
+            for ((case, plan) in plans) {
+                withClue(case) {
+                    val receipt =
+                        ExecutionReceiptBuilder
+                            .planHalf(
+                                dispatchedPlan = plan,
+                                securityApplied = emptyList(),
+                                effectiveSchema = "DB",
+                                cacheHit = false,
+                                compileMs = 12,
+                            ).shouldNotBeNull()
+                    receipt.dispatchedPlan shouldBe plan
+                    receipt.planOmittedReason shouldBe ""
+                }
+            }
+        }
+
         "merging the halves keeps BOTH — neither hop overwrites a fact it does not hold" {
             val worker = statementHalf(sql = "SELECT 1", rowsTotal = 7, rls = RlsOutcome.RLS_APPLIED)
             val query =
@@ -347,6 +502,12 @@ private fun scan(table: String): PlanNode =
                 .addOutputColumns(ColumnRef.newBuilder().setName("id").setType("int"))
                 .addOutputColumns(ColumnRef.newBuilder().setName("amount").setType("float")),
         ).build()
+
+private fun store(input: PlanNode): PlanNode =
+    PlanNode
+        .newBuilder()
+        .setStore(StoreNode.newBuilder().setTarget(QualifiedName.newBuilder().setName("orders")).setInput(input))
+        .build()
 
 private fun rule(id: String): SecurityRuleApplied =
     SecurityRuleApplied

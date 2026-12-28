@@ -153,11 +153,14 @@ PyYAML resolver patterns under the MIT licence, as `NOTICE` records: the text sh
 
 Package `org.tatrman.worker.receipt`. `ExecutionReceiptBuilder` builds the `worker.v1.ExecutionReceipt`
 attached to a result batch: `statementHalf(...)` in the JVM workers, `planHalf(...)` in the query
-service, `merged(...)` to join them. Three rules hold for every caller:
+service, `merged(...)` to join them. Four rules hold for every caller:
 
 - a statement over `MAX_STATEMENT_CHARS` (65 536) is omitted and replaced by a reference, never
   truncated; a dispatched plan over `MAX_PLAN_BYTES` (262 144) is marked `over_cap`;
 - bound parameters carry names, types and count; values are always `<masked>`;
+- a dispatched plan that writes rows which stand in the plan itself (a row write, a procedure call's
+  arguments, a store over literal rows) is omitted and marked `values_in_plan`; a store whose rows come
+  from a read is kept;
 - `guarded { … }` turns any failure into an absent receipt and one WARN, so a receipt never fails
   a run.
 
@@ -318,13 +321,48 @@ Package `shared.logging`. The jar's `logback.xml` sends the root logger at INFO 
 installs).
 
 - `IncomingCallLoggingInterceptor` / `OutgoingCallLoggingInterceptor`: gRPC server and client
-  interceptors that log each call with its payload and close status, on loggers
-  `grpc.in.<method>` and `grpc.out.<method>`. Secret fields (`token`, `authorization`, `api_key`,
-  `password`, …) are masked; payloads are cut at `GRPC_LOG_PAYLOAD_MAX_CHARS` (env, default 4000).
+  interceptors that log each call and its close status, on loggers `grpc.in.<method>` and
+  `grpc.out.<method>`; at DEBUG also the request and the answer. See [the call log](#the-call-log).
 - `OtelPropagatingClientInterceptor` / `OtelContextServerInterceptor`: carry the W3C trace context
   across a gRPC hop. Install both halves for one trace across services.
 - `HttpClient.installLoggingInterceptor(...)`: request and response logging for a Ktor client.
+- `LogLevelDefiner`: `LOG_LEVEL` for a `logback.xml`, INFO where it is not set or is no level.
 - `LoggingUtils`, `StackTraceUtil`: error logging helpers.
+
+### The call log
+
+The services take the level of the call log from `LOG_LEVEL`: `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `OFF`.
+Where it is not set, or is none of these, it is INFO. `LOG_LEVEL` is also the level of the service's own log, so its
+DEBUG lines need `LOG_LEVEL=DEBUG` too; so do the DEBUG lines of the libraries in it.
+`LOG_LEVEL=WARN` quiets the INFO lines of both. In `resolver` the libraries stay at INFO whatever the variable says.
+
+At DEBUG a request and an answer are one line of protobuf text each. The rendering stops at the cut, and the end of a
+cut line says how many bytes the message has.
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `GRPC_LOG_PAYLOAD_MAX_CHARS` | `4000` | Where a line is cut. |
+| `GRPC_LOG_SHOW_VALUES` | off | `true`, and nothing else, shows what the second list below masks. |
+
+Always masked: the text of a field named `token`, `resume_token`, `authorization`, `api_key`, `apikey`, `secret` or
+`password`, and a `ttrk-` key in any text.
+
+Masked unless values are shown:
+
+- the value of a parameter and of a literal in a plan (the `Value` and `Literal` of `org.tatrman.plan.v1`); the
+  name, the type and the plan's shape stay readable;
+- a `source` whose `source_language` is not SQL;
+- what the translator wrote: the `output` of its answers, the `statement` of an execution receipt and a stage's
+  `canonical_form` in `Explain`;
+- a bytes field, such as the rows of an answer: its length is shown;
+- a field that the service's version of the message does not have: its number is shown.
+
+At DEBUG the call log therefore shows no generated statement unless `GRPC_LOG_SHOW_VALUES=true`. Only the log is masked:
+the caller gets the answer and its receipt whole.
+
+Not masked: a value that the caller wrote into a SQL `source` or a question; what a service read from a question or
+found for it in the data, such as the resolver's labels, which can be the names of members; and the text of an error.
+At INFO neither a request nor an answer is logged; the description of a failed call is, as a warning.
 
 ## mcp-identity
 
