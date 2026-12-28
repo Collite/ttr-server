@@ -7,10 +7,20 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
+import io.kotest.assertions.withClue
+import io.kotest.matchers.string.shouldNotContain
 import org.tatrman.plan.v1.ColumnRef
+import org.tatrman.plan.v1.ColumnValue
+import org.tatrman.plan.v1.Expression
+import org.tatrman.plan.v1.LimitOffsetNode
+import org.tatrman.plan.v1.Literal
 import org.tatrman.plan.v1.ParameterBinding
 import org.tatrman.plan.v1.PlanNode
+import org.tatrman.plan.v1.ProcedureArg
+import org.tatrman.plan.v1.ProcedureCall
 import org.tatrman.plan.v1.QualifiedName
+import org.tatrman.plan.v1.RowWrite
+import org.tatrman.plan.v1.RowWrites
 import org.tatrman.plan.v1.TableScanNode
 import org.tatrman.plan.v1.Value
 import org.tatrman.validate.v1.SecurityRuleApplied
@@ -197,6 +207,75 @@ class ExecutionReceiptBuilderSpec :
             // Everything else the half knows still travels.
             receipt.effectiveSchema shouldBe "DB"
             receipt.compileMs shouldBe 12L
+        }
+
+        "the plan of a row write or of a procedure call is OMITTED: its values are part of it" {
+            val value =
+                Literal
+                    .newBuilder()
+                    .setType("text")
+                    .setStringValue("a private value")
+                    .build()
+            val write =
+                PlanNode
+                    .newBuilder()
+                    .setRowWrites(
+                        RowWrites.newBuilder().addRows(
+                            RowWrite.newBuilder().addValues(
+                                ColumnValue
+                                    .newBuilder()
+                                    .setName("note")
+                                    .setValue(Expression.newBuilder().setLiteral(value)),
+                            ),
+                        ),
+                    ).build()
+            val call =
+                PlanNode
+                    .newBuilder()
+                    .setProcedureCall(
+                        ProcedureCall
+                            .newBuilder()
+                            .setProcedure("sales.release_order")
+                            .addArgs(ProcedureArg.newBuilder().setName("note").setValue(value)),
+                    ).build()
+
+            fun over(plan: PlanNode) =
+                PlanNode.newBuilder().setLimitOffset(LimitOffsetNode.newBuilder().setInput(plan)).build()
+            val large =
+                write
+                    .toBuilder()
+                    .apply { rowWritesBuilder.addAllRows(List(10_000) { write.rowWrites.getRows(0) }) }
+                    .build()
+            large.serializedSize shouldBeGreaterThan ExecutionReceiptBuilder.MAX_PLAN_BYTES
+
+            val plans =
+                mapOf(
+                    "a row write" to write,
+                    "a procedure call" to call,
+                    "a row write over the cap" to large,
+                    "a row write under another node" to over(write),
+                    "a procedure call under another node" to over(call),
+                )
+            for ((case, plan) in plans) {
+                withClue(case) {
+                    val receipt =
+                        ExecutionReceiptBuilder
+                            .planHalf(
+                                dispatchedPlan = plan,
+                                securityApplied = listOf(rule("rls.tenant")),
+                                effectiveSchema = "DB",
+                                cacheHit = false,
+                                compileMs = 12,
+                            ).shouldNotBeNull()
+                    receipt.hasDispatchedPlan() shouldBe false
+                    receipt.planOmittedReason shouldBe "values_in_plan"
+                    receipt.toString() shouldNotContain "a private value"
+                    // Everything else the half knows still travels.
+                    receipt.securityAppliedList shouldBe listOf(rule("rls.tenant"))
+                    receipt.effectiveSchema shouldBe "DB"
+                    receipt.compileMs shouldBe 12L
+                }
+            }
         }
 
         "merging the halves keeps BOTH — neither hop overwrites a fact it does not hold" {

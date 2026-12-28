@@ -230,7 +230,7 @@ message ExecutionReceipt {
   RlsOutcome rls = 11;                   // RLS_NOT_REQUIRED | RLS_APPLIED | RLS_FAILED
   // ── plan half — the query service ──
   org.tatrman.plan.v1.PlanNode dispatched_plan = 20;   // what dispatch received (post-validate; physical when DB) — ⚑ES-3
-  string plan_omitted_reason = 21;       // "over_cap" | "" — a proto is never truncated, only omitted
+  string plan_omitted_reason = 21;       // "over_cap" | "values_in_plan" (a row write, a procedure call) | "" — a proto is never truncated, only omitted
   repeated org.tatrman.validate.v1.SecurityRuleApplied security_applied = 22;   // the F7 set, verbatim
   string dispatch_target = 23;           // worker endpoint dispatch chose
   string effective_schema = 24;          // "ER" | "DB"
