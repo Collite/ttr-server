@@ -65,6 +65,8 @@ class TestRealm(
         clientId: String = "svc-hartland-automation",
         roles: List<String> = listOf("hartland-ops"),
         expiresAt: Instant = Instant.now().plusSeconds(300),
+        /** The roles of single clients (Keycloak: `resource_access`), by client. */
+        clientRoles: Map<String, List<String>> = emptyMap(),
     ): String =
         JWT
             .create()
@@ -76,7 +78,11 @@ class TestRealm(
             .withClaim("client_id", clientId)
             .withClaim("azp", clientId)
             .withClaim("realm_access", mapOf("roles" to roles))
-            .withExpiresAt(Date.from(expiresAt))
+            .apply {
+                if (clientRoles.isNotEmpty()) {
+                    withClaim("resource_access", clientRoles.mapValues { mapOf("roles" to it.value) })
+                }
+            }.withExpiresAt(Date.from(expiresAt))
             .sign(Algorithm.RSA256(pair.public as RSAPublicKey, pair.private as RSAPrivateKey))
 
     private fun jwks(): String {
