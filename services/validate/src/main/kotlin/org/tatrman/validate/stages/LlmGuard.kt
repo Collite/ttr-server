@@ -37,6 +37,11 @@ import org.tatrman.validate.client.LlmGatewayException
  *   - `FAIL_OPEN`: same scenarios → approve with an `llm_guard_unavailable` warning. Use only
  *     when the guard is advisory and downstream tolerates ungated queries.
  *
+ * **Row writes and procedure calls are not reviewed.** Their plan holds the values that are written
+ * or passed, which are not for a model's prompt, and the review is made for reads. The gateway is
+ * not asked, whatever the posture, and the plan is approved with an `llm_guard_not_applicable`
+ * warning; the caller's policies have decided on it before.
+ *
  * Enable flag is respected: when `enabled = false`, `evaluate` returns `null` immediately with
  * no gateway call (no latency). When `enabled = true` but no gateway is wired (gateway-url not
  * set in conf), the guard logs a warning and approves with an `llm_guard_skeleton` warning so the
@@ -53,6 +58,16 @@ class LlmGuard(
         @Suppress("UNUSED_PARAMETER") context: PipelineContext,
     ): Decision? {
         if (!enabled) return null
+        if (PlanWalker.nodes(plan).any { it.hasRowWrites() || it.hasProcedureCall() }) {
+            return Decision.Approved(
+                warning =
+                    warning(
+                        "llm_guard_not_applicable",
+                        "LlmGuard does not review row writes and procedure calls; no semantic review performed.",
+                    ),
+                plan = plan,
+            )
+        }
         if (gateway == null) {
             log.warn("LlmGuard enabled but no gateway configured — approving with skeleton warning.")
             return Decision.Approved(
