@@ -587,7 +587,8 @@ decision that was made, and not one on the data of today.
 |---|---|
 | `400 bad-request` | `key` is missing or is no JSON object |
 | `404 step_unknown` | the run has no decision at this path |
-| `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset |
+| `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |
+| `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer. The role is asked first; a run that has not ended does not expire |
 | `409 inputs_not_kept` | the rows were not kept: the decision had no key, or they were larger than `staging.maxOutputBytes` |
 
 ### What a run was performed from

@@ -29,7 +29,12 @@ import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.whyRoutes
+import org.tatrman.automation.MutableClock
 import org.tatrman.automation.bundle.ApprovalReader
+import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.ledger.Ledger
+import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
@@ -45,6 +50,9 @@ import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -82,9 +90,12 @@ class SingleRecipeSpec :
             door: PartsDoor,
             name: String = "r0",
             keep: Long = 1_000_000,
+            /** Runs before each `let`. */
+            held: () -> Unit = {},
         ): BundleReplica {
             val decide = DecideStep(decisions(door, keep), staging, Duration.ofSeconds(60))
-            val performers = ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
+            val performers =
+                Holding(ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide), held)
             return BundleReplica(name, { WorkflowBundles.checkout(dir) }, performers) { bundles ->
                 ServedAdmission({ bundles.served }, performers, ApprovalReader { _, _, _ -> true }, verifier)
             }
@@ -309,6 +320,10 @@ class SingleRecipeSpec :
             }
         }
 
+        val window = Duration.ofDays(30)
+        val clock = MutableClock(Instant.now())
+        beforeEach { clock.now = Instant.now() }
+
         /** `status code` and the body of a `why`. */
         fun BundleReplica.why(
             door: PartsDoor,
@@ -326,8 +341,9 @@ class SingleRecipeSpec :
                         installAutomationErrors()
                         installRequestErrors()
                     }
+                    val protocol = ProtocolRecorder(Ledger(Duration.ofMinutes(30), clock, window))
                     val why = WhyNot(rig.db, bundles::bundle, decisions(door), Duration.ofSeconds(20))
-                    routing { authenticate(AUTOMATION_AUTH) { whyRoutes(why, setOf("hartland-ops")) } }
+                    routing { authenticate(AUTOMATION_AUTH) { whyRoutes(why, protocol, setOf("hartland-ops")) } }
                 }
                 val got =
                     client.get("/automation/runs/$run/steps/${path.encodeURLPathPart()}/why") {
@@ -461,6 +477,45 @@ class SingleRecipeSpec :
             }
         }
 
+        "why: as long as the protocol may be read, counted from the end of the run" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            served(door) { b ->
+                val (run, _) = b.decided("still_blocked", """{"block_id": 1}""")
+                val ended =
+                    b.rig
+                        .rows("SELECT ended_at FROM automation.runs WHERE id = ?", run) {
+                            it.getObject(1, OffsetDateTime::class.java).toInstant()
+                        }.single()
+                clock.now = ended.plus(window).minus(1, ChronoUnit.MICROS)
+                b.why(door, run, """{"block_id": 1}""").first shouldBe "200"
+                clock.now = ended.plus(window)
+                b.why(door, run, """{"block_id": 1}""").first shouldBe "410 protocol-expired"
+                b.why(door, run, """{"block_id": 1}""", token = caller.token).first shouldBe "403 identity"
+            }
+        }
+
+        "why: a run that has not ended has no end to count from" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            val go = CountDownLatch(1)
+            val at = CountDownLatch(1)
+            replica(door, held = { at.countDown().also { go.await(60, TimeUnit.SECONDS) } }).use { b ->
+                b.refresh()
+                b.rig.engine.start()
+                try {
+                    val body = """{"workflow": "decide_state", "requestId": "held", "key": {"block": 1}}"""
+                    val run =
+                        b.rig.runs
+                            .request(caller, body)
+                            .id
+                    at.await(20, TimeUnit.SECONDS) shouldBe true
+                    clock.now = Instant.now().plus(window.multipliedBy(3))
+                    b.why(door, run, """{"block_id": 1}""", "verdict").first shouldBe "200"
+                } finally {
+                    go.countDown()
+                }
+            }
+        }
+
         "why is for an operator, and its refusal does not tell whether the run is there" {
             val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
             served(door) { b ->
@@ -478,6 +533,23 @@ class SingleRecipeSpec :
             }
         }
     })
+
+/** [all], and before each `let` it runs [first]. */
+private class Holding(
+    private val all: Performers,
+    private val first: () -> Unit,
+) : Performers by all {
+    override fun within(bundle: Bundle): Performers = Holding(all.within(bundle), first)
+
+    override fun of(kind: String): Performer {
+        val performer = all.of(kind)
+        if (kind != WorkflowStep.LET) return performer
+        return Performer { piece, step, call ->
+            first()
+            performer.perform(piece, step, call)
+        }
+    }
+}
 
 private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 
@@ -497,6 +569,8 @@ private val WORLD =
     """
     def grant { who: role.order_desk, recipe: *, as: caller }
     def grant { who: role.order_desk, workflow: decide_line, as: caller }
+    def grant { who: role.order_desk, workflow: decide_state, as: caller }
+    def deployment states { workflow: decide_state, run_as: caller }
     def deployment state { recipe: still_blocked, run_as: caller }
     def deployment payment { recipe: release_payment_block, run_as: caller }
     def deployment lines { recipe: line_fits, run_as: caller }

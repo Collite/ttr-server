@@ -368,6 +368,7 @@ fun Application.module(
             )
             whyRoutes(
                 WhyNot(db.getDataSource(), bundles::bundle, decisions, automation.workflow.longestStep),
+                ProtocolRecorder(ledger),
                 automation.ops.roles,
             )
             devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)

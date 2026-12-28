@@ -22,7 +22,7 @@ outside this repo could notice is in.
   [reference](docs/reference/units/automation.md#a-single-recipe). **Update with all replicas stopped (`Recreate`)**: a replica of
   an older version cannot perform such a run.
 - **`automation`: why a candidate got its route, and no other.** `GET /automation/runs/{runId}/steps/{path}/why?key=…` answers for a
-  decision with a key, for a caller with a role in `ops.roles`. More in the
+  decision with a key, for a caller with a role in `ops.roles`, as long as the run's protocol can be read. More in the
   [reference](docs/reference/units/automation.md#why-not).
 - **`automation`: a run's protocol is read with an operator's role. Breaking for who reads their own.**
   `GET /automation/runs/{id}/protocol` now asks for a role in `ops.roles`. A caller with it reads the protocol of a run also when
