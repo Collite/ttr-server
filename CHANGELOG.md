@@ -26,6 +26,15 @@ outside this repo could notice is in.
   `automation`, `query`, `dispatch` and the worker fails at once, and the message names the size; until now a write of verdicts was
   sent again until the step's time was over. A `decide` whose verdicts need more than half of a message to be replaced fails before
   anything is sent. `POST /automation/query` has the new code `message-too-large`.
+- **`automation`: a step in which the memory runs out fails, and is entered once.** The message is `the service ran out of memory while
+  it performed the step`; until now the step was entered again until the run's deadline. A write that was sent and not answered is
+  `done_not_confirmed`.
+- **`automation`: `/health` answers `503` when the workflow engine can take up no job any more.** It used to answer `200` whenever the
+  process did. With the chart's probe Kubernetes then restarts the service. The service's periodic work goes on after any error.
+  More in the [reference](docs/reference/units/automation.md#when-memory-runs-out).
+- **`query`: a message that is too large for `translate` or `validate` is told as that.** The codes stay `detector_unavailable`,
+  `translator_unavailable` and `validator_unavailable`; the message is the gRPC library's own, with the limit and the size, where
+  `Compile` and row writes used to give a sentence without the cause. `automation` ends the step at once.
 - **`logging-config`: the call log masks the values of parameters and literals.** `GRPC_LOG_SHOW_VALUES=true` shows them. Masked
   with them are a `source` that is not SQL, what the translator wrote (its `output`, a receipt's `statement`, a stage of
   `Explain`), a bytes field and a field the service does not know. The rendering of a request or an answer stops at the cut, and

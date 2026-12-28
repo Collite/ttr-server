@@ -55,7 +55,7 @@ require the bearer. `{id}` is a run UUID.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | Liveness: `{"status":"UP"}`. |
+| GET | `/health` | Liveness: `{"status":"UP"}`. `503 DOWN` when the workflow engine can take up no job any more, which only a restart of the service repairs ([when memory runs out](#when-memory-runs-out)); not while the service starts or stops. |
 | GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`. |
 | GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused` (by either switch; without the ledger, by the installation's own). |
 | GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run; `workflows` has what must be approved for [each deployment of a workflow](#what-must-be-approved). `?bundle=<id>` describes a loaded preview bundle. |
@@ -285,6 +285,19 @@ away, is logged once and tried again after a pause that grows from `engine.deadl
 other run. A call still in flight then is not cut off: its answer changes nothing any more. That of a write is
 kept in the run's protocol, section `addendum`, as a `late_answer`. The effect in the result stays as it was sealed, also when
 the late answer says that the write was done.
+
+<a id="when-memory-runs-out"></a>
+**When memory runs out in a step.** The step fails at once and is not entered again, now or after a restart: the next entry would need
+as much. The message is `the service ran out of memory while it performed the step`, and the run ends by that step. A write that was
+sent and not answered is `done_not_confirmed`; one that never left has no entry in `effects`. A run that was cancelled or sealed in the
+meantime keeps its own end. When there is not even the memory to write this down, the step is entered again when its lock has
+run out.
+
+The service's own periodic work goes on after any error: the renewal of locks, the upkeep, the poll of the repository and the
+eviction of previews report a failed pass, and the next one comes. The engine's one thread that takes up jobs cannot be started
+again in the same process. When an error has ended it, the log has one line at `ERROR`, and `/health` answers `503` until the
+service is restarted; with the chart's probe Kubernetes does that after three failed probes, 30 to 45 seconds. The runs go on
+where they were.
 
 **Two replicas in one step.** The lock of a step can lapse while its replica lives, after a long pause or a cut to the database;
 another replica then enters the step too. A send that was refused, failed or never left says nothing of the other replica's send:
@@ -766,9 +779,9 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   `AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES`. The other services have no environment variable for it: there it is set in the
   configuration file, or for a JVM service as a system property (`-Dgrpc.max-message-size-bytes=…` in `JAVA_TOOL_OPTIONS`). In
   `worker-polars` the key is `grpc.max-message-bytes`.
-- **A lower limit in `translate` or `validate` is not told as a size.** `query` then answers `translator_unavailable` or
-  `validator_unavailable`, and a write of verdicts is sent again until the step's time is over. With one limit everywhere this does not
-  happen: the request to `query` is the largest message of the write.
+- **A lower limit in `translate` or `validate` is told in the same way.** `query` answers `detector_unavailable`,
+  `translator_unavailable` or `validator_unavailable` with the size in the message, and the step ends at once. Nothing of a write has
+  run then. A `query` from before this version gives no size, and the step is sent again until its time is over.
 - **It costs memory.** Each of the services holds a whole message, often more than once, for each answer that is under way.
   - **The default holds a recipe like the sample.** The charts set no heap, so it is a quarter of the pod's memory limit: 256 MiB of
     1 GiB. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written

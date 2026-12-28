@@ -47,6 +47,11 @@ again." This holds for `Run`, `Compile` and row writes, and always before anythi
 `query_model_changed_total` has the attribute `outcome`: `asked_again` or `refused`. A translate that names no model is
 not compared.
 
+**A message that is too large.** When translate or validate refuses a message for its size, or their answer is over query's own limit,
+the message of `detector_unavailable`, `translator_unavailable` or `validator_unavailable` is the gRPC library's own, as
+`RESOURCE_EXHAUSTED: gRPC message exceeds maximum size 33554432: 40000123`: the limit, then the size. The same question meets it
+again, so do not repeat it. Any other failure of these calls may pass.
+
 **Plan cache.** Caffeine LRU of the compiled plans of SQL questions over tables, keyed by the model's name as translate
 gives it, the SHA-256 of the source, the stated schema and the parameter names and types (not values). The first
 question that meets another model empties it; `POST /refresh` empties it on request. A question over entities, and any
