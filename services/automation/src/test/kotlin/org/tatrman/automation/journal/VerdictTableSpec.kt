@@ -377,8 +377,10 @@ class VerdictTableSpec :
 
         "a recipe of a build without a place for the step is told apart" {
             VerdictTable.fits(writing().recipe) shouldBe true
-            val old = shape.filter { it.first !in setOf("step", "ordinal") }.toTypedArray()
-            VerdictTable.fits(writing(schema = schema(*old)).recipe) shouldBe false
+            for (gone in listOf(setOf("step", "ordinal"), setOf("step"), setOf("ordinal"))) {
+                val old = shape.filter { it.first !in gone }.toTypedArray()
+                withClue("$gone") { VerdictTable.fits(writing(schema = schema(*old)).recipe) shouldBe false }
+            }
             VerdictTable.fits(writing().recipe.copy(verdictSchema = null)) shouldBe false
         }
     })
