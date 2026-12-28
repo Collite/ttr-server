@@ -33,6 +33,8 @@ import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.tatrman.automation.ledger.LedgerBundles
+import org.tatrman.automation.bundle.HeldFiles
 import org.tatrman.automation.apply.ApplyRow
 import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.bundle.*
@@ -354,6 +356,21 @@ class ApplicationRuntimeSpec :
                     Json
                         .parseToJsonElement(client.get("/automation/") { bearerAuth(operator) }.bodyAsText())
                         .jsonObject["deployments"] shouldBe JsonArray(emptyList())
+                }
+            } finally {
+                f.close()
+            }
+        }
+
+        "the loader asks the ledger and the engine what is held under a key" {
+            val f = fixture()
+            lateinit var places: List<HeldFiles>
+            try {
+                f.api(held = { places = it }) { _ ->
+                    places.size shouldBe 2
+                    places.count { it is LedgerBundles } shouldBe 1
+                    places.mapNotNull { it.under("(direct)", "ttr_direct")?.decodeToString() } shouldBe
+                        listOf(checkNotNull(javaClass.getResource("/workflow/direct.bpmn")).readText())
                 }
             } finally {
                 f.close()
@@ -1090,6 +1107,8 @@ private class ApplicationRuntimeFixture(
         asShipped: Boolean = false,
         /** The commit that is served once the service is up. */
         serving: String = commit,
+        /** The places that the service gives its loader. */
+        held: (List<HeldFiles>) -> Unit = {},
         block: suspend ApplicationTestBuilder.(Application) -> Unit,
     ) {
         val db = LedgerTestDb.db
@@ -1158,7 +1177,10 @@ private class ApplicationRuntimeFixture(
                     } else {
                         module(
                             config,
-                            loaderOf = { _, clock, _ -> RecipeLoader(AuthorMap(emptyMap()), clock) },
+                            loaderOf = { _, clock, places ->
+                                held(places)
+                                RecipeLoader(AuthorMap(emptyMap()), clock)
+                            },
                         )
                     }
                     installed = this

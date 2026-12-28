@@ -21,6 +21,7 @@ import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowBundles.bpmn
 import org.tatrman.automation.bundle.WorkflowBundles.editBpmn
 import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.query
 import org.tatrman.automation.ledger.LedgerBundles
 import java.nio.file.Path
 import java.time.Instant
@@ -180,7 +181,7 @@ class HeldFileSpec :
                 // The files are stored by a transaction that is not at its end yet.
                 c.exec("DELETE FROM automation.bundle_files")
                 c.commit()
-                c.exec("SELECT 1 FROM pg_advisory_xact_lock(hashtext('automation/bundles'))")
+                c.query("SELECT 1 FROM pg_advisory_xact_lock(hashtext('automation/bundles'))") { it.getInt(1) }
                 val own = files.single { it.path == bpmn(name) }
                 c.exec(
                     "INSERT INTO automation.bundle_files (bundle_id, path, sha256, content) VALUES (?, ?, ?, ?)",
