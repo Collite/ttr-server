@@ -23,7 +23,7 @@
   "files": [
     {
       "path": "bpmn/format_answer.bpmn",
-      "sha256": "sha256:dca84986df0ac2046312fafe0f21e4dd5e1ecda323de209171bb78d52c0b3511"
+      "sha256": "sha256:6ee3fa9a19817a71ab1f0f2cb4a338aee693a492f4173b57e09e54de7c8dd680"
     }
   ],
   "tests": [],
@@ -55,9 +55,9 @@
     "llm": "closed_static_list",
     "bpmn": {
       "file": "bpmn/format_answer.bpmn",
-      "sha256": "sha256:dca84986df0ac2046312fafe0f21e4dd5e1ecda323de209171bb78d52c0b3511",
+      "sha256": "sha256:6ee3fa9a19817a71ab1f0f2cb4a338aee693a492f4173b57e09e54de7c8dd680",
       "binding": 1,
-      "processKey": "wf_format_answer_222222222222"
+      "processKey": "wf_format_answer_4644ada4ec3d"
     },
     "steps": [
       {

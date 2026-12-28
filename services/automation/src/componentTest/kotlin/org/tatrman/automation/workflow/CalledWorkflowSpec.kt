@@ -17,8 +17,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 
-private const val CALLED_1 = "wf_demo_orders_fetch_111111111111"
-private const val CALLED_2 = "wf_demo_orders_fetch_222222222222"
+private const val FETCH = "wf_demo_orders_fetch_000000000000"
+private val CALLED_1 = fetch("read_a", "write_y")
+private val CALLED_2 = fetch("read_a", "read_b", "write_y")
+
+/** The key of the workflow of these steps: its digits are those of its file. */
+private fun fetch(vararg steps: String) = StandIns(steps.associateWith { read() }, key = FETCH).workflow.processKey
 
 /** A step that runs another workflow. Which process that is, the service answers for each run. */
 class CalledWorkflowSpec :
@@ -48,11 +52,11 @@ class CalledWorkflowSpec :
             write: Step = counted(),
         ) = Served(
             caller(deadline),
-            StandIns(linkedMapOf("read_a" to read(), "write_y" to write), name = "demo.orders.fetch", key = CALLED_1),
+            StandIns(linkedMapOf("read_a" to read(), "write_y" to write), name = "demo.orders.fetch", key = FETCH),
             StandIns(
                 linkedMapOf("read_a" to read(), "read_b" to read(), "write_y" to write),
                 name = "demo.orders.fetch",
-                key = CALLED_2,
+                key = FETCH,
             ),
             called = { pinned[it] },
         )

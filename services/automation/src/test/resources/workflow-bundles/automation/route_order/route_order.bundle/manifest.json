@@ -28,7 +28,7 @@
   "files": [
     {
       "path": "bpmn/route_order.bpmn",
-      "sha256": "sha256:0bf9c2eaa06056059db37bb84be8380e233a532860257810146d2ddc1a4234d6"
+      "sha256": "sha256:da54717e316f5c7b605c223f51c5d00270dc3469b9306a3ad542817a0e616dda"
     }
   ],
   "tests": [],
@@ -60,9 +60,9 @@
     "llm": "closed_static_list",
     "bpmn": {
       "file": "bpmn/route_order.bpmn",
-      "sha256": "sha256:0bf9c2eaa06056059db37bb84be8380e233a532860257810146d2ddc1a4234d6",
+      "sha256": "sha256:da54717e316f5c7b605c223f51c5d00270dc3469b9306a3ad542817a0e616dda",
       "binding": 1,
-      "processKey": "wf_route_order_1a1b2c3d4e5f"
+      "processKey": "wf_route_order_05747e58b8a4"
     },
     "steps": [
       {

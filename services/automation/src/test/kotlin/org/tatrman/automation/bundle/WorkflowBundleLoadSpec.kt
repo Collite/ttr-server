@@ -541,12 +541,12 @@ class WorkflowBundleLoadSpec :
             }
         }
 
-        "two workflows with one process key refuse the commit" {
+        "a workflow with the process key of another refuses the commit" {
             refusal {
                 editBpmn("route_order") { it.replace(WorkflowBundles.ROUTE_ORDER, WorkflowBundles.RELEASE_ORDER) }
                 edit(manifest("route_order")) { it.replace(WorkflowBundles.ROUTE_ORDER, WorkflowBundles.RELEASE_ORDER) }
             } shouldBe
-                listOf("the process ${WorkflowBundles.RELEASE_ORDER} is in the bundles release_order and route_order")
+                listOf("bundle route_order: the key of its process is not one of the workflow route_order")
         }
 
         "a bundle whose name is not its folder's, and a workflow without its steps, refuse the commit" {

@@ -7,6 +7,7 @@ import com.zaxxer.hikari.HikariDataSource
 import org.cibseven.bpm.engine.ParseException
 import org.cibseven.bpm.engine.ProcessEngine
 import org.cibseven.bpm.engine.ProcessEngineConfiguration
+import org.cibseven.bpm.engine.ProcessEngineException
 import org.cibseven.bpm.engine.impl.interceptor.Command
 import org.cibseven.bpm.engine.impl.persistence.StrongUuidGenerator
 import org.slf4j.LoggerFactory
@@ -121,7 +122,8 @@ class WorkflowEngine(
                 .enableDuplicateFiltering(true)
                 .addString("${workflow.processKey}.bpmn", workflow.bpmn)
                 .deploy()
-        } catch (e: ParseException) {
+        } catch (e: ProcessEngineException) {
+            if (e !is ParseException && e !is DefinitionRefused) throw e
             throw BundleInvalidException(listOf("bundle ${workflow.name}: the engine refuses its BPMN: ${e.message}"))
         }
     }
