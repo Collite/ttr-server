@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions targetNamespace="http://tatrman.org/ttr-w" xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <process camunda:historyTimeToLive="P30D" id="wf_rate_steps_5059a790254c" isExecutable="true">
+    <startEvent id="ttr_begin" />
+    <sequenceFlow id="ttr_f_begin" sourceRef="ttr_begin" targetRef="ttr_steps" />
+    <subProcess id="ttr_steps">
+      <startEvent id="ttr_start" />
+      <sequenceFlow id="ttr_f_start" sourceRef="ttr_start" targetRef="share" />
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="share" />
+      <sequenceFlow id="share__gate_in" sourceRef="share" targetRef="share__gate" />
+      <exclusiveGateway default="share__gate_ok" id="share__gate" />
+      <sequenceFlow id="share__gate_failed" sourceRef="share__gate" targetRef="share__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_share_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="share__gate_end" sourceRef="share__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_share_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="share__gate_ok" sourceRef="share__gate" targetRef="copied" />
+      <endEvent id="share__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'share')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="copied" />
+      <sequenceFlow id="copied__gate_in" sourceRef="copied" targetRef="copied__gate" />
+      <exclusiveGateway default="copied__gate_ok" id="copied__gate" />
+      <sequenceFlow id="copied__gate_failed" sourceRef="copied__gate" targetRef="copied__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_copied_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="copied__gate_end" sourceRef="copied__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_copied_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="copied__gate_ok" sourceRef="copied__gate" targetRef="small" />
+      <endEvent id="copied__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'copied')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="small" />
+      <sequenceFlow id="small__gate_in" sourceRef="small" targetRef="small__gate" />
+      <exclusiveGateway default="small__gate_ok" id="small__gate" />
+      <sequenceFlow id="small__gate_failed" sourceRef="small__gate" targetRef="small__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_small_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="small__gate_end" sourceRef="small__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_small_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="small__gate_ok" sourceRef="small__gate" targetRef="raised" />
+      <endEvent id="small__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'small')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="raised" />
+      <sequenceFlow id="raised__gate_in" sourceRef="raised" targetRef="raised__gate" />
+      <exclusiveGateway default="raised__gate_ok" id="raised__gate" />
+      <sequenceFlow id="raised__gate_failed" sourceRef="raised__gate" targetRef="raised__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_raised_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="raised__gate_end" sourceRef="raised__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_raised_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="raised__gate_ok" sourceRef="raised__gate" targetRef="half" />
+      <endEvent id="raised__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'raised')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="half" />
+      <sequenceFlow id="half__gate_in" sourceRef="half" targetRef="half__gate" />
+      <exclusiveGateway default="half__gate_ok" id="half__gate" />
+      <sequenceFlow id="half__gate_failed" sourceRef="half__gate" targetRef="half__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_half_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="half__gate_end" sourceRef="half__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_half_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="half__gate_ok" sourceRef="half__gate" targetRef="kept" />
+      <endEvent id="half__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'half')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="kept" />
+      <sequenceFlow id="kept__gate_in" sourceRef="kept" targetRef="kept__gate" />
+      <exclusiveGateway default="kept__gate_ok" id="kept__gate" />
+      <sequenceFlow id="kept__gate_failed" sourceRef="kept__gate" targetRef="kept__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_kept_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="kept__gate_end" sourceRef="kept__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_kept_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="kept__gate_ok" sourceRef="kept__gate" targetRef="ttr_return_1" />
+      <endEvent id="kept__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'kept')}" />
+        </extensionElements>
+      </endEvent>
+      <endEvent id="ttr_return_1">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.done(execution)}" />
+        </extensionElements>
+      </endEvent>
+      <endEvent id="ttr_end">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.done(execution)}" />
+        </extensionElements>
+      </endEvent>
+    </subProcess>
+    <sequenceFlow id="ttr_f_finish" sourceRef="ttr_steps" targetRef="ttr_finish" />
+    <endEvent id="ttr_finish" />
+    <boundaryEvent attachedToRef="ttr_steps" cancelActivity="true" id="ttr_expired">
+      <timerEventDefinition camunda:exclusive="false" id="ttr_timer">
+        <timeDuration xsi:type="tFormalExpression">${ttr_deadline}</timeDuration>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <sequenceFlow id="ttr_f_too_late" sourceRef="ttr_expired" targetRef="ttr_too_late" />
+    <endEvent id="ttr_too_late">
+      <extensionElements>
+        <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'deadline', '')}" />
+      </extensionElements>
+    </endEvent>
+  </process>
+</definitions>

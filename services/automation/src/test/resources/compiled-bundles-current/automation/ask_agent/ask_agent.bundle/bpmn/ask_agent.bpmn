@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions targetNamespace="http://tatrman.org/ttr-w" xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <process camunda:historyTimeToLive="P30D" id="wf_ask_agent_a5f2013e1540" isExecutable="true">
+    <startEvent id="ttr_begin" />
+    <sequenceFlow id="ttr_f_begin" sourceRef="ttr_begin" targetRef="ttr_steps" />
+    <subProcess id="ttr_steps">
+      <startEvent id="ttr_start" />
+      <sequenceFlow id="ttr_f_start" sourceRef="ttr_start" targetRef="words" />
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="words" />
+      <sequenceFlow id="words__gate_in" sourceRef="words" targetRef="words__gate" />
+      <exclusiveGateway default="words__gate_ok" id="words__gate" />
+      <sequenceFlow id="words__gate_failed" sourceRef="words__gate" targetRef="words__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_words_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="words__gate_end" sourceRef="words__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_words_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="words__gate_ok" sourceRef="words__gate" targetRef="ttr_return_1" />
+      <endEvent id="words__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'words')}" />
+        </extensionElements>
+      </endEvent>
+      <endEvent id="ttr_return_1">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.done(execution)}" />
+        </extensionElements>
+      </endEvent>
+      <endEvent id="ttr_end">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.done(execution)}" />
+        </extensionElements>
+      </endEvent>
+    </subProcess>
+    <sequenceFlow id="ttr_f_finish" sourceRef="ttr_steps" targetRef="ttr_finish" />
+    <endEvent id="ttr_finish" />
+    <boundaryEvent attachedToRef="ttr_steps" cancelActivity="true" id="ttr_expired">
+      <timerEventDefinition camunda:exclusive="false" id="ttr_timer">
+        <timeDuration xsi:type="tFormalExpression">${ttr_deadline}</timeDuration>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <sequenceFlow id="ttr_f_too_late" sourceRef="ttr_expired" targetRef="ttr_too_late" />
+    <endEvent id="ttr_too_late">
+      <extensionElements>
+        <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'deadline', '')}" />
+      </extensionElements>
+    </endEvent>
+  </process>
+</definitions>

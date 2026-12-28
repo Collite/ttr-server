@@ -69,6 +69,11 @@ internal class PieceReader(
                 if (piece.manifest.kind in PieceManifest.KINDS) {
                     pieces[dir.name] = piece
                     warnings += passedOverKeys(piece.manifest)
+                    warnings +=
+                        piece.unreadable.map {
+                            "workflow ${dir.name}: $it is declared in a way that cannot be read here; " +
+                                "the workflow cannot be asked for"
+                        }
                 } else {
                     warnings += "bundle ${dir.name}: kind ${piece.manifest.kind} is not known; it is not loaded"
                 }

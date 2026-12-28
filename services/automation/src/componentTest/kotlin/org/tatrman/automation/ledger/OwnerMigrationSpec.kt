@@ -14,7 +14,7 @@ import org.tatrman.automation.migrateLedger
  */
 class OwnerMigrationSpec :
     StringSpec({
-        "the ledger migrates V1–V24 as a plain database owner, and V12 leaves no queue schema behind" {
+        "the ledger migrates V1–V26 as a plain database owner, and V12 leaves no queue schema behind" {
             LedgerTestDb.asSuperuser {
                 it.execute("CREATE ROLE ledger_owner LOGIN PASSWORD 'owner' NOSUPERUSER NOCREATEDB NOCREATEROLE")
                 it.execute("CREATE DATABASE ledger_owned OWNER ledger_owner")

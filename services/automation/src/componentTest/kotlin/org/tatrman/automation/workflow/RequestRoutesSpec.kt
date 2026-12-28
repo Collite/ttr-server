@@ -72,7 +72,7 @@ class RequestRoutesSpec :
                         installAutomationErrors()
                         installRequestErrors()
                     }
-                    routing { authenticate(AUTOMATION_AUTH) { requestRoutes(rig.runs) } }
+                    routing { authenticate(AUTOMATION_AUTH) { requestRoutes(rig.runs) { false } } }
                 }
                 block(rig)
             }

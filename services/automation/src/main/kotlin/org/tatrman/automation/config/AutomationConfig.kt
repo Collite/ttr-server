@@ -362,6 +362,8 @@ data class OpsConfig(
     val roles: Set<String> = emptySet(),
     val readerSubjects: Set<String> = emptySet(),
     val importDeployments: Map<String, Set<String>> = emptyMap(),
+    /** Who may pause the service by the route; nobody when it is empty. */
+    val pauseRoles: Set<String> = emptySet(),
 ) {
     init {
         require((roles + readerSubjects + importDeployments.keys).all { it.isNotBlank() && it == it.trim() }) {
@@ -392,6 +394,7 @@ data class OpsConfig(
                                 .joinPath(it),
                         ).toSet()
                 },
+                if (ops.hasPath("pauseRoles")) AutomationConfig.names(ops.getString("pauseRoles")) else emptySet(),
             )
         }
     }
@@ -704,13 +707,15 @@ data class AutomationConfig(
 
         /** `ops, release-ci` → the set; unset or blank → `ops`. An empty set would let nobody refresh by hand. */
         internal fun refreshRoles(raw: String?): Set<String> =
+            names(raw.orEmpty()).ifEmpty { setOf(AuthConfig.DEFAULT_REFRESH_ROLE) }
+
+        /** Names separated by commas. */
+        internal fun names(raw: String): Set<String> =
             raw
-                .orEmpty()
                 .split(',')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .toSet()
-                .ifEmpty { setOf(AuthConfig.DEFAULT_REFRESH_ROLE) }
 
         /** HOCON's `automation.connections` first, the `TTR_CONN_<NAME>` env over it. */
         private fun connections(

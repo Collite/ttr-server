@@ -53,7 +53,7 @@ import kotlin.system.measureTimeMillis
 /** The decisions of compiled recipes, over rows a stand-in door gives. */
 class DecisionsSpec :
     StringSpec({
-        val bundle = WorkflowBundles.load(WorkflowBundles.compiled())
+        val bundle = WorkflowBundles.load(WorkflowBundles.compiledNow())
         val caller = Caller("svc", "svc", emptySet(), TokenKind.SERVICE, "")
         val identity = RunIdentity(caller, RunAsRef.Caller, "svc", credential = null)
         val start = Instant.parse("2026-01-02T03:04:05Z")

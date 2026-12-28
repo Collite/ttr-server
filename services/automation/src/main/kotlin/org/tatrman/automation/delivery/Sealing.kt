@@ -10,8 +10,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import org.tatrman.automation.journal.Journal
+import org.tatrman.automation.journal.Cause
+import org.tatrman.automation.journal.LockedRun
 import org.tatrman.automation.journal.OUTCOME_OK
+import org.tatrman.automation.journal.endOpenWrites
+import org.tatrman.automation.journal.ending
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.lockRun
 import org.tatrman.automation.journal.protocol
@@ -80,7 +83,9 @@ class Sealing(
         onRun { c ->
             val state = lockRun(c, run)
             if (state.sealed) return@onRun
-            var failure = failure(steps(c, run), kind, step, state.late, message)
+            val cause = state.ending ?: Cause.DEADLINE
+            endOpenWrites(c, run, cause, if (state.late || kind == Cause.DEADLINE.kind) "deadline" else "no_answer")
+            var failure = failure(steps(c, run), kind, step, state, message)
             var values = JsonObject(emptyMap())
             if (failure == null && returned != null) {
                 try {
@@ -89,20 +94,6 @@ class Sealing(
                     failure = Failure(step, STEP, storable(e.message.orEmpty()))
                 }
             }
-            // Entered and never sent: there is nothing to confirm.
-            c.exec(
-                "UPDATE automation.effects SET state = 'held', held_by = 'deadline', outcome = 'failed', " +
-                    "finished_at = clock_timestamp() WHERE run_id = ? AND write AND state = 'started' AND attempt = 0",
-                run,
-            )
-            // A write still in flight: its answer comes too late for this result.
-            c.exec(
-                "UPDATE automation.effects SET state = 'not_confirmed', effect = '${Journal.NOT_CONFIRMED}', " +
-                    "effect_detail = ?::jsonb, finished_at = clock_timestamp() " +
-                    "WHERE run_id = ? AND write AND state IN ('started', 'accepted')",
-                Journal.why(if (failure?.kind == DEADLINE) DEADLINE else "no_answer").toString(),
-                run,
-            )
             val result = result(c, run, failure, values)
             c.exec(
                 "UPDATE automation.runs SET status = ?, partial = r.body ->> 'status' = '$PARTIAL', result = r.body, " +
@@ -127,34 +118,41 @@ class Sealing(
     )
 
     /**
-     * The reason the workflow names is refined from the journal: a step that was not performed because the deadline had
-     * passed ends the run by its deadline, and a run past its deadline is never done.
+     * The reason the workflow names is refined from the ledger. A cancel wins over everything. A step that was held ends the
+     * run by what held it, and a run past its deadline is never done.
      */
     private fun failure(
         steps: List<StepRow>,
         kind: String?,
         step: String?,
-        late: Boolean,
+        run: LockedRun,
         message: String?,
     ): Failure? {
         val row = steps.firstOrNull { it.path == step }
-        val byDeadline =
-            when (kind) {
-                null -> late
-                STEP -> row == null || row.heldBy == DEADLINE
-                else -> kind == DEADLINE
+        val cause =
+            when {
+                run.cancelled -> Cause.CANCEL
+                kind == null -> Cause.DEADLINE.takeIf { run.late }
+                kind == STEP && row != null -> Cause.entries.firstOrNull { it.heldBy == row.heldBy }
+                kind == STEP || kind == Cause.DEADLINE.kind -> Cause.DEADLINE
+                else -> null
             }
-        if (byDeadline) {
-            val broken = steps.lastOrNull { it.error != null && it.outcome != OUTCOME_OK }
-            val held = steps.firstOrNull { it.heldBy == DEADLINE }
-            return Failure(
-                (broken ?: held)?.path,
-                DEADLINE,
-                "the run's deadline passed" + broken?.let { "; step ${it.path} kept failing: ${it.error}" }.orEmpty(),
-            )
+        val held = steps.firstOrNull { it.heldBy == cause?.heldBy }?.path
+        return when (cause) {
+            Cause.CANCEL -> Failure(held, cause.kind, "the run was cancelled")
+            Cause.DEADLINE -> {
+                val broken = steps.lastOrNull { it.error != null && it.outcome != OUTCOME_OK }
+                val failing = broken?.let { "; step ${it.path} kept failing: ${it.error}" }.orEmpty()
+                Failure(broken?.path ?: held, cause.kind, "the run's deadline passed$failing")
+            }
+            Cause.PAUSE -> Failure(step, cause.kind, "the service was paused when the run reached a write")
+            null ->
+                kind?.let {
+                    // A step may say what kind of failure its own is.
+                    val own = row?.kind.takeIf { kind == STEP }
+                    Failure(step, own ?: it, row?.error ?: message ?: "step $step failed")
+                }
         }
-        val own = row?.kind.takeIf { kind == STEP }
-        return kind?.let { Failure(step, own ?: it, row?.error ?: message ?: "step $step failed") }
     }
 
     private fun steps(
@@ -257,7 +255,6 @@ class Sealing(
 
     private companion object {
         const val STEP = "step"
-        const val DEADLINE = "deadline"
 
         /** The status of a run that reached its end with candidates that got no route. */
         const val PARTIAL = "partial"

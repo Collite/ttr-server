@@ -22,12 +22,8 @@ class StepCall(
     val run: UUID,
     val path: String,
     val attempt: Int,
-    /** Counts one more send in the ledger; for a step that is [counted][Step.counted]. */
-    val leave: (
-        key: String?,
-        limit: Int?,
-        so: SoFar,
-    ) -> Leave = { _, _, _ -> error("this step's sends are not counted") },
+    /** What the ledger keeps of the sends that leave with this key; for a step that is [counted][Step.counted]. */
+    val sends: (key: String?) -> Counting = { error("this step's sends are not counted") },
 )
 
 /** A step's answer. A step that throws has no answer: the engine enters it again. */
@@ -72,7 +68,7 @@ sealed interface StepAnswer {
         val own: Int? = null,
     ) : StepAnswer
 
-    /** The ledger has given the step its end meanwhile, by the run's seal or its deadline; nothing is left to write. */
+    /** The ledger has given the step its end meanwhile, by the run's seal or the gate; nothing is left to write. */
     data class Settled(
         val outcome: String,
     ) : StepAnswer {

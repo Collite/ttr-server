@@ -28,8 +28,6 @@ sealed interface Sent {
 data class SoFar(
     /** The number of its last send, 0 before the first. A higher one in the ledger is another entry's. */
     val last: Int = 0,
-    /** Set when a send up to [last] may have run: why it is not confirmed. */
-    val unknown: JsonObject? = null,
     /** What the last send met, for the protocol. */
     val met: JsonObject? = null,
 )
@@ -52,18 +50,25 @@ sealed interface Leave {
         val why: String,
     ) : Leave
 
-    /** The run is sealed or its deadline has passed; the ledger has given the step its [outcome]. */
+    /** The run is sealed, or the gate holds the step; the ledger has given it its [outcome]. */
     data class Over(
         val outcome: String,
     ) : Leave
 }
 
-/** Counts a send before it leaves. With [limit] null it is not refused for their number. */
-fun interface Counting {
+/** What the ledger keeps of a step's sends. */
+interface Counting {
+    /** Counts a send before it leaves. With [limit] null it is not refused for their number. */
     fun leave(
         limit: Int?,
         so: SoFar,
     ): Leave
+
+    /** What send [attempt] of a write met, before the wait for the next one: the run can end while the step waits. */
+    fun met(
+        attempt: Int,
+        answer: StepAnswer,
+    )
 }
 
 /** What a write's outcome means, by what its operation declares. */
@@ -170,6 +175,8 @@ class Sends(
         val end = now() + timeout.toNanos()
         val limit = if (repeatable) retry else 1
         var last: StepAnswer? = null
+        // What the last send itself came to; [last] says what stands after it.
+        var met: StepAnswer? = null
         // The answer that stands for a send that may have run, until the target itself says what became of it.
         var unknown: StepAnswer.Wrote? = null
         // The number of this entry's last send. Any other number is of another entry, before this one or beside it.
@@ -179,11 +186,12 @@ class Sends(
             val rest = Duration.ofNanos(end - now())
             if (last != null && (!rest.isPositive || rest <= wait)) return last.of(own)
             if (last != null) {
+                if (write) counting.met(own, checkNotNull(met))
                 pause(wait)
                 wait = wait.multipliedBy(2)
             }
             // A read that comes back after a restart is sent once more, however often it was sent before.
-            val so = SoFar(own, unknown?.detail, last?.met())
+            val so = SoFar(own, last?.met())
             val left: Duration
             when (val counted = counting.leave(if (!write && last == null) null else limit, so)) {
                 is Leave.Go -> {
@@ -205,6 +213,7 @@ class Sends(
                 is Sent.Final ->
                     return if (sent.ofThisSend) (unknown?.after(sent.answer) ?: sent.answer).of(own) else sent.answer
                 is Sent.Again -> {
+                    met = sent.otherwise
                     if (sent.otherwise is StepAnswer.Wrote) unknown = sent.otherwise
                     last = unknown?.takeIf { it !== sent.otherwise }?.after(sent.otherwise) ?: sent.otherwise
                 }

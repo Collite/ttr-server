@@ -8,9 +8,6 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldStartWith
-import java.nio.file.Path
-import kotlin.io.path.deleteExisting
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.automation.api.AutomationException
@@ -35,19 +32,10 @@ class CompiledBundleLoadSpec :
         "the compiled workflows load, one with decisions and their sets among them" {
             val b = WorkflowBundles.load(WorkflowBundles.compiled())
             b.warnings.shouldBeEmpty()
-            b.pieces.filterValues { it.manifest.kind == PieceManifest.WORKFLOW }.keys shouldBe
+            b.pieces.keys shouldBe
                 setOf(
                     "answer_only",
                     "ask_first",
-                    "decide_blocks",
-                    "decide_by_switch",
-                    "decide_given",
-                    "decide_line",
-                    "decide_lines",
-                    "decide_notices",
-                    "decide_payment",
-                    "decide_state",
-                    "decide_typed",
                     "format_release",
                     "pass_values",
                     "quote_parcel",
@@ -64,57 +52,6 @@ class CompiledBundleLoadSpec :
                     .filter { it.kind == "decide" }
             decides.map { it.name } shouldBe listOf("comment", "payment", "stock")
             decides.map { it.out?.get("set") } shouldBe List(3) { JsonPrimitive(false) }
-        }
-
-        "a recipe loads with its statements; one that is missing or is not the manifest's refuses the commit" {
-            val b = WorkflowBundles.load(WorkflowBundles.compiled())
-            b.pieces.filterValues { it.recipe != null }.keys shouldBe
-                setOf(
-                    "line_fits",
-                    "missing_given",
-                    "notify_block",
-                    "release_comment_block",
-                    "release_payment_block",
-                    "release_stock_block",
-                    "still_blocked",
-                    "switch_block",
-                )
-            val payment = b.pieces.getValue("release_payment_block").recipe!!
-            payment.recipe.keyColumns shouldBe listOf("block_id")
-            payment.decision!!.parts.map { it.columns.size } shouldBe listOf(4, 4)
-            payment.statement(payment.decision!!.combine.file) shouldStartWith "WITH "
-            b.pieces
-                .getValue("switch_block")
-                .recipe!!
-                .decision shouldBe null
-
-            fun refusal(change: (Path) -> Unit): List<String> {
-                val dir = WorkflowBundles.compiled()
-                change(dir.resolve("automation/line_fits/line_fits.bundle"))
-                return shouldThrow<BundleInvalidException> { WorkflowBundles.load(dir) }.diagnostics
-            }
-            val part = "parts/p_928e114d.sql"
-            refusal { it.resolve(part).writeText("SELECT 1") } shouldBe
-                listOf("bundle line_fits: $part does not match its sha256")
-            refusal { it.resolve(part).deleteExisting() } shouldBe listOf("bundle line_fits: $part is missing")
-
-            fun Path.manifest(change: (String) -> String) =
-                resolve("manifest.json").let { it.writeText(change(it.readText())) }
-            // The list of the files is right, and the part names another sum.
-            refusal {
-                it.manifest { m ->
-                    m.replaceAfterLast("\"$part\"", m.substringAfterLast("\"$part\"").replaceFirst("6d366b", "000000"))
-                }
-            } shouldBe
-                listOf("bundle line_fits: $part does not match its sha256")
-            refusal { it.manifest { m -> m.replace("\"recipe\": {", "\"other\": {") } }.single() shouldStartWith
-                "bundle line_fits: manifest.json is not a manifest"
-            refusal {
-                it.manifest { m ->
-                    m.replace("\"p_928e114d\"", "\"gone\"").replaceFirst("\"name\": \"gone\"", "\"name\": \"other\"")
-                }
-            } shouldBe
-                listOf("bundle line_fits: its decision reads the part gone, which is not there")
         }
 
         "a key of a request or a result that is not known here is named once, and the workflow loads" {

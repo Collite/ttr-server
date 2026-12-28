@@ -2,6 +2,7 @@
 package org.tatrman.automation.bundle
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -37,6 +38,12 @@ object WorkflowBundles {
             copyFixtureTree(Path.of("src/test/resources/compiled-bundles").toAbsolutePath(), it)
         }
 
+    /** The same of the compiler this repository pins; [compiled] is of an older one. */
+    fun compiledNow(): Path =
+        Files.createTempDirectory("compiled-bundles-current").also {
+            copyFixtureTree(Path.of("src/test/resources/compiled-bundles-current").toAbsolutePath(), it)
+        }
+
     fun manifest(name: String) = "automation/$name/$name.bundle/manifest.json"
 
     fun bpmn(name: String) = "automation/$name/$name.bundle/bpmn/$name.bpmn"
@@ -49,16 +56,22 @@ object WorkflowBundles {
         edit(manifest("settle_order")) { it.replace(FORMAT_ANSWER, NEXT_FORMAT_ANSWER) }
     }
 
-    /** Adds [keys] to the declaration at [at], as `request.properties.weight`, in the manifest of the workflow [name]. */
+    /**
+     * Adds [keys] to the declaration at [at], as `request.properties.weight` or `steps.0.out`, in the manifest of the
+     * workflow [name].
+     */
     fun Path.declare(
         name: String,
         at: String,
         keys: String,
     ) = edit(manifest(name)) { text ->
-        fun JsonObject.with(path: List<String>): JsonObject {
-            if (path.isEmpty()) return JsonObject(this + Json.parseToJsonElement(keys).jsonObject)
-            val inner: JsonElement = getValue(path.first())
-            return JsonObject(this + (path.first() to inner.jsonObject.with(path.drop(1))))
+        fun JsonElement.with(path: List<String>): JsonElement {
+            if (path.isEmpty()) return JsonObject(jsonObject + Json.parseToJsonElement(keys).jsonObject)
+            val rest = path.drop(1)
+            if (this is JsonArray) {
+                return JsonArray(mapIndexed { i, one -> if (i == path.first().toInt()) one.with(rest) else one })
+            }
+            return JsonObject(jsonObject + (path.first() to jsonObject.getValue(path.first()).with(rest)))
         }
         "${Json.parseToJsonElement(text).jsonObject.with(listOf("workflow") + at.split('.'))}"
     }

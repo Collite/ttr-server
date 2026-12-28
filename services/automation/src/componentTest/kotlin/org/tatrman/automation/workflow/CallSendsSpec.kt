@@ -44,7 +44,7 @@ class CallSendsSpec :
             val key = "${call.run}/${call.path}"
             val outcomes = Outcomes(mapOf("0" to OperationReturn.Done), null)
             Sends(3, Duration.ofSeconds(20), keyed, write = true)
-                .perform({ limit, so -> call.leave(key.takeIf { keyed }, limit, so) }) { _, rest ->
+                .perform(call.sends(key.takeIf { keyed })) { _, rest ->
                     val args = if (keyed) listOf(NamedValue("action_id", "text", key)) else emptyList()
                     outcomes.sent(runBlocking { door.call(doorCall(key, args, rest)) }) { JsonObject(emptyMap()) }
                 }
@@ -146,7 +146,7 @@ class CallSendsSpec :
             val steps = StandIns(mapOf("release" to step(StandInDoor(), keyed = true)))
             WorkflowRig.rig(steps, start = false) { rig ->
                 steps.all().forEach(rig.engine::deploy)
-                val journal = Journal(rig.db, "replica-0")
+                val journal = Journal(rig.db, "replica-0", rig.pause)
                 val run = rig.request("r")
                 val keyed = step(StandInDoor(), keyed = true)
 
@@ -165,7 +165,7 @@ class CallSendsSpec :
             val steps = StandIns(mapOf("release" to step(StandInDoor(), keyed = true)))
             WorkflowRig.rig(steps, start = false) { rig ->
                 steps.all().forEach(rig.engine::deploy)
-                val journal = Journal(rig.db, "replica-0")
+                val journal = Journal(rig.db, "replica-0", rig.pause)
                 val run = rig.request("r")
                 val keyed = step(StandInDoor(), keyed = true)
                 repeat(2) { journal.enter(run, "release", keyed, "i") }
@@ -191,7 +191,7 @@ class CallSendsSpec :
                 val steps = StandIns(mapOf("release" to step(StandInDoor(), keyed = true)))
                 WorkflowRig.rig(steps, start = false) { rig ->
                     steps.all().forEach(rig.engine::deploy)
-                    val journal = Journal(rig.db, "replica-0")
+                    val journal = Journal(rig.db, "replica-0", rig.pause)
                     val run = rig.request("r")
                     val keyed = step(StandInDoor(), keyed = true)
                     repeat(2) {
@@ -226,7 +226,7 @@ class CallSendsSpec :
                         counted = true,
                     ) { call ->
                         Sends(3, Duration.ofSeconds(60), repeatable = true, write = true)
-                            .perform({ limit, so -> call.leave("k", limit, so) }) { attempt, _ ->
+                            .perform(call.sends("k")) { attempt, _ ->
                                 val outcome =
                                     if (attempt == 1) {
                                         firstLeft.countDown()
@@ -325,7 +325,7 @@ class CallSendsSpec :
             val steps = StandIns(mapOf("release" to step(StandInDoor(), keyed = true)))
             WorkflowRig.rig(steps, start = false) { rig ->
                 steps.all().forEach(rig.engine::deploy)
-                val journal = Journal(rig.db, "replica-0")
+                val journal = Journal(rig.db, "replica-0", rig.pause)
                 val run = rig.request("keyed")
                 val keyed = step(StandInDoor(), keyed = true)
 
@@ -355,7 +355,7 @@ class CallSendsSpec :
             WorkflowRig.rig(steps, start = false) { rig ->
                 steps.all().forEach(rig.engine::deploy)
                 val run = rig.request("r")
-                Journal(rig.db, "replica-0").enter(run, "release", step(StandInDoor(), keyed = true), "i")
+                Journal(rig.db, "replica-0", rig.pause).enter(run, "release", step(StandInDoor(), keyed = true), "i")
                 rig.due(run)
                 rig.engine.start()
                 val result = rig.sealed(run)

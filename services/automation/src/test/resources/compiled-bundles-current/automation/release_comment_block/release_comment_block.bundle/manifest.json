@@ -1,0 +1,430 @@
+{
+  "schemaVersion": 5,
+  "kind": "recipe",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "release_comment_block",
+  "fingerprints": {
+    "text": "sha256:d494670fe4288c7c6fb4eef1db5e6208a4f7b038d2f3ba37d9bc97e871575706",
+    "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+    "labels": "sha256:0559ea8fa21f6e429550e1ea7683ea3d89f37a2ae6f87100462fe8432fa95e7e"
+  },
+  "uses": [
+    {
+      "kind": "closed_list",
+      "name": "order_remark_types",
+      "fingerprint": "sha256:b21f7df1c8f251d75a9fe70da686bbef3e1bcc53484e9ab3bddbc7d05b0d1bf0"
+    },
+    {
+      "kind": "llm_call",
+      "name": "order_remark_type",
+      "fingerprint": "sha256:1dfcbc3808461db2a2e73e98d18a3789d58916434e91a04855768d0eb6edcd63"
+    },
+    {
+      "kind": "rule_set",
+      "name": "block_state",
+      "fingerprint": "sha256:0f557089b9d156fc2cfe22d8ccf51c22c36a15f1bdaf2e2aca95663f967430ae"
+    },
+    {
+      "kind": "rule_set",
+      "name": "comment_block",
+      "fingerprint": "sha256:4175fe2f1ba587fb2f15795241cd48ff176cc782b6b5be45b836b1cb7b95ee39"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "sha256:e6da7e4c237044811f364f7667ca6a532ecdb60891a622c6e5ebced83248ca71"
+    },
+    {
+      "path": "catalog/release_comment_block.ttrm",
+      "sha256": "sha256:cda456a3b1195b3fd1c03b0dbe86b2914f11dc05389e4b4694c8afe367091a92"
+    },
+    {
+      "path": "catalog/release_comment_block_verdict.ttrm",
+      "sha256": "sha256:0041cd499aa077b8f761191b53b7cc4e484d2051b004aa3e096f095b77f51ab4"
+    },
+    {
+      "path": "islands/blocks.blocks.sql",
+      "sha256": "sha256:b28d8f4bbbe678f299f114a2fac88c29fc2ce92cd5a4beba7590f71c7909bebc"
+    },
+    {
+      "path": "islands/remarks.rows.sql",
+      "sha256": "sha256:34e94ec6979e8b720b5f22c674a728a06fcd3846ced1eeb00d84c322a5c408bb"
+    },
+    {
+      "path": "islands/verdict.verdict.duckdb.sql",
+      "sha256": "sha256:16b0c3728cbf40e043d34021cd795e043de135ea7fe4c582c8c51722b641302c"
+    },
+    {
+      "path": "parts/p_1897a3c3.sql",
+      "sha256": "sha256:b28d8f4bbbe678f299f114a2fac88c29fc2ce92cd5a4beba7590f71c7909bebc"
+    }
+  ],
+  "tests": [],
+  "program": "release_comment_block.ttrp",
+  "islands": [
+    {
+      "name": "blocks",
+      "engine": "erp",
+      "executor": "native",
+      "invocation": "sql-text",
+      "file": "islands/blocks.blocks.sql",
+      "sha256": "sha256:b28d8f4bbbe678f299f114a2fac88c29fc2ce92cd5a4beba7590f71c7909bebc",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "blocks",
+          "file": "islands/blocks.blocks.sql",
+          "sha256": "sha256:b28d8f4bbbe678f299f114a2fac88c29fc2ce92cd5a4beba7590f71c7909bebc",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "order_number",
+              "type": "int"
+            },
+            {
+              "name": "state",
+              "type": "varchar"
+            }
+          ],
+          "keyed": true,
+          "storage": "erp_db"
+        }
+      ],
+      "schema": "er"
+    },
+    {
+      "name": "remarks",
+      "engine": "erp",
+      "executor": "native",
+      "invocation": "sql-text",
+      "file": "islands/remarks.rows.sql",
+      "sha256": "sha256:34e94ec6979e8b720b5f22c674a728a06fcd3846ced1eeb00d84c322a5c408bb",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "rows",
+          "file": "islands/remarks.rows.sql",
+          "sha256": "sha256:34e94ec6979e8b720b5f22c674a728a06fcd3846ced1eeb00d84c322a5c408bb",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "remark",
+              "type": "varchar"
+            }
+          ],
+          "keyed": true,
+          "storage": "erp_db"
+        }
+      ],
+      "schema": "er"
+    },
+    {
+      "name": "verdict",
+      "engine": "duckdb",
+      "executor": "native",
+      "invocation": "duckdb",
+      "file": "islands/verdict.verdict.duckdb.sql",
+      "sha256": "sha256:16b0c3728cbf40e043d34021cd795e043de135ea7fe4c582c8c51722b641302c",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "verdict",
+          "file": "islands/verdict.verdict.duckdb.sql",
+          "sha256": "sha256:16b0c3728cbf40e043d34021cd795e043de135ea7fe4c582c8c51722b641302c",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "route",
+              "type": "text"
+            },
+            {
+              "name": "because",
+              "type": "text"
+            },
+            {
+              "name": "remarks_read",
+              "type": "int"
+            },
+            {
+              "name": "ttr_refused",
+              "type": "text"
+            },
+            {
+              "name": "ttr_refused_names",
+              "type": "text"
+            },
+            {
+              "name": "ttr_explain",
+              "type": "text"
+            }
+          ],
+          "keyed": true,
+          "combine": {
+            "file": "islands/verdict.verdict.duckdb.sql",
+            "sha256": "sha256:16b0c3728cbf40e043d34021cd795e043de135ea7fe4c582c8c51722b641302c",
+            "parts": [
+              "p_1897a3c3"
+            ],
+            "params": [],
+            "engine": "duckdb",
+            "dialect": "duckdb",
+            "contexts": [
+              "typing"
+            ]
+          }
+        }
+      ],
+      "schema": "db"
+    }
+  ],
+  "transfers": [],
+  "waves": [
+    [
+      "blocks"
+    ],
+    [
+      "remarks"
+    ],
+    [
+      "typing"
+    ],
+    [
+      "verdict"
+    ]
+  ],
+  "connections": [
+    "TTR_CONN_ERP"
+  ],
+  "displays": [],
+  "rejectSites": [],
+  "recipe": {
+    "name": "release_comment_block",
+    "key": [
+      "order_block.block_id"
+    ],
+    "asOf": "now",
+    "parameters": [],
+    "bindings": [
+      {
+        "name": "as_of",
+        "type": "datetime",
+        "source": "run"
+      }
+    ],
+    "roles": {
+      "candidates": "blocks",
+      "contexts": [
+        {
+          "name": "remarks",
+          "class": "per-candidate",
+          "kind": "sql"
+        },
+        {
+          "name": "typing",
+          "class": "per-candidate",
+          "kind": "llm"
+        }
+      ],
+      "decision": "verdict",
+      "routes": [
+        {
+          "name": "not_active",
+          "detail": [],
+          "turnFed": false
+        },
+        {
+          "name": "hand_over",
+          "detail": [],
+          "turnFed": false
+        },
+        {
+          "name": "release",
+          "detail": [],
+          "turnFed": false
+        },
+        {
+          "name": "keep",
+          "detail": [],
+          "turnFed": false
+        }
+      ]
+    },
+    "kinds": [
+      "llm",
+      "sql"
+    ],
+    "mode": "per-candidate",
+    "windows": [],
+    "verdictSchema": {
+      "entity": "release_comment_block_verdict",
+      "columns": [
+        {
+          "name": "run",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
+        },
+        {
+          "name": "block_id",
+          "type": "int"
+        },
+        {
+          "name": "route",
+          "type": "text"
+        },
+        {
+          "name": "verdict_reason",
+          "type": "text"
+        },
+        {
+          "name": "parameters_fp",
+          "type": "text"
+        },
+        {
+          "name": "run_as",
+          "type": "text"
+        },
+        {
+          "name": "written_at",
+          "type": "timestamp"
+        },
+        {
+          "name": "remarks_read",
+          "type": "int"
+        }
+      ],
+      "detail": "release_comment_block_verdict_detail",
+      "current": "release_comment_block_verdict_current"
+    },
+    "objectsRead": [
+      "er.entity.order_block",
+      "er.entity.order_remark"
+    ],
+    "fingerprints": {
+      "text": "sha256:d494670fe4288c7c6fb4eef1db5e6208a4f7b038d2f3ba37d9bc97e871575706",
+      "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+      "labels": "sha256:0559ea8fa21f6e429550e1ea7683ea3d89f37a2ae6f87100462fe8432fa95e7e"
+    },
+    "protocol": "always",
+    "parts": [
+      {
+        "name": "p_1897a3c3",
+        "storage": "erp_db",
+        "engine": "erp",
+        "file": "parts/p_1897a3c3.sql",
+        "sha256": "sha256:b28d8f4bbbe678f299f114a2fac88c29fc2ce92cd5a4beba7590f71c7909bebc",
+        "columns": [
+          {
+            "name": "block_id",
+            "type": "int"
+          },
+          {
+            "name": "order_number",
+            "type": "int"
+          },
+          {
+            "name": "state",
+            "type": "varchar"
+          }
+        ],
+        "params": [],
+        "keyed": true
+      }
+    ],
+    "decision": {
+      "ruleSets": [
+        {
+          "name": "comment_block",
+          "fingerprint": "sha256:4175fe2f1ba587fb2f15795241cd48ff176cc782b6b5be45b836b1cb7b95ee39"
+        },
+        {
+          "name": "block_state",
+          "fingerprint": "sha256:0f557089b9d156fc2cfe22d8ccf51c22c36a15f1bdaf2e2aca95663f967430ae"
+        }
+      ],
+      "engine": "duckdb",
+      "explain": true,
+      "mode": {
+        "comment_block": "first",
+        "block_state": "exclusive"
+      }
+    },
+    "llmCalls": [
+      {
+        "island": "typing",
+        "llmCall": {
+          "name": "order_remark_type",
+          "fingerprint": "sha256:1dfcbc3808461db2a2e73e98d18a3789d58916434e91a04855768d0eb6edcd63"
+        },
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "remark_type"
+          ],
+          "properties": {
+            "remark_type": {
+              "type": "string",
+              "enum": [
+                "release_now",
+                "hold",
+                "change_order",
+                "no_request",
+                "unknown"
+              ]
+            }
+          }
+        },
+        "in": {
+          "island": "remarks",
+          "params": [
+            {
+              "name": "remark",
+              "column": "remark",
+              "type": "text"
+            }
+          ]
+        },
+        "out": {
+          "rows": false,
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int",
+              "class": "key"
+            },
+            {
+              "name": "remark_type",
+              "type": "text",
+              "class": "closed"
+            }
+          ]
+        }
+      }
+    ],
+    "writeMayFollowTyping": true
+  }
+}

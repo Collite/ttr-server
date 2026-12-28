@@ -43,7 +43,7 @@ class DecideStepsSpec :
         lateinit var staging: LocalStagingStore
         beforeEach {
             WorkflowRig.reset()
-            dir = WorkflowBundles.compiled()
+            dir = WorkflowBundles.compiledNow()
             staging = LocalStagingStore(Files.createTempDirectory("decide-steps"))
         }
         afterEach { dir.toFile().deleteRecursively() }

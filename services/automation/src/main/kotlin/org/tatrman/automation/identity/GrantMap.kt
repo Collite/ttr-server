@@ -16,6 +16,11 @@ sealed interface RunAsRef {
         override val wire = "author"
     }
 
+    /** As the client for its user; a workflow's deployment only. */
+    data object OnBehalfOf : RunAsRef {
+        override val wire = "on_behalf_of"
+    }
+
     data class Named(
         val identity: String,
     ) : RunAsRef {

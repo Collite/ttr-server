@@ -370,7 +370,7 @@ class WorkflowJournalSpec :
                 it.engine.deploy(it.workflows.all().single())
                 val run = it.request("r")
                 val step = read()
-                val journal = Journal(it.db, "replica-0")
+                val journal = Journal(it.db, "replica-0", it.pause)
                 journal.enter(run, "a", step, "instance") shouldBe Entry.Perform(1)
                 journal.enter(run, "a", step, "instance") shouldBe Entry.Perform(2)
                 journal.finish(run, "a", step, 2, StepAnswer.Done(JsonObject(mapOf("rows" to JsonPrimitive(3)))))

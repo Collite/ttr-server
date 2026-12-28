@@ -55,7 +55,7 @@ require the bearer. `{id}` is a run UUID.
 |---|---|---|
 | GET | `/health` | Liveness: `{"status":"UP"}`. |
 | GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`. |
-| GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused`. |
+| GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused` (by either switch; without the ledger, by the installation's own). |
 | GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run. `?bundle=<id>` describes a loaded preview bundle. |
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
@@ -115,6 +115,15 @@ exception details and inherited diagnostic context.
 | GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` substituted. |
 
 Both need a role in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
+
+**The pause**
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/automation/pause` | Whether the service is paused: `{"paused", "reason", "by", "since", "static"}`. |
+| PUT | `/automation/pause` | `{"paused": true, "reason": "…"}` pauses every replica, `{"paused": false}` ends it. The same answer. `reason` may be missing and has at most 500 characters. |
+
+Both need a role in `ops.pauseRoles`, else `403 identity`; it is empty by default, and then nobody may. See [The pause](#the-pause).
 
 **Development only** (mounted when `AUTOMATION_DEV_ROUTES=true`, otherwise 404; each needs the world's ops role)
 
@@ -186,7 +195,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `403 user_not_allowed` | the user's token is a service's, the client's own included, not a person's: `detail.reason` is `not_a_person`. Or the user has none of the client's `user_roles`; a client without `user_roles` admits no user |
 | | *A request id the client has used is answered here, from the run it made; nothing below is asked again.* |
 | `404 workflow_unknown` | the workflow is not served, or the client's world has no enabled deployment of it, or several and the request names none |
-| `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks` |
+| `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks`. Or it cannot read how one of them declares a value (*What is loaded* below); `detail` has the `workflow` and the `field` |
 | `422 user_required` | the deployment runs `on_behalf_of`, and there is no user |
 | `422 user_not_accepted` | there is a user, and the deployment runs as a named identity without `user: gates_writes` |
 | `403 no_grant` | no `def grant` on the workflow (or `*`) matches the caller with the deployment's `run_as` as its `as` |
@@ -204,9 +213,9 @@ caller's is, and it must be a person's: the token of a service account is refuse
 roles, never a token. A deployment that runs as its `caller` or as its `author` has no part for a user: the token is still
 checked and the user still belongs to the request's content, but the run does not use the user and keeps nothing of them.
 
-**The grant.** A client is granted through a role of its service account. With grammar 0.23 the `as` of a grant can be
-`identity.<name>` or `author` only, so a deployment that runs `on_behalf_of` or as its `caller` answers `no_grant` to
-everybody.
+**The grant.** A client is granted through a role of its service account. The `as` of a grant is `identity.<name>`, `author`,
+`caller` or `on_behalf_of`, and it opens the deployments whose `run_as` is the same, for an identity the same name, and no
+others. No deployment runs without a grant, one as its caller included.
 
 **The approvals.** Asked of are the workflow, the deployment, and everything the workflow uses, at any depth: a workflow and
 a recipe on their text and on their values, a rule set and a shared context on their fingerprint. An LLM call cannot be
@@ -215,7 +224,7 @@ and so does its move to another world.
 
 **What is kept.** Each refusal of a caller whose token verified leaves a row in `automation.admission_refusals`: the time, the
 client, the caller, the code, and the request id and the name asked for as far as they could be read. It is deleted after
-`retention.protocolDays`. A `401` and `503 draining` leave none.
+`retention.protocolDays`. A `401`, `503 draining` and `503 paused` leave none.
 
 **A replica that stops.** From the stop signal on, every call that is not a read is answered `503 draining` with
 `Retry-After`, before its token is looked at; send it again and another replica takes it. The steps in flight end, for up to
@@ -231,7 +240,7 @@ whether a step may run when the engine enters it, for the first time or again:
 | none | The row is written as started, then the step runs. |
 | finished | The step keeps its answer and does not run. |
 | started, and a repeat does no harm (every read; a write that says so of itself) | The step runs again. |
-| started, but the write never left | The step runs again. |
+| started, but the write was never sent | The step runs again. |
 | started, any other write | Nothing is sent. The effect is `done_not_confirmed` and the run goes on. |
 
 **The deadline.** The engine fires a run's deadline on one of its step threads, and a step holds its thread for its whole
@@ -248,11 +257,23 @@ the replica that sent last ends the step, and the protocol has what the other on
 
 A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
 deadline, and the first end wins. The result says `done`, `partial` or `failed`. `partial` is a run that came to
-its end and has [candidates without a route](#decisions). A failed run names the `step`, the `kind` (`step`, `deadline`, `fail`,
-`refused_candidate` or `no_candidate`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
+its end and has [candidates without a route](#decisions). A failed run names the `step`, the `kind` (`step`, `fail`, `deadline`,
+`paused`, `refused_candidate` or `no_candidate`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
 with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
-in flight when the deadline sealed the run), and those that were `refused` or, in a
+in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise), and those that were `refused` or, in a
 dry run, `skipped`.
+
+**Before a write leaves.** The service asks the ledger before a write starts and again before each of its sends: has the run
+passed its deadline, and is the service paused? If so, nothing leaves, the step fails and the run ends `failed` with that
+`kind`. What the result says of the write:
+
+| The write | Its row | In `effects` |
+|---|---|---|
+| was not started, or none of its sends left | `held`, with `held_by` | nothing: there is nothing to look into |
+| was sent, and its answer was lost | `not_confirmed` | `done_not_confirmed` with the `why` of the lost answer |
+
+The step's record in the protocol has `heldBy` and what its last send met. A dry run's write is asked for in the same way, so a
+dry run is held where its real run would be.
 
 **A dry run.** With `dryRun: true` in the request, or `dry_run` at the deployment, reads are made and no write is sent: its
 effect is `skipped` and the run goes on. A request can make a run dry, never the other way. What the write would have
@@ -270,6 +291,30 @@ A connection that dies without a word, as after a network cut, ends by itself: a
 `engine.longestStepSeconds` and 30 seconds fails, the renewal of locks after `engine.lockRenewSeconds`, and the database
 ends a transaction of the service's own pool that is idle as long. A step's call is not affected, however long it takes.
 
+### The pause
+
+An operator pauses the service with `PUT /automation/pause`. The switch is a row of the ledger (`automation.switches`) and is read
+each time, never kept in memory: once the `PUT` is answered it holds in every replica, without a restart. A write that was
+let go just before still leaves.
+
+While the service is paused:
+
+- **`POST /automation/requests` and `POST /automation/query` are answered `503 paused`** with `Retry-After: 30`, before the token is
+  read, also for a request id that is known. No refusal is recorded.
+- **A running workflow goes on until it reaches a write.** Reads, `let`, `if`, `switch` and `return` are carried out. A write is
+  held, and the run ends `failed` with the kind `paused`. **It is not taken up again when the pause ends**: ask for it anew, with a new
+  `requestId`. The message of the result does not have the operator's reason.
+- A write that would not be sent again anyway (all its sends are used up, or it has no key and was sent before a restart) ends as
+  `done_not_confirmed` as without a pause, and its run goes on.
+- Everything else is answered: the reads of runs, results and protocols, the health report, the descriptor and the pause itself.
+
+**There are two switches, and either one pauses.** `AUTOMATION_PAUSED` is the installation's own; it needs a restart, and the route cannot
+end it. `paused` in the answer is what holds and `static` says that the installation's switch is on, so after a `PUT` with
+`false` the answer can still say `"paused": true`. `reason`, `by` and `since` are the operator's, and null while the operator's
+switch is off. A `PUT` with `true` on a pause that is on replaces `reason` and `by`; `since` stays. Each change leaves one log line.
+
+When the ledger cannot be read, no write leaves and a request fails as at any failure of the ledger.
+
 ### Values between steps
 
 A step reads single values: fields of the request, and what earlier steps gave, from the journal. A field that the request
@@ -284,8 +329,11 @@ be carried out yet, and its workflow is not admitted.
   with more than 38 digits. What a `return` takes straight from the request is passed on as it came, also
   with more digits than the declared result has.
 - **Floats.** A value of the type `float` is computed with as a 64-bit float and written as a number, so `1 / 3` is
-  `0.3333333333333333`. The limit of 38 digits holds for a float that a step reads, too: `1e300` fails it. A result that is
-  infinite or no number (`NaN`) fails its step, since JSON cannot write it.
+  `0.3333333333333333`. A later step reads the same float, however many digits it has or however small it is. A number in the
+  request beyond the largest float fails the step that reads it. A result that is infinite or no number (`NaN`) fails its step,
+  since JSON cannot write it. **A bundle built by compiler 0.23.0 does not say which number is a float:** there the limit
+  of 38 digits holds for a float too, and one that a step computed can change in its last digit when a later step reads it.
+  Build the model anew with a later compiler to be rid of both.
 - **Times.** A `date-time` is computed with in UTC, and what a step makes of it is written with `Z`.
 - **`return`.** `returned` in the result has the fields the text maps, null where there is no value. A field that the declared result
   requires and that has no value fails the run: `failure` names the `return`, the kind `step` and the field.
@@ -300,7 +348,8 @@ A `call` performs an operation of the model. This version makes the calls of ope
 call that needs an approval, is not admitted.
 
 - **What it reads, and as whom.** The query runs through `query` with the step's values bound as parameters, never written into its
-  text. It runs as the identity the run was admitted with, and with that identity's row security. The world must route exactly
+  text. It runs as the identity the run was admitted with, or as the run's caller or user where the deployment says so, by the
+  roles they had when the run was asked for, and with the row security of whom it runs as. The world must route exactly
   one storage beside the service's own. A query that is not in SQL cannot be called. Nor can an operation whose name two
   packages have: the workflow is not admitted, and the warnings of the load name both.
 - **The answer is a set.** It is staged as one file, and the journal keeps its reference and its number of rows. No later step
@@ -380,6 +429,15 @@ know is named and passed over too.
 
 A key in a workflow's declared request or result that the service does not know is passed over, and the workflow loads. The
 warnings name the workflow, the field and the key.
+
+A value that the manifest declares in a way the service cannot read does not stop the load either, but **its workflow cannot be
+asked for**, nor one that runs it: `501 workflow_not_supported`. That is an unknown `type` or `format`, one of `precision` and
+`scale` without the other, a `precision` that is not 1 to 38, or a `scale` that is not 0 to the `precision`. It holds for the
+request, the result and what each step answers, whether a step reads the value or not. The warnings name the workflow and
+the field.
+
+A deployment may be of a recipe (`recipe:` in place of `workflow:`). It loads, and the warnings say that it cannot be asked for
+yet; a request for it is answered `404 workflow_unknown`.
 
 A bundle of version 5 that is wrong **refuses the whole commit**, and the served one stays:
 
@@ -468,7 +526,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
 | `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
-| `AUTOMATION_PAUSED` (`paused`) | `false` | `true` answers queries `503 paused`. |
+| `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |
+| `AUTOMATION_OPS_PAUSE_ROLES` (`ops.pauseRoles`) | empty | Realm roles that may read and set the pause, comma-separated; empty: nobody. As every key under `ops` it needs `AUTOMATION_AUTH_AUDIENCE`; without one the service does not start. |
 | `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount `POST /automation/dev/approvals`. |
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |
 | `ops.roles` / `ops.readerSubjects` / `ops.importDeployments` | empty | Who may read the ops artefacts, and which service subjects may import runs for which deployments. |

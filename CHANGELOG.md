@@ -21,6 +21,21 @@ outside this repo could notice is in.
   tables beside other large moves, the container came to its limit of 1 GiB without the line and to 747 MiB with it. That is
   no upper bound: single runs under other conditions went higher. It does not change what is refused. A deployment that sets
   this variable itself should drop it.
+- **`automation`, `metadata`, `resolver`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.1.** A model may now
+  have a deployment of a recipe (`recipe:`), a grant whose `as` is `caller` or `on_behalf_of`, and a `golem` operation without
+  `response`; an older `automation` refuses a commit with any of them. **Update the services before such a model.** A recipe's
+  deployment loads with a warning and cannot be asked for yet (`404 workflow_unknown`), and a workflow that asks an agent is
+  still answered `501 workflow_not_supported`.
+- **`automation`: a grant opens every way a deployment runs.** A deployment that runs as its `caller` or `on_behalf_of` a user
+  answered `403 no_grant` to everybody. It can now be asked for by whom a grant with the same `as` names; nothing runs without
+  a grant.
+- **`automation`: a computed float is read unchanged by the steps after it.** One with 16 or 17 digits could change in its last
+  digit, and a very small or very large one failed the step that read it. This holds for bundles of compiler 0.23.1 and
+  later; one of 0.23.0 does not say which number is a float and is read as before. Decimals stay exact.
+- **`automation`: a workflow with a value whose declaration cannot be read is not run.** An unknown type, or digits that no
+  decimal can have, such as 40 after the point, loaded without a word, and the run failed, at the worst after its writes.
+  Now the load names the field in its warnings, and a request for the workflow, or for one that runs it, is answered
+  `501 workflow_not_supported` with the field in `detail`.
 - **`automation`: a workflow of `let`, `if`, `switch`, `return` and `fail` runs.** It is admitted when all of its steps are
   of these kinds and read single values. The result has the mapped values in `returned`, or the `fail`'s message. A decimal
   is rounded by the type the text gives it. More in the
@@ -43,7 +58,7 @@ outside this repo could notice is in.
   or for all of them. The result has the `decisions` and the `refused` candidates, with a new status `partial` for a run that has
   some refused. **It needs the new `verdicts.sink: direct`** (chart: `automation.verdicts.sink`); with the default, `door`, such
   a workflow is refused with `501` as before. The verdicts are kept in the service's database. More in the
-  [reference](docs/reference/units/automation.md#decisions). The update brings the migration `V24`, which changes a table of
+  [reference](docs/reference/units/automation.md#decisions). The update brings the migration `V26`, which changes a table of
   the journal: **update with `Recreate`**, so that no older replica runs. With `RollingUpdate` the migration and a step in
   flight can wait for each other, and a write whose end was lost by it can read `done_not_confirmed` although it was done.
 - **`automation`: a commit with a wrong recipe bundle is refused at the refresh**: a statement that is missing or does not
@@ -70,6 +85,18 @@ outside this repo could notice is in.
   longer**: where you set that to 72 or more, set the new value higher with the update. An output over
   `staging.maxOutputBytes` (16 MiB) fails its step. The chart has both as `automation.staging.expiryHours` and
   `automation.staging.maxOutputBytes`.
+- **`automation`: an operator can pause the service while it runs**, for every replica at once, with `PUT /automation/pause`; `GET`
+  says who paused it, when and why. Both need a role in the new `ops.pauseRoles` (`AUTOMATION_OPS_PAUSE_ROLES`, in the chart
+  `automation.ops.pauseRoles`), which is empty by default: then nobody may. It needs `auth.audience`. More in the
+  [reference](docs/reference/units/automation.md#the-pause).
+- **`automation`: a paused service refuses `POST /automation/requests` too, and holds the writes of running workflows.** A run that reaches
+  a write ends `failed` with the new kind `paused`. Until now `AUTOMATION_PAUSED` refused queries only. `503 paused` now has
+  `Retry-After: 30` and is answered before the token is checked.
+- **`automation`: a run that its deadline ends between two sends of a write says what became of them**: no effect when none of them
+  left, `why: no_answer` when an answer was lost. The update brings one migration, `V23`, which changes `automation.effects`. **Update
+  with no older replica running (`Recreate`).** Under `RollingUpdate` the migration can wait behind a workflow step in flight on an
+  older replica, and a write that was done can then read `done_not_confirmed`; an older replica also does not know the pause and holds
+  no write. **Stay on `Recreate` for later updates too**, until the changelog says that a rolling update is supported.
 - **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
   first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
   itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and

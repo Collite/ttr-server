@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "decide_given",
+  "fingerprints": {
+    "text": "sha256:3656adfff4c988696080dc390071cd01d2d4862c60a9a5ed787452cfde657864",
+    "values": "sha256:3509f6ac4d49cabdd8b956389e67bdf1a90c472604c618cd429a5e203880892d",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_missing_lines",
+      "fingerprint": "sha256:5e35270f9e659cd0de808137bd31b79dd5cea0305dee8d3844ab881f675164a2"
+    },
+    {
+      "kind": "recipe",
+      "name": "missing_given",
+      "fingerprint": "sha256:c933dc5c9fc056a65e7b9184d6d5103d30c94c4cc38fb6b36ee4c2b461230202"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/decide_given.bpmn",
+      "sha256": "sha256:1e97ff3b03007c3fecf2d83d6623c6f1f85557637ca822411ff233c99d9b5030"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/decide_given.bpmn",
+      "sha256": "sha256:1e97ff3b03007c3fecf2d83d6623c6f1f85557637ca822411ff233c99d9b5030",
+      "binding": 1,
+      "processKey": "wf_decide_given_494780f13441"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "lines",
+        "path": "lines",
+        "operation": "read_missing_lines",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "short_quantity"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "short_quantity": {
+                "type": "integer"
+              }
+            }
+          },
+          "set": true
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "decide",
+        "name": "verdicts",
+        "path": "verdicts",
+        "recipe": {
+          "name": "missing_given",
+          "fingerprint": "sha256:c933dc5c9fc056a65e7b9184d6d5103d30c94c4cc38fb6b36ee4c2b461230202"
+        },
+        "key": {},
+        "given": {
+          "missing": "lines"
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "because": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lines_missing": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "pieces_short": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": true
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "order": "request.order"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+// What the workflows that release a block ask of each other and answer.
+package hartland.automation
+model automation
+
+def schema release_outcome {
+    columns: [
+        def column route { type: text, optional: true },
+        def column because { type: text, optional: true },
+        def column effect { type: text, optional: true },
+        def column reason { type: text, optional: true }
+    ]
+}
+def schema release_answer { columns: [def column outcome { type: text }, def column message { type: text }] }

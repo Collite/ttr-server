@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "decide_lines",
+  "fingerprints": {
+    "text": "sha256:46eaab4e325ded0177d9705394656b29a29a3d0e1e65a60bec2e487c28575dcf",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "recipe",
+      "name": "line_fits",
+      "fingerprint": "sha256:a2a181f483c6571fa8cbd00379f0494a58a6f77d772d6f12fe94d4e3b92aeef6"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/decide_lines.bpmn",
+      "sha256": "sha256:6cf1884514115f2b434b65af8bbb0637e8d129eb757ce6e336f20d1da2916ee6"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/decide_lines.bpmn",
+      "sha256": "sha256:6cf1884514115f2b434b65af8bbb0637e8d129eb757ce6e336f20d1da2916ee6",
+      "binding": 1,
+      "processKey": "wf_decide_lines_ca317c1bf91a"
+    },
+    "steps": [
+      {
+        "kind": "decide",
+        "name": "verdicts",
+        "path": "verdicts",
+        "recipe": {
+          "name": "line_fits",
+          "fingerprint": "sha256:a2a181f483c6571fa8cbd00379f0494a58a6f77d772d6f12fe94d4e3b92aeef6"
+        },
+        "key": {},
+        "given": {},
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "line_id"
+            ],
+            "properties": {
+              "line_id": {
+                "type": "integer"
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "because": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "too_many": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": true
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "order": "request.order"
+        }
+      }
+    ]
+  }
+}

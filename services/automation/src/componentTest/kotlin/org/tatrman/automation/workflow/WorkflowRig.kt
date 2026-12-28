@@ -10,12 +10,14 @@ import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.sql.Connection
 import java.sql.ResultSet
@@ -120,8 +122,9 @@ class WorkflowRig(
     engineDb: Config = LedgerTestDb.config,
     val service: DataSource = db,
     admission: Admission = EveryClient(workflows),
+    val pause: Pause = Pause(service),
 ) : AutoCloseable {
-    val engine = WorkflowEngine(engineDb, service, workflows, config)
+    val engine = WorkflowEngine(engineDb, service, workflows, config, pause)
     val runs = WorkflowRuns(admission, engine, db, Duration.ofMinutes(2))
 
     fun request(
@@ -156,6 +159,26 @@ class WorkflowRig(
                 "FROM automation.effects WHERE run_id = ? ORDER BY started_at",
             run,
         ) { it.getString(1) }
+
+    /** Sets the mark of a cancel as its route will: under the lock of the run's row. */
+    fun cancel(run: UUID) =
+        db.readCommitted { c ->
+            c.query("SELECT id FROM automation.runs WHERE id = ? FOR UPDATE", run) {}
+            c.exec("UPDATE automation.runs SET cancel_requested_at = clock_timestamp() WHERE id = ?", run)
+        }
+
+    /** The run's own records in the protocol, oldest first. */
+    fun protocol(
+        run: UUID,
+        section: String = "step",
+    ): List<JsonObject> =
+        rows(
+            "SELECT payload::text FROM automation.run_protocol WHERE run = ? AND section = ? ORDER BY seq",
+            run,
+            section,
+        ) {
+            Json.parseToJsonElement(it.getString(1)).jsonObject
+        }
 
     /** Moves the run's deadline into the past; the engine's timer still stands where it was. */
     fun expire(run: UUID) =

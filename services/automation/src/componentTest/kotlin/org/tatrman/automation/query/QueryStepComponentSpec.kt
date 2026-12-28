@@ -212,7 +212,6 @@ class QueryStepComponentSpec :
                     ledger,
                     ServiceTokens(emptyMap(), { error("unused") }),
                     setOf("demo/erp_db", "demo/automation_db"),
-                    { false },
                     QueryLimits(defaultLimit = 1000, maxLimit = 10_000, maxTableRows = 500),
                     clock = clock,
                     attempts = telemetry,
@@ -237,7 +236,7 @@ class QueryStepComponentSpec :
                         ),
                     )
                 install(Authentication) { AutomationBearerProvider.register(this, verifier) }
-                routing { authenticate(AUTOMATION_AUTH) { queryRoutes(f.step, { bundle }, f.ledger) } }
+                routing { authenticate(AUTOMATION_AUTH) { queryRoutes(f.step, { bundle }, f.ledger) { false } } }
             }
         }
 
@@ -835,7 +834,11 @@ class QueryStepComponentSpec :
                                 ),
                             )
                         install(Authentication) { AutomationBearerProvider.register(this, verifier) }
-                        routing { authenticate(AUTOMATION_AUTH) { queryRoutes(f.step, { bundle }, f.ledger) } }
+                        routing {
+                            authenticate(
+                                AUTOMATION_AUTH,
+                            ) { queryRoutes(f.step, { bundle }, f.ledger) { false } }
+                        }
                     }
                     val page = client.get("/automation/runs?status=any&limit=500") { bearerAuth(maya) }
                     page.status shouldBe HttpStatusCode.OK
@@ -867,7 +870,11 @@ class QueryStepComponentSpec :
                                 ),
                             )
                         install(Authentication) { AutomationBearerProvider.register(this, verifier) }
-                        routing { authenticate(AUTOMATION_AUTH) { queryRoutes(f.step, { bundle }, f.ledger) } }
+                        routing {
+                            authenticate(
+                                AUTOMATION_AUTH,
+                            ) { queryRoutes(f.step, { bundle }, f.ledger) { false } }
+                        }
                     }
                     val maya = realm.person("maya", listOf("hartland-sales-managers"))
                     val other = realm.person("sam", listOf("hartland-sales-managers"))

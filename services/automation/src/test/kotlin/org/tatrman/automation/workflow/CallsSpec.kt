@@ -129,7 +129,7 @@ class CallsSpec :
         }
 
         "a decision is performed for a recipe with a rule set and nothing else; what is lacking is named" {
-            val served = bundle
+            val served = WorkflowBundles.load(WorkflowBundles.compiledNow())
 
             fun lacks(
                 workflow: String,
@@ -157,20 +157,20 @@ class CallsSpec :
             lacks("decide_given") shouldBe "the recipe missing_given is given a set, and no step reads a set yet"
             lacks("decide_state", direct = false) shouldBe
                 "its verdicts would be written through the door (verdicts.sink), which cannot be done yet"
-            val ofSet = WorkflowBundles.compiled()
+            val ofSet = WorkflowBundles.compiledNow()
             ofSet.resolve(WorkflowBundles.manifest("decide_state")).let {
                 it.writeText(it.readText().replace("\"block_id\": \"request.block\"", "\"block_id\": \"request.gone\""))
             }
             lacks("decide_state", bundle = WorkflowBundles.load(ofSet)) shouldBe
                 "it reads request.gone, which the manifest does not declare as a single value"
-            val other = WorkflowBundles.compiled()
+            val other = WorkflowBundles.compiledNow()
             other.resolve(WorkflowBundles.manifest("still_blocked")).let {
                 val ruleSets = it.readText().substringAfter("\"decision\": {")
                 it.writeText(it.readText().replace(ruleSets, ruleSets.replaceFirst("duckdb", "drools")))
             }
             lacks("decide_state", bundle = WorkflowBundles.load(other)) shouldBe
                 "the recipe still_blocked decides by the engine drools, which is not there"
-            val nowhere = WorkflowBundles.compiled()
+            val nowhere = WorkflowBundles.compiledNow()
             nowhere.resolve(WorkflowBundles.manifest("still_blocked")).let {
                 it.writeText(it.readText().replace("\"candidates\": \"blocks\"", "\"candidates\": \"nowhere\""))
             }

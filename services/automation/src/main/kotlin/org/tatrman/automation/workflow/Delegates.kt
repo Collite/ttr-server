@@ -71,10 +71,7 @@ internal class TtrStep(
             is Entry.Answered -> entry
             is Entry.Perform ->
                 try {
-                    val call =
-                        StepCall(run, path, entry.attempt) { key, limit, so ->
-                            journal.leave(run, path, step, key, limit, so)
-                        }
+                    val call = StepCall(run, path, entry.attempt) { key -> journal.sends(run, path, step, key) }
                     val answer = step.perform(call)
                     val outcome = journal.finish(run, path, step, entry.attempt, answer)
                     outcome?.let { Entry.Answered(it, (answer as? StepAnswer.Done)?.output) }

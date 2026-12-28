@@ -1,0 +1,68 @@
+// The operations of the "release a blocked order" workflow: read the block, type the customer's remark, release.
+package hartland.automation
+import hartland.queries.*
+model automation
+
+def schema block_key     { columns: [def column block_id { type: int }] }
+def schema block_type    { columns: [def column block_type { type: text }, def column remark { type: text, optional: true }] }
+def schema release_block_in {
+    columns: [def column block_id { type: int }, def column action_id { type: text }]
+}
+def schema release_block_out { columns: [def column result_code { type: int }] }
+def schema remark_in     { columns: [def column remark { type: text }] }
+def schema remark_typed  { columns: [def column remark_type { type: text }] }
+
+// A keyed write in a PostgreSQL database: a procedure there has no return value, so the code is an output parameter.
+def operation release_order_block {
+    kind: procedure,
+    connection: hartland_erp,
+    procedure: "erp.release_order_block",
+    write: true,
+    request: release_block_in,
+    response: release_block_out,
+    idempotency: action_id,
+    code: result_code,
+    returns: { 0: done, 1: refused "the block is already released", 2: refused "no such block" },
+    timeout: 30 seconds
+}
+
+def operation read_order_block {
+    kind: query,
+    write: false,
+    request: block_key,
+    response: block_type,
+    query: order_block_type,
+    timeout: 10 seconds
+}
+
+def operation type_order_remark {
+    kind: llm,
+    write: false,
+    request: remark_in,
+    response: remark_typed,
+    llm_call: order_remark_type
+}
+
+def llm_call order_remark_type {
+    model: "typing-small",
+    prompt: """A customer wrote this remark on an order: {remark}
+Say what the customer asks for.""",
+    params: { remark: text },
+    returns: { remark_type: closed_list.order_remark_types },
+    timeout: 20 seconds,
+    retry: 2
+}
+
+def closed_list order_remark_types {
+    items: {
+        release_now: { description: "asks for the order to be sent as soon as possible" },
+        hold: { description: "asks to wait with the order" },
+        change_order: { description: "asks for another item, quantity or address" },
+        no_request: { description: "asks for nothing" }
+    }
+}
+
+def role order_desk    { resolve: keycloak_group "hartland-order-desk" }
+// Under this amount an order goes out although an invoice is overdue.
+def parameter invoice_tolerance { type: { type: decimal, length: 12, precision: 2 }, value: 50.00 }
+def parameter released_sample { type: decimal, value: 0.05 }
