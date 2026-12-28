@@ -141,16 +141,18 @@ class ServedAdmission(
             user: Caller?,
         ): Admitted {
             val (piece, deployment) = deployed(request)
-            WorkflowPieces.unsupported(bundle, piece, performers)?.let { throw it }
+            // An empty key asks for every candidate that the recipe finds.
+            val runs = if (request.recipe == null) piece else SingleRecipe.of(piece, keyed = request.key.isNotEmpty())
+            WorkflowPieces.unsupported(bundle, runs, performers)?.let { throw it }
             val takingPart = takingPart(deployment, user)
-            val grant = granted(piece.name, deployment)
+            val grant = granted(piece, deployment)
             val identity = identity(deployment)
             val pieces = approved(piece, deployment)
-            checkKey(piece, request.key)
+            checkKey(runs, request)
             request.callback?.let { checkCallback(it) }
             return Admitted(
                 workflow =
-                    checkNotNull(piece.workflow(bundle.id))
+                    checkNotNull(if (runs === piece) piece.workflow(bundle.id) else SingleRecipe.workflow(bundle.id))
                         .copy(deadline = deployment.deadline?.let(BundleLoader::duration)),
                 fingerprint = piece.manifest.fingerprints.text,
                 deployment = deployment.qname.name,
@@ -166,22 +168,25 @@ class ServedAdmission(
         }
 
         private fun deployed(request: RunRequest): Pair<LoadedPiece, WorkflowDeployment> {
-            val name = request.workflow ?: unknown("no recipe is served")
+            val kind = if (request.recipe == null) PieceManifest.WORKFLOW else PieceManifest.RECIPE
+            val name = checkNotNull(request.recipe ?: request.workflow)
             val piece =
-                bundle.pieces[name]?.takeIf { it.manifest.kind == PieceManifest.WORKFLOW }
-                    ?: unknown("no workflow $name is served")
-            val enabled = world.workflowDeployments.filter { it.workflow == name && it.enabled }
+                bundle.pieces[name]?.takeIf { it.manifest.kind == kind } ?: unknown("no $kind $name is served")
+            val enabled =
+                world.workflowDeployments.filter {
+                    it.enabled && (if (kind == PieceManifest.WORKFLOW) it.workflow else it.recipe) == name
+                }
             val deployment =
                 if (request.deployment != null) {
                     enabled.firstOrNull { it.qname.name == request.deployment }
-                        ?: unknown("the workflow $name has no enabled deployment ${request.deployment}")
+                        ?: unknown("the $kind $name has no enabled deployment ${request.deployment}")
                 } else {
                     enabled.singleOrNull()
                         ?: unknown(
                             if (enabled.isEmpty()) {
-                                "the workflow $name has no enabled deployment"
+                                "the $kind $name has no enabled deployment"
                             } else {
-                                "the workflow $name has several enabled deployments; the request must name one"
+                                "the $kind $name has several enabled deployments; the request must name one"
                             },
                         )
                 }
@@ -220,12 +225,13 @@ class ServedAdmission(
          * grant of its own.
          */
         private fun granted(
-            workflow: String,
+            piece: LoadedPiece,
             deployment: WorkflowDeployment,
         ): WorkflowGrantDecl {
             val runAs = BundleLoader.runAs(deployment.runAs)
-            return grants.workflowGrant(caller, workflow, runAs)
-                ?: noGrant("no grant lets ${caller.principal} run the workflow $workflow as ${runAs.wire}")
+            val kind = piece.manifest.kind
+            return grants.workflowGrant(caller, piece.name, runAs, kind)
+                ?: noGrant("no grant lets ${caller.principal} run the $kind ${piece.name} as ${runAs.wire}")
         }
 
         /** The identity the run gets, null when it runs as its caller or on behalf of its user. */
@@ -303,14 +309,18 @@ class ServedAdmission(
             }
 
         private fun checkKey(
-            piece: LoadedPiece,
-            key: JsonObject,
+            runs: LoadedPiece,
+            request: RunRequest,
         ) {
-            val problems = RequestKey.problems(checkNotNull(piece.manifest.workflow).request, key)
+            val problems = RequestKey.problems(checkNotNull(runs.manifest.workflow).request, request.key)
             if (problems.isEmpty()) return
             throw RequestRefused(
                 RequestErrorCode.KEY_INVALID,
-                "the key does not fit the request the workflow declares: ${problems.joinToString("; ")}",
+                if (request.recipe == null) {
+                    "the key does not fit the request the workflow declares: "
+                } else {
+                    "the key is not the recipe's, which has all of its columns or none: "
+                } + problems.joinToString("; "),
                 buildJsonObject { put("problems", JsonArray(problems.map(::JsonPrimitive))) },
             )
         }

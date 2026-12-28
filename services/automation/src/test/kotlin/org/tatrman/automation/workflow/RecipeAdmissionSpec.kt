@@ -98,7 +98,7 @@ class RecipeAdmissionSpec :
                 listOf(
                     "recipe release_payment_block",
                     "values release_payment_block",
-                    "context payment_history",
+                    "context open_invoices",
                     "rule_set overdue_invoice",
                     "deployment pick_payment",
                 )
@@ -149,7 +149,7 @@ class RecipeAdmissionSpec :
         for (missing in listOf(
             "recipe release_payment_block",
             "values release_payment_block",
-            "context payment_history",
+            "context open_invoices",
             "rule_set overdue_invoice",
             "deployment pick_payment",
         )) {
