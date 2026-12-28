@@ -51,13 +51,7 @@ internal object SingleRecipe {
                 kind = PieceManifest.WORKFLOW,
                 workflow =
                     WorkflowManifest(
-                        request =
-                            buildJsonObject {
-                                put("type", "object")
-                                put("additionalProperties", false)
-                                put("required", JsonArray(columns.keys.map(::JsonPrimitive)))
-                                put("properties", JsonObject(columns.mapValues { schema(it.value) }))
-                            },
+                        request = request(columns),
                         result = buildJsonObject { put("type", "object") },
                         bpmn = WorkflowFile("recipe.bpmn", "", WorkflowFile.BINDING, PROCESS),
                         steps = listOf(step),
@@ -66,6 +60,15 @@ internal object SingleRecipe {
             bpmn,
         )
     }
+
+    /** A request that has all of [columns], each in its type. */
+    fun request(columns: Map<String, String?>): JsonObject =
+        buildJsonObject {
+            put("type", "object")
+            put("additionalProperties", false)
+            put("required", JsonArray(columns.keys.map(::JsonPrimitive)))
+            put("properties", JsonObject(columns.mapValues { schema(it.value) }))
+        }
 
     /** Nobody reads what its step gives: the decisions are in the run's result. */
     fun runs(piece: LoadedPiece): Boolean =

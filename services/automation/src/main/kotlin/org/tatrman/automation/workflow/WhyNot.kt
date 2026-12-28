@@ -38,12 +38,11 @@ class WhyNot(
         path: String,
         key: String,
     ): JsonObject? {
-        val asked = canonical(key)
+        val asked = parsed(key)
         val (pinned, record) = db.readCommitted { c -> stored(c, run, path) } ?: return null
         if (record == null) refuse(RequestErrorCode.STEP_UNKNOWN, "the run has no decision at this step")
         // A decision over every candidate has no key, and its rows were not kept.
         val decided = record["key"] ?: notKept()
-        if (RunRequest.canonical(decided) != asked) unknown()
         val name = record.getValue("recipe").let { (it as JsonPrimitive).content }
         val recipe =
             pinned
@@ -51,6 +50,7 @@ class WhyNot(
                 ?.pieces
                 ?.get(name)
                 ?.recipe ?: notKept()
+        if (!RecordedDecision(name, recipe, record).isOf(asked)) unknown()
         val again =
             try {
                 decisions.again(name, recipe, record, timeout) ?: notKept()
@@ -95,12 +95,12 @@ class WhyNot(
         return pinned to record
     }
 
-    private fun canonical(key: String): String {
+    private fun parsed(key: String): JsonObject {
         val json: JsonElement? = runCatching { Json.parseToJsonElement(key) }.getOrNull()
         if (json !is JsonObject) {
             throw AutomationException(ErrorCode.BAD_REQUEST, "key must be the candidate's key, a JSON object")
         }
-        return RunRequest.canonical(json)
+        return json
     }
 
     private fun unknown(): Nothing =
