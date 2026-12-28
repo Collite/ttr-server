@@ -215,7 +215,7 @@ class ProcedureCallDispatchSpec :
                         },
                     ).build()
                     .start()
-            val client = GrpcWorkerClient("127.0.0.1:${dying.port}")
+            val client = GrpcWorkerClient("127.0.0.1:${dying.port}", 4 * 1024 * 1024)
             val worker =
                 Worker("127.0.0.1:${dying.port}", listOf("writer"), procedures = listOf("writer"), client = client)
             val dispatch =

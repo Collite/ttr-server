@@ -2,11 +2,14 @@
 package org.tatrman.query.grpc
 
 import com.google.protobuf.ByteString
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.assertions.throwables.shouldThrowAny
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
+import org.tatrman.dispatch.v1.DispatchRequest
+import org.tatrman.dispatch.v1.DispatchServiceGrpcKt
 import org.tatrman.plan.v1.*
 import org.tatrman.query.cache.CompiledPlanCache
 import org.tatrman.query.client.*
@@ -16,6 +19,7 @@ import org.tatrman.query.world.Worlds
 import org.tatrman.translate.v1.*
 import org.tatrman.validate.v1.ValidateResponse
 import org.tatrman.worker.v1.ResultBatch
+import java.net.InetSocketAddress
 import java.time.Duration
 
 class RowWritesSpec :
@@ -91,6 +95,7 @@ class RowWritesSpec :
             allowed: Set<String> = setOf("writer"),
             parameterized: Boolean = false,
             refuseDb: Boolean = false,
+            dispatcher: DispatcherClient? = null,
         ) = QueryServiceImpl(
             TranslatorClient { r ->
                 parses++
@@ -135,7 +140,7 @@ class RowWritesSpec :
                         }
                     }.build()
             },
-            DispatcherClient { r ->
+            dispatcher ?: DispatcherClient { r ->
                 dispatches++
                 sentConnection = r.connectionId
                 r.plan shouldBe plan(db, parameterized)
@@ -246,6 +251,36 @@ class RowWritesSpec :
                     ).build()
             query.run(bound).toList() shouldBe listOf(answer)
             dispatches shouldBe 1
+        }
+        "an answer over the limit reaches the caller as the status and the library's words, in one text" {
+            val large = ResultBatch.newBuilder().setArrowIpc(ByteString.copyFrom(ByteArray(1000))).build()
+            val dispatch =
+                NettyServerBuilder
+                    .forAddress(InetSocketAddress("127.0.0.1", 0))
+                    .addService(
+                        object : DispatchServiceGrpcKt.DispatchServiceCoroutineImplBase() {
+                            override fun dispatch(request: DispatchRequest) = flowOf(large)
+                        },
+                    ).build()
+                    .start()
+            try {
+                GrpcDispatcherClient("127.0.0.1", dispatch.port, large.serializedSize - 1).use { client ->
+                    val said =
+                        service(dispatcher = client)
+                            .run(request())
+                            .toList()
+                            .single()
+                            .messagesList
+                            .single()
+                    said.code shouldBe "query_failed"
+                    // A service in front of this one tells by it that another call would meet the same.
+                    said.humanMessage shouldBe
+                        "RESOURCE_EXHAUSTED: gRPC message exceeds maximum size ${large.serializedSize - 1}: " +
+                        "${large.serializedSize}"
+                }
+            } finally {
+                dispatch.shutdownNow()
+            }
         }
         "a DB policy refusal returns no partial compiled plan and never dispatches" {
             val query = service(refuseDb = true)

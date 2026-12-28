@@ -90,6 +90,11 @@ door:
   # Where a workflow's procedure calls go: `<model world>/<connection>=<Query world>/<connection id>`, comma-separated.
   procedureRoutes: ""
 
+# The largest message, in bytes, that the service takes from `query` and sends to it. The servers of `query`, `dispatch` and
+# the workers have the same limit (`grpc.max-message-size-bytes`, 32 MiB): raise it in all of them or in none.
+grpc:
+  maxMessageSizeBytes: 33554432
+
 # Bearer verification (§7, LR-14): RS256 against the realm's JWKS; `iss` must equal `issuer`; `aud`
 # must contain `audience` when one is set. ⚑ Without an audience a token the realm issued to ANY
 # client is accepted (the service logs a warning at start) — set it once the realm has this service's

@@ -55,12 +55,13 @@ fun interface SavedQueryClient {
 class GrpcTranslatorClient(
     host: String,
     port: Int,
+    maxMessageSizeBytes: Int,
     private val deadlineSeconds: Long = 30,
 ) : TranslatorClient,
     TranslatorDetectClient,
     TranslatorTranslateClient,
     AutoCloseable {
-    private val channel: ManagedChannel = openChannel(host, port)
+    private val channel: ManagedChannel = openChannel(host, port, maxMessageSizeBytes)
     private val stub = TranslateServiceGrpcKt.TranslateServiceCoroutineStub(channel)
 
     override suspend fun parse(request: ParseRequest): ParseResponse =
@@ -80,10 +81,11 @@ class GrpcTranslatorClient(
 class GrpcValidatorClient(
     host: String,
     port: Int,
+    maxMessageSizeBytes: Int,
     private val deadlineSeconds: Long = 30,
 ) : ValidatorClient,
     AutoCloseable {
-    private val channel: ManagedChannel = openChannel(host, port)
+    private val channel: ManagedChannel = openChannel(host, port, maxMessageSizeBytes)
     private val stub = ValidateServiceGrpcKt.ValidateServiceCoroutineStub(channel)
 
     override suspend fun validate(request: ValidateRequest): ValidateResponse =
@@ -97,9 +99,10 @@ class GrpcValidatorClient(
 class GrpcDispatcherClient(
     host: String,
     port: Int,
+    maxMessageSizeBytes: Int,
 ) : DispatcherClient,
     AutoCloseable {
-    private val channel: ManagedChannel = openChannel(host, port)
+    private val channel: ManagedChannel = openChannel(host, port, maxMessageSizeBytes)
     private val stub = DispatchServiceGrpcKt.DispatchServiceCoroutineStub(channel)
 
     override fun dispatch(request: DispatchRequest): Flow<ResultBatch> = stub.dispatch(request)
@@ -112,10 +115,11 @@ class GrpcDispatcherClient(
 class GrpcSavedQueryClient(
     host: String,
     port: Int,
+    maxMessageSizeBytes: Int,
     private val deadlineSeconds: Long = 10,
 ) : SavedQueryClient,
     AutoCloseable {
-    private val channel: ManagedChannel = openChannel(host, port)
+    private val channel: ManagedChannel = openChannel(host, port, maxMessageSizeBytes)
     private val stub = MetadataServiceGrpcKt.MetadataServiceCoroutineStub(channel)
 
     override suspend fun getQuery(request: GetQueryRequest): GetQueryResponse =
@@ -126,13 +130,16 @@ class GrpcSavedQueryClient(
     }
 }
 
+/** [maxMessageSizeBytes]: the largest answer taken, as the own server takes a request. The library's default is 4 MiB. */
 private fun openChannel(
     host: String,
     port: Int,
+    maxMessageSizeBytes: Int,
 ): ManagedChannel =
     ManagedChannelBuilder
         .forAddress(host, port)
         .usePlaintext()
+        .maxInboundMessageSize(maxMessageSizeBytes)
         .keepAliveTime(30, TimeUnit.SECONDS)
         .keepAliveTimeout(10, TimeUnit.SECONDS)
         .keepAliveWithoutCalls(true)
