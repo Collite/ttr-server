@@ -11,11 +11,13 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
+import kotlin.io.path.readText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -208,6 +210,26 @@ class DecisionsSpec :
                 Json.parseToJsonElement("""{"too_many": null}""")
             shouldThrow<ValueException> { decide(door, "line_fits").verdicts.only(setOf("route")) }.message shouldBe
                 "the recipe line_fits gave 2 verdicts where one is meant"
+        }
+
+        "a float that a rule sets keeps every digit, for the verdict and for the step that reads it" {
+            val file = "automation/line_fits/line_fits.bundle/islands/verdict.verdict.duckdb.sql"
+            val text = WorkflowBundles.compiledNow().resolve(file).readText()
+            val exact = "CAST(CAST(p.c1 - p.c9 AS BIGINT) AS BIGINT)"
+            text shouldContain exact
+            val door =
+                PartsDoor(LINES to listOf(listOf(1L, 12L, 1L)), LIMITS to listOf(listOf(1L, 6L, 9L)))
+            val decided =
+                decide(
+                    door,
+                    "line_fits",
+                    mapOf("line_id" to 1L),
+                    statement = text.replace(exact, "(p.c1 - p.c9) / 7.0::DOUBLE"),
+                )
+            val said = decided.verdicts.only(setOf("too_many")).getValue("too_many")
+            said shouldBe JsonPrimitive(3.0 / 7.0)
+            val declared = Json.parseToJsonElement("""{"type": ["number", "null"]}""")
+            ValueType.of(declared, floats = true)!!.bound(said) shouldBe 3.0 / 7.0
         }
 
         "a key that names no candidate finds nobody" {
