@@ -114,16 +114,7 @@ fun Application.module(config: Config) {
     val validatorClient = pickValidatorClient(config, useFixture)
     val dispatcherClient = pickDispatcherClient(config, useFixture)
     // LQ (L-31): RunSavedQuery reads a saved query's stored plan from metadata; no fixture stands in for it.
-    val savedQueryClient =
-        if (useFixture) {
-            null
-        } else {
-            GrpcSavedQueryClient(
-                host = config.getString("metadata.host"),
-                port = config.getInt("metadata.port"),
-                deadlineSeconds = config.getLong("metadata.deadline-seconds"),
-            )
-        }
+    val savedQueryClient = if (useFixture) null else savedQueryClient(config)
 
     // BI (C-9) — the worlds this door serves, parsed once; a malformed table fails the boot, by name.
     val worlds = Worlds.fromConfig(config)
@@ -168,7 +159,7 @@ fun Application.module(config: Config) {
                     .toSet(),
         )
 
-    val maxMessageSize = config.getInt("grpc.max-message-size-bytes")
+    val maxMessageSize = config.getInt(MAX_MESSAGE_SIZE)
     val grpcBuilder =
         if (bindAddress.isBlank()) {
             NettyServerBuilder.forPort(grpcPort)
@@ -360,7 +351,18 @@ private class FlightWiring(
     val receipts: ReceiptStore?,
 )
 
-private fun pickTranslatorClient(
+/** The server's limit on a request, and the limit of every client on an answer. */
+private const val MAX_MESSAGE_SIZE = "grpc.max-message-size-bytes"
+
+internal fun savedQueryClient(config: Config) =
+    GrpcSavedQueryClient(
+        host = config.getString("metadata.host"),
+        port = config.getInt("metadata.port"),
+        maxMessageSizeBytes = config.getInt(MAX_MESSAGE_SIZE),
+        deadlineSeconds = config.getLong("metadata.deadline-seconds"),
+    )
+
+internal fun pickTranslatorClient(
     config: Config,
     useFixture: Boolean,
 ): TranslatorClient {
@@ -393,11 +395,12 @@ private fun pickTranslatorClient(
     return GrpcTranslatorClient(
         host = config.getString("translate.host"),
         port = config.getInt("translate.port"),
+        maxMessageSizeBytes = config.getInt(MAX_MESSAGE_SIZE),
         deadlineSeconds = config.getLong("translate.deadline-seconds"),
     )
 }
 
-private fun pickValidatorClient(
+internal fun pickValidatorClient(
     config: Config,
     useFixture: Boolean,
 ): ValidatorClient {
@@ -414,11 +417,12 @@ private fun pickValidatorClient(
     return GrpcValidatorClient(
         host = config.getString("validate.host"),
         port = config.getInt("validate.port"),
+        maxMessageSizeBytes = config.getInt(MAX_MESSAGE_SIZE),
         deadlineSeconds = config.getLong("validate.deadline-seconds"),
     )
 }
 
-private fun pickDispatcherClient(
+internal fun pickDispatcherClient(
     config: Config,
     useFixture: Boolean,
 ): DispatcherClient {
@@ -438,5 +442,6 @@ private fun pickDispatcherClient(
     return GrpcDispatcherClient(
         host = config.getString("dispatch.host"),
         port = config.getInt("dispatch.port"),
+        maxMessageSizeBytes = config.getInt(MAX_MESSAGE_SIZE),
     )
 }

@@ -4,6 +4,7 @@ package org.tatrman.automation.runner
 import com.auth0.jwt.JWT
 import io.grpc.ConnectivityState
 import io.grpc.ManagedChannelBuilder
+import io.grpc.Status
 import io.grpc.StatusException
 import io.grpc.StatusRuntimeException
 import kotlinx.coroutines.flow.Flow
@@ -113,7 +114,22 @@ sealed class DoorWriteFailure(
         code: String,
         message: String,
     ) : DoorWriteFailure(code, message)
+
+    /**
+     * A message of the request is over the limit, and another send meets it again. [sent]: the request left, and may have
+     * been committed. The text is this service's own.
+     */
+    class TooLarge(
+        val sent: Boolean,
+        message: String,
+    ) : DoorWriteFailure(MESSAGE_TOO_LARGE, message)
 }
+
+/** Of one message, and of the largest one that is taken. */
+data class MessageSize(
+    val bytes: Int,
+    val limit: Int,
+)
 
 /**
  * S3.1 (D-146): one governed ad-hoc read for `POST /automation/query` — a named `def query`'s body or an inline
@@ -226,6 +242,12 @@ fun interface Door {
     suspend fun write(write: DoorWrite): WriteResult =
         throw DoorWriteFailure.Refused("storage-unmapped", "this door has no write path")
 
+    /**
+     * The message that [write] would be, without the roles of its identity: nobody is asked for a token here. Null = this door
+     * sends no messages.
+     */
+    fun size(write: DoorWrite): MessageSize? = null
+
     suspend fun call(call: DoorCall): CallOutcome = CallOutcome.Refused("door", "this door has no procedure path")
 }
 
@@ -238,6 +260,9 @@ fun interface QueryRun {
 
     /** Whether a request can leave now, or can [within] this time. */
     suspend fun ready(within: Duration): Boolean = true
+
+    /** The largest answer taken. Query takes no larger request, so none is sent. */
+    val maxMessageBytes: Int get() = Int.MAX_VALUE
 }
 
 /** The code of a call that was not made because the named identity's token could not be fetched. */
@@ -245,6 +270,42 @@ internal const val IDENTITY_UNAVAILABLE = "identity-unavailable"
 
 /** The code of a call whose connection the installation maps to no database. */
 internal const val CONNECTION_UNMAPPED = "connection-unmapped"
+
+/** The code of a call with a message over the limit. The text beside it is this service's own, and names the size. */
+internal const val MESSAGE_TOO_LARGE = "message-too-large"
+
+/**
+ * What a refusal for a message's size says, or null when this is none. A service that is short of something else answers with
+ * the same status, so the gRPC library's own words have to be there too.
+ */
+internal fun tooLarge(status: Status): String? {
+    if (status.code != Status.Code.RESOURCE_EXHAUSTED) return null
+    val said = OVER_LIMIT.find(status.description.orEmpty()) ?: return null
+    val (limit, size) = said.destructured
+    return overLimit(size.ifEmpty { null }, limit)
+}
+
+/**
+ * The same of a refusal further along, between `query` and `dispatch` or `dispatch` and the worker: these two codes carry the
+ * text of the exception that ended the call there, which begins with its status.
+ */
+private fun tooLarge(message: org.tatrman.common.v1.ResponseMessage): String? {
+    if (message.code !in LOST_ANSWER) return null
+    val status = Status.RESOURCE_EXHAUSTED
+    val begin = "${status.code}: "
+    if (!message.humanMessage.startsWith(begin)) return null
+    return tooLarge(status.withDescription(message.humanMessage.removePrefix(begin)))
+}
+
+private fun overLimit(
+    size: String?,
+    limit: String,
+): String {
+    val message = if (size == null) "a message" else "a message of $size bytes"
+    return "$message is over the limit of $limit bytes (grpc.max-message-size-bytes)"
+}
+
+private val OVER_LIMIT = Regex("gRPC message exceeds maximum size (\\d+)(?:: (\\d+))?")
 
 /**
  * The governed door. Each `world/storage` must map to an explicit Query world alias (QUERY_WORLDS).
@@ -327,7 +388,7 @@ class QueryDoor(
                 val compiled = query.compile(request)
                 compiled.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
                     if (it.code == "out-of-scope-read") scopeRefusal(read.island)
-                    refuse(it.code, it.humanMessage)
+                    refuse(it)
                 }
                 if (!compiled.hasPlan() || !compiled.hasErReads()) {
                     refuse("er-read-scope-unavailable", "Query did not provide validated ER read evidence")
@@ -336,10 +397,7 @@ class QueryDoor(
                 query.run(request).collect { batch ->
                     batch.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
                         if (it.code == "out-of-scope-read") scopeRefusal(read.island)
-                        refuse(
-                            it.code,
-                            it.humanMessage,
-                        )
+                        refuse(it)
                     }
                     warnings += batch.context.warningsList.map { it.code }
                     warnings += batch.messagesList.filter { it.severity == Severity.WARNING }.map { it.code }
@@ -366,9 +424,9 @@ class QueryDoor(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: StatusException) {
-            refuse(e.status.code.name, e.status.description ?: "door refused")
+            refuse(e.status)
         } catch (e: StatusRuntimeException) {
-            refuse(e.status.code.name, e.status.description ?: "door refused")
+            refuse(e.status)
         } catch (e: Exception) {
             refuse("invalid-result", "door result or identity could not be read")
         }
@@ -412,7 +470,7 @@ class QueryDoor(
                     ?.let { statement(it) }
                 this@QueryDoor.query.run(request).collect { batch ->
                     batch.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
-                        refuse(it.code, it.humanMessage)
+                        refuse(it)
                     }
                     warnings += batch.context.warningsList.map { it.code }
                     warnings += batch.messagesList.filter { it.severity == Severity.WARNING }.map { it.code }
@@ -435,9 +493,9 @@ class QueryDoor(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: StatusException) {
-            refuse(e.status.code.name, e.status.description ?: "door refused")
+            refuse(e.status)
         } catch (e: StatusRuntimeException) {
-            refuse(e.status.code.name, e.status.description ?: "door refused")
+            refuse(e.status)
         } catch (e: Exception) {
             refuse("invalid-result", "door result or identity could not be read")
         }
@@ -475,6 +533,13 @@ class QueryDoor(
             // The identity provider is asked within the time too.
             kotlinx.coroutines.withTimeout(write.timeout.toMillis()) {
                 val request = request(write, world, writerRoles(write.identity))
+                val bytes = request.serializedSize
+                if (bytes > query.maxMessageBytes) {
+                    throw DoorWriteFailure.TooLarge(
+                        sent = false,
+                        overLimit("$bytes", "${query.maxMessageBytes}"),
+                    )
+                }
                 sent = true
                 query.run(request).collect { batch ->
                     batch.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let { throw failure(it) }
@@ -494,9 +559,9 @@ class QueryDoor(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: StatusException) {
-            throw DoorWriteFailure.Unknown(e.status.code.name, e.status.description ?: "the door call failed")
+            throw lost(e.status)
         } catch (e: StatusRuntimeException) {
-            throw DoorWriteFailure.Unknown(e.status.code.name, e.status.description ?: "the door call failed")
+            throw lost(e.status)
         } catch (e: Exception) {
             throw DoorWriteFailure.Unknown("door-transport", "the door call failed after the request was sent")
         }
@@ -520,6 +585,12 @@ class QueryDoor(
             },
         )
     }
+
+    override fun size(write: DoorWrite) =
+        MessageSize(
+            request(write, writeRoutes["${write.world}/${write.storage}"].orEmpty(), emptyList()).serializedSize,
+            query.maxMessageBytes,
+        )
 
     private fun request(
         write: DoorWrite,
@@ -597,9 +668,15 @@ class QueryDoor(
         return if (call.checkOnly) calls.check(request, left) else calls.run(request, call.outs, left)
     }
 
+    /** The call broke off with a status, after the request was sent. */
+    private fun lost(status: Status): DoorWriteFailure =
+        tooLarge(status)?.let { DoorWriteFailure.TooLarge(sent = true, it) }
+            ?: DoorWriteFailure.Unknown(status.code.name, status.description ?: "the door call failed")
+
     private fun failure(message: org.tatrman.common.v1.ResponseMessage): DoorWriteFailure {
         val text = message.humanMessage
-        // Neither says how far the request came.
+        // None of these says how far the request came.
+        tooLarge(message)?.let { return DoorWriteFailure.TooLarge(sent = true, it) }
         if (message.code in LOST_ANSWER) return DoorWriteFailure.Unknown(message.code, text)
         ROW_FAILURE.find(text)?.let {
             return DoorWriteFailure.RowFailed(it.groupValues[1].toInt(), message.code, text)
@@ -649,6 +726,16 @@ class QueryDoor(
             .build()
     }
 
+    private fun refuse(message: org.tatrman.common.v1.ResponseMessage): Nothing {
+        tooLarge(message)?.let { refuse(MESSAGE_TOO_LARGE, it) }
+        refuse(message.code, message.humanMessage)
+    }
+
+    private fun refuse(status: Status): Nothing {
+        tooLarge(status)?.let { refuse(MESSAGE_TOO_LARGE, it) }
+        refuse(status.code.name, status.description ?: "door refused")
+    }
+
     private fun refuse(
         code: String,
         message: String,
@@ -667,12 +754,14 @@ private val WRITE_ANSWER =
 
 class GrpcQueryRun(
     target: String,
+    override val maxMessageBytes: Int,
 ) : QueryRun,
     AutoCloseable {
     private val channel =
         ManagedChannelBuilder
             .forTarget(target.removePrefix("http://").removePrefix("https://"))
             .apply { if (target.startsWith("https://")) useTransportSecurity() else usePlaintext() }
+            .maxInboundMessageSize(maxMessageBytes)
             .build()
     private val stub = QueryServiceGrpcKt.QueryServiceCoroutineStub(channel)
 

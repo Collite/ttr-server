@@ -14,6 +14,7 @@ import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorQuery
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
+import org.tatrman.automation.runner.MESSAGE_TOO_LARGE
 import org.tatrman.automation.runner.QueryAnswer
 import org.tatrman.automation.staging.StagingRefused
 import org.tatrman.automation.staging.StagingStore
@@ -104,6 +105,10 @@ class QueryCall(
             failed("the answer of the step $path cannot be staged: ${e.whole}", code)
         } catch (e: AutomationException) {
             val code = ((e.detail as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull
+            if (code == MESSAGE_TOO_LARGE) {
+                // This text names the size, and is the service's own.
+                return failed("the step $path was not answered: ${e.message}", FailureCode.OWN)
+            }
             val reason = listOfNotNull(code, e.message).joinToString(": ")
             val answer = StepAnswer.Failed("the step $path was not answered: $reason", FailureCode.of(code))
             if (passing(code)) Sent.Again(answer) else Sent.Final(answer)

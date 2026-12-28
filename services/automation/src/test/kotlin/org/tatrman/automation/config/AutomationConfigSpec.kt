@@ -72,6 +72,14 @@ class AutomationConfigSpec :
             load("$required\nautomation.raw.enabled = \"false\"").rawEnabled shouldBe false
         }
 
+        "the size of a message: 32 MiB, or what the operator says, and never nothing" {
+            load(required).maxMessageBytes shouldBe 33_554_432
+            // As the chart gives it.
+            load("$required\ngrpc.max-message-size-bytes = \"67108864\"").maxMessageBytes shouldBe 67_108_864
+            shouldThrow<IllegalArgumentException> { load("$required\ngrpc.max-message-size-bytes = 0") }
+                .message shouldBe "grpc.max-message-size-bytes must be positive"
+        }
+
         "several replicas need a staging store they share" {
             load(required).replicas shouldBe 1
             val refused = shouldThrow<IllegalArgumentException> { load("$required\nautomation.replicas = 2") }
