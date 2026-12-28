@@ -28,7 +28,7 @@
   "files": [
     {
       "path": "bpmn/settle_order.bpmn",
-      "sha256": "sha256:963f5373568f3f4aff51e128f7e5f02e9caa901782463a21f99233593dac1ad1"
+      "sha256": "sha256:165344f7f7ff3479d409e6dc0a949f52de7cc29130464aa478380938565079f7"
     }
   ],
   "tests": [],
@@ -60,9 +60,9 @@
     "llm": "closed_static_list",
     "bpmn": {
       "file": "bpmn/settle_order.bpmn",
-      "sha256": "sha256:963f5373568f3f4aff51e128f7e5f02e9caa901782463a21f99233593dac1ad1",
+      "sha256": "sha256:165344f7f7ff3479d409e6dc0a949f52de7cc29130464aa478380938565079f7",
       "binding": 1,
-      "processKey": "wf_settle_order_3a1b2c3d4e5f"
+      "processKey": "wf_settle_order_9dd2b129bed3"
     },
     "steps": [
       {
@@ -108,7 +108,7 @@
         "workflow": {
           "name": "format_answer",
           "fingerprint": "sha256:13a7634f88c633f104b8dbb9da4451f65d9fcc445f89da4f58672c41c530efdd",
-          "processKey": "wf_format_answer_111111111111"
+          "processKey": "wf_format_answer_5545c93dfcc5"
         },
         "in": {
           "order": {

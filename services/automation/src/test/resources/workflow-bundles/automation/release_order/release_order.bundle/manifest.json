@@ -28,7 +28,7 @@
   "files": [
     {
       "path": "bpmn/release_order.bpmn",
-      "sha256": "sha256:e125b9af95d6703a95fe88f23b9bff3069c339aaa1d3393d390c82d6f3f3a8c6"
+      "sha256": "sha256:edafa14591af9d2ab27945ea79d7b1a2d641be37e6b7da181385a67fa500ebfd"
     }
   ],
   "tests": [],
@@ -60,9 +60,9 @@
     "llm": "closed_static_list",
     "bpmn": {
       "file": "bpmn/release_order.bpmn",
-      "sha256": "sha256:e125b9af95d6703a95fe88f23b9bff3069c339aaa1d3393d390c82d6f3f3a8c6",
+      "sha256": "sha256:edafa14591af9d2ab27945ea79d7b1a2d641be37e6b7da181385a67fa500ebfd",
       "binding": 1,
-      "processKey": "wf_release_order_0a1b2c3d4e5f"
+      "processKey": "wf_release_order_077dfd58843c"
     },
     "steps": [
       {
