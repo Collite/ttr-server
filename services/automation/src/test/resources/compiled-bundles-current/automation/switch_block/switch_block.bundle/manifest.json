@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "toolchain": "org.tatrman:ttrp:0.23.2",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -25,7 +25,7 @@
     },
     {
       "path": "catalog/switch_block_verdict.ttrm",
-      "sha256": "sha256:b88d14dddb7167ede0a84dad61ee5f79cd37383fde00d0d3eb38ba760b95f030"
+      "sha256": "sha256:3b3f7402cb6e4ce5fa8bb103f8e8ffc197ac5f1c5fae27c6509984d450ce2b9b"
     },
     {
       "path": "islands/blocks.blocks.sql",
@@ -213,16 +213,28 @@
           "type": "text"
         },
         {
-          "name": "as_of",
-          "type": "timestamp"
+          "name": "step",
+          "type": "text"
         },
         {
           "name": "block_id",
           "type": "int"
         },
         {
+          "name": "ordinal",
+          "type": "int"
+        },
+        {
           "name": "route",
           "type": "text"
+        },
+        {
+          "name": "refused",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
         },
         {
           "name": "verdict_reason",
@@ -240,9 +252,7 @@
           "name": "written_at",
           "type": "timestamp"
         }
-      ],
-      "detail": "switch_block_verdict_detail",
-      "current": "switch_block_verdict_current"
+      ]
     },
     "objectsRead": [
       "er.entity.order_block"

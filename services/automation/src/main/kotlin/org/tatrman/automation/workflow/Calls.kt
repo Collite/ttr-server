@@ -32,7 +32,7 @@ data class CallDefaults(
 class ServicePerformers(
     private val queries: QueryCall,
     private val defaults: CallDefaults,
-    /** Null where the verdicts go to a place this version does not write to. */
+    /** Null where nothing can decide, as in a spec without one. */
     private val decide: DecideStep? = null,
     private val procedures: ProcedureCall? = null,
 ) : Performers by ValuePerformers {
@@ -140,7 +140,7 @@ class ServicePerformers(
     private companion object {
         const val QUERY = "query"
         const val PROCEDURE = "procedure"
-        const val NO_SINK = "its verdicts would be written through the door (verdicts.sink), which cannot be done yet"
+        const val NO_SINK = "nothing says where its verdicts go"
     }
 }
 

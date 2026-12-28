@@ -5,6 +5,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.apply.ObligationStates
+import org.tatrman.automation.journal.VerdictTable
 import org.tatrman.ttr.metadata.model.Entity
 import org.tatrman.ttr.metadata.model.ErSchema
 import org.tatrman.ttrp.resolve.ColumnType
@@ -26,7 +27,7 @@ class Ddl(
                 loaded.recipe.verdictSchema
                     ?.let { listOfNotNull(it.entity, it.detail, it.current) }
                     .orEmpty()
-            } + listOf("obligation", "state_history")
+            } + ofPieces(bundle) + listOf("obligation", "state_history")
         val entities =
             wanted.distinct().map { name ->
                 er.entities.values.singleOrNull { it.qname.name == name.removePrefix("er.entity.") }
@@ -38,7 +39,7 @@ class Ddl(
                     it.recipe.verdictSchema?.entity?.removePrefix(
                         "er.entity.",
                     )
-                }.toSet()
+                }.toSet() + ofPieces(bundle)
         val names = schemas(bundle).distinct()
         if (names.isEmpty()) invalid("automation connection has no world schema")
         dataSource.connection.use { connection ->
@@ -82,6 +83,17 @@ class Ddl(
             }
         }
     }
+
+    /** One table per recipe whose build has a place in it for each step's rows; an older build's is written by nobody. */
+    private fun ofPieces(bundle: Bundle): List<String> =
+        bundle.pieces.values.mapNotNull { piece ->
+            piece.recipe
+                ?.recipe
+                ?.takeIf(VerdictTable::fits)
+                ?.verdictSchema
+                ?.entity
+                ?.removePrefix("er.entity.")
+        }
 
     companion object {
         const val APPROVALS = "approvals"

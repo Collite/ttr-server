@@ -141,13 +141,13 @@ class QueryCall(
         return StepAnswer.Done(set, JsonObject(mapOf("rows" to set.getValue("rows"))))
     }
 
-    private companion object {
+    internal companion object {
         /**
          * What may be gone by the next send: `query` was not reached (a status), the worker was lost or none is there yet
          * (what `dispatch` answers), a service behind `query` or the identity provider was not reached. `query_failed` is
          * what `query` says of every other fault: `dispatch` not reached, but also a statement that fails each time.
          */
-        val PASSING =
+        private val PASSING =
             setOf(
                 "UNAVAILABLE",
                 "ABORTED",

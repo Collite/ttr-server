@@ -457,8 +457,8 @@ class QueryDoor(
     /**
      * D-163: `RunRequest { REL_NODE, PlanNode{row_writes} }` under `run_as`'s context, no read scope (a read
      * scope never grants a write, D-172). Refusals before the worker ran are [DoorWriteFailure.Refused]; the
-     * worker's `row_writes seq N` is [DoorWriteFailure.RowFailed]; a lost commit, a broken stream or a timeout
-     * after the request left is [DoorWriteFailure.Unknown].
+     * worker's `row_writes seq N` is [DoorWriteFailure.RowFailed]; a lost commit, a broken stream, here or behind
+     * `query`, or a timeout after the request left is [DoorWriteFailure.Unknown].
      */
     override suspend fun write(write: DoorWrite): WriteResult {
         val world =
@@ -469,41 +469,13 @@ class QueryDoor(
                 )
         val count = write.rows.rowsCount
         require(count > 0) { "an empty row_writes request" }
-        val request =
-            try {
-                val context =
-                    PipelineContext
-                        .newBuilder()
-                        .setCorrelationId("${write.run}/${write.label}")
-                        .setUserId(write.identity.principal)
-                        .addAllAuthRoles(roles(write.identity))
-                        .setModelVersion(write.modelFp)
-                        .addAllParameters(write.parameters)
-                        .build()
-                RunRequest
-                    .newBuilder()
-                    .setSource(
-                        PlanNode
-                            .newBuilder()
-                            .setRowWrites(write.rows)
-                            .build()
-                            .toByteArray()
-                            .toString(Charsets.ISO_8859_1),
-                    ).setSourceLanguage(Language.REL_NODE)
-                    .setSourceSchema(SchemaCode.ER)
-                    .setContext(context)
-                    .setWorld(world)
-                    .build()
-            } catch (e: AutomationException) {
-                throw DoorWriteFailure.Refused("identity", e.message ?: "the run identity has no token")
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                throw DoorWriteFailure.Refused("identity", "the run identity's token could not be read")
-            }
         val streams = mutableListOf<ByteArray>()
+        var sent = false
         try {
+            // The identity provider is asked within the time too.
             kotlinx.coroutines.withTimeout(write.timeout.toMillis()) {
+                val request = request(write, world, writerRoles(write.identity))
+                sent = true
                 query.run(request).collect { batch ->
                     batch.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let { throw failure(it) }
                     if (!batch.arrowIpc.isEmpty) streams += batch.arrowIpc.toByteArray()
@@ -512,6 +484,12 @@ class QueryDoor(
         } catch (e: DoorWriteFailure) {
             throw e
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            if (!sent) {
+                throw DoorWriteFailure.Refused(
+                    IDENTITY_UNAVAILABLE,
+                    "the identity provider did not answer in time",
+                )
+            }
             throw DoorWriteFailure.Unknown("deadline-exceeded", "the door write exceeded the run budget")
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -542,6 +520,46 @@ class QueryDoor(
             },
         )
     }
+
+    private fun request(
+        write: DoorWrite,
+        world: String,
+        roles: List<String>,
+    ): RunRequest =
+        RunRequest
+            .newBuilder()
+            .setSource(
+                PlanNode
+                    .newBuilder()
+                    .setRowWrites(write.rows)
+                    .build()
+                    .toByteArray()
+                    .toString(Charsets.ISO_8859_1),
+            ).setSourceLanguage(Language.REL_NODE)
+            .setSourceSchema(SchemaCode.ER)
+            .setContext(
+                PipelineContext
+                    .newBuilder()
+                    .setCorrelationId("${write.run}/${write.label}")
+                    .setUserId(write.identity.principal)
+                    .addAllAuthRoles(roles)
+                    .setModelVersion(write.modelFp)
+                    .addAllParameters(write.parameters),
+            ).setWorld(world)
+            .build()
+
+    /** Without them nothing is sent. */
+    private suspend fun writerRoles(identity: RunIdentity): List<String> =
+        try {
+            reached { roles(identity) }
+        } catch (e: AutomationException) {
+            val code = ((e.detail as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull
+            throw DoorWriteFailure.Refused(code ?: "identity", e.message ?: "the run identity has no token")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw DoorWriteFailure.Refused("identity", "the run identity's token could not be read")
+        }
 
     override suspend fun call(call: DoorCall): CallOutcome {
         val route =
@@ -581,6 +599,8 @@ class QueryDoor(
 
     private fun failure(message: org.tatrman.common.v1.ResponseMessage): DoorWriteFailure {
         val text = message.humanMessage
+        // Neither says how far the request came.
+        if (message.code in LOST_ANSWER) return DoorWriteFailure.Unknown(message.code, text)
         ROW_FAILURE.find(text)?.let {
             return DoorWriteFailure.RowFailed(it.groupValues[1].toInt(), message.code, text)
         }
@@ -640,6 +660,7 @@ class QueryDoor(
         )
 }
 
+private val LOST_ANSWER = setOf("query_failed", "worker_stream_failed")
 private val ROW_FAILURE = Regex("^row_writes seq (\\d+): ")
 private val WRITE_ANSWER =
     listOf(ManifestColumn("seq", "int"), ManifestColumn("rows_affected", "bigint"), ManifestColumn("prior", "text"))

@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "decide_twice",
+  "fingerprints": {
+    "text": "sha256:ab48a01a37b574f06367b6c0e1731b5a4bd1e73247dd907860c773e2198bb175",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "recipe",
+      "name": "still_blocked",
+      "fingerprint": "sha256:65305e3005babe864b99a765dc52a2effe5cd11b185f8951b0b52f243262fe00"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/decide_twice.bpmn",
+      "sha256": "sha256:f9a77e04ab678b573c4b582947c1a0cdbe05b2060592c5bd2131344ea13f8f54"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/decide_twice.bpmn",
+      "sha256": "sha256:f9a77e04ab678b573c4b582947c1a0cdbe05b2060592c5bd2131344ea13f8f54",
+      "binding": 1,
+      "processKey": "wf_decide_twice_2ca775a8f058"
+    },
+    "steps": [
+      {
+        "kind": "decide",
+        "name": "verdict",
+        "path": "verdict",
+        "recipe": {
+          "name": "still_blocked",
+          "fingerprint": "sha256:65305e3005babe864b99a765dc52a2effe5cd11b185f8951b0b52f243262fe00"
+        },
+        "key": {
+          "block_id": "request.block"
+        },
+        "given": {},
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "because": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": false
+        }
+      },
+      {
+        "kind": "decide",
+        "name": "again",
+        "path": "again",
+        "recipe": {
+          "name": "still_blocked",
+          "fingerprint": "sha256:65305e3005babe864b99a765dc52a2effe5cd11b185f8951b0b52f243262fe00"
+        },
+        "key": {
+          "block_id": "request.block"
+        },
+        "given": {},
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "because": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": false
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "block": "request.block"
+        }
+      }
+    ]
+  }
+}

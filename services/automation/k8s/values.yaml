@@ -33,7 +33,8 @@ staging:
   maxOutputBytes: 16777216
 
 # Where the verdicts of a workflow's decisions are written. `direct`: into the service's own ledger. `door`: into the
-# model's verdict tables through `query`, which is not built yet: a workflow with a `decide` is refused.
+# model's verdict tables through `query`; the storage needs a read and a write route (AUTOMATION_DOOR_ROUTES,
+# AUTOMATION_DOOR_WRITE_ROUTES).
 verdicts:
   sink: door
 

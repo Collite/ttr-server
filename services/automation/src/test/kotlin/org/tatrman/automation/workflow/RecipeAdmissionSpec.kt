@@ -228,7 +228,7 @@ class RecipeAdmissionSpec :
             val (code, message) =
                 refused { admit("""$RECIPE "release_payment_block"""", performers = performers(decide = false)) }
             code shouldBe "workflow_not_supported"
-            message shouldContain "verdicts.sink"
+            message shouldContain "nothing says where its verdicts go"
         }
 
         "a deployment on behalf of a user asks for one" {
