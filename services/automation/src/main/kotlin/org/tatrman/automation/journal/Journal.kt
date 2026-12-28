@@ -67,7 +67,10 @@ internal fun lockRun(
         }.single()
 }
 
-/** One entry of a workflow run's protocol; the caller holds the run's row. */
+/**
+ * One entry of a workflow run's protocol; the caller holds the run's row. Its time is read here, under that lock: the
+ * column's default is when the transaction began, which may have waited for a seal since.
+ */
 internal fun protocol(
     c: Connection,
     run: UUID,
@@ -75,8 +78,9 @@ internal fun protocol(
     payload: JsonObject,
 ) {
     c.exec(
-        "INSERT INTO automation.run_protocol (run, section, seq, payload) VALUES (?, ?, " +
-            "(SELECT coalesce(max(seq), 0) + 1 FROM automation.run_protocol WHERE run = ? AND section = ?), ?::jsonb)",
+        "INSERT INTO automation.run_protocol (run, section, seq, payload, at) VALUES (?, ?, " +
+            "(SELECT coalesce(max(seq), 0) + 1 FROM automation.run_protocol WHERE run = ? AND section = ?), " +
+            "?::jsonb, clock_timestamp())",
         run,
         section,
         run,

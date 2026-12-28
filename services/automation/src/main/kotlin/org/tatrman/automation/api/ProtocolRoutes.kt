@@ -15,7 +15,7 @@ internal fun protocolNotAvailable() =
 /**
  * A run's protocol holds what was read under the deployment's identity, so it is for operators: a caller with one of
  * [roles] reads a protocol whoever started the run, and nobody else reads any, not even who did. With no roles nobody
- * does. A workflow run is answered with [ErrorCode.PROTOCOL_NOT_SERVED].
+ * does. The entries are answered as they are stored, also a text that came from outside the service.
  */
 fun Route.protocolRoutes(
     protocol: ProtocolRecorder,

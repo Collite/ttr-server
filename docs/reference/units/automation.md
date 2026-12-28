@@ -70,7 +70,7 @@ require the bearer. `{id}` is a run UUID.
 |---|---|---|
 | GET | `/automation/runs/{id}/routes/{route}` | Rows of one route of a closed run, from its stored history: the key columns, the columns an action's wiring names, and `verdict_reason`; `detail` is empty. `offset` (≥ 0) and `limit` (1 to `displayRows`); `rowCount` and `truncated` count the whole route. A run captured before this shape reads back with only the key and `verdict_reason`. `409 run-closed` when the run keeps no rows of the route. |
 | GET | `/automation/runs/{id}` | Durable status from the ledger: status, verdict, guards, pinned recipe/program/deployment, batch summary, actions, error. `Retry-After: 15` while open or running. |
-| GET | `/automation/runs/{id}/protocol` | The protocol document (`protocol/v1`, nine sections) of a past run, whoever opened it, or of a query or an import, for a caller with a role in `ops.roles`. The protocol of a workflow run is kept but not served yet: such a caller gets `501 protocol-not-served`. Everybody else gets one `403 identity`, whether they opened the run, another subject did or it does not exist, and also with a subject in `ops.readerSubjects`. The default and `?render=raw` return `410 protocol-expired` once a terminal run's stored end reaches the configured age limit. `?render=pt` answers `501 protocol-renderer-unavailable`. The last `writes` entry is the run's final count: `rows`, `applied`, `failed`, `skipped`, `unknown`, `staleState`, `settled`, `reconciled`, `history` and the same per entity, plus `held` and `groups` when rows wait for a decision. `state` is `committed`, `held`, or `deadline-exceeded` for a run abandoned after it had sent rows. That last state also counts `unsent` rows, and its `unknown` history includes requests that were never answered. |
+| GET | `/automation/runs/{id}/protocol` | The protocol document (`protocol/v1`, nine sections) of a past run, whoever opened it, or of a query or an import, for a caller with a role in `ops.roles`. A workflow run is answered with [`protocol/v2`](#the-protocol-of-a-workflow-run) and its seven sections. Everybody else gets one `403 identity`, whether they opened the run, another subject did or it does not exist, and also with a subject in `ops.readerSubjects`. The default and `?render=raw` return `410 protocol-expired` once a terminal run's stored end reaches the configured age limit. `?render=pt` answers `501 protocol-renderer-unavailable`. The last `writes` entry is the run's final count: `rows`, `applied`, `failed`, `skipped`, `unknown`, `staleState`, `settled`, `reconciled`, `history` and the same per entity, plus `held` and `groups` when rows wait for a decision. `state` is `committed`, `held`, or `deadline-exceeded` for a run abandoned after it had sent rows. That last state also counts `unsent` rows, and its `unknown` history includes requests that were never answered. |
 | GET | `/automation/runs/{id}/batch` | The run's ordered apply batch (`mode: "preview"` rows). `409 batch-not-ready` before evaluation completes. |
 
 **Workflow runs**
@@ -113,6 +113,9 @@ the name in a `{name}` holds a line end. For a named `query` there is no line, s
 
 A request that has to name a `storage` and does not is told so, but not which storages there are. A storage that is not set up is
 answered with `storage-unmapped`.
+
+**A `TOP` can be lost.** When the text of `statement` ends with a `--` comment, a `TOP` in it has no effect: all rows are read, and
+no message says so ([ttr-core#490](https://github.com/Collite/ttr-core/issues/490)). Leave the comment out, or write it as `/* … */`.
 
 ### Ad hoc attempt observations
 
@@ -186,7 +189,7 @@ Decide the held groups before you install this version: afterwards no call can d
 are the `ErrorCode` enum in
 [`api/Errors.kt`](https://github.com/Collite/ttr-server/blob/master/services/automation/src/main/kotlin/org/tatrman/automation/api/Errors.kt);
 common ones: `401 unauthenticated`, `403 identity`, `404 recipe` / `deployment`, `409 batch-not-ready`, `409 run-closed`,
-`410 protocol-expired`, `501 protocol-not-served`, `503 paused`, `504 budget`. The codes of `/automation/requests` are `RequestErrorCode` in `api/RequestErrors.kt`, written
+`410 protocol-expired`, `503 paused`, `504 budget`. The codes of `/automation/requests` are `RequestErrorCode` in `api/RequestErrors.kt`, written
 with underscores. A refusal with a 5xx status also leaves one WARN line,
 `refused <status> <code> runId=<id or -> method=<method>`, without the message or any authored name.
 
@@ -439,8 +442,7 @@ send it again.
 **In the protocol.** The section `cancel` has when the cancel came and the principal that asked. The section `admission` of every run
 says who was let in: the principals and roles of the caller and of the user who takes part, the mode, the first
 grant in the model's order that matched (`"workflow": "*"` for a grant on every workflow), the deployment as the model declares it,
-and the run's deadline and whether it is dry. Neither has a token. These sections are kept in the ledger; no route gives out
-the protocol of a workflow run yet (`501 protocol-not-served`).
+and the run's deadline and whether it is dry. Neither has a token. [Who reads them](#the-protocol-of-a-workflow-run).
 
 ### The pause
 
@@ -592,6 +594,31 @@ decision that was made, and not one on the data of today.
 
 The section `pins` of a workflow run's protocol has the bundle, the release of the service, and every piece the run uses with its
 fingerprint, who approved it and when. An operation or a list is not approved by itself and is named without an approval.
+
+### The protocol of a workflow run
+
+`GET /automation/runs/{id}/protocol` answers `{run, sections, schema}` with the schema `protocol/v2`. `sections` always has
+these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and an empty list when there is nothing in it.
+
+| Section | What it has |
+|---|---|
+| `request` | the request as it was received |
+| `admission` | who was let in, by which grant, and to which settings |
+| `cancel` | who asked for the cancel of the running run, and when |
+| `pins` | what the run is performed from |
+| `step` | each step's end; for a call or a decision also what it read and met. An `other_entry` is what another replica's send met |
+| `result` | the result, as the client reads it |
+| `addendum` | what came after the end: a `late_answer`, a cancel |
+
+- **Who reads it.** A caller with a role in `ops.roles`, whoever started the run. Everybody else gets the same `403 identity` as for
+  a run that does not exist, also the client that asked for the run. **The entries are answered as they are stored: texts of
+  databases and services can name a host or a schema.**
+- **The link in the result.** `protocol` in every result is the path of this document. It is for an operator: a client without
+  the role that follows it gets the `403`.
+- **The times.** `at` is when the entry was written, with the run locked, so the times tell what came first across the sections, and
+  nothing in `addendum` is earlier than the run's end. In entries written before this version `at` is when their transaction began.
+- **How long.** Until `retention.protocolDays` after the run's end, then `410 protocol-expired`. What is noted after the end does
+  not prolong it. A run that has not ended is answered with what is there so far.
 
 ## The served bundle
 

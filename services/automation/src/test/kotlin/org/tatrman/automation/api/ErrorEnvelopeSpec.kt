@@ -204,7 +204,6 @@ class ErrorEnvelopeSpec :
                 ErrorCode.PAUSED,
                 ErrorCode.RUN_ABANDONED,
                 ErrorCode.PROTOCOL_RENDERER_UNAVAILABLE,
-                ErrorCode.PROTOCOL_NOT_SERVED,
                 ErrorCode.PROTOCOL_EXPIRED,
                 ErrorCode.PREVIEW_UNSUPPORTED,
                 ErrorCode.BATCH_NOT_READY,
