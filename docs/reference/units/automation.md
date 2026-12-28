@@ -591,7 +591,8 @@ handed to it is not admitted. Where its verdicts are kept is said by `verdicts.s
 With `verdicts.sink: door` the verdicts of a recipe go to the table of its entity `<recipe>_verdict`, which the compiler generates. The
 rows are sent to the storage of the run's world whose `writable` names the entity. **The table is created in the service's own database**,
 in the schema that `AUTOMATION_PG_SCHEMAS` names for the world, when the service first serves the recipe. So the routes of that storage
-must lead to this database and this schema.
+must lead to this database and this schema. For a storage that is routed to another database the service makes no table: whoever runs that
+database creates it there, in the shape of the entity.
 
 The service adds missing columns and removes nothing. It refuses a commit, under either sink, when a table of that name has another
 key, when it has a column that the entity no longer has, and when a column has another type: so also when a rule set loses a named value or
@@ -623,6 +624,9 @@ changes its type. Drop or rename the table then.
 - **How a step's rows are replaced.** The service reads the rows that the step has, and one request deletes them and inserts the
   new ones, in one transaction. So a step that is entered again leaves exactly the rows of its last evaluation. A row is deleted only
   as it was read, by its key and its `written_at`.
+- **How many rows.** The rows that a step has are read up to `query.maxLimit` (10,000). With that many or more they cannot be read whole, and a
+  step that is entered again, or sent again after a lost answer, fails. The candidates have the same limit; in a table with
+  `mode: all` one candidate can have several rows.
 - **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
   is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
   refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
