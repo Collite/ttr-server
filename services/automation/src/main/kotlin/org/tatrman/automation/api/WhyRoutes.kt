@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.api
 
-import org.tatrman.automation.workflow.requireClient
-import org.tatrman.automation.workflow.TrialReader
-import org.tatrman.automation.identity.CallerVerifier
 import io.ktor.http.ContentType
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.response.respondText
@@ -11,9 +8,12 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.caller
 import org.tatrman.automation.protocol.ProtocolRecorder
+import org.tatrman.automation.workflow.TrialReader
 import org.tatrman.automation.workflow.WhyNot
+import org.tatrman.automation.workflow.requireClient
 
 /**
  * Why a step of a run decided about a candidate as it did. The answer holds what the protocol holds, so it is for who

@@ -232,6 +232,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `422 user_required` | the `slot` is a preview's, and there is no user |
 | | *A request id the client has used is answered here, from the run it made; nothing below is asked again.* |
 | `404 slot_unknown` | the `slot` names no preview of this user: there is none, or it is somebody else's, and the answer does not say which |
+| `409 change-head-changed`, `503 change-authority-unavailable` | the preview is this user's, and the preview authority names another state of the change than the one that was loaded (refresh the preview), or gives no answer (send the request again) |
 | `409 preview_moved` | the preview serves another bundle than the request's `bundleId`; `detail.bundleId` names the one it serves |
 | `404 workflow_unknown` | the workflow or the recipe is not served, or the client's world has no enabled deployment of it, or several and the request names none. Also when `recipe` has a workflow's name, or `workflow` a recipe's |
 | `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks`. Or it cannot read how one of them declares a value (*What is loaded* below); `detail` has the `workflow` and the `field`. So is a recipe asked for by a key when the type of one of its key columns is not known here; `workflow` is then the recipe |
