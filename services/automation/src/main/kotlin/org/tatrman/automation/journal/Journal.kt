@@ -213,10 +213,19 @@ class Journal(
         var open: Int? = null
             private set
 
+        /** The number of the entry's last send; null before the first. */
+        var last: Int? = null
+            private set
+
         override fun leave(
             limit: Int?,
             so: SoFar,
-        ) = leave(run, path, step, key, limit, so).also { if (it is Leave.Go) open = it.attempt }
+        ) = leave(run, path, step, key, limit, so).also {
+            if (it is Leave.Go) {
+                open = it.attempt
+                last = it.attempt
+            }
+        }
 
         override fun met(
             attempt: Int,
@@ -473,6 +482,29 @@ class Journal(
                 path,
             )
         }
+    }
+
+    /**
+     * Ends a step whose entry ran out of memory: entered again it would need as much. [lost] as at [broke]; [own] is the
+     * number of the entry's last send, or what the row had when it began. The outcome as at [finish].
+     */
+    fun outOfMemory(
+        run: UUID,
+        path: String,
+        step: Step,
+        attempt: Int,
+        own: Int,
+        lost: Int?,
+    ): String? {
+        val answer =
+            db.readCommitted { c ->
+                lockRun(c, run)
+                val row = checkNotNull(row(c, run, path)) { "the step $path was not entered" }
+                val sends = row.sends.broke(lost)
+                if (row.state == "started") keep(c, run, path, sends)
+                row.copy(sends = sends).outOfMemory(step.write, own)
+            }
+        return finish(run, path, step, attempt, answer)
     }
 
     /** A dry run sends no write: its step succeeds, and the steps after it say that it was skipped. */

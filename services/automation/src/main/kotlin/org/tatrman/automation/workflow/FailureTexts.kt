@@ -36,6 +36,9 @@ object FailureTexts {
     /** An exception ended the step, and it has no code of its own. */
     const val STEP_BROKEN = "step-broken"
 
+    /** The service's own text for a step in which its memory ran out. */
+    const val OUT_OF_MEMORY = "the service ran out of memory while it performed the step"
+
     /** The staging store failed, or refused a set for another reason than its size. */
     const val STAGING_FAILED = "staging-failed"
 

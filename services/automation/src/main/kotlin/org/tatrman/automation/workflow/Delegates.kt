@@ -10,11 +10,15 @@ import org.cibseven.bpm.engine.delegate.VariableScope
 import org.cibseven.bpm.engine.impl.context.Context
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity
 import org.cibseven.bpm.engine.variable.VariableMap
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.Entry
 import org.tatrman.automation.journal.Journal
 import java.time.Duration
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.UUID
 
 /** The run an execution belongs to: every process of a run carries the run's id as its business key. */
@@ -79,14 +83,57 @@ internal class TtrStep(
                     val answer = step.perform(call)
                     val outcome = journal.finish(run, path, step, entry.attempt, answer)
                     outcome?.let { Entry.Answered(it, (answer as? StepAnswer.Done)?.output) }
+                } catch (e: OutOfMemoryError) {
+                    outOfMemory(run, path, step, entry.attempt, sends, e)
                 } catch (e: Exception) {
-                    // A step that does not count its sends has made one with its entry.
-                    val lost = if (step.counted) sends?.open else entry.attempt
+                    if (e.byLackOfMemory()) return outOfMemory(run, path, step, entry.attempt, sends, e)
+                    val lost = lost(step, entry.attempt, sends)
                     runCatching { journal.broke(run, path, e, lost) }.exceptionOrNull()?.let(e::addSuppressed)
                     throw e
                 }
             }
         }
+
+    /** The send whose answer is lost with the entry. A step that does not count its sends has made one with its entry. */
+    private fun lost(
+        step: Step,
+        attempt: Int,
+        sends: Journal.EntrySends?,
+    ): Int? = if (step.counted) sends?.open else attempt
+
+    /**
+     * The step has failed, and the engine does not enter it again. When there is no memory for that either, [error] goes to
+     * the engine as any other does.
+     */
+    private fun outOfMemory(
+        run: UUID,
+        path: String,
+        step: Step,
+        attempt: Int,
+        sends: Journal.EntrySends?,
+        error: Throwable,
+    ): Entry.Answered? {
+        val outcome =
+            try {
+                journal.outOfMemory(run, path, step, attempt, sends?.last ?: attempt, lost(step, attempt, sends))
+            } catch (e: Throwable) {
+                error.addSuppressed(e)
+                throw error
+            }
+        log.error("run {}: the memory ran out in the step {}, which has failed", run, path, error)
+        return outcome?.let { Entry.Answered(it) }
+    }
+
+    private companion object {
+        val log: Logger = LoggerFactory.getLogger(TtrStep::class.java)
+
+        /** The database's driver, for one, gives an exception of its own when the memory runs out while it reads rows. */
+        fun Exception.byLackOfMemory(): Boolean {
+            // Causes can form a ring: none is looked at twice.
+            val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+            return generateSequence<Throwable>(this) { it.cause }.takeWhile(seen::add).any { it is OutOfMemoryError }
+        }
+    }
 }
 
 /**
