@@ -287,6 +287,13 @@ class RowWriteParametersSpec :
             } shouldBe List(3) { context }
         }
 
+        "a row of literals only travels with the rest of the context, and with no parameter" {
+            val rows = listOf(insert("id" to literal("1")), insert("id" to parameter("id")))
+            val lowering = Lowering()
+            execute(rows, listOf(binding("id", "2")), lowering).messagesList.shouldBeEmpty()
+            lowering.requests.first().context shouldBe context
+        }
+
         "a parameter is found wherever the row holds it" {
             val row =
                 RowWrite

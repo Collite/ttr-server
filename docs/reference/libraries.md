@@ -158,8 +158,9 @@ service, `merged(...)` to join them. Four rules hold for every caller:
 - a statement over `MAX_STATEMENT_CHARS` (65 536) is omitted and replaced by a reference, never
   truncated; a dispatched plan over `MAX_PLAN_BYTES` (262 144) is marked `over_cap`;
 - bound parameters carry names, types and count; values are always `<masked>`;
-- the plan of a row write or of a procedure call is omitted and marked `values_in_plan`, because the values
-  are part of it;
+- a dispatched plan that writes rows which stand in the plan itself (a row write, a procedure call's
+  arguments, a store over literal rows) is omitted and marked `values_in_plan`; a store whose rows come
+  from a read is kept;
 - `guarded { … }` turns any failure into an absent receipt and one WARN, so a receipt never fails
   a run.
 

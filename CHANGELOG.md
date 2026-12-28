@@ -20,14 +20,14 @@ outside this repo could notice is in.
   commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
   [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
 - **`worker-postgres`: a row write with parameters no longer costs the square of its rows.** Every row is translated by a call of
-  its own, and each call carried the parameters of all rows. It now carries only those that the row names. In a test with
-  seven parameters per row, 3,000 rows sent 3.0 GB to the translator before and 1.5 MB now. The statements, the bound values, the
-  transaction, the answer and the receipt are as before.
-- **`query`, `validate`: the plan of a row write or of a procedure call stays out of receipts and of the LLM guard**, because the
-  written values are part of it. `ExecutionReceipt.plan_omitted_reason` has a new value for it, `values_in_plan`, beside
-  `over_cap`; no answer of today has it, as `query` adds no plan to the receipt of either. With the LLM guard on,
-  `validate` sends neither to the model and passes them with the warning `llm_guard_not_applicable`; until now they were
-  reviewed as a read is.
+  its own, and each call carried the parameters of all rows. It now carries only those that the row names. In a unit
+  probe with a fake database and seven parameters per row, 3,000 rows sent 3.0 GB to the translator before and 1.5 MB now; with a real
+  translate service and PostgreSQL they took 174 s before and 4 s now. The statements, the bound values, the transaction, the answer and the receipt are as before.
+- **`query`, `validate`: a plan that writes rows which stand in the plan itself stays out of receipts and of the LLM guard**: a
+  row write, a procedure call's arguments, a store over literal rows. `ExecutionReceipt.plan_omitted_reason` has a new value for
+  it, `values_in_plan`, beside `over_cap`. With the LLM guard on, `validate` does not send such a plan to the model and passes
+  it with the warning `llm_guard_not_applicable`; until now it was reviewed as a read is. A store whose rows come from a read is
+  kept and reviewed as before.
 - **`automation`: a preview's refresh can have roles of its own, and a service can refresh a preview for the person who made
   the change.** The new `previews.refreshRoles` (`AUTOMATION_PREVIEWS_REFRESH_ROLES`, in the chart
   `automation.previews.refreshRoles`) says who may call `POST /automation/refresh?branch=…`; `auth.refreshRoles` then gates the served

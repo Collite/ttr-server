@@ -37,10 +37,11 @@ import org.tatrman.validate.client.LlmGatewayException
  *   - `FAIL_OPEN`: same scenarios → approve with an `llm_guard_unavailable` warning. Use only
  *     when the guard is advisory and downstream tolerates ungated queries.
  *
- * **Row writes and procedure calls are not reviewed.** Their plan holds the values that are written
- * or passed, which are not for a model's prompt, and the review is made for reads. The gateway is
- * not asked, whatever the posture, and the plan is approved with an `llm_guard_not_applicable`
- * warning; the caller's policies have decided on it before.
+ * **A plan that writes rows which stand in the plan itself is not reviewed**: a row write, a procedure
+ * call with its arguments, a store over literal rows. Those values are not for a model's prompt. The
+ * gateway is not asked, whatever the posture, and the plan is approved with an
+ * `llm_guard_not_applicable` warning; the caller's policies have decided on it before. A store whose
+ * rows come from a read is reviewed as a read is.
  *
  * Enable flag is respected: when `enabled = false`, `evaluate` returns `null` immediately with
  * no gateway call (no latency). When `enabled = true` but no gateway is wired (gateway-url not
@@ -58,12 +59,12 @@ class LlmGuard(
         @Suppress("UNUSED_PARAMETER") context: PipelineContext,
     ): Decision? {
         if (!enabled) return null
-        if (PlanWalker.nodes(plan).any { it.hasRowWrites() || it.hasProcedureCall() }) {
+        if (holdsWrittenValues(plan)) {
             return Decision.Approved(
                 warning =
                     warning(
                         "llm_guard_not_applicable",
-                        "LlmGuard does not review row writes and procedure calls; no semantic review performed.",
+                        "LlmGuard does not review a plan that holds the values it writes; no semantic review performed.",
                     ),
                 plan = plan,
             )
@@ -112,6 +113,14 @@ class LlmGuard(
                         ),
                     plan = plan,
                 )
+        }
+    }
+
+    /** A row write, a procedure call with its arguments, or a store over literal rows. */
+    private fun holdsWrittenValues(plan: PlanNode): Boolean {
+        fun hasLiteralRows(store: PlanNode) = PlanWalker.nodes(store).any { it.hasValues() && it.values.rowsCount > 0 }
+        return PlanWalker.nodes(plan).any {
+            it.hasRowWrites() || it.hasProcedureCall() || (it.hasStore() && hasLiteralRows(it))
         }
     }
 

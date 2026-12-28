@@ -7,6 +7,8 @@ import org.tatrman.plan.v1.ParameterBinding
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.ProcedureCall
 import org.tatrman.plan.v1.RowWrites
+import org.tatrman.plan.v1.StoreNode
+import org.tatrman.plan.v1.ValuesNode
 import org.tatrman.validate.v1.SecurityRuleApplied
 import org.tatrman.worker.v1.BoundParameter
 import org.tatrman.worker.v1.ExecutionReceipt
@@ -49,7 +51,7 @@ object ExecutionReceiptBuilder {
     /** `plan_omitted_reason` when the dispatched plan is over [MAX_PLAN_BYTES] (contracts §1.1). */
     const val PLAN_OVER_CAP: String = "over_cap"
 
-    /** `plan_omitted_reason` when the dispatched plan holds the values of a write: a row write or a procedure call. */
+    /** `plan_omitted_reason` when the dispatched plan writes values that stand in the plan itself. */
     const val PLAN_HOLDS_VALUES: String = "values_in_plan"
 
     private val log = LoggerFactory.getLogger(ExecutionReceiptBuilder::class.java)
@@ -130,8 +132,9 @@ object ExecutionReceiptBuilder {
      * [MAX_PLAN_BYTES] it is dropped rather than cut: a truncated proto does not parse, and a
      * plan that does not parse is worse than a `plan_omitted_reason` that says why it is missing.
      *
-     * The plan of a row write or of a procedure call is dropped at any size: the values it writes
-     * or passes are literals inside it, and a receipt shows no bound value.
+     * A plan that writes rows which stand in the plan itself is dropped at any size, because a receipt
+     * shows no bound value: a row write, a procedure call with its arguments, a store over literal
+     * rows. A store whose rows come from a read is kept.
      *
      * @param dispatchTarget the worker endpoint, when the caller already knows it — the query service
      *   learns it from the first batch dispatch stamped (contracts §1.3) and re-attaches it to
@@ -173,14 +176,23 @@ object ExecutionReceiptBuilder {
             builder.build()
         }
 
-    /** Whether a row write or a procedure call is anywhere in [message], although a valid plan has them only at its root. */
-    private fun holdsWrittenValues(message: Message): Boolean =
-        message is RowWrites ||
-            message is ProcedureCall ||
+    /** Whether [plan] writes rows that stand in it. The whole plan is searched, although a valid one writes at its root. */
+    private fun holdsWrittenValues(plan: PlanNode): Boolean =
+        holds(plan) { part ->
+            part is RowWrites ||
+                part is ProcedureCall ||
+                (part is StoreNode && holds(part) { it is ValuesNode && it.rowsCount > 0 })
+        }
+
+    private fun holds(
+        message: Message,
+        wanted: (Message) -> Boolean,
+    ): Boolean =
+        wanted(message) ||
             message.allFields.values.any { value ->
                 when (value) {
-                    is Message -> holdsWrittenValues(value)
-                    is List<*> -> value.any { it is Message && holdsWrittenValues(it) }
+                    is Message -> holds(value, wanted)
+                    is List<*> -> value.any { it is Message && holds(it, wanted) }
                     else -> false
                 }
             }
