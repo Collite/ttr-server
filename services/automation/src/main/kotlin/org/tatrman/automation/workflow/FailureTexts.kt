@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.runner.CONNECTION_UNMAPPED
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
 
 /**
@@ -55,16 +56,17 @@ object FailureTexts {
             STEP_BROKEN to "an unexpected error ended the step",
             STAGING_FAILED to "the answer could not be kept in the staging store",
             STORAGE_UNMAPPED to "it is not set up which storage this call goes to",
+            CONNECTION_UNMAPPED to "it is not set up which database this call goes to",
             IDENTITY_UNAVAILABLE to "the identity provider could not be reached",
             "identity-refused" to "the identity provider gave no token",
             "identity-unmapped" to "the token of the run's identity names nobody",
             "identity-mismatch" to "the identity provider answered with another identity",
-            "deadline-exceeded" to "no answer came in the step's time",
+            "deadline-exceeded" to "no answer came in time",
             "invalid-result" to "the answer could not be read",
             DENIED to POLICY,
             "UNAUTHENTICATED" to "the call was not accepted without a valid identity",
             "UNAVAILABLE" to "the query service could not be reached",
-            "DEADLINE_EXCEEDED" to "no answer came in the step's time",
+            "DEADLINE_EXCEEDED" to "no answer came in time",
             "ABORTED" to "the call was broken off",
             "CANCELLED" to "the call was broken off",
             "RESOURCE_EXHAUSTED" to "the query service has no capacity left, or the answer is too large",

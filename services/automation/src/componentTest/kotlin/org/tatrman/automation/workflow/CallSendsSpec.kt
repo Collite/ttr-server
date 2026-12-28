@@ -430,6 +430,7 @@ private fun doorCall(
     rest: Duration,
 ) = DoorCall(
     identity = RunIdentity(WorkflowRig.CALLER, RunAsRef.Caller, WorkflowRig.CALLER.principal, credential = null),
+    world = "demo",
     connection = "erp",
     procedure = "erp.release_order",
     args = args,

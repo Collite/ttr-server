@@ -54,6 +54,7 @@ import org.tatrman.automation.workflow.CallDefaults
 import org.tatrman.automation.workflow.DecideStep
 import org.tatrman.automation.workflow.Decisions
 import org.tatrman.automation.workflow.Performers
+import org.tatrman.automation.workflow.ProcedureCall
 import org.tatrman.automation.workflow.QueryCall
 import org.tatrman.automation.workflow.ServedAdmission
 import org.tatrman.automation.workflow.ServedWorkflows
@@ -258,7 +259,14 @@ fun Application.module(
     val metadataStatus = GrpcMetadataStatus(automation.door.metadataUrl)
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
     val query = GrpcQueryRun(automation.door.queryUrl)
-    val door = QueryDoor(query, automation.door.routes.toMap(), tokens, automation.door.writeRoutes)
+    val door =
+        QueryDoor(
+            query,
+            automation.door.routes.toMap(),
+            tokens,
+            automation.door.writeRoutes,
+            automation.door.procedureRoutes,
+        )
     val decisions = Decisions(door, automation.query.maxLimit, automation.staging.maxOutputBytes)
     val performers =
         ServicePerformers(
@@ -275,6 +283,7 @@ fun Application.module(
             } else {
                 null
             },
+            ProcedureCall(door, automation.door.procedureRoutes),
         )
     val workflows = workflowsOf(bundles, performers)
     // It stops the start when the database does not suit it.

@@ -3,10 +3,12 @@ package org.tatrman.automation.config
 
 import com.typesafe.config.ConfigFactory
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import org.tatrman.automation.runner.ProcedureRoute
 import java.time.Duration
 
 /** AU contracts §8: the typed config, fail-at-load naming every missing required key, secrets kept out of logs. */
@@ -136,6 +138,38 @@ class AutomationConfigSpec :
                 "http://iris-bff:8080"
             load(required, mapOf("AUTOMATION_DOOR_WRITE_ROUTES" to "")).door.writeRoutes shouldBe emptyMap()
             load(required).query shouldBe QueryConfig(1000, 10_000, 500)
+        }
+
+        "the routes of procedure calls are read whole, or the service does not start" {
+            fun routes(value: String?) =
+                load(required, listOfNotNull(value?.let { "AUTOMATION_DOOR_PROCEDURE_ROUTES" to it }).toMap())
+                    .door.procedureRoutes
+
+            for (none in listOf(null, "", "  ")) routes(none) shouldBe emptyMap()
+            routes(" hartland/hartland_erp=erp-write/erp-main, other/erp = w2/7.erp_x ") shouldBe
+                mapOf(
+                    "hartland/hartland_erp" to ProcedureRoute("erp-write", "erp-main"),
+                    "other/erp" to ProcedureRoute("w2", "7.erp_x"),
+                )
+            load("$required\nautomation.door.procedureRoutes = \"a/b=c/d\"").door.procedureRoutes shouldBe
+                mapOf("a/b" to ProcedureRoute("c", "d"))
+            for (value in listOf(
+                "a/b",
+                "a/b=c",
+                "a=c/d",
+                "a/b=c/d/e",
+                "a/b/c=d/e",
+                "a/b=/d",
+                "a/b=c/",
+                "a/b=c/d=e/f",
+                "a/b=c/d e",
+                "a/b=c/d,a/b=e/f",
+            )) {
+                withClue(value) {
+                    shouldThrow<IllegalArgumentException> { routes(value) }.message shouldContain
+                        "automation.door.procedureRoutes"
+                }
+            }
         }
 
         "world schemas are explicit configuration, with demo pinned to cz through the environment" {
