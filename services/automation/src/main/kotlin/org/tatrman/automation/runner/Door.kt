@@ -417,17 +417,14 @@ class QueryDoor(
         }
     }
 
-    /** With the place in the statement, when the refusal has one; a place in a file is none. */
+    /** With the line in the statement, 0 when the refusal says none; a line in a file is none. */
     private fun statement(refusal: org.tatrman.common.v1.ResponseMessage): Nothing =
         throw AutomationException(
             ErrorCode.STATEMENT,
             refusal.humanMessage,
             buildJsonObject {
                 put("code", refusal.code)
-                if (refusal.sourceFile.isEmpty()) {
-                    put("line", refusal.line)
-                    put("column", refusal.column)
-                }
+                if (refusal.sourceFile.isEmpty()) put("line", refusal.line)
             },
         )
 

@@ -111,9 +111,11 @@ class QueryRouteTextsSpec :
             val ran: suspend () -> ResponseMessage? = { null },
         ) : QueryRun {
             var asked = 0
+            var source = ""
 
             override suspend fun compile(request: RunRequest): CompileResponse {
                 asked++
+                source = request.source
                 return CompileResponse.newBuilder().apply { compiled()?.let { addMessages(it) } }.build()
             }
 
@@ -263,19 +265,18 @@ class QueryRouteTextsSpec :
             }
         }
 
-        "the place of a mistake in the statement is given as two numbers" {
+        "the line of a mistake in the caller's statement is given, and never a column" {
             for (code in listOf("validation_failed", "parse_failed", "code_nobody_knows")) {
                 val reply = ask(statement, Service(compiled = { refusal(code, place = 1 to 8) }))
                 reply.status shouldBe 400
                 reply.message shouldBe FailureTexts.of(code)
-                reply.detail.toString() shouldBe """{"code":"$code","line":1,"column":8}"""
+                reply.detail.toString() shouldBe """{"code":"$code","line":1}"""
                 silent(reply)
             }
         }
 
-        "a place that nobody gave is left out" {
-            val places =
-                mapOf((0 to 0) to "", (3 to 0) to ""","line":3""", (0 to 7) to "", (-1 to -1) to "")
+        "a line that nobody gave is left out" {
+            val places = mapOf((0 to 0) to "", (3 to 0) to ""","line":3""", (0 to 7) to "", (-1 to -1) to "")
             for ((place, shown) in places) {
                 withClue("$place") {
                     val reply = ask(statement, Service(compiled = { refusal("parse_failed", place = place) }))
@@ -284,33 +285,43 @@ class QueryRouteTextsSpec :
             }
         }
 
-        "a place in a file is none in the statement" {
+        "a line in a file is none in the statement" {
             val reply =
                 ask(statement, Service(compiled = { refusal("parse_failed", place = 1 to 8, file = "erp/hr.ttrm") }))
             reply.detail.toString() shouldBe """{"code":"parse_failed"}"""
         }
 
-        "a failure that does not refuse the statement has no place" {
+        "a failure that does not refuse the statement has no line" {
             val reply = ask(statement, Service(ran = { refusal("worker_execution_failed", place = 1 to 8) }))
             reply.status shouldBe 502
             reply.detail.toString() shouldBe """{"code":"worker_execution_failed"}"""
         }
 
-        "a column behind a parameter is not the caller's, and is left out" {
-            fun place(
-                line: Int,
-                column: Int,
-            ) = ask(
-                """{"statement":"SELECT a\nFROM t WHERE x = {name} AND y = 1","parameters":{"name":"N"}}""",
-                Service(compiled = { refusal("validation_failed", place = line to column) }),
-            ).detail.toString()
-            // The translator puts one character in the place of a parameter, so what follows it moves.
-            place(1, 8) shouldBe """{"code":"validation_failed","line":1,"column":8}"""
-            place(2, 18) shouldBe """{"code":"validation_failed","line":2,"column":18}"""
-            place(2, 24) shouldBe """{"code":"validation_failed","line":2}"""
+        "a named query has no line, since the caller did not write its text" {
+            val service = Service(compiled = { refusal("validation_failed", place = 2 to 8) })
+            val reply = ask("""{"query":"revenue_per_customer"}""", service)
+            service.asked shouldBe 1
+            reply.status shouldBe 400
+            reply.detail.toString() shouldBe """{"code":"validation_failed"}"""
         }
 
-        "only two numbers can come with the code, whatever the door says" {
+        "the line of a longer statement arrives as the query service counts it" {
+            val lines =
+                listOf(
+                    "SELECT TOP 5 c.sk",
+                    "FROM customer c WITH (NOLOCK)",
+                    "WHERE c.name = {name}",
+                    "AND c.city LIKE '%{city}%'",
+                    "AND c.no_such = 1",
+                )
+            val body = """{"statement":"${lines.joinToString("\\n")}","parameters":{"name":"N","city":"C"}}"""
+            val service = Service(compiled = { refusal("validation_failed", place = 5 to 5) })
+            val reply = ask(body, service)
+            service.source shouldBe lines.joinToString("\n")
+            reply.detail.toString() shouldBe """{"code":"validation_failed","line":5}"""
+        }
+
+        "only a number can come with the code, whatever the door says" {
             fun door(detail: String) =
                 object : Door {
                     override suspend fun read(read: DoorRead): ReadResult = error("not asked")
@@ -318,7 +329,7 @@ class QueryRouteTextsSpec :
                     override suspend fun query(query: DoorQuery): QueryAnswer =
                         throw AutomationException(ErrorCode.STATEMENT, outside, Json.parseToJsonElement(detail))
                 }
-            val texts = """{"code":"parse_failed","line":"db1.internal","column":"8","hint":"secret_schema"}"""
+            val texts = """{"code":"parse_failed","line":"db1.internal","column":8,"hint":"secret_schema"}"""
             val reply = ask(statement, door = door(texts))
             reply.detail.toString() shouldBe """{"code":"parse_failed"}"""
             silent(reply)
@@ -380,6 +391,10 @@ class QueryRouteTextsSpec :
                     "parameter_unknown" to "the statement has a parameter that was not given",
                     "parameter_in_string_literal" to "a parameter stands inside a quoted text of the statement",
                     "parameter_unbound" to "a parameter of the statement has no value",
+                    "rel_conversion_failed" to
+                        "the statement fits the model, but an expression or a value in it could not be converted",
+                    "join_unconditioned" to "a join in the statement has no condition, and the model gives none",
+                    "parse_pipeline_failed" to "the statement could not be translated",
                     "translator_rejected" to "the statement could not be translated",
                     "unknown_world" to "the query service does not serve the world this call goes to",
                 )

@@ -429,7 +429,7 @@ class QueryStep(
                     try {
                         door.query(asked)
                     } catch (e: AutomationException) {
-                        throw told(asked, e)
+                        throw told(run, lane, e)
                     }
                 Answer(result.table, result.truncated, QueryVerdict.ANSWERED, result.warnings, lane.sql, result.world)
             }
@@ -437,51 +437,37 @@ class QueryStep(
 
     /**
      * The door's [failure] as the caller reads it. Its text can come from the query service or a database and name a host or
-     * a schema, so it goes to the log. The caller has the code, this service's sentence for it, and where in the statement
-     * the mistake is, as two numbers; nothing else of the detail is passed on.
+     * a schema, so it goes to the log. The caller has the code, this service's sentence for it and the [line]; nothing else
+     * of the detail is passed on.
      */
     private fun told(
-        asked: DoorQuery,
+        run: UUID,
+        lane: Lane.Sql,
         failure: AutomationException,
     ): AutomationException {
         val detail = failure.detail as? JsonObject
         val code = FailureCode.of(detail?.text("code")).value
         // One line, whatever came: a parser's text has several and repeats the statement.
         val text = failure.message.orEmpty().replace(BREAKS, " ")
-        log.warn("query refused runId={} code={}: {}", asked.run, code, text)
-        val line = detail?.place("line")
-        val column = detail?.place("column")
+        log.warn("query refused runId={} code={}: {}", run, code, text)
         return AutomationException(
             failure.code,
             FailureTexts.of(code),
             buildJsonObject {
                 put("code", code)
-                if (line != null) {
-                    put("line", line)
-                    if (column != null && !moved(asked, line, column)) put("column", column)
-                }
+                line(lane, detail)?.let { put("line", it) }
             },
         )
     }
 
-    /** 1-based, and 0 is no place. A number whatever the door gave, so that no text can come with it. */
-    private fun JsonObject.place(name: String): Int? = (this[name] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
-
     /**
-     * Whether a parameter stands before [column] in its [line]. The translator counts in a text that has one character in the
-     * place of each `{name}`, so behind one its column is not the column of the statement as it was sent.
+     * The line of the mistake, from 1, in a statement that the caller wrote; the text of a named query is the model's. The
+     * column is not given: the translator counts it in a text in which it has already rewritten the parameters.
      */
-    private fun moved(
-        asked: DoorQuery,
-        line: Int,
-        column: Int,
-    ): Boolean =
-        asked.bindings.isNotEmpty() &&
-            '{' in
-            asked.sql
-                .lines()
-                .getOrElse(line - 1) { "" }
-                .take(column - 1)
+    private fun line(
+        lane: Lane.Sql,
+        detail: JsonObject?,
+    ): Int? = (detail?.get("line") as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 && lane.qname == null }
 
     private sealed interface Lane {
         val observation: AdHocLane

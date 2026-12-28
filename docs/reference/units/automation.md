@@ -104,10 +104,9 @@ from the same [table](#workflow-runs) as for a run: `parse_failed: the statement
 schema, so it is only in the service's log, on a line with the run's id. What the service itself says of the request, of a
 parameter or of a variable, is answered whole.
 
-When the statement is refused (`400 statement`) and the refusal says where, `detail.line` and `detail.column` are that place in the
-statement, or in the text of the named `query`: two numbers, counted from 1. `column` is missing when a `{name}` parameter stands
-before the place in the same line, since the place is then counted in another text. The rewriting of `TOP` and of table hints can
-move a column as well. A refusal that says no place has neither.
+When a `statement` is refused (`400 statement`) and the refusal says where, `detail.line` is the line of the mistake, counted from 1.
+It can be too small when a `TOP` or a table hint before the mistake is itself written over several lines. For a named `query` there is
+no line, since its text is the model's.
 
 A request that has to name a `storage` and does not is told so, but not which storages there are. A storage that is not set up is
 answered with `storage-unmapped`.
@@ -317,6 +316,7 @@ service is updated to it is told as `step-broken`.
 | `identity-unavailable` | the identity provider could not be reached |
 | `identity-unmapped` | the token of the run's identity names nobody |
 | `invalid-result` | the answer could not be read |
+| `join_unconditioned` | a join in the statement has no condition, and the model gives none |
 | `metadata_unavailable` | the model could not be read |
 | `no_procedure_worker` | no worker that can do this is ready |
 | `no_stateful_worker_available` | no worker that can do this is ready |
@@ -325,6 +325,7 @@ service is updated to it is told as `step-broken`.
 | `parameter_unbound` | a parameter of the statement has no value |
 | `parameter_unknown` | the statement has a parameter that was not given |
 | `parse_failed` | the statement could not be read as SQL |
+| `parse_pipeline_failed` | the statement could not be translated |
 | `procedure_connection_mismatch` | the call names another connection than its world has |
 | `procedure_connection_missing` | the call names no connection |
 | `procedure_failed` | the database raised an error, and nothing of the call stayed |
@@ -334,6 +335,7 @@ service is updated to it is told as `step-broken`.
 | `procedure_request_invalid` | the call carried what a procedure call cannot have |
 | `procedure_shape` | the call or its answer does not fit the procedure |
 | `query_failed` | the query service failed and gave no reason |
+| `rel_conversion_failed` | the statement fits the model, but an expression or a value in it could not be converted |
 | `role_source_unavailable` | the roles of the identity could not be read |
 | `schema_ambiguous` | the statement does not fit the model or the database |
 | `schema_mixed` | the statement does not fit the model or the database |
