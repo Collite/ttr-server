@@ -177,6 +177,19 @@ is the exact failure the lexicon ⚑ above records paying for four times over.
 {{- end }}
 {{- end -}}
 {{/*
+The heap's share of the pod's memory limit, in percent (`jvm.maxRamPercentage`). OFF unless it is set, so every chart
+without one renders byte-identically, the Python services among them. Not JAVA_TOOL_OPTIONS: the config fragment sets
+that one, and of two entries with one name the last wins. An own JDK_JAVA_OPTIONS in `extraEnv` stands alone.
+*/}}
+{{- define "tatrman-service.jvmEnv" -}}
+{{- $own := false }}
+{{- range .Values.extraEnv }}{{- if eq (toString .name) "JDK_JAVA_OPTIONS" }}{{- $own = true }}{{- end }}{{- end }}
+{{- if and .Values.jvm .Values.jvm.maxRamPercentage (not $own) }}
+- name: JDK_JAVA_OPTIONS
+  value: {{ printf "-XX:MaxRAMPercentage=%v" .Values.jvm.maxRamPercentage | quote }}
+{{- end }}
+{{- end -}}
+{{/*
 The ConfigMap itself. A module opts in with a one-line `templates/configmap.yaml` that
 includes this; a library chart renders nothing on its own.
 */}}
