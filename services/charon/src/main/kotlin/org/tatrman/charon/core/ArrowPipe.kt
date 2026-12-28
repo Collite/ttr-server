@@ -64,8 +64,18 @@ object ArrowPipe {
 
         try {
             val src = stream
-            // 2. Pre-write integrity check: schema fingerprint.
-            val actualFp = Integrity.fingerprint(src.vectorSchemaRoot.schema)
+            // 2. Pre-write integrity check: schema fingerprint. For a stored
+            //    value the schema is read from its body only here.
+            val schema =
+                try {
+                    src.vectorSchemaRoot.schema
+                } catch (e: Exception) {
+                    if (hasItsOwnCode(e)) throw e
+                    return Either.Left(
+                        CharonError.EndpointUnavailable(source.ref() + ": " + (e.message ?: e.toString())),
+                    )
+                }
+            val actualFp = Integrity.fingerprint(schema)
             if (options.expectedSchemaFingerprint != null &&
                 options.expectedSchemaFingerprint != actualFp
             ) {

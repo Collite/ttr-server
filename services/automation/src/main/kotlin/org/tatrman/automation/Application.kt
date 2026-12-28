@@ -361,7 +361,12 @@ fun Application.module(
         healthRoutes(sources)
         authenticate(AUTOMATION_AUTH) {
             followingBundle(bundles)
-            durableRunRoutes(RunStatusReader(ledger), ProtocolRecorder(ledger), automation.budgets.displayRows)
+            durableRunRoutes(
+                RunStatusReader(ledger),
+                ProtocolRecorder(ledger),
+                automation.budgets.displayRows,
+                automation.ops.roles,
+            )
             devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
             queryRoutes(queryStep, served, ledger, pause::holds)
             requestRoutes(workflowRuns, pause::holds)

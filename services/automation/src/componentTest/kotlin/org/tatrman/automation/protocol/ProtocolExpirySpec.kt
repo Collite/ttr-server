@@ -46,7 +46,7 @@ class ProtocolExpirySpec :
         LedgerTestDb.ready()
         val realm = TestRealm()
         val owner = "sub-maya"
-        val token = realm.person(subject = owner)
+        val token = realm.person(username = "operator", roles = listOf("ops"))
         val ended = Instant.parse("2026-03-10T12:34:56.123456Z")
         val clock = MutableClock(ended)
         val ledger = Ledger(Duration.ofMinutes(30), clock)
@@ -103,7 +103,7 @@ class ProtocolExpirySpec :
                             ),
                         )
                     }
-                    routing { authenticate(AUTOMATION_AUTH) { protocolRoutes(ProtocolRecorder(ledger)) } }
+                    routing { authenticate(AUTOMATION_AUTH) { protocolRoutes(ProtocolRecorder(ledger), setOf("ops")) } }
                 }
                 for ((now, status) in listOf(
                     deadline.minus(1, ChronoUnit.MICROS) to HttpStatusCode.OK,

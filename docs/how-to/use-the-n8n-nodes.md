@@ -58,8 +58,10 @@ This is the supported npm setup; plain npm peer auto-installation without `NODE_
 1. In n8n, create a **Tatrman Automation API** credential: Base URL = the automation service origin and gateway prefix,
    without `/automation` or a trailing slash; Token = the bearer. Save it; the test calls `GET /automation/`.
 2. Add a **Tatrman Trigger** node: choose the deployment and the poll times. It emits each newly closed run once.
-3. Read what you need of the run with n8n's HTTP Request node and the same bearer, for example
-   `GET <base URL>{{ $json._tatrman.protocolRef }}`.
+3. Read what you need of the run with n8n's HTTP Request node and the same bearer:
+   `GET <base URL>/automation/runs/{{ $json._tatrman.run }}` for its status, verdict and actions, and the same path with
+   `/batch` or `/routes/<route>` for its rows. The run's protocol, to which `_tatrman.protocolRef` points, is for operators:
+   it needs a bearer with a role in the service's `ops.roles`, and any other gets `403 identity`.
 
 The package has no node that opens or drives a run since 0.3.0. Before you upgrade, take every **Tatrman Run** node out of
 your workflows.

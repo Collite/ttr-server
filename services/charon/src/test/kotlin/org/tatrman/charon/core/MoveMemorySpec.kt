@@ -32,6 +32,7 @@ import org.tatrman.charon.endpoints.MetisWorkerGateway
 import org.tatrman.charon.endpoints.PolarsWorkerGateway
 import org.tatrman.charon.endpoints.RedisEndpoint
 import org.tatrman.charon.endpoints.RedisOps
+import org.tatrman.charon.endpoints.RedisSilentException
 import org.tatrman.charon.endpoints.finishedValue
 import org.tatrman.charon.endpoints.startInProcess
 import org.tatrman.metis.v1.MetisServiceGrpcKt
@@ -75,13 +76,21 @@ private const val MIB = 1024L * 1024L
 private class MapRedis : RedisOps by mockk<RedisOps>() {
     val values = ConcurrentHashMap<String, ByteArray>()
     val reads = ConcurrentHashMap.newKeySet<String>()
+    var onRead: (String) -> Unit = {}
     var onWrite: (String) -> Unit = {}
 
     override fun get(key: ByteArray): ByteArray? =
         String(key).let {
             reads += it
+            onRead(it)
             if (it.endsWith(":schema-fp")) "fp".toByteArray() else values[it]
         }
+
+    var silent = false
+
+    override fun checkAnswers() {
+        if (silent) throw RedisSilentException()
+    }
 
     override fun strlen(key: ByteArray): Long = values[String(key)]?.size?.toLong() ?: 0
 
@@ -122,6 +131,65 @@ class MoveMemorySpec :
         ): Either<CharonError, MoveResult> = copy(Plan(MoveRpc.COPY, source, target, options))
 
         fun Either<CharonError, MoveResult>.error(): CharonError? = (this as? Either.Left)?.value
+
+        "a large value without room for the line to Redis is not sent, and the answer says so" {
+            val redis = MapRedis().apply { values["a"] = stream(1, 250_000) }
+            val memory = MoveMemory(16 * MIB, 24 * MIB, waitMillis = 100)
+            val others = memory.allocator.newChildAllocator("others", 0, Long.MAX_VALUE)
+            // Others take what the read has left: enough stays for the batch, too little for the write.
+            redis.onRead = { if (it.endsWith(":schema-fp")) others.buffer(15 * MIB) }
+            var sent = false
+            redis.onWrite = { sent = true }
+            CharonMoveExecutor(mockk(), redis, memory = memory)
+                .move(entry("a"), entry("b"))
+                .error()
+                .shouldBeInstanceOf<CharonError.MemoryExhausted>()
+            sent shouldBe false
+            redis.values.keys shouldBe setOf("a")
+            memory.reservedBytes() shouldBe 0
+            memory.heldBytes() shouldBe 15 * MIB
+        }
+
+        "while Redis is silent, moves with Redis are refused before they wait for room" {
+            val redis = MapRedis().apply { values["a"] = stream(1, 250_000) }
+            val memory = MoveMemory(8 * MIB, 32 * MIB, waitMillis = 20_000)
+            val executor = CharonMoveExecutor(mockk(), redis, memory = memory)
+            memory.open().use { other ->
+                other.reserve(8 * MIB)
+                redis.silent = true
+                val started = System.nanoTime()
+                val error = executor.move(entry("a"), entry("b")).error()
+                error.shouldBeInstanceOf<CharonError.EndpointUnavailable>()
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 5_000
+                redis.values.keys shouldBe setOf("a")
+            }
+            redis.silent = false
+            executor.move(entry("a"), entry("b")).error() shouldBe null
+        }
+
+        "a move can say what it waited for" {
+            val memory = MoveMemory(8 * MIB, 70 * MIB)
+            val other = memory.open()
+            other.reserve(8 * MIB)
+            val times =
+                CompletableFuture.supplyAsync {
+                    memory.open().use {
+                        it.reserveOutside(2 * MIB)
+                        it.reserve(2 * MIB)
+                        it.times()
+                    }
+                }
+            Thread.sleep(300)
+            other.close()
+            val waits =
+                Regex("outside the heap (\\d+), on it (\\d+);")
+                    .find(times.get(10, TimeUnit.SECONDS))!!
+                    .groupValues
+                    .drop(1)
+                    .map { it.toInt() }
+            waits[0] shouldBeLessThan 100
+            (waits[1] >= 100) shouldBe true
+        }
 
         "an OutOfMemoryError gives everything back, and says that nothing was written" {
             val redis = MapRedis().apply { values["a"] = stream(1, 100_000) }
@@ -375,6 +443,7 @@ class MoveMemorySpec :
         "a value read from Redis is let go with its last byte, while its move goes on" {
             var known: WeakReference<ByteArray>? = null
             val redis = mockk<RedisOps>()
+            every { redis.checkAnswers() } returns Unit
             // Asked twice: for the value, and then for its fingerprint.
             every { redis.get(any()) } answers {
                 if (known == null) stream(1, 100_000).also { known = WeakReference(it) } else ByteArray(1)
@@ -411,6 +480,8 @@ class MoveMemorySpec :
             try {
                 CharonMoveExecutor(mockk(), redis, memory = memory).move(entry("a"), entry("b")).error() shouldBe null
                 redis.values.keys shouldBe setOf("a", "b")
+                memory.reservedBytes() shouldBe 0
+                memory.lostBytes() shouldBeGreaterThan 0
             } finally {
                 logger.detachAppender(full)
             }
@@ -609,8 +680,9 @@ class MoveMemorySpec :
                 lines.list.map { it.formattedMessage } shouldContain
                     "chunk_rows 1 was asked for, 1000 is used: the smallest batch of this charon"
                 lines.list.clear()
-                batchesWith(2000) shouldBe listOf(2000, 500)
-                lines.list.shouldBeEmpty()
+                // The first batch is small, to learn how wide the rows are.
+                batchesWith(2000) shouldBe listOf(1000, 1500)
+                lines.list.filter { it.formattedMessage.startsWith("chunk_rows") }.shouldBeEmpty()
             } finally {
                 logger.detachAppender(lines)
                 database.close()

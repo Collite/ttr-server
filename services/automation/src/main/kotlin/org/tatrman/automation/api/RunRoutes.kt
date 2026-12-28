@@ -10,9 +10,10 @@ fun Route.durableRunRoutes(
     status: RunStatusReader,
     protocol: ProtocolRecorder,
     displayRows: Int,
+    protocolRoles: Set<String>,
 ) {
     runStatusRoutes(status::read)
     routeRows(status, displayRows)
-    protocolRoutes(protocol)
+    protocolRoutes(protocol, protocolRoles)
     batchRoutes(status)
 }
