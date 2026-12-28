@@ -356,7 +356,7 @@ class WorkflowRuns(
             admitted.grant?.let { grant ->
                 putJsonObject("grant") {
                     put("who", grant.who.wire)
-                    put("workflow", grant.workflow ?: "*")
+                    put(grant.kind, grant.name ?: "*")
                     put("as", grant.runAs.wire)
                 }
             }

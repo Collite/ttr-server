@@ -4,7 +4,6 @@ package org.tatrman.automation.bundle
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
-import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
@@ -48,11 +47,12 @@ class DeploymentFingerprintsSpec :
             b.deploymentFps shouldBe FROZEN
         }
 
-        "a deployment of a recipe loads beside the others, and is said once to be no use yet" {
+        "a deployment of a recipe loads beside the others" {
             val b = with("def deployment pick_payment { recipe: release_payment_block, run_as: author }")
-            b.warnings shouldContainExactly
+            // The recipe is not in this commit.
+            b.warnings shouldBe
                 listOf(
-                    "deployment pick_payment: it is of the recipe release_payment_block, which cannot be asked for yet",
+                    "deployment pick_payment: the recipe release_payment_block is not loaded; it cannot be asked for",
                 )
             b.worlds.values
                 .single()
