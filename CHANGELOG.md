@@ -23,9 +23,8 @@ outside this repo could notice is in.
   been allowed to see. `ops.roles` is empty by default, and then nobody reads a protocol by the route. **Set it before the
   update** to the operator role of the installation's own realm, in the chart's `configFragment.content`:
   `automation.ops.roles = ["<operator role>"]`. It needs `automation.auth.audience`, or the service does not start. The same
-  roles also open the ops package and the policies (`/automation/ops/…`). The protocol of a workflow run is not served yet:
-  a caller with the role gets `501 protocol-not-served`. The status, the batch, the route rows and the result of a run are
-  read as before.
+  roles also open the ops package and the policies (`/automation/ops/…`). The status, the batch, the route rows and the
+  result of a run are read as before.
 - **`automation`: a failed `POST /automation/query` answers in the service's own words.** The `message` of an error of the read is now
   its code and a sentence, as `parse_failed: the statement could not be read as SQL`; until now it was the text of
   the query service or the database, which can name a host or a schema. The status, the error's `code` and `detail.code` are as
@@ -33,6 +32,12 @@ outside this repo could notice is in.
   name is wrong**: that is in the service's log, on a line with the run's id. For a `statement` the answer still says
   in which line, as the number `detail.line`, when it is known. A request without a storage is no longer told which
   storages a world has. More in the [reference](docs/reference/units/automation.md#what-a-failed-query-says).
+- **`automation`: an operator reads the protocol of a workflow run.** `GET /automation/runs/{id}/protocol` answers it with the
+  schema `protocol/v2` and the sections `request`, `admission`, `cancel`, `pins`, `step`, `result` and `addendum`, for a caller
+  with a role in `ops.roles` and nobody else. The entries are answered as they are stored, also texts from databases and
+  services. Each entry now has the time it was written at; before, a late answer could stand before the run's end. Other
+  runs are answered with `protocol/v1` as before. More in the
+  [reference](docs/reference/units/automation.md#the-protocol-of-a-workflow-run).
 - **`automation`: the descriptor names what must be approved before a workflow can run.** `GET /automation/` has a new array
   `workflows`: one entry per deployment of a workflow or of a single recipe, with every approval a request for it is checked
   for. The other arrays are unchanged. `scripts/approve-all.sh` approves from it too; it now ends with 1, in a dry run as
