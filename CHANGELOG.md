@@ -16,6 +16,9 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the loader checks a workflow's file against the forms the compiler writes, and its key against its content.** A
+  commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
+  [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
 - **`automation`: a workflow can write, by a stored procedure.** A `call` of an operation of the kind `procedure` is no longer answered
   `501` when it writes. It goes through `query`, where the policy decides; the result's `effects` say what became of it. **Set
   `AUTOMATION_DOOR_PROCEDURE_ROUTES`** (in the chart `door.procedureRoutes`) for each database that is written to: without an entry
