@@ -5,8 +5,10 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -30,6 +32,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /** Compiled workflows that decide, with their verdicts in the model's own table: from the request to its rows. */
 class VerdictTableStepsSpec :
@@ -409,6 +413,43 @@ class VerdictTableStepsSpec :
             }
         }
 
+        "nothing is sent a second time after a cancel" {
+            served(PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))) { b, door ->
+                door.answers += Answer.LOST_BEFORE
+                door.onWrite = { b.rig.cancel(it.run) }
+                val run = b.ask("decide_state", """{"block": 1}""")
+                b
+                    .ended(run)
+                    .getValue("failure")
+                    .jsonObject
+                    .text("kind") shouldBe "cancelled"
+                // The step in flight may end after the run.
+                await("the step has ended") { b.rig.protocol(run).firstOrNull { "verdictTable" in it } }
+                door.requests.shouldBeEmpty()
+                rows(run, "still_blocked").shouldBeEmpty()
+                b.table(run).let {
+                    it.text("outcome") shouldBe "no_answer"
+                    it.getValue("lost").jsonArray.size shouldBe 1
+                }
+            }
+        }
+
+        "a decision's own failure is told before the table's" {
+            val parts = PartsDoor(LINES to listOf(listOf(1L, 5L, 1L)), LIMITS to emptyList())
+            served(parts) { b, door ->
+                door.answers += Answer.REFUSED
+                val run = b.ask("decide_lines", """{"order": 3}""")
+                val result = b.ended(run)
+                result.text("status") shouldBe "failed"
+                result.getValue("failure").jsonObject.text("message").let {
+                    it shouldContain "refused every candidate"
+                    it shouldNotContain "access_denied"
+                }
+                door.answers.shouldBeEmpty()
+                b.table(run).text("outcome") shouldBe "not_written"
+            }
+        }
+
         "a dry run decides, and leaves no row" {
             served(PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))) { b, door ->
                 val run = b.ask("decide_state", """{"block": 1}""", dry = true)
@@ -430,6 +471,22 @@ class VerdictTableStepsSpec :
                     .text("message") shouldContain "not-writable"
                 door.requests.shouldBeEmpty()
             }
+        }
+
+        "a recipe of an older compiler gets no table" {
+            // Its build has no place for the step.
+            dir.resolve(WorkflowBundles.manifest("still_blocked")).let {
+                it.writeText(it.readText().replace("\"name\": \"step\"", "\"name\": \"gone\""))
+            }
+            Ddl(ds, { listOf(VerdictRuns.SCHEMA) }).refresh(WorkflowBundles.load(dir))
+            val made =
+                ds.readCommitted { c ->
+                    c.query("SELECT tablename FROM pg_tables WHERE schemaname = ?", VerdictRuns.SCHEMA) {
+                        it.getString(1)
+                    }
+                }
+            made shouldContain "release_stock_block_verdict"
+            made shouldNotContain "still_blocked_verdict"
         }
 
         "a table with another key refuses the commit" {

@@ -691,13 +691,17 @@ changes its type. Drop or rename the table then.
 | `refused` | why it was refused, as `{"reason": …, "names": […]}` |
 | `verdict_reason` | the `because` |
 | the recipe's named values | |
-| `as_of`, `written_at` | the run's start, and when the row was sent. **Both are in UTC**, in a column without a time zone |
+| `as_of`, `written_at` | the run's start, and when the row was sent, the same for all rows of one request. **Both are in UTC**, in a column without a time zone |
 | `parameters_fp`, `run_as` | the fingerprint of the recipe's parameters, and as whom it decided |
 
 - **What it needs.** Without any one of these a `decide` fails:
   - a route for the storage in both `AUTOMATION_DOOR_ROUTES` and `AUTOMATION_DOOR_WRITE_ROUTES`, to the same database and not to a copy
     that lags behind it. Without a write route, or when no storage of the world may be written to for the entity, the step fails with
     `not-writable` and nothing is sent;
+  - a read route whose connection finds the table by its name alone, because the read names no schema.
+    [`worker-postgres`](worker-postgres.md) sets a connection's `default-schema` only when `read-only` is `false`, and it is `true`
+    when it is not said. On a read-only connection the table is found only through the `search_path` of its database role: set it
+    there, or lead the read route to the connection that writes;
   - the run's identity in `QUERY_ROW_WRITES_PRINCIPALS` of [`query`](query.md), which is asked as that identity, and a policy that lets it
     read and write the table;
   - the entity's package in `TRANSLATE_PLACED_PACKAGES` of [`translate`](translate.md): the recipe's own package with `.generated` behind
@@ -736,7 +740,8 @@ changes its type. Drop or rename the table then.
   result does not have. Nothing takes them back; when the step is entered again, its new rows replace them.
 - **When two processes perform one step**, the later one ends it, and the request of the earlier one fails as soon as one of its
   keys is in the table. Only when none is can it still be written: then the table has, beside all the rows of the later one, rows for
-  candidates that the later one did not decide.
+  candidates that the later one did not decide. Two values of `written_at` for one `run` and `step` show it. When the later one has no
+  verdict at all, only the rows of the earlier one are there, and only the run's result shows that they do not count.
 - **Where the values travel.** The values of a verdict travel inside the plan of the row write, not as parameters beside it.
 - **A dry run writes no rows.** Its decisions are in its result and its protocol.
 - **Numbers.** A decimal with more than 15 significant digits fails the step: the table could not be given it exactly.
