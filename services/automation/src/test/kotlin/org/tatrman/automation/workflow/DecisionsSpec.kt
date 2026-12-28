@@ -326,8 +326,9 @@ class DecisionsSpec :
             decide(door, "still_blocked", now = clock(late = false)).said() shouldBe
                 listOf("1 active: the block is active")
             asked.getAndSet(0) shouldBe 2
-            failure { decide(door, "still_blocked", now = clock(late = true)) }.message shouldBe
-                "the recipe still_blocked was not decided within 20000 ms"
+            val late = failure { decide(door, "still_blocked", now = clock(late = true)) }
+            late.message shouldBe "the recipe still_blocked was not decided within 20000 ms"
+            late.code shouldBe FailureCode.OWN
         }
 
         "a decision reads nothing but its parts" {
@@ -637,6 +638,7 @@ class DecisionsSpec :
             door.onRead = { refuse("PERMISSION_DENIED", "no rights on db7.internal") }
             val failed = failure { decide(door, "still_blocked") }
             failed.message shouldBe "a read of the recipe still_blocked was refused: PERMISSION_DENIED"
+            failed.code shouldBe FailureCode.of("PERMISSION_DENIED")
             failed.record.text("cause") shouldBe "no rights on db7.internal"
             door.asked.size shouldBe 1
         }

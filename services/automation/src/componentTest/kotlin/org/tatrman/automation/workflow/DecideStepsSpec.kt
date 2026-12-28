@@ -7,7 +7,9 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldNotContain
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -29,12 +31,14 @@ import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.PartsDoor
+import org.tatrman.automation.staging.BoundedStagingStore
 import org.tatrman.automation.staging.LocalStagingStore
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import org.tatrman.automation.staging.StagingStore
 
 /** Compiled workflows that decide, from the request to the verdict rows, the protocol and the run's result. */
 class DecideStepsSpec :
@@ -50,10 +54,21 @@ class DecideStepsSpec :
 
         fun ledger(sql: String) = LedgerTestDb.ready().getDataSource().readCommitted { it.exec(sql) }
 
-        fun performers(door: PartsDoor): Performers {
-            val decide = DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60))
-            return ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
+        fun performers(
+            door: PartsDoor,
+            store: StagingStore = staging,
+        ): Performers {
+            val decide = DecideStep(Decisions(door, 1_000, 1_000_000), store, Duration.ofSeconds(60))
+            return ServicePerformers(QueryCall(door, emptySet(), store, 100), CallDefaults(), decide)
         }
+
+        fun failing(why: () -> Nothing): StagingStore =
+            object : StagingStore by staging {
+                override fun putIfAbsent(
+                    path: String,
+                    bytes: ByteArray,
+                ): Boolean = why()
+            }
 
         /** Every run is, as admission leaves it, one of a deployment that runs as its caller. */
         fun asCaller(block: () -> Unit) {
@@ -75,9 +90,10 @@ class DecideStepsSpec :
 
         fun served(
             door: PartsDoor,
+            store: StagingStore = staging,
             block: (BundleReplica) -> Unit,
         ) = asCaller {
-            BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers(door)).use {
+            BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers(door, store)).use {
                 it.refresh()
                 it.rig.engine.start()
                 block(it)
@@ -113,6 +129,20 @@ class DecideStepsSpec :
             ) {
                 json(it.getString(1)).jsonObject
             }
+
+        /** Neither the result nor a value that a later step can read; the ledger's own error may name it. */
+        fun BundleReplica.saysNothingOfTheHost(
+            run: UUID,
+            result: JsonObject,
+        ) {
+            "$result" shouldNotContain HOST
+            rig
+                .rows(
+                    "SELECT concat_ws(' ', output, effect_detail, verdicts) FROM automation.effects WHERE run_id = ?",
+                    run,
+                ) { it.getString(1) }
+                .single() shouldNotContain HOST
+        }
 
         fun BundleReplica.partial(run: UUID): Boolean =
             rig.rows("SELECT partial FROM automation.runs WHERE id = ?", run) { it.getBoolean(1) }.single()
@@ -465,30 +495,79 @@ class DecideStepsSpec :
             count("SELECT count(*) FROM automation.effects WHERE verdicts IS NOT NULL OR state = 'finished'") shouldBe 0
         }
 
-        "what the door said is in the protocol, and not in the result" {
+        "a refused read is told by its code: what the door said is in the protocol, and in nothing a caller reads" {
             val door = PartsDoor(BLOCKS to emptyList())
-            door.onRead = {
-                throw AutomationException(
-                    ErrorCode.DOOR_REFUSED,
-                    "no rights on db7.internal",
-                    buildJsonObject { put("code", "PERMISSION_DENIED") },
-                )
+            for ((code, message) in listOf(
+                "PERMISSION_DENIED" to "PERMISSION_DENIED: the policy does not allow it",
+                "a code of $HOST" to "step-broken: an unexpected error ended the step",
+            )) {
+                WorkflowRig.reset()
+                door.onRead = {
+                    throw AutomationException(
+                        ErrorCode.DOOR_REFUSED,
+                        "no rights on $HOST",
+                        buildJsonObject { put("code", code) },
+                    )
+                }
+                served(door) { b ->
+                    val run = b.ask("decide_state", """{"block": 1}""")
+                    val result = b.rig.sealed(run)
+                    result.getValue("failure") shouldBe
+                        json("""{"step": "verdict", "kind": "step", "message": "$message"}""")
+                    b.saysNothingOfTheHost(run, result)
+                    b.protocol(run, "step").single().text("cause") shouldBe "no rights on $HOST"
+                }
             }
-            served(door) { b ->
-                val run = b.ask("decide_state", """{"block": 1}""")
+        }
+
+        "a staging store that refuses the verdicts is told by its code, and a set that is too large by its size" {
+            val lines = PartsDoor(LINES to listOf(listOf(1L, 5L, 1L)), LIMITS to listOf(listOf(1L, 6L, 9L)))
+            val full = failing { throw IOException("$HOST is full") }
+            served(lines, BoundedStagingStore(full, 1_000_000)) { b ->
+                val run = b.ask("decide_lines", """{"order": 3}""")
                 val result = b.rig.sealed(run)
                 result.getValue("failure") shouldBe
                     json(
-                        """{"step": "verdict", "kind": "step",
-                            "message": "a read of the recipe still_blocked was refused: PERMISSION_DENIED"}""",
+                        """{"step": "verdicts", "kind": "step",
+                            "message": "staging-failed: the answer could not be kept in the staging store"}""",
                     )
-                "$result" shouldNotContain "db7"
-                b.protocol(run, "step").single().text("cause") shouldBe "no rights on db7.internal"
+                b.saysNothingOfTheHost(run, result)
+                b.protocol(run, "step").single().text("error") shouldContain HOST
+                b.verdicts(run).shouldBeEmpty()
+            }
+            WorkflowRig.reset()
+            served(lines, BoundedStagingStore(full, 10)) { b ->
+                b.rig
+                    .sealed(b.ask("decide_lines", """{"order": 3}"""))
+                    .getValue("failure")
+                    .jsonObject
+                    .text("message") shouldEndWith "bytes, and at most 10 are allowed"
+            }
+        }
+
+        "a staging store that does not answer until the deadline is named by its code" {
+            val lines = PartsDoor(LINES to listOf(listOf(1L, 5L, 1L)), LIMITS to listOf(listOf(1L, 6L, 9L)))
+            served(lines, failing { error("$HOST is away") }) { b ->
+                val run = b.ask("decide_lines", """{"order": 3}""")
+                await("the store has failed") {
+                    b.rig
+                        .rows("SELECT failure_code FROM automation.effects WHERE error IS NOT NULL") { it.getString(1) }
+                        .firstOrNull()
+                } shouldBe "staging-failed"
+                b.rig.due(run)
+                val result = b.rig.sealed(run)
+                result.getValue("failure").jsonObject.text("message") shouldBe
+                    "the run's deadline passed; step verdicts kept failing: staging-failed"
+                b.saysNothingOfTheHost(run, result)
+                b.verdicts(run).shouldBeEmpty()
             }
         }
     })
 
 private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
+
+/** Stands for what the installation has set up, and no caller may read. */
+private const val HOST = "db1.internal"
 
 private val BLOCKS = listOf("block_id", "order_number", "state")
 private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
