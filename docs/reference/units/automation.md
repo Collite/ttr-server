@@ -79,9 +79,9 @@ require the bearer. `{id}` is a run UUID.
 |---|---|---|
 | POST | `/automation/requests` | Ask for one run of a workflow, or of [a single recipe](#a-single-recipe): `{workflow, key, requestId, callback?, origin?, deployment?, dryRun?}`, with `recipe` in place of `workflow` for a recipe. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
-| GET | `/automation/requests?requestId=<id>` | The same, for the run this client made with that id. It starts nothing. `400` when the query does not name exactly one id. |
+| GET | `/automation/requests?requestId=<id>` | The same, for this client's run with that id, when you may read it. It starts nothing. `400` when the query does not name exactly one id. |
 | POST | `/automation/requests/{runId}/cancel` | Ask for the run's end: `{runId, status: "running", cancelled: true}`, or the result when the run has ended. See [The cancel](#the-cancel). |
-| POST | `/automation/requests/cancel?requestId=<id>` | The same, for the run this client made with that id. |
+| POST | `/automation/requests/cancel?requestId=<id>` | The same, for this client's run with that id, when you may cancel it. |
 | GET | `/automation/runs/{runId}/steps/{path}/why?key=<the candidate's key as JSON>` | Why a `decide` gave a candidate the route it has, and no other: see [Why not](#why-not). For a caller with a role in `ops.roles`; everybody else gets the protocol's `403 identity`, also for a run that does not exist. |
 
 **Direct calls**
@@ -433,7 +433,8 @@ approved yet, and a recipe without a golden case (`409 golden-required`).
 
 ### The cancel
 
-The client that asked for a run can cancel it, by its run id or by its own request id. **Once the cancel is answered, no write of
+The client that asked for a run can cancel it, by its run id or by its own request id; the run of a direct call only
+[the caller that made it](#a-direct-call). **Once the cancel is answered, no write of
 that run starts**, on any replica. The answer comes at once and the run ends a little later:
 
 - A write that was already sent is not recalled. Its step runs to its end, and `effects` says what became of the write.
@@ -445,8 +446,8 @@ The same cancel again answers the same and changes nothing. A run that has ended
 protocol notes each such call in the section `addendum`. For an id this client has not used nothing is recorded, and a request
 sent later with that id runs.
 
-**A `404` by request id, of the cancel or of the read, says that no run with that id was stored at that moment.** A request that is
-still being admitted is not stored yet, and its run starts afterwards. If the answer to a request was lost, send the request again,
+**A `404` by request id, of the cancel or of the read, says that no run with that id that you may read was stored at that
+moment.** A request that is still being admitted is not stored yet, and its run starts afterwards. If the answer to a request was lost, send the request again,
 which starts nothing twice, and then read or cancel.
 
 The cancel is answered under the pause. A replica that is stopping refuses it with `503 draining`:
