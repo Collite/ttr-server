@@ -10,6 +10,8 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -17,10 +19,13 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.tatrman.automation.Logged
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.BundleFixture.edit
@@ -262,6 +267,26 @@ class RefreshSpec :
             bundles.previews().single().bundle shouldBe second
             bundles.served shouldBe served
             book.rows.keys shouldBe setOf(served.id, first.id, second.id)
+        }
+
+        "an eviction that fails is reported, and the next one happens" {
+            for (thrown in listOf(IllegalStateException("away"), OutOfMemoryError("Java heap space"))) {
+                var passes = 0
+                val bundles =
+                    mockk<Bundles> {
+                        every { evictIdlePreviews() } answers { if (++passes == 1) throw thrown }
+                    }
+                Logged().use { logged ->
+                    supervisorScope {
+                        val sweep = launchPreviewEviction(bundles, interval = 5.milliseconds)
+                        withTimeoutOrNull(2_000) { while (passes < 3) delay(5) }
+                        sweep.cancelAndJoin()
+                    }
+                    (passes >= 3) shouldBe true
+                    logged.of(Bundles::class.java) shouldBe
+                        listOf("automation: idle previews could not be evicted; the next pass tries again")
+                }
+            }
         }
 
         "the catalogue returns the current metadata after an overlapping same-head reload without touching it" {

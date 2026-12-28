@@ -482,15 +482,18 @@ fun migrateLedger(dataSource: DataSource): Int =
  * The start load and the poll: a failed refresh is logged, never thrown — an exception escaping here would end the
  * poll loop for the life of the pod. [Bundles] has already marked a served-branch failure for health.
  */
-private suspend fun refreshQuietly(refresh: suspend () -> Unit) {
+internal suspend fun refreshQuietly(refresh: suspend () -> Unit) {
     try {
         refresh()
     } catch (e: AutomationException) {
         log.warn("automation: refresh — {} {}", e.code.code, e.message)
     } catch (e: CancellationException) {
         throw e
-    } catch (e: Exception) {
-        log.error("automation: refresh failed; the poll goes on", e)
+    } catch (e: Throwable) {
+        // An Error too: it would end the poll. There may be no memory to report it.
+        runCatching { log.error("automation: refresh failed; the poll goes on", e) }
+            .exceptionOrNull()
+            ?.let(e::addSuppressed)
     }
 }
 

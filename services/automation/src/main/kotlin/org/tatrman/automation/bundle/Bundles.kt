@@ -565,6 +565,8 @@ class Bundles(
     }
 }
 
+private val evictionLog = LoggerFactory.getLogger(Bundles::class.java)
+
 /** The application owns this job independently of served-bundle polling. */
 internal fun CoroutineScope.launchPreviewEviction(
     bundles: Bundles,
@@ -572,6 +574,13 @@ internal fun CoroutineScope.launchPreviewEviction(
 ) = launch {
     while (isActive) {
         delay(interval)
-        bundles.evictIdlePreviews()
+        try {
+            bundles.evictIdlePreviews()
+        } catch (e: Throwable) {
+            // An Error too: it would end the evictions until the next start. There may be no memory to report it.
+            runCatching {
+                evictionLog.warn("automation: idle previews could not be evicted; the next pass tries again", e)
+            }.exceptionOrNull()?.let(e::addSuppressed)
+        }
     }
 }

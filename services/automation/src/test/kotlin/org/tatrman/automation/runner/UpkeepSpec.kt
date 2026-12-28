@@ -30,6 +30,16 @@ class UpkeepSpec :
             upkeep.pass()
             done shouldBe listOf("first", "second")
 
+            // An Error too: the loop would end with it, and nobody would be told.
+            for (error in listOf(OutOfMemoryError("Java heap space"), StackOverflowError())) {
+                done.clear()
+                Upkeep(
+                    Duration.ofMillis(10),
+                    linkedMapOf("first" to { throw error }, "second" to { done += "second" }),
+                ).pass()
+                done shouldBe listOf("second")
+            }
+
             val job = upkeep.start(CoroutineScope(Dispatchers.Default))
             eventually(5.seconds) { done.filter { it == "first" } shouldHaveAtLeastSize 3 }
             job.cancelAndJoin()
