@@ -636,8 +636,8 @@ changes its type. Drop or rename the table then.
 - **When two processes perform one step**, the later one ends it, and the request of the earlier one fails as soon as one of its
   keys is in the table. Only when none is can it still be written: then the table has, beside all the rows of the later one, rows for
   candidates that the later one did not decide.
-- **Where the values travel.** The values of a verdict travel inside the plan of the row write, not as parameters beside it. A plan of a
-  row write is therefore to be kept and masked as parameters are.
+- **Where the values travel.** The values of a verdict travel inside the plan of the row write, not as parameters beside it. No
+  execution receipt and no prompt to a model has such a plan.
 - **A dry run writes no rows.** Its decisions are in its result and its protocol.
 - **Numbers.** A decimal with more than 15 significant digits fails the step: the table could not be given it exactly.
 
