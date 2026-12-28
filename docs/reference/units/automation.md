@@ -544,8 +544,8 @@ database is reached.
 - **`user: gates_writes`.** Before each send the policy is asked whether the user of the run may make this call too, by the realm roles
   the user had when the run was asked for; the groups are kept with the run and not sent. That check executes nothing. The user's no is a
   refusal with `whose: user`, and the identity does not write. If the check cannot be made, the write is not sent; with a key it is tried
-  again. **When the process ends during the check of a write without a key, the effect is `done_not_confirmed`**, although
-  nothing was sent. **A run without a user is not gated**: it writes by the rule of its identity alone.
+  again within `retry`. **When the process ends during the check of a write that has no send left, which is every write without a key,
+  the effect is `done_not_confirmed`**, although this send never left. **A run without a user is not gated**: it writes by the rule of its identity alone.
 - **Time.** The database is told to give up one second before the time of the send is over, so that its own answer still arrives.
 - **In the protocol** the step has its `inputs` and the `route` its call went to.
 

@@ -5,6 +5,7 @@ import io.grpc.Status.Code.UNAVAILABLE
 import io.grpc.Status.Code.PERMISSION_DENIED
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.longs.shouldBeInRange
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.jsonObject
@@ -96,6 +97,19 @@ class UserGateSpec :
                 runs.query.asked.map { "$it" } shouldBe
                     listOf("check maya", "check maya", "run $IDENTITY", "check maya", "run $IDENTITY")
                 r.rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 3")
+            }
+        }
+
+        "what the user's check takes is not left for the write behind it" {
+            runs.query.checks({
+                Thread.sleep(3_000)
+                YES(it)
+            })
+            runs.query.answers(row(0))
+            runs.served { r ->
+                r.sealed(runs.ask(r, user = runs.person())).effects() shouldBe listOf(confirmed)
+                val (check, write) = runs.query.asked.map { it.request.executionOptions.timeoutSeconds }
+                (check - write) shouldBeInRange 2L..10L
             }
         }
 

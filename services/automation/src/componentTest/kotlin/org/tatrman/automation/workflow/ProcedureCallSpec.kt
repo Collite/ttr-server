@@ -246,6 +246,27 @@ class ProcedureCallSpec :
             }
         }
 
+        "a decimal is null, never rounded, when it has more decimals or more digits than its type" {
+            val answers =
+                mapOf("1234567890.1" to "1234567890.10", "12.505" to null, "12345678901" to null, "12.500" to "12.50")
+            for ((balance, read) in answers) {
+                WorkflowRig.reset()
+                ProcedureRuns().use { one ->
+                    one.query.answers(row(0, "balance" to balance))
+                    one.served { r ->
+                        val run = one.ask(r, "write_settle", INVOICE)
+                        val result = r.sealed(run)
+                        withClue("$balance: $result") {
+                            result.effects() shouldBe listOf(confirmed)
+                            "${r.output(run)["balance"]}" shouldBe "$read"
+                            val unread = "${r.rig.protocol(run).first()["unread"]}"
+                            if (read == null) unread shouldContain balance else unread shouldBe "null"
+                        }
+                    }
+                }
+            }
+        }
+
         "what the target answers beside a refusal is in the protocol, and the workflow reads null" {
             runs.query.answers(row(1, "balance" to "1.00"))
             runs.served { r ->
@@ -340,7 +361,7 @@ class ProcedureCallSpec :
             }
         }
 
-        "a write that may have left before a restart is sent again with its key, and once only without a send left" {
+        "a write that may have left before a restart is sent again with its key" {
             runs.query.answers(row(0))
             runs.served(start = false) { r ->
                 val run = runs.ask(r)
@@ -350,6 +371,46 @@ class ProcedureCallSpec :
                 r.sealed(run).effects() shouldBe listOf(confirmed)
                 runs.query.sent.map { it.args["action_id"] } shouldBe listOf("$run/release")
                 r.rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 2")
+            }
+        }
+
+        "a write that has no send left after a restart asks nobody, also when it ended in the user's check" {
+            for (workflow in listOf("write_note", "write_once")) {
+                WorkflowRig.reset()
+                ProcedureRuns().use { one ->
+                    one.served(start = false) { r ->
+                        val run = one.ask(r, workflow, user = one.person())
+                        val (journal, step) = r.byHand(run)
+                        val key = "$run/release".takeIf { workflow == "write_once" }
+                        journal.leave(run, "release", step, key, 1, SoFar())
+                        r.rig.engine.start()
+                        withClue(workflow) { r.sealed(run).effects() shouldBe listOf(unconfirmed("restart")) }
+                        one.query.asked shouldBe emptyList()
+                    }
+                }
+            }
+        }
+
+        "a value that the step cannot read is not sent, and leaves no effect" {
+            for (workflow in listOf("write_release", "write_note")) {
+                WorkflowRig.reset()
+                ProcedureRuns().use { one ->
+                    one.query.answers(row(0))
+                    one.served(start = false) { r ->
+                        val run = one.ask(r, workflow)
+                        val key = """{"block": 1.5}"""
+                        r.rig.execute("UPDATE automation.runs SET key = ?::jsonb WHERE id = ?", key, run)
+                        r.rig.engine.start()
+                        val result = r.sealed(run)
+                        withClue("$workflow: $result") {
+                            result.effects() shouldBe emptyList()
+                            result.getValue("failure").jsonObject.text("message") shouldBe
+                                "request.block cannot be read: it is no integer"
+                            r.rig.journal(run) shouldContainExactly listOf("release not_sent failed - 1")
+                        }
+                        one.query.asked shouldBe emptyList()
+                    }
+                }
             }
         }
 
