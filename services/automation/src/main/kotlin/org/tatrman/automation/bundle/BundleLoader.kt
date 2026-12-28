@@ -230,11 +230,10 @@ open class BundleLoader(
             if (deadline != null && duration(deadline) == null) {
                 findings += "deployment $name: its deadline cannot be read here: ${deadline.amount} ${deadline.unit}"
             }
-            val workflow = d.workflow
-            if (workflow == null) {
-                warnings += "deployment $name: it is of the recipe ${d.recipe}, which cannot be asked for yet"
-            } else if (pieces[workflow]?.manifest?.kind != PieceManifest.WORKFLOW) {
-                warnings += "deployment $name: the workflow $workflow is not loaded; it cannot be asked for"
+            val kind = if (d.workflow != null) PieceManifest.WORKFLOW else PieceManifest.RECIPE
+            val piece = d.workflow ?: d.recipe
+            if (pieces[piece]?.manifest?.kind != kind) {
+                warnings += "deployment $name: the $kind $piece is not loaded; it cannot be asked for"
             }
         }
         // A token names its client by this id alone, so the id must lead to one client.
@@ -391,9 +390,14 @@ open class BundleLoader(
                 clients = w.clients,
                 workflowDeployments = w.workflowDeployments,
                 workflowGrants =
-                    w.workflowGrants
-                        .filter { it.on == GrantObject.WORKFLOW }
-                        .map { WorkflowGrantDecl(who(it.who), it.name, runAs(it.runAs)) },
+                    w.workflowGrants.map {
+                        val kind =
+                            when (it.on) {
+                                GrantObject.WORKFLOW -> PieceManifest.WORKFLOW
+                                GrantObject.RECIPE -> PieceManifest.RECIPE
+                            }
+                        WorkflowGrantDecl(who(it.who), it.name, runAs(it.runAs), kind)
+                    },
                 executors = w.executors.mapNotNull { x -> x.extendsRef?.let { x.qname.name to it } }.toMap(),
             )
 

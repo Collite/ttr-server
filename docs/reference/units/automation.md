@@ -77,11 +77,12 @@ require the bearer. `{id}` is a run UUID.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?, dryRun?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
+| POST | `/automation/requests` | Ask for one run of a workflow, or of [a single recipe](#a-single-recipe): `{workflow, key, requestId, callback?, origin?, deployment?, dryRun?}`, with `recipe` in place of `workflow` for a recipe. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
 | GET | `/automation/requests?requestId=<id>` | The same, for the run this client made with that id. It starts nothing. `400` when the query does not name exactly one id. |
 | POST | `/automation/requests/{runId}/cancel` | Ask for the run's end: `{runId, status: "running", cancelled: true}`, or the result when the run has ended. See [The cancel](#the-cancel). |
 | POST | `/automation/requests/cancel?requestId=<id>` | The same, for the run this client made with that id. |
+| GET | `/automation/runs/{runId}/steps/{path}/why?key=<the candidate's key as JSON>` | Why a `decide` gave a candidate the route it has, and no other: see [Why not](#why-not). For a caller with a role in `ops.roles`; everybody else gets the protocol's `403 identity`, also for a run that does not exist. |
 
 A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used.
 
@@ -200,7 +201,7 @@ same process. A caller asks for a run and reads one result. The caller's own `re
 harmless:
 
 - An id belongs to the client the token was issued to (`azp`, else `client_id`). Another client's run is `404 request_unknown`.
-- The same id with the same content is the same run. The content is the workflow, the key, the deployment, the user and
+- The same id with the same content is the same run. The content is the workflow or the recipe, the key, the deployment, the user and
   `dryRun: true`; the order of names and the spelling of a number (`1`, `1.0`) do not matter. A word or number that JSON does not have, such as
   `TRUE` or `01`, is `400 bad-request`. The callback and the origin are not part of it.
 - The same id with another content is `409 request_id_conflict`. An id is never freed, also not by a failed run: another
@@ -221,13 +222,13 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `401 unauthenticated` | the user's token does not verify |
 | `403 user_not_allowed` | the user's token is a service's, the client's own included, not a person's: `detail.reason` is `not_a_person`. Or the user has none of the client's `user_roles`; a client without `user_roles` admits no user |
 | | *A request id the client has used is answered here, from the run it made; nothing below is asked again.* |
-| `404 workflow_unknown` | the workflow is not served, or the client's world has no enabled deployment of it, or several and the request names none |
-| `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks`. Or it cannot read how one of them declares a value (*What is loaded* below); `detail` has the `workflow` and the `field` |
+| `404 workflow_unknown` | the workflow or the recipe is not served, or the client's world has no enabled deployment of it, or several and the request names none. Also when `recipe` has a workflow's name, or `workflow` a recipe's |
+| `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks`. Or it cannot read how one of them declares a value (*What is loaded* below); `detail` has the `workflow` and the `field`. So is a recipe asked for by a key when the type of one of its key columns is not known here; `workflow` is then the recipe |
 | `422 user_required` | the deployment runs `on_behalf_of`, and there is no user |
 | `422 user_not_accepted` | there is a user, and the deployment runs as a named identity without `user: gates_writes` |
-| `403 no_grant` | no `def grant` on the workflow (or `*`) matches the caller with the deployment's `run_as` as its `as` |
+| `403 no_grant` | no `def grant` on the workflow, or on the recipe (or `*` of the same), matches the caller with the deployment's `run_as` as its `as` |
 | `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint` |
-| `422 key_invalid` | the key does not fit the workflow's declared request; `detail.problems` lists why. A decimal with more digits than its declaration allows does not fit (*Decimals* below) |
+| `422 key_invalid` | the key does not fit the workflow's declared request, or has only some of a recipe's key columns, or another name; `detail.problems` lists why. A decimal with more digits than its declaration allows does not fit (*Decimals* below) |
 | `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port), or the client's `delivery` is `poll` |
 | `503 bundle_not_loaded` | the replica serves no bundle (answered before the client is looked up), or the files of the one it serves are gone; with `Retry-After` |
 
@@ -406,7 +407,7 @@ bundle and disabled ones too, and in `asks` everything a request for it is check
 }
 ```
 
-A deployment of a single recipe has `recipe` in place of `workflow`; it cannot be asked for yet. `"served": false` says that
+A deployment of a single recipe has `recipe` in place of `workflow`. `"served": false` says that
 the bundle does not serve this piece as its user names it. If the workflow or the recipe of the deployment is not there at
 all, its entry has no `fingerprint`. The array does not say what is approved already.
 
@@ -547,6 +548,50 @@ handed to it is not admitted. **It needs `verdicts.sink: direct`**; with the def
   were read. Rows larger than `staging.maxOutputBytes` are not kept; the protocol then has their size.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
 
+### A single recipe
+
+A recipe can be asked for by itself, when it has a deployment of its own (`recipe:` in place of `workflow:`) and a `def grant` on
+`recipe:` lets the caller in:
+
+```json
+{"recipe": "still_blocked", "requestId": "7f3a", "key": {"block_id": 1}}
+```
+
+It runs as a workflow of one `decide`, whose step has the path `decide`, and everything of [Decisions](#decisions) holds for it. A grant on a workflow
+does not open a recipe, nor the other way.
+
+- **The key** has all of the recipe's key columns, and the recipe decides for that candidate. With `{}` it decides for every
+  candidate it finds. A part of the key is `422 key_invalid`. A decimal in it has at most 10 digits after the point and 28 before it.
+- **The result** has `recipe` in place of `workflow`, and no `returned`: what the recipe decided is in `decisions` and `refused`. Its
+  verdicts are not staged, so `staging.maxOutputBytes` is no limit for them.
+
+### Why not
+
+`GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as is a `/` in the path) answers for the candidate that a `decide` with a key decided about,
+in a workflow or by itself:
+
+```json
+{
+  "run": "…", "step": "decide", "key": {"block_id": 1},
+  "decisions": [{"recipe": "still_blocked", "candidate": {"block_id": 1}, "route": "blocked", "because": "…", "values": {}}],
+  "refused": [],
+  "explain": {"bindings": [], "tables": [{"table": "block_state", "mode": "exclusive", "rows": [{"row": 1, "fired": true}]}]}
+}
+```
+
+`decisions` and `refused` are as in the result: in a table with `mode: all` there is one verdict for each row that matched. `explain` has every row of
+the table; for one that did not fire, the first cell that failed and the value it met. The decision is made again by the statement of the bundle the run
+is pinned to, over the rows that the protocol kept. Nothing is read from a database of the data, so the answer explains the
+decision that was made, and not one on the data of today.
+
+| Status, code | When |
+|---|---|
+| `400 bad-request` | `key` is missing or is no JSON object |
+| `404 step_unknown` | the run has no decision at this path |
+| `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |
+| `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer. The role is asked first; a run that has not ended does not expire |
+| `409 inputs_not_kept` | the rows were not kept: the decision had no key or one without a value, or they were larger than `staging.maxOutputBytes` |
+
 ### What a run was performed from
 
 The section `pins` of a workflow run's protocol has the bundle, the release of the service, and every piece the run uses with its
@@ -615,8 +660,7 @@ asked for**, nor one that runs it: `501 workflow_not_supported`. That is an unkn
 request, the result and what each step answers, whether a step reads the value or not. The warnings name the workflow and
 the field.
 
-A deployment may be of a recipe (`recipe:` in place of `workflow:`). It loads, and the warnings say that it cannot be asked for
-yet; a request for it is answered `404 workflow_unknown`.
+A deployment may be of a recipe (`recipe:` in place of `workflow:`): see [A single recipe](#a-single-recipe).
 
 A bundle of version 5 that is wrong **refuses the whole commit**, and the served one stays:
 
@@ -638,6 +682,7 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | a step's time-out is above `engine.longestStepSeconds` | or in a unit the service does not know |
 | a text of the model uses what the grammar has cut | since 0.12.0 also `def program`, `program:` of a grant or a deployment, and `def approval program`; the finding names what replaces it |
 | two bundles have a process of one key | |
+| a workflow's process has the key `ttr_recipe` | it is the service's own, for a recipe asked for by itself |
 | the engine refuses the process file | |
 
 Every replica gives the engine the process files of a bundle before it serves the bundle; the same file is deployed once.

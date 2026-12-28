@@ -16,6 +16,14 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a recipe can be asked for by itself.** `POST /automation/requests` takes `recipe` in place of `workflow`, for a
+  recipe with a deployment of its own and a grant on `recipe:`. The key has all of the recipe's key columns, or is empty for
+  every candidate. The result has `recipe` in place of `workflow` and no `returned`. More in the
+  [reference](docs/reference/units/automation.md#a-single-recipe). **Update with all replicas stopped (`Recreate`)**: a replica of
+  an older version cannot perform such a run.
+- **`automation`: why a candidate got its route, and no other.** `GET /automation/runs/{runId}/steps/{path}/why?key=…` answers for a
+  decision with a key, for a caller with a role in `ops.roles`, as long as the run's protocol can be read. More in the
+  [reference](docs/reference/units/automation.md#why-not).
 - **`automation`: a run's protocol is read with an operator's role. Breaking for who reads their own.**
   `GET /automation/runs/{id}/protocol` now asks for a role in `ops.roles`. A caller with it reads the protocol of a run also when
   somebody else opened it. Without it nobody does, not even who opened the run: the answer is the same `403 identity` as for a
@@ -70,9 +78,8 @@ outside this repo could notice is in.
   second** with `endpoint_unavailable`, until it answers again. Before, each waited for the whole limit.
 - **`automation`, `metadata`, `resolver`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.1.** A model may now
   have a deployment of a recipe (`recipe:`), a grant whose `as` is `caller` or `on_behalf_of`, and a `golem` operation without
-  `response`; an older `automation` refuses a commit with any of them. **Update the services before such a model.** A recipe's
-  deployment loads with a warning and cannot be asked for yet (`404 workflow_unknown`), and a workflow that asks an agent is
-  still answered `501 workflow_not_supported`.
+  `response`; an older `automation` refuses a commit with any of them. **Update the services before such a model.** A workflow
+  that asks an agent is still answered `501 workflow_not_supported`.
 - **`automation`: a grant opens every way a deployment runs.** A deployment that runs as its `caller` or `on_behalf_of` a user
   answered `403 no_grant` to everybody. It can now be asked for by whom a grant with the same `as` names; nothing runs without
   a grant.

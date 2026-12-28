@@ -68,6 +68,13 @@ class ApproveAllSpec :
             WorkflowRig.reset()
             dir = WorkflowBundles.compiled()
             dir.recipes()
+            // A workflow that is only called by another uses a recipe that the caller does not name.
+            dir.resolve(WorkflowBundles.manifest("answer_only")).let {
+                val recipe = dir.resolve(WorkflowBundles.manifest("release_stock_block")).readText()
+                val text = Regex("\"text\": \"([^\"]+)\"").find(recipe)!!.groupValues[1]
+                val use = """{"kind": "recipe", "name": "release_stock_block", "fingerprint": "$text"}"""
+                it.writeText(it.readText().replaceFirst("\"uses\": []", "\"uses\": [$use]"))
+            }
             dir
                 .resolve("automation/operations.ttrm")
                 .appendText("\ndef role ops { resolve: keycloak_group \"hartland-ops\" }\n")
@@ -168,6 +175,35 @@ class ApproveAllSpec :
             }
         }
 
+        "what a called workflow uses is asked for, approved by the script, and needed" {
+            served { r ->
+                val descriptor = descriptor()
+                val first = descriptor.workflows().single { it.text("deployment") == "ask_deep" }
+                first.getValue("asks").jsonArray.map {
+                    it.jsonObject.let { a ->
+                        "${a.text("kind")} ${a.text("object")}"
+                    }
+                } shouldBe
+                    listOf(
+                        "workflow ask_first",
+                        "values ask_first",
+                        "workflow answer_only",
+                        "values answer_only",
+                        "recipe release_stock_block",
+                        "values release_stock_block",
+                        "deployment ask_deep",
+                    )
+                seed(descriptor)
+                ask(first, "deep").first shouldBe "202"
+                r.rig.execute(
+                    "UPDATE automation.approvals SET status = 'superseded' WHERE kind = 'recipe' AND object = ?",
+                    "release_stock_block",
+                ) shouldBe 1
+                val (code, detail) = ask(first, "deeper")
+                code to detail?.text("name") shouldBe ("not_approved" to "release_stock_block")
+            }
+        }
+
         "without any one of the approvals it names, a request is refused for that one" {
             served { r ->
                 val descriptor = descriptor()
@@ -205,6 +241,7 @@ private val KEYS =
         HERO to """{"order": 1, "block": 2}""",
         "format_plain" to "{}",
         "names_plain" to """{"order": 1}""",
+        "ask_deep" to """{"outcome": "a", "message": "b"}""",
     )
 
 private val DEPLOYMENTS =
@@ -213,6 +250,8 @@ private val DEPLOYMENTS =
     def grant { who: role.order_desk, workflow: trailing_names, as: identity.automation_decider }
     def deployment format_plain { workflow: format_release, run_as: identity.automation_decider }
     def deployment names_plain { workflow: trailing_names, run_as: identity.automation_decider }
+    def grant { who: role.order_desk, workflow: ask_first, as: identity.automation_decider }
+    def deployment ask_deep { workflow: ask_first, run_as: identity.automation_decider }
     def deployment pick_payment { recipe: release_payment_block, run_as: identity.automation_decider }
     """.trimEnd()
 

@@ -47,6 +47,7 @@ import org.tatrman.automation.api.followingBundle
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.refusingWhile
 import org.tatrman.automation.api.requestRoutes
+import org.tatrman.automation.api.whyRoutes
 import org.tatrman.automation.workflow.Admission
 import org.tatrman.automation.workflow.AdmissionRefusals
 import org.tatrman.automation.workflow.CallDefaults
@@ -57,6 +58,7 @@ import org.tatrman.automation.workflow.QueryCall
 import org.tatrman.automation.workflow.ServedAdmission
 import org.tatrman.automation.workflow.ServedWorkflows
 import org.tatrman.automation.workflow.ServicePerformers
+import org.tatrman.automation.workflow.WhyNot
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.WorkflowRuns
 import org.tatrman.automation.workflow.Workflows
@@ -257,6 +259,7 @@ fun Application.module(
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
     val query = GrpcQueryRun(automation.door.queryUrl)
     val door = QueryDoor(query, automation.door.routes.toMap(), tokens, automation.door.writeRoutes)
+    val decisions = Decisions(door, automation.query.maxLimit, automation.staging.maxOutputBytes)
     val performers =
         ServicePerformers(
             QueryCall(
@@ -268,11 +271,7 @@ fun Application.module(
             ),
             CallDefaults(automation.calls.defaultRetry, automation.workflow.longestStep),
             if (automation.verdictSink == VerdictSink.DIRECT) {
-                DecideStep(
-                    Decisions(door, automation.query.maxLimit, automation.staging.maxOutputBytes),
-                    staging,
-                    automation.workflow.longestStep,
-                )
+                DecideStep(decisions, staging, automation.workflow.longestStep)
             } else {
                 null
             },
@@ -365,6 +364,11 @@ fun Application.module(
                 RunStatusReader(ledger),
                 ProtocolRecorder(ledger),
                 automation.budgets.displayRows,
+                automation.ops.roles,
+            )
+            whyRoutes(
+                WhyNot(db.getDataSource(), bundles::bundle, decisions, automation.workflow.longestStep),
+                ProtocolRecorder(ledger),
                 automation.ops.roles,
             )
             devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)

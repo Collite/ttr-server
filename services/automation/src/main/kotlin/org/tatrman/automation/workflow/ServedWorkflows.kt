@@ -56,7 +56,11 @@ class ServedWorkflows(
     private val bundles: Bundles,
     private val performers: Performers,
 ) : Workflows {
-    override fun all(): List<Workflow> = bundles.served?.workflows().orEmpty()
+    /** With the process of a single recipe, which is there before any bundle is. */
+    override fun all(): List<Workflow> = listOf(SingleRecipe.workflow(null)) + bundles.served?.workflows().orEmpty()
+
+    /** Nobody asks for it by its name: a recipe is asked for by its own. */
+    override fun named(name: String): Workflow? = bundles.served?.workflows()?.firstOrNull { it.name == name }
 
     override fun step(
         run: UUID,
@@ -64,7 +68,17 @@ class ServedWorkflows(
         activity: String,
     ): Step? {
         val bundle = pinned(run)
-        val (piece, step) = bundle.stepAt(processKey, activity) ?: return null
+        val (piece, step) =
+            (
+                if (processKey ==
+                    SingleRecipe.PROCESS
+                ) {
+                    recipe(run, bundle, activity)
+                } else {
+                    bundle.stepAt(processKey, activity)
+                }
+            )
+                ?: return null
         val bound = performers.within(bundle)
         val performer = bound.of(step.kind)
         // The load refuses a call that does not say it; should one come here, it is not repeated.
@@ -100,6 +114,23 @@ class ServedWorkflows(
             ?.second
             ?.workflow
             ?.processKey
+
+    /** The one step of a run of a single recipe; the run's row says which recipe, and whether it has a key. */
+    private fun recipe(
+        run: UUID,
+        bundle: Bundle,
+        activity: String,
+    ): Pair<LoadedPiece, WorkflowStep>? {
+        val (name, keyed) =
+            EngineInternals
+                .connection()
+                .query("SELECT recipe, key <> '{}'::jsonb FROM automation.runs WHERE id = ?", run) {
+                    it.getString(1) to it.getBoolean(2)
+                }.single()
+        val recipe = checkNotNull(bundle.pieces[name]) { "the bundle ${bundle.id} has no recipe $name" }
+        val piece = SingleRecipe.of(recipe, keyed)
+        return piece.stepAt(SingleRecipe.PROCESS, activity)?.let { piece to it }
+    }
 
     /** Read on the engine's connection: the run's row may not have been committed yet. */
     private fun pinned(run: UUID): Bundle {
