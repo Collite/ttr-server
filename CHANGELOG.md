@@ -16,6 +16,16 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`query`, `dispatch` and `automation`: an answer between the services may have 32 MiB, no longer 4.** Their clients refused every answer
+  over 4 MiB, although the servers take 32: a read with wide rows failed, and a large write of verdicts too, after it had been
+  committed. The clients now take what the service's own `grpc.max-message-size-bytes` says. `automation` has that setting too
+  (`AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES`, in the chart `grpc.maxMessageSizeBytes`). **Update the three together**, and look at their
+  memory: each holds a whole answer while it is under way. More in the
+  [reference](docs/reference/units/automation.md#the-size-of-a-message).
+- **`automation`: what is too large says so, and is not tried again.** A step whose request or answer is over the limit fails at once, and the
+  message names the size; until now a write of verdicts was sent again until the step's time was over. A `decide` whose verdicts
+  need more than half of a message to be replaced fails before anything is sent. `POST /automation/query` has the new code
+  `message-too-large`.
 - **`automation`: the verdicts of a workflow go to the model's verdict table.** With `verdicts.sink: door`, the default, a workflow with a
   `decide` is no longer answered `501`: its verdicts are written through `query`, as the run's identity, to the table of
   `<recipe>_verdict`, which the service creates. It needs a read and a write route for that storage
