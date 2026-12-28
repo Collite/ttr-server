@@ -123,6 +123,7 @@ class ValuesSpec :
             ValuePerformers.of(step.kind).perform(piece, step, StepCall(UUID.randomUUID(), "fetch/amount", 1)) shouldBe
                 StepAnswer.Failed(
                     "a step of a called workflow cannot read values yet",
+                    FailureCode.OWN,
                     JsonObject(mapOf("inputs" to JsonObject(emptyMap()))),
                 )
         }

@@ -30,10 +30,12 @@ import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.requestRoutes
+import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.journal.Journal
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.mcp.identity.HttpJwksKeySource
@@ -176,6 +178,45 @@ class CancelSpec :
                     val result = rig.sealed(run)
                     result.failure() shouldBe cancelledAt("release")
                     result["effects"].toString() shouldBe "[]"
+                }
+            }
+        }
+
+        "what a step failed with, a text from outside in it, is in nothing that the client of a cancelled run reads" {
+            val step = write()
+            val words = listOf("db1.internal", "UNAVAILABLE", "step-broken")
+            for (late in listOf(false, true)) {
+                for (thrown in listOf(false, true)) {
+                    waitingRun { rig, run ->
+                        val journal = Journal(rig.db, "replica-0", rig.pause)
+                        journal.enter(run, "release", step, "i")
+                        if (thrown) {
+                            journal.broke(run, "release", IllegalStateException("db1.internal is away"), lost = 1)
+                        } else {
+                            val away = StepAnswer.Failed("db1.internal is away", FailureCode.of("UNAVAILABLE"))
+                            journal.finish(run, "release", step, 1, away)
+                        }
+                        api(rig) {
+                            val read = mutableListOf(post("/$run/cancel").bodyAsText())
+                            if (late) {
+                                rig.expire(run)
+                                Sealing(rig.db).seal(run, "deadline", null)
+                            } else {
+                                Sealing(rig.db).seal(run, "step", "release")
+                            }
+                            for (path in listOf("/$run", "?requestId=r")) read += get(path).bodyAsText()
+                            for (path in listOf("/$run/cancel", "/cancel?requestId=r")) read += post(path).bodyAsText()
+                            withClue("late: $late, thrown: $thrown") {
+                                val failure = rig.result(run)!!.getValue("failure").jsonObject
+                                failure.text("kind") shouldBe "cancelled"
+                                failure.text("message") shouldBe "the run was cancelled"
+                                read.filter { body -> words.any { it in body } } shouldBe emptyList()
+                                // The operator still finds it.
+                                rig.rows("SELECT error FROM automation.effects") { it.getString(1) } shouldBe
+                                    listOf("db1.internal is away")
+                            }
+                        }
+                    }
                 }
             }
         }

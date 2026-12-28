@@ -166,7 +166,7 @@ class Staging private constructor(
             try {
                 store.putIfAbsent(path, bytes)
             } catch (e: StagingRefused) {
-                throw StagingRefused("the output of step $island cannot be staged: ${e.message}", e)
+                throw StagingRefused("the output of step $island cannot be staged: ${e.message}", e, e.tooLarge)
             }
             currentCoroutineContext().ensureActive()
             val output = RunOutput(run, island, port, table.rows.size.toLong(), bytes.size.toLong(), path, hash(bytes))

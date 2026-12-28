@@ -28,6 +28,8 @@ import java.util.UUID
 /** Something is wrong with a value, and will be the next time too: the step or the end that reads it fails. */
 internal class ValueException(
     message: String,
+    /** Not [FailureCode.OWN] when the message names what the installation has set up: the caller reads the code's sentence. */
+    val code: FailureCode,
 ) : Exception(message)
 
 /** The type of one value, as the JSON schemas of a manifest write it. */
@@ -53,7 +55,8 @@ internal enum class ValueType(
     /** What the database is given for [value]. */
     fun bound(value: JsonElement): Any? {
         if (value == JsonNull) return null
-        val content = (value as? JsonPrimitive)?.content ?: throw ValueException("it is no single value")
+        val content =
+            (value as? JsonPrimitive)?.content ?: throw ValueException("it is no single value", FailureCode.OWN)
         return try {
             when (this) {
                 INTEGER -> BigDecimal(content).longValueExact()
@@ -67,7 +70,7 @@ internal enum class ValueType(
         } catch (e: ValueException) {
             throw e
         } catch (_: RuntimeException) {
-            throw ValueException("it is no ${format ?: type}")
+            throw ValueException("it is no ${format ?: type}", FailureCode.OWN)
         }
     }
 
@@ -75,14 +78,18 @@ internal enum class ValueType(
     private fun decimal(content: String): BigDecimal {
         val number = BigDecimal(content).let { if (it.scale() < 0) it.setScale(0) else it }
         if (maxOf(number.precision(), number.scale()) > MAX_DIGITS) {
-            throw ValueException("it has more than $MAX_DIGITS digits")
+            throw ValueException("it has more than $MAX_DIGITS digits", FailureCode.OWN)
         }
         return number
     }
 
     /** The nearest one. Beyond the largest there is none, and the conversion would say infinity. */
     private fun float(content: String): Double =
-        content.toDouble().also { if (!it.isFinite()) throw ValueException("it is beyond what a float holds") }
+        content.toDouble().also {
+            if (!it.isFinite()) {
+                throw ValueException("it is beyond what a float holds", FailureCode.OWN)
+            }
+        }
 
     companion object {
         private const val MAX_DIGITS = 38
@@ -186,7 +193,7 @@ internal object RunValues {
                     ) { path to json(it.getString(1)) }
                 }.toMap()
         return references.associateWith { ref ->
-            if (ref.type == null) throw ValueException("the manifest declares no value ${ref.text}")
+            if (ref.type == null) throw ValueException("the manifest declares no value ${ref.text}", FailureCode.OWN)
             ref.read(if (ref.path == null) request else outputs[ref.path])
         }
     }
@@ -210,7 +217,7 @@ internal object Expressions {
                     JdbcTables.query(c, "SELECT $expression", inputs)
                 } catch (e: SQLException) {
                     // Behind an empty line the database repeats the statement.
-                    throw ValueException(e.message.orEmpty().substringBefore("\n\n"))
+                    throw ValueException(e.message.orEmpty().substringBefore("\n\n"), FailureCode.OWN)
                 }
             json(answer.rows.single().single())
         }
@@ -226,12 +233,12 @@ internal object Expressions {
                 if (value.isFinite()) {
                     JsonPrimitive(value)
                 } else {
-                    throw ValueException("the expression gives $value, which is no number")
+                    throw ValueException("the expression gives $value, which is no number", FailureCode.OWN)
                 }
             is LocalDate -> JsonPrimitive(value.toString())
             is LocalDateTime -> JsonPrimitive(value.toInstant(ZoneOffset.UTC).toString())
             is String -> JsonPrimitive(value)
-            else -> throw ValueException("the expression gives a value of a type that no text has")
+            else -> throw ValueException("the expression gives a value of a type that no text has", FailureCode.OWN)
         }
 
     private val ONE_THREAD = Properties().apply { setProperty("threads", "1") }
