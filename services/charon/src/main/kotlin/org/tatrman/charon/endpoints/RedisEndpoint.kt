@@ -3,22 +3,27 @@ package org.tatrman.charon.endpoints
 
 import org.tatrman.charon.core.CommitUnknownException
 import org.tatrman.charon.core.Integrity
+import org.tatrman.charon.core.LineRoom
 import org.tatrman.charon.core.LocationKind
 import org.tatrman.charon.core.Source
 import org.tatrman.charon.core.Target
 import org.tatrman.charon.core.WriteRefusedException
+import org.tatrman.charon.core.isOutOfMemory
+import io.lettuce.core.ClientOptions
 import io.lettuce.core.RedisChannelHandler
 import io.lettuce.core.RedisClient
 import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisCommandTimeoutException
 import io.lettuce.core.RedisConnectionStateListener
 import io.lettuce.core.RedisException
+import io.lettuce.core.RedisFuture
 import io.lettuce.core.RedisURI
 import io.lettuce.core.api.StatefulRedisConnection
 import io.lettuce.core.api.sync.RedisCommands
 import io.lettuce.core.codec.ByteArrayCodec
 import io.lettuce.core.output.StatusOutput
 import io.lettuce.core.protocol.CommandType
+import io.lettuce.core.protocol.DecodeBufferPolicies
 import io.lettuce.core.resource.ClientResources
 import io.lettuce.core.resource.NettyCustomizer
 import io.netty.channel.Channel
@@ -31,6 +36,7 @@ import org.tatrman.transfer.v1.DescribeResult
 import org.tatrman.transfer.v1.EvictResult
 import org.tatrman.transfer.v1.RedisEntry
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 private val log = LoggerFactory.getLogger(RedisEndpoint::class.java)
@@ -70,7 +76,18 @@ interface RedisOps {
     fun strlen(key: ByteArray): Long
 
     fun pttl(key: ByteArray): Long
+
+    /** Fails with [RedisSilentException] while Redis lets commands wait without an answer. Costs nothing otherwise. */
+    fun checkAnswers() = Unit
 }
+
+/** Redis did not answer earlier commands in time, and does not answer now. The command was not sent. */
+class RedisSilentException : RedisException("Redis has not answered for a while, nothing was sent to it")
+
+/** Memory ran out before the command was whole, so Redis got nothing of it. */
+class NotSentException(
+    cause: Throwable,
+) : RuntimeException("not sent to Redis: ${cause.message}", cause)
 
 /** The production impl — thin delegates onto Lettuce's sync commands. */
 class LettuceRedisOps internal constructor(
@@ -85,9 +102,11 @@ class LettuceRedisOps internal constructor(
      */
     private val sync: RedisCommands<ByteArray, ByteArray>
         get() {
+            checkAnswers()
             val end = System.nanoTime() + connection.timeout.toNanos()
             while (!connection.isOpen) {
                 if (System.nanoTime() - end > 0) {
+                    silent = true
                     throw RedisCommandTimeoutException("no connection to Redis for ${connection.timeout}")
                 }
                 Thread.sleep(50)
@@ -95,20 +114,62 @@ class LettuceRedisOps internal constructor(
             return connection.sync()
         }
 
+    /** A command has waited its whole time, and Redis has not answered since. */
+    @Volatile
+    private var silent = false
+    private var question: RedisFuture<String>? = null
+
+    /**
+     * When Redis was silent before, it is asked first, for a second at most. Otherwise every large move would wait for
+     * the whole time limit again, and hold its share of the memory while others need it. One question at a time.
+     */
+    override fun checkAnswers() {
+        if (!silent) return
+        val asked =
+            synchronized(this) {
+                question?.takeUnless { it.isDone } ?: if (connection.isOpen) {
+                    connection.async().ping().also { question = it }
+                } else {
+                    null
+                }
+            }
+        val answered =
+            asked != null &&
+                asked.await(SILENCE_CHECK_MILLIS, TimeUnit.MILLISECONDS) &&
+                !asked.toCompletableFuture().isCompletedExceptionally
+        if (!answered) throw RedisSilentException()
+        silent = false
+    }
+
+    private fun <T> watched(ask: RedisCommands<ByteArray, ByteArray>.() -> T): T {
+        val commands = sync
+        try {
+            return commands.ask()
+        } catch (e: RedisCommandTimeoutException) {
+            silent = true
+            throw e
+        }
+    }
+
     /** How often the line to Redis was lost. */
     private val lostLines = AtomicInteger()
+
+    /** Told when the line is lost, and the client's buffers with it. */
+    @Volatile
+    internal var onLineLost: () -> Unit = {}
 
     init {
         connection.addListener(
             object : RedisConnectionStateListener {
                 override fun onRedisDisconnected(connection: RedisChannelHandler<*, *>) {
                     lostLines.incrementAndGet()
+                    onLineLost()
                 }
             },
         )
     }
 
-    override fun get(key: ByteArray): ByteArray? = sync.get(key)
+    override fun get(key: ByteArray): ByteArray? = watched { get(key) }
 
     override fun setBoth(
         key: ByteArray,
@@ -121,25 +182,31 @@ class LettuceRedisOps internal constructor(
         val write = LentWrite(setBothScript.toByteArray(), listOf(key, otherKey), listOf(value, otherValue, ttl))
         val before = lostLines.get()
         try {
-            sync.dispatch(CommandType.EVAL, StatusOutput(ByteArrayCodec.INSTANCE), write)
+            watched { dispatch(CommandType.EVAL, StatusOutput(ByteArrayCodec.INSTANCE), write) }
         } catch (e: RedisCommandExecutionException) {
             if (lostLines.get() == before) throw e
             // Lettuce sends a write without an answer again on the next line. This refusal is the repeat's.
             throw RedisException("the connection was lost during the write, the repeat was refused: ${e.message}", e)
+        } catch (e: Throwable) {
+            write.takeBack()
+            if (write.neverSent && isOutOfMemory(e)) throw NotSentException(e)
+            throw e
         } finally {
             write.takeBack()
         }
     }
 
-    override fun del(vararg keys: ByteArray): Long = sync.del(*keys)
+    override fun del(vararg keys: ByteArray): Long = watched { del(*keys) }
 
-    override fun exists(vararg keys: ByteArray): Long = sync.exists(*keys)
+    override fun exists(vararg keys: ByteArray): Long = watched { exists(*keys) }
 
-    override fun strlen(key: ByteArray): Long = sync.strlen(key)
+    override fun strlen(key: ByteArray): Long = watched { strlen(key) }
 
-    override fun pttl(key: ByteArray): Long = sync.pttl(key)
+    override fun pttl(key: ByteArray): Long = watched { pttl(key) }
 
     internal companion object {
+        private const val SILENCE_CHECK_MILLIS = 1_000L
+
         /**
          * One script and not MULTI: all moves share one connection, and a MULTI would take in other moves' commands.
          *
@@ -209,6 +276,8 @@ class RedisEndpoint(
     parentAllocator: org.apache.arrow.memory.BufferAllocator? = null,
     /** Asked for room for the finished value before it is built. */
     private val reserveFinished: (Long) -> Unit = {},
+    /** Room outside the heap for the client's buffers; `null` counts nothing. */
+    private val line: LineRoom? = null,
 ) : Source,
     Target {
     private val parentAllocator: org.apache.arrow.memory.BufferAllocator =
@@ -229,7 +298,9 @@ class RedisEndpoint(
 
     override fun open(): ArrowStreamReader? {
         val loc = currentLocation ?: error("open() called before setLocation")
-        val value = ops.get(keyOf(loc.key)) ?: return null
+        val key = keyOf(loc.key)
+        val read = { ops.get(key) }
+        val value = (if (line == null) read() else line.forRead(ops.strlen(key), read)) ?: return null
         // Drift guard: a value with no sidecar fingerprint is incomplete.
         // Treat as missing.
         val fp = ops.get(keyOf(fpKey(loc.key))) ?: return null
@@ -241,7 +312,7 @@ class RedisEndpoint(
         )
         // The reader allocates under the move's allocator and is closed by the pipe. No child of its own: it would
         // leak, for a source has no discard hook to close it.
-        return ArrowStreamReader(ReadOnce(value), parentAllocator)
+        return ArrowStreamReader(StoredStream(ReadOnce(value), value.size.toLong()), parentAllocator)
     }
 
     override fun size(): Long? = currentLocation?.let { ops.strlen(keyOf(it.key)) }
@@ -314,12 +385,19 @@ class RedisEndpoint(
         // Value and sidecar appear together, with the same TTL, or not at all.
         // Once the command is sent, only Redis's own refusal proves that nothing
         // was set: Lettuce sends a command that waits for a lost connection later.
+        var sending = false
         try {
-            ops.setBoth(keyOf(r.key), bytes, keyOf(fpKey(r.key)), fp.toByteArray(Charsets.UTF_8), r.ttlSeconds)
+            val send = {
+                sending = true
+                ops.setBoth(keyOf(r.key), bytes, keyOf(fpKey(r.key)), fp.toByteArray(Charsets.UTF_8), r.ttlSeconds)
+            }
+            if (line == null) send() else line.forWrite(bytes.size.toLong(), send)
             log.debug("commit: redis key {} ({} bytes, ttl={}s)", r.key, bytes.size, r.ttlSeconds)
         } catch (e: RedisCommandExecutionException) {
             throw WriteRefusedException(r.key, e)
         } catch (e: Throwable) {
+            // No room for the line: the command never went out.
+            if (!sending || e is NotSentException || e is RedisSilentException) throw e
             throw CommitUnknownException(r.key, e)
         }
         return CommitReceipt(key = r.key)
@@ -390,7 +468,11 @@ class RedisEndpoint(
                             override fun afterChannelInitialized(channel: Channel) = ReplyGuard.addTo(channel)
                         },
                     ).build()
-            return RedisClient.create(resources, RedisURI.create(url))
+            return RedisClient.create(resources, RedisURI.create(url)).apply {
+                // By default the client drops what it has read only when that fills three quarters of its buffer. After many
+                // small answers a large one would so make the buffer almost twice as large as LineRoom counts.
+                options = ClientOptions.builder().decodeBufferPolicy(DecodeBufferPolicies.always()).build()
+            }
         }
 
         /** The sidecar key for a value's schema fingerprint. */

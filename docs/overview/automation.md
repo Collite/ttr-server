@@ -58,7 +58,8 @@ flowchart LR
 ## Past runs
 
 The ledger keeps runs permanently and protocols for 400 days by default. The subject that opened a run reads its status,
-protocol, batch and stored route rows; staged outputs are released an hour after close, or 24 hours after start.
+batch and stored route rows. Its protocol is read by operators only, callers with a role in `ops.roles`. Staged outputs
+are released an hour after close, or 24 hours after start.
 
 Run statuses: `open`, `running`, `evaluated`, `waiting`, `closed`, `failed`, `abandoned`. A run that an older
 version left open is marked `abandoned` after its budget plus two minutes. A run that an older version left `waiting`

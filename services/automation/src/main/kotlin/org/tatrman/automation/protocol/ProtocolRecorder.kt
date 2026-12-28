@@ -11,10 +11,11 @@ import org.tatrman.automation.api.scalar
 import kotlinx.serialization.json.JsonElement
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
-import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.api.protocolNotAvailable
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.RunOutput
+import org.tatrman.automation.ledger.WorkflowRunProtocol
 import org.tatrman.automation.runner.BoundValue
 import java.util.UUID
 
@@ -85,23 +86,23 @@ class ProtocolRecorder(
         step: IslandExecution,
     ) = ledger.putOutput(output, step)
 
-    suspend fun read(
-        run: UUID,
-        caller: Caller,
-    ): ProtocolDocument = readOwned { ledger.readProtocol(run, caller.sub) }
+    /** The protocol of any run: the route asks the caller's role before it comes here. */
+    suspend fun read(run: UUID): ProtocolDocument = readKnown { ledger.readProtocol(run) }
 
-    internal suspend fun isGetExpired(
-        run: UUID,
-        caller: Caller,
-    ): Boolean = readOwned { ledger.isProtocolGetExpired(run, caller.sub) }
+    internal suspend fun isGetExpired(run: UUID): Boolean = readKnown { ledger.isProtocolGetExpired(run) }
 
-    private suspend fun <T> readOwned(read: () -> T): T =
+    private suspend fun <T> readKnown(read: () -> T): T =
         withContext(Dispatchers.IO) {
             try {
                 read()
             } catch (_: NoSuchRun) {
-                // Unknown, legacy-unowned and other subjects' handles are deliberately indistinguishable.
-                throw AutomationException(ErrorCode.IDENTITY, "the protocol is not available to this caller")
+                // The same answer as to a caller without the role.
+                throw protocolNotAvailable()
+            } catch (_: WorkflowRunProtocol) {
+                throw AutomationException(
+                    ErrorCode.PROTOCOL_NOT_SERVED,
+                    "the protocol of a workflow run is not served yet",
+                )
             }
         }
 

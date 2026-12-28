@@ -446,6 +446,7 @@ class CharonMoveExecutorSpec :
         "Materialize(seaweed -> redis) reads from S3 and writes to Redis with the sidecar fingerprint" {
             val s3 = mockk<S3Client>(relaxed = false)
             val ops = mockk<org.tatrman.charon.endpoints.RedisOps>(relaxed = false)
+            every { ops.checkAnswers() } returns Unit
             val ipcBytes = ArrowStreamReaderFixture.serializeIpc(schema, listOf(sourceRoot), alloc)
             val getResp = GetObjectResponse.builder().build()
             every { s3.getObject(any<GetObjectRequest>()) } returns
@@ -508,6 +509,7 @@ class CharonMoveExecutorSpec :
         "Materialize(redis -> seaweed) reads from Redis and writes to S3 with temp-key atomicity" {
             val s3 = mockk<S3Client>(relaxed = false)
             val ops = mockk<org.tatrman.charon.endpoints.RedisOps>(relaxed = false)
+            every { ops.checkAnswers() } returns Unit
             // The Redis source returns real Arrow IPC bytes (the
             // same shape as the seaweed-only happy-path test), so
             // the pipe's ArrowStreamReader can parse them and the
@@ -563,6 +565,7 @@ class CharonMoveExecutorSpec :
             // value exceeds the cap, and **no `SET`** may fire.
             val s3 = mockk<S3Client>(relaxed = true)
             val ops = mockk<org.tatrman.charon.endpoints.RedisOps>(relaxed = false)
+            every { ops.checkAnswers() } returns Unit
             val ipcBytes = ArrowStreamReaderFixture.serializeIpc(schema, listOf(sourceRoot), alloc)
             every { s3.getObject(any<GetObjectRequest>()) } returns
                 ResponseInputStream(
@@ -608,6 +611,7 @@ class CharonMoveExecutorSpec :
         "Copy(redis X -> redis X) is a same-location no-op: PTTL/sidecar readback, no SET" {
             val s3 = mockk<S3Client>(relaxed = true)
             val ops = mockk<org.tatrman.charon.endpoints.RedisOps>(relaxed = false)
+            every { ops.checkAnswers() } returns Unit
             every { ops.get("k:schema-fp".toByteArray(Charsets.UTF_8)) } returns "fp".toByteArray()
             every { ops.strlen("k".toByteArray(Charsets.UTF_8)) } returns 99L
             val executor = CharonMoveExecutor(s3, ops)
@@ -637,6 +641,7 @@ class CharonMoveExecutorSpec :
         "Evict(redis) returns existed=true and DELs both keys" {
             val s3 = mockk<S3Client>(relaxed = true)
             val ops = mockk<org.tatrman.charon.endpoints.RedisOps>(relaxed = false)
+            every { ops.checkAnswers() } returns Unit
             every { ops.exists("k".toByteArray(Charsets.UTF_8)) } returns 1L
             every { ops.del("k".toByteArray(Charsets.UTF_8), "k:schema-fp".toByteArray(Charsets.UTF_8)) } returns 2L
             val executor = CharonMoveExecutor(s3, ops)
@@ -657,6 +662,7 @@ class CharonMoveExecutorSpec :
         "Describe(redis) returns exists=true with fingerprint + size + expires_at" {
             val s3 = mockk<S3Client>(relaxed = true)
             val ops = mockk<org.tatrman.charon.endpoints.RedisOps>(relaxed = false)
+            every { ops.checkAnswers() } returns Unit
             val fp = "deadbeef"
             every { ops.exists("k".toByteArray(Charsets.UTF_8)) } returns 1L
             every { ops.get("k:schema-fp".toByteArray(Charsets.UTF_8)) } returns fp.toByteArray()

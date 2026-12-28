@@ -315,7 +315,8 @@ class RouteHistorySpec :
                     val batchBefore = page("$base/batch", token)
                     val closeBefore = runtime.closer.close(id, f.caller)
                     statusBefore["routeHistory"] shouldBe JsonPrimitive("expired")
-                    client.get("$base/protocol") { bearerAuth(token) }.status shouldBe HttpStatusCode.Gone
+                    val operator = realm.person(username = "operator", roles = listOf("ops"))
+                    client.get("$base/protocol") { bearerAuth(operator) }.status shouldBe HttpStatusCode.Gone
                     page(base, token) shouldBe statusBefore
                     page("$base/batch", token) shouldBe batchBefore
                     runtime.closer.close(id, f.caller) shouldBe closeBefore
@@ -608,7 +609,7 @@ internal fun routeApi(
         install(Authentication) { AutomationBearerProvider.register(this, verifier) }
         routing {
             authenticate(AUTOMATION_AUTH) {
-                durableRunRoutes(runtime.status, runtime.protocol, displayRows = 200)
+                durableRunRoutes(runtime.status, runtime.protocol, displayRows = 200, protocolRoles = setOf("ops"))
                 drivenRuns(runtime)
             }
         }

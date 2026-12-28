@@ -293,6 +293,7 @@ class DraftValuesPreviewSpec :
                     val role = "hartland-ops"
                     val owner = realm.person(roles = listOf(role))
                     val stranger = realm.person(roles = listOf(role), subject = "other-maya")
+                    val operator = realm.person(username = "operator", roles = listOf("ops"))
                     testApplication {
                         application {
                             install(ContentNegotiation) { json() }
@@ -312,7 +313,12 @@ class DraftValuesPreviewSpec :
                             routing {
                                 authenticate(AUTOMATION_AUTH) {
                                     drivenRuns(runtime)
-                                    durableRunRoutes(runtime.status, runtime.protocol, displayRows = 200)
+                                    durableRunRoutes(
+                                        runtime.status,
+                                        runtime.protocol,
+                                        displayRows = 200,
+                                        protocolRoles = setOf("ops"),
+                                    )
                                     descriptorRoutes(
                                         DescriptorSources(
                                             bundles,
@@ -426,7 +432,10 @@ class DraftValuesPreviewSpec :
                         decideAndClose(result.runId).verdict.none shouldBe 1L
 
                         suspend fun readProtocol(): JsonObject {
-                            val response = client.get("/automation/runs/${result.runId}/protocol") { bearerAuth(owner) }
+                            val response =
+                                client.get(
+                                    "/automation/runs/${result.runId}/protocol",
+                                ) { bearerAuth(operator) }
                             response.status shouldBe HttpStatusCode.OK
                             return Json.parseToJsonElement(response.bodyAsText()).jsonObject
                         }
