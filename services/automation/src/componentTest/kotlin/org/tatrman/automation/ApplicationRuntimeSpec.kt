@@ -15,6 +15,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.string.shouldContain
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
@@ -60,6 +61,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import kotlin.io.path.readText
@@ -481,6 +483,8 @@ class ApplicationRuntimeSpec :
             try {
                 val head = f.previewColumn(branch)
                 val verifier = realm.service(clientId = "change-verifier")
+                val serviceProof = AtomicReference<ChangePreviewProof?>()
+                lateinit var serving: String
                 val proof =
                     ChangePreviewProof(
                         "00000000-0000-0000-0000-000000000001",
@@ -506,7 +510,20 @@ class ApplicationRuntimeSpec :
                 authority.createContext("/internal/change-preview/authorize") { call ->
                     val request = Json.parseToJsonElement(call.requestBody.readBytes().decodeToString()).jsonObject
                     val person = request["person"]?.jsonObject
-                    if (call.requestHeaders.getFirst("Authorization") == "Bearer $verifier" &&
+                    val creator =
+                        buildJsonObject {
+                            put("issuer", TestRealm.ISSUER)
+                            put("subject", "sub-maya")
+                        }
+                    val ofService = serviceProof.get()
+                    if (ofService != null && request["fullRef"] == JsonPrimitive(ofService.fullRef)) {
+                        val answer = Json.encodeToJsonElement(ofService).jsonObject
+                        when (person) {
+                            null -> call.json(200, JsonObject(answer + ("creator" to creator)).toString())
+                            creator -> call.json(200, answer.toString())
+                            else -> call.json(403, "{}")
+                        }
+                    } else if (call.requestHeaders.getFirst("Authorization") == "Bearer $verifier" &&
                         request["repositoryId"] == JsonPrimitive(proof.repositoryId) &&
                         request["fullRef"] == JsonPrimitive(proof.fullRef) &&
                         person?.get("issuer") == JsonPrimitive(TestRealm.ISSUER) &&
@@ -560,9 +577,42 @@ class ApplicationRuntimeSpec :
                     namedRequests.size shouldBe 0
                     columns() shouldBe before
                     // Force a new served commit, so the check exercises DDL rather than the same-commit shortcut.
-                    f.changeVerdictCatalog { it + "\n// served refresh after preview\n" }
+                    serving = f.changeVerdictCatalog { it + "\n// served refresh after preview\n" }
                     client.post("/automation/refresh") { bearerAuth(operator) }.status shouldBe HttpStatusCode.OK
                     columns() shouldBe before
+                }
+
+                val second = "model/maya/2"
+                serviceProof.set(
+                    proof.copy(
+                        changeId = "00000000-0000-0000-0000-000000000002",
+                        fullRef = "refs/heads/$second",
+                        head = f.previewColumn(second),
+                    ),
+                )
+                f.api(
+                    previewAuthorityOrigin = origin,
+                    previewTokenUrl = tokenUrl,
+                    extraConfig = """automation.previews.refreshRoles = "analysts"""",
+                    serving = serving,
+                ) { _ ->
+                    val studio = realm.service(clientId = "studio", roles = listOf("analysts"))
+                    val maya = realm.person(roles = emptyList())
+
+                    suspend fun previews(token: String) =
+                        Json
+                            .parseToJsonElement(client.get("/automation/") { bearerAuth(token) }.bodyAsText())
+                            .jsonObject
+                            .getValue("previews")
+                            .jsonArray
+                            .map { it.jsonObject["branch"] }
+                    client.post("/automation/refresh?branch=$second") { bearerAuth(operator) }.status shouldBe
+                        HttpStatusCode.Forbidden
+                    client.post("/automation/refresh") { bearerAuth(studio) }.status shouldBe HttpStatusCode.Forbidden
+                    client.post("/automation/refresh?branch=$second") { bearerAuth(studio) }.status shouldBe
+                        HttpStatusCode.OK
+                    previews(maya) shouldContain JsonPrimitive(second)
+                    previews(studio) shouldBe emptyList()
                 }
             } finally {
                 restoreProperty("javax.net.ssl.trustStore", previousTrustStore)
@@ -1038,6 +1088,8 @@ private class ApplicationRuntimeFixture(
         extraConfig: String = "",
         /** The service's own loader, which passes the recipes of the fixture over. */
         asShipped: Boolean = false,
+        /** The commit that is served once the service is up. */
+        serving: String = commit,
         block: suspend ApplicationTestBuilder.(Application) -> Unit,
     ) {
         val db = LedgerTestDb.db
@@ -1115,7 +1167,7 @@ private class ApplicationRuntimeFixture(
                 withTimeout(15_000) {
                     while (true) {
                         val health = client.get("/automation/health").bodyAsText()
-                        if (health.contains(commit)) break
+                        if (health.contains(serving)) break
                         delay(20)
                     }
                 }

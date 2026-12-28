@@ -38,10 +38,16 @@ data class ChangePreviewProof(
 private data class ChangePreviewRequest(
     val repositoryId: String,
     val fullRef: String,
-    val person: PreviewPerson,
+    val person: PreviewPerson? = null,
     val expectedHead: String? = null,
     val expectedChangeId: String? = null,
     val expectedRevision: Long? = null,
+)
+
+/** Only the answer to a question without a person has it. */
+@Serializable
+private data class ChangePreviewCreator(
+    val creator: PreviewPerson? = null,
 )
 
 fun interface ChangePreviewAuthority {
@@ -50,6 +56,9 @@ fun interface ChangePreviewAuthority {
         fullRef: String,
         expected: ChangePreviewProof?,
     ): ChangePreviewProof
+
+    /** The person who made the Change of [fullRef] and may preview it, and the proof: for a service that asks for them. */
+    fun creatorOf(fullRef: String): SharedPreview = previewUnavailable()
 }
 
 internal val changeBranch = Regex("model/[a-z0-9]+(?:-[a-z0-9]+)*/[1-9][0-9]*")
@@ -86,6 +95,33 @@ class StudioChangePreviewAuthority(
         fullRef: String,
         expected: ChangePreviewProof?,
     ): ChangePreviewProof {
+        val proof =
+            proofOf(
+                ask(
+                    ChangePreviewRequest(
+                        repositoryId,
+                        fullRef,
+                        person,
+                        expected?.head,
+                        expected?.changeId,
+                        expected?.entitlementRevision,
+                    ),
+                ),
+                fullRef,
+            )
+        if (expected != null && proof != expected) previewChanged()
+        return proof
+    }
+
+    override fun creatorOf(fullRef: String): SharedPreview {
+        val answer = ask(ChangePreviewRequest(repositoryId, fullRef))
+        val proof = proofOf(answer, fullRef)
+        val creator =
+            read<ChangePreviewCreator>(answer).creator?.takeIf { it.issuer.isNotBlank() && it.subject.isNotBlank() }
+        return SharedPreview(creator ?: previewForbidden(), proof)
+    }
+
+    private fun ask(question: ChangePreviewRequest): String {
         val start = System.nanoTime()
         val response =
             try {
@@ -100,18 +136,7 @@ class StudioChangePreviewAuthority(
                         .header("Authorization", "Bearer $token")
                         .header("Content-Type", "application/json")
                         .POST(
-                            HttpRequest.BodyPublishers.ofString(
-                                Json.encodeToString(
-                                    ChangePreviewRequest(
-                                        repositoryId,
-                                        fullRef,
-                                        person,
-                                        expected?.head,
-                                        expected?.changeId,
-                                        expected?.entitlementRevision,
-                                    ),
-                                ),
-                            ),
+                            HttpRequest.BodyPublishers.ofString(Json.encodeToString(question)),
                         ).build()
                 val pending = http.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                 try {
@@ -133,12 +158,21 @@ class StudioChangePreviewAuthority(
             409 -> previewChanged()
             else -> previewUnavailable()
         }
-        val proof =
-            try {
-                Json.decodeFromString<ChangePreviewProof>(response.body())
-            } catch (_: IllegalArgumentException) {
-                previewUnavailable()
-            }
+        return response.body()
+    }
+
+    private inline fun <reified T> read(answer: String): T =
+        try {
+            answers.decodeFromString<T>(answer)
+        } catch (_: IllegalArgumentException) {
+            previewUnavailable()
+        }
+
+    private fun proofOf(
+        answer: String,
+        fullRef: String,
+    ): ChangePreviewProof {
+        val proof = read<ChangePreviewProof>(answer)
         val id = runCatching { UUID.fromString(proof.changeId).toString() }.getOrNull()
         if (proof.repositoryId != repositoryId ||
             proof.fullRef != fullRef ||
@@ -148,7 +182,11 @@ class StudioChangePreviewAuthority(
         ) {
             previewUnavailable()
         }
-        if (expected != null && proof != expected) previewChanged()
         return proof
+    }
+
+    private companion object {
+        /** A field of the answer that is not known here is passed over. */
+        val answers = Json { ignoreUnknownKeys = true }
     }
 }

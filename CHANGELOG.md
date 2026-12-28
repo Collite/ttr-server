@@ -19,6 +19,14 @@ outside this repo could notice is in.
 - **`automation`: the loader checks a workflow's file against the forms the compiler writes, and its key against its content.** A
   commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
   [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
+- **`automation`: a preview's refresh can have roles of its own, and a service can refresh a preview for the person who made
+  the change.** The new `previews.refreshRoles` (`AUTOMATION_PREVIEWS_REFRESH_ROLES`, in the chart
+  `automation.previews.refreshRoles`) says who may call `POST /automation/refresh?branch=…`; `auth.refreshRoles` then gates the served
+  bundle alone. Unset, the roles of `auth.refreshRoles` refresh both, as before. With a service's token, until now always
+  `403 refresh-forbidden`, the preview authority is asked whose the change is, and the preview is that person's; the service
+  cannot read it. It needs a preview authority that answers a question without a `person`. A field of its answer that the
+  service does not know no longer fails the refresh. **The person whose preview it is now sees and uses it without a refresh
+  role**; until now that asked one too. More in the [reference](docs/reference/units/automation.md#who-refreshes-what).
 - **`automation`: a workflow can write, by a stored procedure.** A `call` of an operation of the kind `procedure` is no longer answered
   `501` when it writes. It goes through `query`, where the policy decides; the result's `effects` say what became of it. **Set
   `AUTOMATION_DOOR_PROCEDURE_ROUTES`** (in the chart `door.procedureRoutes`) for each database that is written to: without an entry
