@@ -158,6 +158,8 @@ data class DoorCall(
     /** `<run id>/<step path>`. */
     val correlationId: String,
     val timeout: Duration,
+    /** The output parameter that holds the code; null = the procedure's return value. */
+    val codeOut: String? = null,
 )
 
 /** Everything that is not provably one of the others is a [NoAnswer]. */
