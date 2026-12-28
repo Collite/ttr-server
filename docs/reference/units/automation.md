@@ -758,7 +758,9 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
 16 MiB, comes first.
 
 - **Raise it in all of these services or in none.** The smallest of them holds. In `automation` it is
-  `AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES`; in `worker-polars` the key is `grpc.max-message-bytes`.
+  `AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES`. The other services have no environment variable for it: there it is set in the
+  configuration file, or for a JVM service as a system property (`-Dgrpc.max-message-size-bytes=…` in `JAVA_TOOL_OPTIONS`). In
+  `worker-polars` the key is `grpc.max-message-bytes`.
 - **It costs memory.** Each of the services holds a whole message, often more than once, for each answer that is under way.
 - **Two clients keep the library's 4 MiB:** the workers' for `translate`, which carries one statement or one row at a time, and
   `automation`'s for `metadata`, which asks for the model's version. Neither carries a set of rows.
