@@ -207,8 +207,15 @@ class PreviewRefreshSpec :
                         previews(other).shouldBeEmpty()
                         described(other, id).status shouldBe HttpStatusCode.NotFound
                     }
-                    val others = listOf(MAYA_CALLER.copy(kind = TokenKind.SERVICE), MAYA_CALLER.copy(sub = "sub-olga"))
+                    val others =
+                        listOf(
+                            MAYA_CALLER.copy(kind = TokenKind.SERVICE),
+                            MAYA_CALLER.copy(sub = "sub-olga"),
+                            MAYA_CALLER.copy(issuer = null),
+                            MAYA_CALLER.copy(issuer = " "),
+                        )
                     for (other in others) {
+                        it.bundles.visiblePreviews(other).shouldBeEmpty()
                         shouldThrow<AutomationException> { it.bundles.previewAccess(id, other) }.code shouldBe
                             ErrorCode.BUNDLE_UNKNOWN
                     }
@@ -254,6 +261,19 @@ class PreviewRefreshSpec :
                         it.book.previews().shouldBeEmpty()
                     }
                 }
+            }
+        }
+
+        "a person's token without an issuer is nobody's, and is not taken for a service's" {
+            ChangeLookup().use { lookup ->
+                val it = PreviewRefreshes(lookup)
+                for (issuer in listOf(null, "", " ")) {
+                    val nobody = MAYA_CALLER.copy(roles = setOf(PREVIEW_ROLE), issuer = issuer)
+                    shouldThrow<AutomationException> { it.bundles.refresh(BRANCH, nobody) }.code shouldBe
+                        ErrorCode.REFRESH_FORBIDDEN
+                }
+                lookup.questions.shouldBeEmpty()
+                it.book.previews().shouldBeEmpty()
             }
         }
 
