@@ -152,8 +152,8 @@ class VerdictTable internal constructor(
                 if (write.rows.size >= readCeiling) {
                     // They could be sent once, and never read back whole and replaced.
                     throw ValueException(
-                        "the recipe ${write.name} gave ${write.rows.size} verdicts, and fewer than $readCeiling " +
-                            "(query.maxLimit) can be kept in its table",
+                        "the recipe ${write.name} gave ${write.rows.size} verdicts, and a decide of $readCeiling " +
+                            "(query.maxLimit) or more is not sent",
                         FailureCode.OWN,
                     )
                 }

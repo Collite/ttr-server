@@ -349,7 +349,8 @@ class VerdictTableSpec :
         "more rows than could be read back are not sent" {
             val full = Rig(ceiling = 2)
             val kept = full.replace(writing(listOf(row(1), row(1, ordinal = 1))))
-            kept.failure!!.message shouldContain "2 verdicts, and fewer than 2 (query.maxLimit) can be kept"
+            kept.failure!!.message shouldContain
+                "gave 2 verdicts, and a decide of 2 (query.maxLimit) or more is not sent"
             kept.outcome() shouldBe "not_written"
             full.door.reads.shouldBeEmpty()
             full.door.writes.shouldBeEmpty()

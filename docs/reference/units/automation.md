@@ -708,9 +708,16 @@ changes its type. Drop or rename the table then.
 - **How a step's rows are replaced.** The service reads the rows that the step has, and one request deletes them and inserts the
   new ones, in one transaction. So a step that is entered again leaves exactly the rows of its last evaluation. A row is deleted only
   as it was read, by its key and its `written_at`.
-- **How many rows.** A step can keep fewer than `query.maxLimit` (10,000) verdict rows: with more they could not be read back whole and
-  replaced. A `decide` that gives that many or more fails before anything is sent. The candidates have the same limit; in a table
-  with `mode: all` one candidate can have several rows.
+- **How many rows: a limit of this version.** The write of a step, and the answer to it, must stay under 4 MiB in each message
+  between the services; `translate` and `validate` send the whole write back to `query`. How many rows that is depends on the columns
+  and on the length of the texts. With the 13 columns of the sample recipe `release_stock_block` it is about 7,300 candidates when a
+  step is entered for the first time, and about 4,800 when it is entered again, because the request then deletes the earlier rows too.
+  - Over the limit nothing is written. The step sends again until its time is over and then fails with `translator_unavailable`, *the
+    translator could not be reached*, although the translator is well.
+  - Between the two numbers the verdicts are stored the first time, and a later entry of the step cannot replace them: it fails, and
+    the earlier rows stay.
+  - A `decide` that gives `query.maxLimit` rows (10,000) or more fails before anything is sent. In a table with `mode: all` one
+    candidate can have several rows.
 - **How long it takes.** With `dispatch` and `worker-postgres` on one machine, a request with 1,000 new rows took 1.8 s, and one that
   replaced 1,000 rows 1.8 s; with 3,000 rows it was 3.4 s and 4.5 s. In that measurement `translate` ran inside the test's process, `query`
   and `validate` took no part, the services logged at DEBUG, and the machine's load was about 3. A deployment takes longer. The step's
