@@ -96,6 +96,20 @@ data class Caller(
     }
 }
 
+/** What this caller may do at one client of the realm (Keycloak: `resource_access`); a realm role is none of these. */
+fun Caller.clientRoles(client: String): Set<String> =
+    JWT
+        .decode(token)
+        .getClaim("resource_access")
+        .asMap()
+        ?.get(client)
+        .let { it as? Map<*, *> }
+        ?.get("roles")
+        .let { it as? List<*> }
+        .orEmpty()
+        .filterIsInstance<String>()
+        .toSet()
+
 /** What the bearer check decided; [Refused.reason] is the verifier's category (`signature`, `expired`, …). */
 sealed interface CallerCheck {
     data class Verified(

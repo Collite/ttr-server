@@ -44,7 +44,7 @@ class ProcedureCall(
         when {
             step.writes != true -> "a procedure that writes nothing cannot be called yet"
             step.approval == "required" -> "nobody can be asked for an approval yet"
-            operation.request != null && request(bundle, operation) == null ->
+            operation.request != null && bundle.rowSchema(operation, operation.request) == null ->
                 "the model does not declare the request ${operation.request} of the operation ${step.operation}"
             else ->
                 Answered.columns(step).keys.firstOrNull { Answered(piece, step, null).type(it) == null }?.let {
@@ -64,8 +64,6 @@ class ProcedureCall(
     ): StepAnswer {
         val key = operation.idempotency?.let { "${call.run}/${call.path}" }
         var inputs: Map<String, JsonElement> = emptyMap()
-        var route: ProcedureRoute? = null
-        var unread: Map<String, String> = emptyMap()
         val c = EngineInternals.connection()
         // A value that cannot be read must not look like a write that may have happened: it is said by the send.
         val prepared =
@@ -81,48 +79,103 @@ class ProcedureCall(
                         val bound = argument(reference, inputs.getValue(name))
                         NamedValue(name, bound.type, bound.value)
                     }
-                val scope = RunScopes.read(c, call.run, bundle)
-                route = routes["${scope.world}/${operation.connection}"]
-                scope to arguments(request(bundle, operation), given, operation.idempotency, key)
+                Prepared(
+                    RunScopes.read(c, call.run, bundle),
+                    arguments(bundle.rowSchema(operation, operation.request), given, operation.idempotency, key),
+                )
             }.onFailure { if (it !is ValueException) throw it }
-        val outcomes = Outcomes(operation.returns, operation.onError)
-        val answered = Answered(piece, step, operation.codeOut())
+        val target =
+            Target(
+                connection = checkNotNull(operation.connection) { "it names no connection" },
+                procedure = checkNotNull(operation.procedure) { "it names no procedure" },
+                code = operation.codeOut(),
+                outcomes = Outcomes(operation.returns, operation.onError),
+                answered = Answered(piece, step, operation.codeOut()),
+            )
+        val sends = Sends(retry, limit, repeatable = step.retryable == true && key != null, write = true)
+        return send(target, prepared, call, key, sends).saying("inputs", JsonObject(inputs))
+    }
+
+    /** The same call where no model names the procedure: its body says what an operation would. */
+    internal fun perform(
+        request: RawRequest,
+        scope: CallScope,
+        call: StepCall,
+        retry: Int,
+        limit: Duration,
+    ): StepAnswer {
+        val key = request.idempotency?.let { "${call.run}/${call.path}" }
+        val target =
+            Target(
+                connection = request.connection,
+                procedure = request.procedure,
+                code = request.code,
+                outcomes = Outcomes(request.returns, request.onError),
+                answered = Answered(request.outs.associate { it.name to DirectValues.type(it.type) }, request.code),
+            )
+        val prepared = Result.success(Prepared(scope, arguments(null, request.args, request.idempotency, key)))
+        return send(target, prepared, call, key, Sends(retry, limit, repeatable = key != null, write = true))
+            .saying("inputs", request.content.getValue("args"))
+    }
+
+    /** What is called, and what its answers mean. */
+    private class Target(
+        val connection: String,
+        val procedure: String,
+        /** The output that is the code; null = the procedure's return value. */
+        val code: String?,
+        val outcomes: Outcomes,
+        val answered: Answered,
+    )
+
+    private class Prepared(
+        val scope: CallScope,
+        val args: List<NamedValue>,
+    )
+
+    private fun send(
+        target: Target,
+        prepared: Result<Prepared>,
+        call: StepCall,
+        key: String?,
+        sends: Sends,
+    ): StepAnswer {
+        var unread: Map<String, String> = emptyMap()
         val answer =
-            Sends(retry, limit, repeatable = step.retryable == true && key != null, write = true)
-                .perform(call.sends(key)) { _, rest ->
-                    val (scope, args) =
-                        prepared.getOrElse {
-                            val e = it as ValueException
-                            return@perform Sent.Final(
-                                StepAnswer.NotSent(checkNotNull(e.message), e.code),
-                                ofThisSend = true,
-                            )
-                        }
-                    val outcome =
-                        send(scope, rest) { identity, check, left ->
-                            DoorCall(
-                                identity = identity,
-                                world = scope.world,
-                                connection = checkNotNull(operation.connection) { "it names no connection" },
-                                procedure = checkNotNull(operation.procedure) { "it names no procedure" },
-                                args = args,
-                                outs = answered.outs,
-                                checkOnly = check,
-                                correlationId = "${call.run}/${call.path}",
-                                timeout = left,
-                                codeOut = operation.codeOut(),
-                            )
-                        }
-                    outcomes.sent(outcome) { outs ->
-                        val read = answered.read(outs, (outcome as? CallOutcome.Returned)?.code)
-                        unread = read.unread
-                        read.output
+            sends.perform(call.sends(key)) { _, rest ->
+                val ready =
+                    prepared.getOrElse {
+                        val e = it as ValueException
+                        return@perform Sent.Final(
+                            StepAnswer.NotSent(checkNotNull(e.message), e.code),
+                            ofThisSend = true,
+                        )
                     }
+                val outcome =
+                    send(ready.scope, rest) { identity, check, left ->
+                        DoorCall(
+                            identity = identity,
+                            world = ready.scope.world,
+                            connection = target.connection,
+                            procedure = target.procedure,
+                            args = ready.args,
+                            outs = target.answered.outs,
+                            checkOnly = check,
+                            correlationId = "${call.run}/${call.path}",
+                            timeout = left,
+                            codeOut = target.code,
+                        )
+                    }
+                target.outcomes.sent(outcome) { outs ->
+                    val read = target.answered.read(outs, (outcome as? CallOutcome.Returned)?.code)
+                    unread = read.unread
+                    read.output
                 }
+            }
         return answer
-            .saying("inputs", JsonObject(inputs))
             .let { said ->
-                val at = route ?: return@let said
+                val at = prepared.getOrNull()?.let { routes["${it.scope.world}/${target.connection}"] }
+                if (at == null) return@let said
                 val names = mapOf("world" to at.world, "connection" to at.connection)
                 said.saying("route", JsonObject(names.mapValues { JsonPrimitive(it.value) }))
             }.let { said ->
@@ -186,15 +239,6 @@ class ProcedureCall(
                 .map { NamedValue(it.name, it.type, null) }
     }
 
-    private fun request(
-        bundle: Bundle,
-        operation: AutomationOperation,
-    ): RowSchemaRecord? {
-        val name = operation.request ?: return null
-        val all = bundle.model.rowSchemas
-        return all["${operation.qname.`package`}.$name"] ?: all[name] ?: all.values.singleOrNull { it.name == name }
-    }
-
     private companion object {
         const val USER = "user"
         const val IDENTITY = "identity"
@@ -202,14 +246,29 @@ class ProcedureCall(
     }
 }
 
+/** The `def schema` that [operation] names as its request or its response; null when the model has none. */
+internal fun Bundle.rowSchema(
+    operation: AutomationOperation,
+    name: String?,
+): RowSchemaRecord? {
+    if (name == null) return null
+    val all = model.rowSchemas
+    return all["${operation.qname.`package`}.$name"] ?: all[name] ?: all.values.singleOrNull { it.name == name }
+}
+
 /** The outputs that an operation declares: what the door is asked for, and the values of what came back. */
 private class Answered(
-    private val piece: LoadedPiece,
-    step: WorkflowStep,
+    private val types: Map<String, ValueType?>,
     /** The output that is the code. The door has it beside the others. */
     private val code: String?,
+    /** What the model says of the digits of a decimal. */
+    private val columns: JsonObject = JsonObject(emptyMap()),
 ) {
-    private val columns = columns(step)
+    constructor(piece: LoadedPiece, step: WorkflowStep, code: String?) : this(
+        columns(step).mapValues { ValueType.of(it.value, piece.floats) },
+        code,
+        columns(step),
+    )
 
     class Read(
         val output: JsonObject,
@@ -217,11 +276,11 @@ private class Answered(
         val unread: Map<String, String>,
     )
 
-    fun type(name: String): ValueType? = ValueType.of(columns[name], piece.floats)
+    fun type(name: String): ValueType? = types[name]
 
     /** A decimal and a date are asked for as text: the answer has no type of its own for them. */
     val outs: List<NamedType> =
-        (columns.keys - setOfNotNull(code)).map { name ->
+        (types.keys - setOfNotNull(code)).map { name ->
             NamedType(
                 name,
                 when (type(name)) {
@@ -240,7 +299,7 @@ private class Answered(
     ): Read {
         val unread = linkedMapOf<String, String>()
         val output =
-            columns.keys.associateWith { name ->
+            types.keys.associateWith { name ->
                 if (name == code) return@associateWith JsonPrimitive(returned)
                 val raw = outs[name] ?: return@associateWith JsonNull
                 try {
@@ -261,7 +320,7 @@ private class Answered(
         raw: Any,
     ): Any =
         when (checkNotNull(type(name))) {
-            ValueType.NUMBER -> decimal(BigDecimal((raw as String).trim()), columns.getValue(name) as JsonObject)
+            ValueType.NUMBER -> decimal(BigDecimal((raw as String).trim()), columns[name] as? JsonObject)
             ValueType.DATE -> LocalDate.parse((raw as String).trim())
             ValueType.TIME ->
                 (raw as? LocalDateTime)
@@ -275,10 +334,10 @@ private class Answered(
     /** Never rounded, and no more digits than the column has. */
     private fun decimal(
         value: BigDecimal,
-        schema: JsonObject,
+        schema: JsonObject?,
     ): BigDecimal {
-        val scale = (schema["scale"] as? JsonPrimitive)?.intOrNull
-        val precision = (schema["precision"] as? JsonPrimitive)?.intOrNull
+        val scale = (schema?.get("scale") as? JsonPrimitive)?.intOrNull
+        val precision = (schema?.get("precision") as? JsonPrimitive)?.intOrNull
         val exact = scale?.let { value.setScale(it, RoundingMode.UNNECESSARY) } ?: value
         require(precision == null || exact.precision() <= precision)
         return exact

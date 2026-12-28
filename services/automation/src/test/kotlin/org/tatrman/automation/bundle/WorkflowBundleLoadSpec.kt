@@ -141,14 +141,16 @@ class WorkflowBundleLoadSpec :
         }
 
         "a workflow under the process of the service's own refuses the commit" {
-            refusal {
-                val before = Fingerprints.sha256(resolve(bpmn("route_order")).readText())
-                edit(bpmn("route_order")) { it.replace(WorkflowBundles.ROUTE_ORDER, "ttr_recipe") }
-                val after = Fingerprints.sha256(resolve(bpmn("route_order")).readText())
-                edit(manifest("route_order")) {
-                    it.replace(WorkflowBundles.ROUTE_ORDER, "ttr_recipe").replace(before, after)
-                }
-            } shouldBe listOf("bundle route_order: the process ttr_recipe is the service's own")
+            for (own in listOf("ttr_recipe", "ttr_direct")) {
+                refusal {
+                    val before = Fingerprints.sha256(resolve(bpmn("route_order")).readText())
+                    edit(bpmn("route_order")) { it.replace(WorkflowBundles.ROUTE_ORDER, own) }
+                    val after = Fingerprints.sha256(resolve(bpmn("route_order")).readText())
+                    edit(manifest("route_order")) {
+                        it.replace(WorkflowBundles.ROUTE_ORDER, own).replace(before, after)
+                    }
+                } shouldBe listOf("bundle route_order: the process $own is the service's own")
+            }
         }
 
         "a binding this service does not know refuses the commit" {

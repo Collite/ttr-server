@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.bundle.ApprovalFps
@@ -46,11 +47,12 @@ import kotlin.io.path.writeText
 /** The compiled workflows that write, from a client's token to the request that reaches `query`: the product's own door. */
 class ProcedureRuns : AutoCloseable {
     private val realm = TestRealm()
-    private val verifier =
+    val verifier =
         CallerVerifier(JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), issuer = TestRealm.ISSUER))
     private val client = checkNotNull(Caller.of(realm.service("chat", listOf(DESK))))
     val dir: Path = WorkflowBundles.compiledNow()
     val query = ProcedureStandIn()
+    private lateinit var performers: Performers
 
     init {
         edit("model/worlds/hero.ttrm") { it.replaceFirst("    def grant {", "$WORLD\n    def grant {") }
@@ -73,6 +75,30 @@ class ProcedureRuns : AutoCloseable {
         groups: List<String> = emptyList(),
     ) = realm.person(name, roles, groups = groups)
 
+    /** The token of [person], who signed in at `chat`; [own] are their roles of the service's client. */
+    fun signedIn(
+        person: String,
+        vararg own: String,
+    ) = realm.person(person, clientId = "chat", clientRoles = mapOf(TestRealm.AUDIENCE to own.toList()))
+
+    /** A client's own token; [own] are its roles of the service's client. */
+    fun token(
+        vararg own: String,
+        name: String = "chat",
+        roles: List<String> = listOf(DESK),
+        of: String = TestRealm.AUDIENCE,
+    ) = realm.service(name, roles, clientRoles = mapOf(of to own.toList()))
+
+    /** The direct calls of [replica], which this has served. */
+    fun direct(replica: BundleReplica) =
+        DirectCalls(
+            { replica.bundles.served },
+            performers,
+            replica.rig.engine,
+            replica.rig.db,
+            Duration.ofMinutes(2),
+        )
+
     fun served(
         routes: Map<String, ProcedureRoute> = mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main")),
         start: Boolean = true,
@@ -88,6 +114,7 @@ class ProcedureRuns : AutoCloseable {
                 CallDefaults(),
                 procedures = ProcedureCall(door, routes),
             )
+        this.performers = performers
         BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers) { bundles ->
             ServedAdmission({ bundles.served }, performers, LedgerBundles(), verifier)
         }.use {
@@ -166,7 +193,10 @@ fun BundleReplica.sealed(run: UUID): JsonObject {
 
 fun JsonObject.effects(): List<Map<String, Any?>> =
     getValue("effects").jsonArray.map { effect ->
-        (effect.jsonObject - "step" - "operation").mapValues { (name, _) -> effect.jsonObject.text(name) }
+        (effect.jsonObject - "step" - "operation").mapValues { (_, value) ->
+            (value as? JsonPrimitive)?.content
+                ?: "$value"
+        }
     }
 
 /** Stands for `query` and the database behind it. Each request is kept; the answers are by script, the last one stays. */

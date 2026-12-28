@@ -26,9 +26,16 @@ class SendsSpec :
         val back = mapOf("lines" to 4L)
         val lines = json("""{"lines": 4}""")
 
-        "a declared success is confirmed and has its outputs" {
+        "a declared success is confirmed and has its outputs, and the protocol has them too" {
             outcomes.of(CallOutcome.Returned(0, back)) shouldBe
-                Sent.Final(StepAnswer.Wrote("done_confirmed", json("""{"code": "0"}"""), lines))
+                Sent.Final(
+                    StepAnswer.Wrote(
+                        "done_confirmed",
+                        json("""{"code": "0"}"""),
+                        lines,
+                        evaluation = json("""{"code": 0, "returned": {"lines": 4}}"""),
+                    ),
+                )
         }
 
         "a declared refusal of the target has its reason; what came back is for the protocol only" {

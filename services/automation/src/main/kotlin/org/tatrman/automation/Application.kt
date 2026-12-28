@@ -18,6 +18,8 @@ import org.tatrman.automation.api.ServedBundle
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.api.descriptorRoutes
+import org.tatrman.automation.api.directCallsClosed
+import org.tatrman.automation.api.directRoutes
 import org.tatrman.automation.api.healthRoutes
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.pauseRoutes
@@ -54,6 +56,7 @@ import org.tatrman.automation.workflow.AdmissionRefusals
 import org.tatrman.automation.workflow.CallDefaults
 import org.tatrman.automation.workflow.DecideStep
 import org.tatrman.automation.workflow.Decisions
+import org.tatrman.automation.workflow.DirectCalls
 import org.tatrman.automation.workflow.Performers
 import org.tatrman.automation.workflow.ProcedureCall
 import org.tatrman.automation.workflow.QueryCall
@@ -248,6 +251,7 @@ fun Application.module(
                 "set it once the realm has this service's client",
         )
     }
+    directCallsClosed(automation.auth.audience)?.let { log.warn("automation: {}", it) }
     val callers =
         CallerVerifier(
             JwksBearerVerifier(
@@ -335,6 +339,15 @@ fun Application.module(
             automation.workflow.defaultDeadline,
             automation.version,
         )
+    val directCalls =
+        DirectCalls(
+            served,
+            performers,
+            workflowEngine,
+            db.getDataSource(),
+            automation.workflow.defaultDeadline,
+            automation.version,
+        )
     val refusals = AdmissionRefusals(db.getDataSource())
     val protocolHistory = Duration.ofDays(automation.retention.protocolDays)
     val queryStep =
@@ -394,6 +407,7 @@ fun Application.module(
             devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
             queryRoutes(queryStep, served, ledger, pause::holds)
             requestRoutes(workflowRuns, pause::holds)
+            directRoutes(directCalls, automation.auth.audience, automation.rawEnabled, pause::holds)
             pauseRoutes(pause, automation.ops.pauseRoles)
             opsRoutes(automation.ops)
             runImportRoutes(automation.ops, bundles, ledger)
