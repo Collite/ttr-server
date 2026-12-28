@@ -16,6 +16,9 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the loader checks a workflow's file against the forms the compiler writes, and its key against its content.** A
+  commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
+  [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
 - **`worker-postgres`: a row write with parameters no longer costs the square of its rows.** Every row is translated by a call of
   its own, and each call carried the parameters of all rows. It now carries only those that the row names. In a test with
   seven parameters per row, 3,000 rows sent 3.0 GB to the translator before and 1.5 MB now. The statements, the bound values, the
@@ -25,7 +28,6 @@ outside this repo could notice is in.
   `over_cap`; no answer of today has it, as `query` adds no plan to the receipt of either. With the LLM guard on,
   `validate` sends neither to the model and passes them with the warning `llm_guard_not_applicable`; until now they were
   reviewed as a read is.
-
 - **`automation`: a preview's refresh can have roles of its own, and a service can refresh a preview for the person who made
   the change.** The new `previews.refreshRoles` (`AUTOMATION_PREVIEWS_REFRESH_ROLES`, in the chart
   `automation.previews.refreshRoles`) says who may call `POST /automation/refresh?branch=…`; `auth.refreshRoles` then gates the served

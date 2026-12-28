@@ -19,12 +19,13 @@ import kotlin.io.path.writeText
 object WorkflowBundles {
     private val fixtures: Path = Path.of("src/test/resources/workflow-bundles").toAbsolutePath()
     private const val PREFIX = "wf"
-    const val RELEASE_ORDER = "${PREFIX}_release_order_0a1b2c3d4e5f"
-    const val ROUTE_ORDER = "${PREFIX}_route_order_1a1b2c3d4e5f"
-    const val RELEASE_ALL = "${PREFIX}_release_all_2a1b2c3d4e5f"
-    const val SETTLE_ORDER = "${PREFIX}_settle_order_3a1b2c3d4e5f"
-    const val FORMAT_ANSWER = "${PREFIX}_format_answer_111111111111"
-    const val NEXT_FORMAT_ANSWER = "${PREFIX}_format_answer_222222222222"
+    private const val DIGITS = 12
+    const val RELEASE_ORDER = "${PREFIX}_release_order_077dfd58843c"
+    const val ROUTE_ORDER = "${PREFIX}_route_order_05747e58b8a4"
+    const val RELEASE_ALL = "${PREFIX}_release_all_07a2966cd141"
+    const val SETTLE_ORDER = "${PREFIX}_settle_order_9dd2b129bed3"
+    const val FORMAT_ANSWER = "${PREFIX}_format_answer_5545c93dfcc5"
+    const val NEXT_FORMAT_ANSWER = "${PREFIX}_format_answer_4644ada4ec3d"
 
     /** The bundles as a commit has them, laid over [target]. */
     fun copy(target: Path = Files.createTempDirectory("workflow-bundles")): Path {
@@ -112,6 +113,32 @@ object WorkflowBundles {
         val before = Fingerprints.sha256(resolve(bpmn(name)).readText())
         edit(bpmn(name), change)
         edit(manifest(name)) { it.replace(before, Fingerprints.sha256(resolve(bpmn(name)).readText())) }
+    }
+
+    /** [key] with the digits that belong to [file], a file that names it. */
+    fun keyOf(
+        key: String,
+        file: String,
+    ): String {
+        val bare = key.dropLast(DIGITS)
+        return bare + Fingerprints.sha256(file.replace(key, bare + "0".repeat(DIGITS))).substringAfter(':').take(DIGITS)
+    }
+
+    /** Changes a workflow's file as [editBpmn] does, and gives it the key of what it now is, for its callers too. */
+    fun Path.rewrite(
+        name: String,
+        change: (String) -> String,
+    ) {
+        val key =
+            Regex(
+                "\"processKey\": *\"(wf_${name}_[0-9a-f]{12})\"",
+            ).find(resolve(manifest(name)).readText())!!.groupValues[1]
+        val changed = change(resolve(bpmn(name)).readText())
+        val next = keyOf(key, changed)
+        editBpmn(name) { changed.replace(key, next) }
+        for (file in toFile().walk().filter { it.name == "manifest.json" }) {
+            file.writeText(file.readText().replace(key, next))
+        }
     }
 
     fun checkout(

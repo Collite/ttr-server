@@ -7,6 +7,7 @@ import com.zaxxer.hikari.HikariDataSource
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
+import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TestRealm
@@ -29,7 +30,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 
-const val PROCESS_KEY = "wf_demo_orders_release_order_0a1b2c3d4e5f"
+/** Its digits are replaced by those that belong to the file. */
+const val PROCESS_KEY = "wf_demo_orders_release_order_000000000000"
 const val WORKFLOW = "demo.orders.release_order"
 
 /** One workflow whose steps are what the spec says; a step runs its lambda, or answers at once. */
@@ -37,9 +39,13 @@ class StandIns(
     private val steps: Map<String, Step>,
     deadline: Duration = Duration.ofMinutes(2),
     name: String = WORKFLOW,
-    private val key: String = PROCESS_KEY,
+    key: String = PROCESS_KEY,
 ) : Workflows {
-    val workflow = Workflow(name, key, bpmn(key, steps.keys.toList(), steps.filterValues { it === DO }.keys), deadline)
+    val workflow =
+        bpmn(key, steps.keys.toList(), steps.filterValues { it === DO }.keys).let { file ->
+            val own = WorkflowBundles.keyOf(key, file)
+            Workflow(name, own, file.replace(key, own), deadline)
+        }
 
     override fun all() = listOf(workflow)
 
@@ -47,7 +53,7 @@ class StandIns(
         run: UUID,
         processKey: String,
         activity: String,
-    ) = steps[activity].takeIf { processKey == key }
+    ) = steps[activity].takeIf { processKey == workflow.processKey }
 
     override fun called(
         run: UUID,
@@ -350,14 +356,13 @@ fun bpmn(
 ): String {
     val body =
         steps.withIndex().joinToString("\n") { (i, step) ->
-            val next = steps.getOrNull(i + 1) ?: "done"
-            if (step in calls) return@joinToString call(step, next)
+            val next = steps.getOrNull(i + 1) ?: "ttr_end"
             """
-            <serviceTask id="$step" camunda:asyncBefore="true" camunda:delegateExpression="${'$'}{ttrStep}"/>
+            ${if (step in calls) call(step) else service(step)}
             <sequenceFlow id="${step}__gate_in" sourceRef="$step" targetRef="${step}__gate"/>
             <exclusiveGateway id="${step}__gate" default="${step}__gate_ok"/>
             ${on(step, "failed", "${step}__failed")}
-            ${on(step, "end", "done")}
+            ${on(step, "end", "ttr_end")}
             <sequenceFlow id="${step}__gate_ok" sourceRef="${step}__gate" targetRef="$next"/>
             ${end("${step}__failed", "end(execution, 'step', '$step')")}
             """.trimIndent()
@@ -366,33 +371,33 @@ fun bpmn(
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
              xmlns:camunda="http://camunda.org/schema/1.0/bpmn" targetNamespace="http://tatrman.org/ttr-w">
   <process id="$process" isExecutable="true" camunda:historyTimeToLive="P30D">
-    <startEvent id="begin"/>
-    <sequenceFlow id="g1" sourceRef="begin" targetRef="ttr_steps"/>
+    <startEvent id="ttr_begin"/>
+    <sequenceFlow id="ttr_f_begin" sourceRef="ttr_begin" targetRef="ttr_steps"/>
     <subProcess id="ttr_steps">
-      <startEvent id="start"/>
-      <sequenceFlow id="f_start" sourceRef="start" targetRef="${steps.first()}"/>
+      <startEvent id="ttr_start"/>
+      <sequenceFlow id="ttr_f_start" sourceRef="ttr_start" targetRef="${steps.first()}"/>
 $body
-      ${end("done", "done(execution)")}
+      ${end("ttr_end", "done(execution)")}
     </subProcess>
-    <sequenceFlow id="g2" sourceRef="ttr_steps" targetRef="finish"/>
-    <endEvent id="finish"/>
-    <boundaryEvent id="expired" attachedToRef="ttr_steps" cancelActivity="true">
-      <timerEventDefinition id="deadline_timer" camunda:exclusive="false"><timeDuration xsi:type="tFormalExpression">${'$'}{ttr_deadline}</timeDuration></timerEventDefinition>
+    <sequenceFlow id="ttr_f_finish" sourceRef="ttr_steps" targetRef="ttr_finish"/>
+    <endEvent id="ttr_finish"/>
+    <boundaryEvent id="ttr_expired" attachedToRef="ttr_steps" cancelActivity="true">
+      <timerEventDefinition id="ttr_timer" camunda:exclusive="false"><timeDuration xsi:type="tFormalExpression">${'$'}{ttr_deadline}</timeDuration></timerEventDefinition>
     </boundaryEvent>
-    <sequenceFlow id="g3" sourceRef="expired" targetRef="too_late"/>
-    ${end("too_late", "end(execution, 'deadline', '')")}
+    <sequenceFlow id="ttr_f_too_late" sourceRef="ttr_expired" targetRef="ttr_too_late"/>
+    ${end("ttr_too_late", "end(execution, 'deadline', '')")}
   </process>
 </definitions>
 """
 }
 
-private fun call(
-    step: String,
-    next: String,
-) = "<callActivity id=\"$step\" calledElement=\"\${ttrRuns.called(execution)}\" " +
-    "camunda:variableMappingDelegateExpression=\"\${ttrRound}\"><extensionElements>" +
-    "<camunda:in businessKey=\"\${execution.processBusinessKey}\"/></extensionElements></callActivity>" +
-    "<sequenceFlow id=\"${step}__next\" sourceRef=\"$step\" targetRef=\"$next\"/>"
+private fun service(step: String) =
+    "<serviceTask id=\"$step\" camunda:asyncBefore=\"true\" camunda:delegateExpression=\"\${ttrStep}\"/>"
+
+private fun call(step: String) =
+    "<callActivity id=\"$step\" calledElement=\"\${ttrRuns.called(execution)}\" " +
+        "camunda:variableMappingDelegateExpression=\"\${ttrRound}\"><extensionElements>" +
+        "<camunda:in businessKey=\"\${execution.processBusinessKey}\"/></extensionElements></callActivity>"
 
 private fun on(
     step: String,
