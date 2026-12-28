@@ -174,7 +174,7 @@ class CancelSpec :
 
         "what a step failed with, a text from outside in it, is in nothing that the client of a cancelled run reads" {
             val step = write()
-            val words = listOf("db1", "UNAVAILABLE", "step-broken")
+            val words = listOf("db1.internal", "UNAVAILABLE", "step-broken")
             for (late in listOf(false, true)) {
                 for (thrown in listOf(false, true)) {
                     waitingRun { rig, run ->
