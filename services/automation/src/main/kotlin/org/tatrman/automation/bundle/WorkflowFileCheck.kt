@@ -263,7 +263,7 @@ internal class WorkflowFileCheck private constructor(
             val check = WorkflowFileCheck(checkNotNull(piece.bpmn), file, key, piece.stepsOf)
             val digits = key.removePrefix("wf_${piece.name}_")
             // The key stands in the file, and the name in the key. Without its beginning the key would be taken for digits.
-            val named = NAME.matches(piece.name) && digits != key && DIGITS.matches(digits)
+            val named = NAME.matches(piece.name) && digits != key && DIGITS.matches(digits) && !isReserved(key)
             return check.nameProblem()
                 ?: "the key of its process is not one of the workflow ${piece.name}".takeUnless { named }
                 ?: check.roundProblem() ?: check.formProblem() ?: check.digitsProblem()
@@ -278,9 +278,20 @@ internal class WorkflowFileCheck private constructor(
             val problem = reading(text, file) { read = of(text, file, it) }
             val check = read ?: return problem
             val own = check.processKey in OWN_PROCESSES
-            return "the key of $file is not one of a workflow".takeUnless { own || KEY.matches(check.processKey) }
+            val workflows = KEY.matches(check.processKey) && !isReserved(check.processKey)
+            return "the key of $file is not one of a workflow".takeUnless { own || workflows }
                 ?: check.nameProblem() ?: check.formProblem() ?: if (own) null else check.digitsProblem()
         }
+
+        /** The key of the workflow in a file; null when it cannot be read. */
+        fun keyOf(text: String): String? {
+            var key: String? = null
+            reading(text, "") { key = of(text, "", it).processKey }
+            return key
+        }
+
+        /** A workflow's key of a reserved form is refused. */
+        private fun isReserved(key: String) = RESERVED.containsMatchIn(key)
 
         private fun of(
             text: String,
@@ -379,6 +390,7 @@ internal class WorkflowFileCheck private constructor(
         private const val NAMED = "[$LETTERS&&[^$NO_LETTERS]][0-9$LETTERS&&[^$NO_LETTERS]]{0,63}"
         private val NAME = Regex(NAMED)
         private val KEY = Regex("wf_${NAMED}_[0-9a-f]{$KEY_DIGITS}")
+        private val RESERVED = Regex("_[0-9a-f]{$KEY_DIGITS}__")
         private val ENDS = mapOf(WorkflowStep.RETURN to Regex("ttr_return_[0-9]+"), "fail" to Regex("ttr_fail_[0-9]+"))
 
         /** A bundle is looked at by several replicas and requests at once, and a factory is not made for that. */

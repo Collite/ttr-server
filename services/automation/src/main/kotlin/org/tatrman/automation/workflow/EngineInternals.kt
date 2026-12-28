@@ -17,6 +17,7 @@ import org.cibseven.bpm.engine.impl.persistence.entity.DeploymentEntity
 import org.cibseven.bpm.engine.impl.persistence.entity.ProcessDefinitionEntity
 import org.cibseven.bpm.impl.juel.ExpressionAccessPolicy
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.bundle.HeldFiles
 import org.tatrman.automation.bundle.WorkflowFileCheck
 import org.tatrman.automation.journal.exec
 import java.sql.Connection
@@ -34,7 +35,8 @@ import javax.sql.DataSource
  * 3. the unique index on `act_ru_execution` (V19): one instance per run;
  * 4. the drain: [DrainingJobExecutor] and [handBack];
  * 5. [WholeDefinitions]: a process definition is used only when it is loaded to the end;
- * 6. [WrittenDefinitions]: and only when its file is one the compiler writes, wherever it comes from.
+ * 6. [WrittenDefinitions]: and only when its file is one the compiler writes, wherever it comes from;
+ * 7. [held]: the file that a process key stands for, from the engine's own tables.
  *
  * [locks] is a small pool of its own. A step's thread already holds a connection of the engine's pool; were it to wait
  * there for a second one, enough such threads would stop each other for good.
@@ -152,6 +154,20 @@ internal class EngineInternals(
             return connection
         }
 
+        /** The file that is held under the process [key]: asked within a command of the engine. */
+        fun held(key: String): ByteArray? {
+            val context = Context.getCommandContext()
+            val versions = context.processDefinitionManager.findProcessDefinitionsByKey(key).sortedBy { it.version }
+            return HeldFiles.first(
+                key,
+                versions.asSequence().mapNotNull {
+                    context.resourceManager
+                        .findResourceByDeploymentIdAndResourceName(it.deploymentId, it.resourceName)
+                        ?.bytes
+                },
+            )
+        }
+
         /** [connection], when no job is being executed: the engine is then starting a run. Null outside the engine. */
         fun starting(): Connection? =
             Context.getCommandContext()?.let { if (it.currentJob == null) connection() else null }
@@ -205,19 +221,30 @@ internal class DefinitionRefused(
 
 /**
  * The engine passes every definition through here when it is deployed, and again when it is read from the engine's tables.
- * What is asked is what the loader asks for the file of a bundle.
+ * What is asked is what the loader asks for the file of a bundle. The engine deploys one after the other, all replicas
+ * together, so what is held is also what another replica has just deployed.
  */
 private object WrittenDefinitions : Deployer {
     override fun deploy(deployment: DeploymentEntity) {
         for (file in deployment.resources.values) {
             val problem =
                 try {
-                    WorkflowFileCheck.problem(file.bytes.decodeToString(throwOnInvalidSequence = true), file.name)
+                    val text = file.bytes.decodeToString(throwOnInvalidSequence = true)
+                    keyProblem(text, file.bytes) ?: WorkflowFileCheck.problem(text, file.name)
                 } catch (_: CharacterCodingException) {
                     "${file.name} is not UTF-8"
                 }
             if (problem != null) throw DefinitionRefused(problem)
         }
+    }
+
+    /** The service's own processes change with its version and keep their keys. */
+    private fun keyProblem(
+        text: String,
+        file: ByteArray,
+    ): String? {
+        val key = WorkflowFileCheck.keyOf(text)?.takeIf { it !in WorkflowFileCheck.OWN_PROCESSES } ?: return null
+        return HeldFiles.problem(key, file, EngineInternals.held(key))
     }
 }
 

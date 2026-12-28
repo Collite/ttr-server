@@ -16,6 +16,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.BundleSource
 import org.tatrman.automation.bundle.Bundles
+import org.tatrman.automation.bundle.HeldFiles
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowStep
@@ -220,7 +221,7 @@ class BundleReplica(
             "master",
             PreviewsConfig(emptyList(), 24),
             { branch -> source.checkout(branch).copy(commit = commit) },
-            WorkflowBundles.loader(),
+            WorkflowBundles.loader(held = listOf(LedgerBundles(), HeldFiles { _, key -> engine.held(key) })),
             LedgerBundles(),
             deploy = { bundle -> bundle.workflows().forEach(engine::deploy) },
         )

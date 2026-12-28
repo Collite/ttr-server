@@ -94,7 +94,8 @@ class CompiledBundleLoadSpec :
             ): List<String> {
                 val dir = WorkflowBundles.compiled()
                 dir.resolve(file).let { it.writeText(change(it.readText())) }
-                val loader = BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), Duration.ofSeconds(120))
+                val loader =
+                    BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), Duration.ofSeconds(120), emptyList())
                 return shouldThrow<BundleInvalidException> {
                     loader.load(WorkflowBundles.checkout(dir), BundleKind.SERVED)
                 }.diagnostics

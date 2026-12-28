@@ -62,6 +62,20 @@ class MemoryBook : BundleBook {
     }
 
     @Synchronized
+    override fun under(
+        workflow: String,
+        key: String,
+    ): ByteArray? =
+        HeldFiles.first(
+            key,
+            files.values
+                .asSequence()
+                .flatten()
+                .filter { it.path.startsWith("automation/$workflow/") && it.path != WorkflowBundles.manifest(workflow) }
+                .map { it.content },
+        )
+
+    @Synchronized
     override fun touch(
         id: String,
         at: Instant,
