@@ -770,14 +770,22 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   `validator_unavailable`, and a write of verdicts is sent again until the step's time is over. With one limit everywhere this does not
   happen: the request to `query` is the largest message of the write.
 - **It costs memory.** Each of the services holds a whole message, often more than once, for each answer that is under way.
-  - **A `decide` of many small columns takes many times its message.** 9,999 candidates with 40 more integer columns are a message of
-    16 MB, and with a heap of 256 MiB `automation` runs out of memory over it. Give it a heap of **512 MiB** for such decisions: every
-    case that was tried worked there. Without an option Java takes a quarter of the pod's memory limit, 256 MiB of the chart's
-    1 GiB. Set it with `JDK_JAVA_OPTIONS=-Xmx512m` in the chart's `extraEnv`; `JAVA_TOOL_OPTIONS` is taken
-    when the chart's config fragment is on.
-  - **Leave room beside the heap.** With one answer of 32 MiB on its way `automation` used about 430 MiB outside its heap, and each
-    more at the same time adds to that. A heap of 512 MiB in a pod of 1 GiB held one such answer beside a `decide` of that size; with
-    three at once the kernel ended the pod in one of three runs. Where that can happen, raise the pod's limit too.
+  - **The default holds a recipe like the sample.** The charts set no heap, so it is a quarter of the pod's memory limit: 256 MiB of
+    1 GiB. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written
+    and replaced; `translate` and `validate` were stand-ins inside the test's process.
+  - **A wide `decide` needs more, also when it is under half of the limit.** Many small columns take many times their message in memory,
+    in `automation` and in `query` alike. At 256 MiB a `decide` of 9,999 candidates ran out of memory in `query` with 20 more integer
+    columns, and in `automation` with 40 more, a message of 16 MB.
+  - **The rest of the process needs room beside the heap.** With one answer of 32 MiB on its way `automation` used about 430 MiB
+    outside its heap, and more with each further answer at the same time. When the heap's share is too large, the kernel ends the pod,
+    and with it every step that is under way.
+  - **What was seen in a pod of 1 GiB**, with that `decide` of 16 MB, a decision under evaluation and answers of 32 MiB at the same time,
+    `query` a stand-in, one to three runs of each: with a quarter for the heap the writes failed for lack of memory; with 40 % all
+    was done, with one such answer and with three; with half of it all was done with one or two answers, and with three the pod was
+    ended in one of three runs. The runs with 40 % were two, one of each kind.
+  - **To set a share of your own**, put `JDK_JAVA_OPTIONS` with `-XX:MaxRAMPercentage=…` in the chart's `extraEnv`. Not
+    `JAVA_TOOL_OPTIONS`: the chart's config fragment sets that one when it is on. `query`'s chart fills `extraEnv` itself, and a
+    values file replaces the list whole: copy its entries.
   - **Large reads add up in the heap as well.** With 256 MiB, four answers of 27 MB at the same time went well and six did not.
 - **Two clients keep the library's 4 MiB:** the workers' for `translate`, which carries one statement or one row at a time, and
   `automation`'s for `metadata`, which asks for the model's version. Neither carries a set of rows.
