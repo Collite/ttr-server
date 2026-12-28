@@ -33,9 +33,11 @@ read-only transactions.
 
 **Row writes.** One request is one transaction, on a connection that is not `read-only`. It answers one batch with one row
 per write: `seq`, `rows_affected` and `prior`. Every row is translated by a call of its own, which carries only the
-parameters that the row names, so the cost of a request grows with its rows and not with their square. On a developer's
-machine 10,000 new rows of seven parameters each took 8 s, with the real translate service and PostgreSQL. The answer's batch
-comes only after a commit that the worker has seen succeed. A write that fails is the message
+parameters that the row names, so the cost of a request grows with its rows and not with their square. Measured on the
+worker, called directly on a developer's machine with the real translate service and PostgreSQL 16, seven parameters
+per row, one run each: 3,000 new rows took 4 s and 10,000 took 8 s.
+
+The answer's batch comes only after a commit that the worker has seen succeed. A write that fails is the message
 `worker_execution_failed` or the translator's own code, and its text says where:
 
 - `row_writes seq N: …`: the write at position N failed and the whole request was rolled back.
