@@ -222,7 +222,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `403 user_not_allowed` | the user's token is a service's, the client's own included, not a person's: `detail.reason` is `not_a_person`. Or the user has none of the client's `user_roles`; a client without `user_roles` admits no user |
 | | *A request id the client has used is answered here, from the run it made; nothing below is asked again.* |
 | `404 workflow_unknown` | the workflow or the recipe is not served, or the client's world has no enabled deployment of it, or several and the request names none. Also when `recipe` has a workflow's name, or `workflow` a recipe's |
-| `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks`. Or it cannot read how one of them declares a value (*What is loaded* below); `detail` has the `workflow` and the `field` |
+| `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks`. Or it cannot read how one of them declares a value (*What is loaded* below); `detail` has the `workflow` and the `field`. So is a recipe asked for by a key when the type of one of its key columns is not known here; `workflow` is then the recipe |
 | `422 user_required` | the deployment runs `on_behalf_of`, and there is no user |
 | `422 user_not_accepted` | there is a user, and the deployment runs as a named identity without `user: gates_writes` |
 | `403 no_grant` | no `def grant` on the workflow, or on the recipe (or `*` of the same), matches the caller with the deployment's `run_as` as its `as` |
@@ -589,7 +589,7 @@ decision that was made, and not one on the data of today.
 | `404 step_unknown` | the run has no decision at this path |
 | `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer. The role is asked first; a run that has not ended does not expire |
-| `409 inputs_not_kept` | the rows were not kept: the decision had no key, or they were larger than `staging.maxOutputBytes` |
+| `409 inputs_not_kept` | the rows were not kept: the decision had no key or one without a value, or they were larger than `staging.maxOutputBytes` |
 
 ### What a run was performed from
 

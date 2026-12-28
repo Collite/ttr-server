@@ -443,6 +443,23 @@ class SingleRecipeSpec :
             }
         }
 
+        "why: a decimal keeps its last zero, as in the result" {
+            val door =
+                PartsDoor(
+                    listOf("block_id", "order_number", "state", "customer") to listOf(listOf(1L, 10L, "active", 7L)),
+                    listOf("block_id", "customer", "invoice_id", "open_amount") to
+                        listOf(listOf(1L, 7L, 100L, "90.10".toBigDecimal())),
+                )
+            served(door) { b ->
+                val (run, result) = b.decided("release_payment_block", """{"block_id": 1}""")
+                val (status, why) = b.why(door, run, """{"block_id": 1}""")
+                status shouldBe "200"
+                val decisions = why.getValue("decisions").jsonArray
+                "$decisions" shouldContain "\"amount_owed\":90.10"
+                decisions shouldBe result.getValue("decisions").jsonArray.map { JsonObject(it.jsonObject - "step") }
+            }
+        }
+
         "why: a step, a candidate or inputs that are not there are each told by a code" {
             // The state of the order's other block is read too: this recipe reads a part whole.
             val door =

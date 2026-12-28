@@ -41,7 +41,7 @@ class WhyNot(
         val asked = parsed(key)
         val (pinned, record) = db.readCommitted { c -> stored(c, run, path) } ?: return null
         if (record == null) refuse(RequestErrorCode.STEP_UNKNOWN, "the run has no decision at this step")
-        // A decision over every candidate has no key, and its rows were not kept.
+        // A decision over every candidate has no key, and one asked with an empty key read nothing: no rows were kept.
         val decided = record["key"] ?: notKept()
         val name = record.getValue("recipe").let { (it as JsonPrimitive).content }
         val recipe =
@@ -86,8 +86,8 @@ class WhyNot(
                 .query(
                     "SELECT payload::text FROM automation.run_protocol WHERE run = ? AND section = 'step' " +
                         "AND payload ->> 'step' = ? AND payload ->> 'kind' = 'decide' " +
-                        "AND jsonb_exists(payload, 'outcome') AND jsonb_exists(payload, 'recipe') " +
-                        "ORDER BY seq DESC LIMIT 1",
+                        "AND jsonb_exists(payload, 'outcome') " +
+                        "ORDER BY jsonb_exists(payload, 'recipe') DESC, seq DESC LIMIT 1",
                     run,
                     path,
                 ) { Json.parseToJsonElement(it.getString(1)).jsonObject }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.api
 
+import io.ktor.http.ContentType
 import io.ktor.server.plugins.BadRequestException
-import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,8 @@ fun Route.whyRoutes(
         }
         val key = call.request.queryParameters["key"] ?: throw BadRequestException("key is required")
         val path = call.parameters["path"].orEmpty()
-        call.respond(withContext(Dispatchers.IO) { why.of(run, path, key) } ?: throw protocolNotAvailable())
+        val answer = withContext(Dispatchers.IO) { why.of(run, path, key) } ?: throw protocolNotAvailable()
+        // As text, like the run's result: the JSON plugin would pass the decimals through Double.
+        call.respondText(answer.toString(), ContentType.Application.Json)
     }
 }

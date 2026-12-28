@@ -52,6 +52,9 @@ class WhyRoutesSpec :
             every { why.of(run, "decide", key) } returns JsonObject(emptyMap())
         }
 
+        /** What the last answer was, as it was sent. */
+        var sent = ""
+
         /** The status, and the code of an error. */
         fun ask(
             of: UUID = run,
@@ -74,7 +77,8 @@ class WhyRoutesSpec :
                         bearerAuth(token)
                         parameter("key", key)
                     }
-                val error = Json.parseToJsonElement(got.bodyAsText()).jsonObject["error"]
+                sent = got.bodyAsText()
+                val error = Json.parseToJsonElement(sent).jsonObject["error"]
                 answer = "${got.status.value} ${error?.jsonObject?.get("code") ?: ""}".trim()
             }
             return answer
@@ -86,6 +90,14 @@ class WhyRoutesSpec :
                 ledger.isProtocolGetExpired(run)
                 why.of(run, "decide", key)
             }
+        }
+
+        "a decimal has every digit it has in the result" {
+            val body =
+                """{"key":{"amount":1234567890123456789012.34},"decisions":[{"values":{"owed":1.50,"limit":100.00}}]}"""
+            every { why.of(run, "decide", key) } returns Json.parseToJsonElement(body).jsonObject
+            ask() shouldBe "200"
+            sent shouldBe body
         }
 
         "outside of it nothing is, and the decision is not looked up" {
