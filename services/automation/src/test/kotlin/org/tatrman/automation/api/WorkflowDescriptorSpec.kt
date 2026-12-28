@@ -35,6 +35,12 @@ class WorkflowDescriptorSpec :
 
         fun Path.world(change: (String) -> String) = resolve(world).let { it.writeText(change(it.readText())) }
 
+        /** The three recipes; one of them uses [more] too. */
+        fun Path.uses(vararg more: String) {
+            val operation = """{"kind": "operation", "name": "read_order_block""""
+            recipes { it.replace(operation, more.joinToString(", ") + ", " + operation) }
+        }
+
         /** The answer as it is on the wire, for a caller without any role. */
         suspend fun described(
             dir: Path,
@@ -165,6 +171,66 @@ class WorkflowDescriptorSpec :
             val asks = described(dir).entry("pick").asks()
             asks.map { it.line() } shouldContainExactly listOf("recipe gone recipe", "deployment pick deployment")
             asks.first().keys shouldBe setOf("objectKind", "object", "kind", "served")
+        }
+
+        "a deployment that names a piece of the other kind names it as not served" {
+            val dir = WorkflowBundles.compiled().also { it.recipes() }
+            dir.world {
+                it.replaceFirst(
+                    "    def grant {",
+                    "    def deployment one { workflow: release_payment_block, run_as: author }\n" +
+                        "    def deployment two { recipe: format_release, run_as: author }\n" +
+                        "    def grant {",
+                )
+            }
+            val answer = described(dir)
+            answer.entry("one").asks().map { it.line() } shouldContainExactly
+                listOf("workflow release_payment_block workflow", "deployment one deployment")
+            answer.entry("two").asks().map { it.line() } shouldContainExactly
+                listOf("recipe format_release recipe", "deployment two deployment")
+        }
+
+        "an LLM call and a kind nobody knows are named as they are asked" {
+            val dir = WorkflowBundles.compiled()
+            dir.uses(
+                """{"kind": "llm_call", "name": "read_remark", "fingerprint": "sha256:l1"}""",
+                """{"kind": "decision_table", "name": "who_pays", "fingerprint": "sha256:d1"}""",
+            )
+            val asks = described(dir).entry("release_blocked_order").asks()
+            for ((kind, name, fingerprint) in listOf(
+                Triple("llm_call", "read_remark", "sha256:l1"),
+                Triple("decision_table", "who_pays", "sha256:d1"),
+            )) {
+                asks.single { it["object"] == JsonPrimitive(name) } shouldBe
+                    JsonObject(
+                        mapOf("objectKind" to kind, "object" to name, "kind" to kind, "fingerprint" to fingerprint)
+                            .mapValues { JsonPrimitive(it.value) },
+                    )
+            }
+        }
+
+        "a kind that is called values does not fail the answer" {
+            val dir = WorkflowBundles.compiled()
+            dir.uses("""{"kind": "values", "name": "of_nothing", "fingerprint": "sha256:v1"}""")
+            described(dir).entry("release_blocked_order").asks().map { it.line() } shouldContain
+                "values of_nothing values"
+        }
+
+        "a disabled deployment is listed too" {
+            val dir = WorkflowBundles.compiled().also { it.recipes() }
+            dir.world {
+                it.replaceFirst(
+                    "    def grant {",
+                    "    def deployment off { workflow: format_release, run_as: identity.automation_decider, " +
+                        "enabled: false }\n    def grant {",
+                )
+            }
+            described(dir).entry("off").asks().map { it.line() } shouldContainExactly
+                listOf(
+                    "workflow format_release workflow",
+                    "workflow format_release values",
+                    "deployment off deployment",
+                )
         }
 
         "of a preview the deployments are the preview's" {

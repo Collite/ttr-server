@@ -298,7 +298,7 @@ ends a transaction of the service's own pool that is idle as long. A step's call
 ### What must be approved
 
 `workflows` of `GET /automation/` has one entry per deployment of a workflow or of a single recipe, in every world of the
-bundle, and in `asks` everything a request for it is checked for:
+bundle and disabled ones too, and in `asks` everything a request for it is checked for:
 
 ```json
 {
@@ -322,7 +322,8 @@ fingerprint shows no value, but it confirms a guess of one.
 
 For development, `scripts/approve-all.sh` approves what the descriptor names, each approval once. A piece that is not
 served as its user names it is listed and not sent, and the script ends with 1; `--dry-run` does the same without sending
-anything. An LLM call cannot be approved yet: the script sends it, and lists the refusal.
+anything. Two kinds of piece are sent, refused and listed, and the script ends with 1: an LLM call, which cannot be
+approved yet, and a recipe without a golden case (`409 golden-required`).
 
 ### The cancel
 

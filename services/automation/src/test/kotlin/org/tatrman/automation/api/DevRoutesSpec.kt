@@ -134,7 +134,7 @@ class DevRoutesSpec :
                     .ifBlank { null }
         }
 
-        "a recipe that only a deployment of its own holds is approved by the ops role of that deployment's world" {
+        "what only a recipe's deployment holds is approved by the ops role of that deployment's world" {
             written.clear()
             val dir = WorkflowBundles.compiled().also { it.recipes() }
             dir.resolve("model/worlds/hero.ttrm").let { world ->
@@ -166,15 +166,21 @@ class DevRoutesSpec :
                 loaded.pieces
                     .getValue("release_payment_block")
                     .manifest.fingerprints.text
-            val body =
+            val recipeBody =
                 """{"objectKind":"recipe","object":"release_payment_block","kind":"recipe","fps":{"text":"$text"}}"""
 
-            suspend fun by(group: String) =
-                post(true, realm.person(roles = listOf(group)), "/automation/dev/approvals", body, served).first
-            by("other-ops") shouldBe HttpStatusCode.Forbidden
+            // What the recipe uses is of its world as well.
+            val ruleSet =
+                """{"objectKind":"rule_set","object":"who_may_release","kind":"rule_set","fps":{"fp":"sha256:r1"}}"""
+
+            suspend fun by(
+                group: String,
+                body: String,
+            ) = post(true, realm.person(roles = listOf(group)), "/automation/dev/approvals", body, served).first
+            for (body in listOf(recipeBody, ruleSet)) by("other-ops", body) shouldBe HttpStatusCode.Forbidden
             written shouldBe emptyList()
-            by("hero-ops") shouldBe HttpStatusCode.Created
-            written.single().obj shouldBe "release_payment_block"
+            for (body in listOf(recipeBody, ruleSet)) by("hero-ops", body) shouldBe HttpStatusCode.Created
+            written.map { it.obj } shouldBe listOf("release_payment_block", "who_may_release")
         }
 
         "a recipe approval of a recipe without a golden case is 409 golden-required (D-89, the same approve())" {

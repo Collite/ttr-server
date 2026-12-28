@@ -53,6 +53,8 @@ case "$url" in */automation/dev/approvals) ;; *) echo "unexpected url $url" >&2;
 if [ -n "${FAKE_STATUS:-}" ]; then echo '{}' >"$out"; printf '%s' "$FAKE_STATUS"; exit 0; fi
 if [[ "$data" == *'"object":"no_golden"'*'"kind":"recipe"'* ]]; then
   echo '{"error":{"code":"golden-required","message":"no golden"}}' >"$out"; printf 409
+elif [[ "$data" == *'"objectKind":"llm_call"'* || "$data" == *'"objectKind":"decision_table"'* ]]; then
+  echo '{"error":{"code":"bad-request","message":"no such kind"}}' >"$out"; printf 400
 else
   echo '{"id":"00000000-0000-0000-0000-000000000001"}' >"$out"; printf 201
 fi
@@ -145,6 +147,24 @@ grep -q '^  recipe gone (recipe): not served' <<<"$out" || fail "403: what is no
 jq '. + {recipes: [], programs: [], deployments: []}' "$work/workflows.json" >"$work/new.json"
 only=$(bash "$script" --dry-run --descriptor "$work/new.json" --note seed)
 [ "$only" = "$(cat "$work/expected")" ] || fail "workflows alone: bodies: $only"
+
+# What the service cannot approve is sent and refused, listed, and does not keep the rest from being sent.
+jq '.workflows[0].asks |= [
+  {objectKind: "llm_call", object: "read", kind: "llm_call", fingerprint: "l1"},
+  {objectKind: "decision_table", object: "pays", kind: "decision_table", fingerprint: "t1"}] + .' \
+  "$work/new.json" >"$work/llm.json"
+: >"$FAKE_LOG"
+set +e
+out=$(FAKE_DESCRIPTOR="$work/llm.json" PATH="$work/bin:$PATH" bash "$script" --note seed 2>&1)
+rc=$?
+set -e
+[ "$rc" = 1 ] || fail "LLM call: expected exit 1, got $rc: $out"
+[ "$(cat "$FAKE_LOG")" = '{"objectKind":"llm_call","object":"read","kind":"llm_call","fps":{"fp":"l1"},"note":"seed"}
+{"objectKind":"decision_table","object":"pays","kind":"decision_table","fps":{"fp":"t1"},"note":"seed"}
+'"$(cat "$work/expected")" ] || fail "LLM call: sent: $(cat "$FAKE_LOG")"
+grep -q 'approve-all: 8 approved, 2 refused' <<<"$out" || fail "LLM call: summary: $out"
+grep -q '^  llm_call read (llm_call): 400 bad-request' <<<"$out" || fail "LLM call: not listed: $out"
+grep -q '^  decision_table pays (decision_table): 400 bad-request' <<<"$out" || fail "unknown kind: not listed: $out"
 
 jq '.workflows = [{deployment: "d", workflow: "gone", asks: [
   {objectKind: "recipe", object: "gone", kind: "recipe", served: false}]}]' \

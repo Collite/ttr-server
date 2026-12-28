@@ -360,16 +360,10 @@ private fun workflowsOf(bundle: Bundle): List<WorkflowDeploymentDescriptor> =
                 recipe = d.recipe,
                 asks =
                     NeededApprovals.ofDeployment(d, bundle).map {
+                        // The values are a workflow's or a recipe's; every other kind is an object's own.
+                        val owner = if (it.kind == VALUES) bundle.pieces[it.name]?.manifest?.kind else null
                         AskedApproval(
-                            // The values are a workflow's or a recipe's; every other kind is an object's own.
-                            objectKind =
-                                if (it.kind == VALUES) {
-                                    bundle.pieces
-                                        .getValue(it.name)
-                                        .manifest.kind
-                                } else {
-                                    it.kind
-                                },
+                            objectKind = owner ?: it.kind,
                             obj = it.name,
                             kind = it.kind,
                             fingerprint = it.fingerprint.ifEmpty { null },
