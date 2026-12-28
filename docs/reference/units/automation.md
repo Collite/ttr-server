@@ -803,7 +803,7 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | the process file has something in it that the compiler does not write for these steps | see [the forms of a process file](#the-forms-of-a-process-file); the finding names the line |
 | the key of a process does not belong to its file | also when the file has the key with zeros for its digits |
 | the name of a step or a branch is not one of the language | letters that an id in XML can hold, digits and `_`, no digit first, no `__` in it, at most 64 characters; it is not `request` and does not begin with `ttr` |
-| a workflow's process has the key `ttr_recipe` | it is the service's own, for a recipe asked for by itself |
+| a workflow's process has the key `ttr_recipe` or `ttr_direct` | they are the service's own, for a recipe asked for by itself and for a direct call |
 | the engine refuses the process file | |
 
 #### The forms of a process file

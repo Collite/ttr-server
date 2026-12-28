@@ -21,6 +21,7 @@ import org.tatrman.automation.bundle.WorkflowBundles.rewrite
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.workflow.DirectProcess
 import org.tatrman.automation.workflow.SingleRecipe
 import java.nio.file.Path
 import kotlin.io.path.moveTo
@@ -433,7 +434,7 @@ class WorkflowFileSpec :
         }
 
         "the service's own processes have the forms of a workflow" {
-            for (own in listOf(SingleRecipe.workflow(null))) {
+            for (own in listOf(SingleRecipe.workflow(null), DirectProcess.workflow(null))) {
                 (own.processKey in WorkflowFileCheck.OWN_PROCESSES) shouldBe true
                 WorkflowFileCheck.problem(own.bpmn, "own.bpmn") shouldBe null
             }
