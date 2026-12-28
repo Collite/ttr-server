@@ -107,7 +107,11 @@ class PauseRoutesSpec :
         }
 
         "a replica that is stopping says so first" {
-            api(draining = true) { client.post("/automation/requests").bodyAsText() shouldContain "\"draining\"" }
+            api(draining = true) {
+                for (path in listOf("/automation/requests", "/automation/requests/1/cancel")) {
+                    client.post(path).bodyAsText() shouldContain "\"draining\""
+                }
+            }
         }
 
         "without a role that may pause, and with no such role named, both routes are refused" {

@@ -84,13 +84,20 @@ outside this repo could notice is in.
   with no older replica running (`Recreate`).** Under `RollingUpdate` the migration can wait behind a workflow step in flight on an
   older replica, and a write that was done can then read `done_not_confirmed`; an older replica also does not know the pause and holds
   no write. **Stay on `Recreate` for later updates too**, until the changelog says that a rolling update is supported.
+- **`automation`: a client can cancel its workflow run and read it by its own request id.** `POST
+  /automation/requests/{runId}/cancel` or `POST /automation/requests/cancel?requestId=<id>`: once it is answered no write of the run
+  starts, and the run ends `failed` with the new kind `cancelled`. A write already sent is not recalled; the result says what became
+  of it. `GET /automation/requests?requestId=<id>` answers as the read by run id. More in the
+  [reference](docs/reference/units/automation.md#the-cancel). An older replica does not know the cancel and goes on writing.
+- **`automation`: the protocol of a workflow run says who was admitted**, by which grant and under which settings, in the new section
+  `admission`. The update brings one migration, `V24`.
 - **`automation`: `failure.message` of a workflow run no longer has the text of a door, a database or a store**, which could name a host
   or a schema. It is a code and the service's own sentence, as `UNAVAILABLE: the query service could not be reached`; the
   [reference](docs/reference/units/automation.md#workflow-runs) has the table. So is the `reason` of a write that the policy refused, or whose
   database error the operation reads as a refusal, also where the workflow reads it. A message about a deadline names the
   step and the code. **A client that reads these texts must change.** The message of a `fail`, a declared reason and what the
   service says of the request or the workflow stay whole; the text from outside is in the run's protocol. A run past its deadline
-  now always ends with the kind `deadline` when one of its steps failed. The update brings one migration, `V25`, which changes
+  now ends with the kind `deadline` when one of its steps failed, unless it was cancelled. The update brings one migration, `V25`, which changes
   `automation.effects`: **stay on `Recreate`**.
 - **`automation`: a redirect of the token endpoint is `identity-unavailable`**, and the read is sent again. The redirect is still never
   followed. Until now it was `identity-refused`, which is final; that is now a 4xx other than 429 only.

@@ -23,7 +23,6 @@ import org.tatrman.automation.journal.Entry
 import org.tatrman.automation.journal.Journal
 import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.journal.exec
-import org.tatrman.automation.journal.query
 import org.tatrman.automation.runner.CallOutcome
 import org.tatrman.automation.runner.DoorCall
 import org.tatrman.automation.runner.NamedValue
@@ -34,8 +33,6 @@ import java.sql.Connection
 import java.sql.SQLException
 import java.time.Duration
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The one check before a step and before each send of a write. The door shows that nothing left. */
@@ -170,28 +167,6 @@ class WriteGateSpec :
             }
         }
 
-        /** Lets [ask] wait for the run's row, which another transaction holds; [meanwhile] happens in that wait. */
-        fun <T> waiting(
-            rig: WorkflowRig,
-            run: UUID,
-            meanwhile: (Connection) -> Unit,
-            ask: () -> T,
-        ): T =
-            LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { holder ->
-                holder.autoCommit = false
-                holder.query("SELECT 1 FROM automation.runs WHERE id = ? FOR UPDATE", run) {}
-                val asked = CompletableFuture.supplyAsync(ask)
-                await("it waits for the run's row") {
-                    rig
-                        .rows("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") { it.getInt(1) }
-                        .single()
-                        .takeIf { it > 0 }
-                }
-                meanwhile(holder)
-                holder.commit()
-                asked.get(20, TimeUnit.SECONDS)
-            }
-
         for (cause in Holds.entries) {
             // The holder of the row changes it for the cancel only, as the ledger's own transactions do.
             fun comes(rig: WorkflowRig): (Connection) -> Unit =
@@ -216,7 +191,7 @@ class WriteGateSpec :
                         if (entered) journal.enter(run, "release", step, "i")
                         near(rig)
                         withClue("entered: $entered") {
-                            waiting(rig, run, comes(rig)) {
+                            rig.waiting(run, comes(rig)) {
                                 if (entered) {
                                     journal.leave(run, "release", step, "k", 3, SoFar()) shouldBe Leave.Over("failed")
                                 } else {
@@ -237,7 +212,7 @@ class WriteGateSpec :
                         journal.enter(run, "release", step, "i")
                         journal.finish(run, "release", step, 1, StepAnswer.Done())
                         near(rig)
-                        waiting(rig, run, comes(rig)) { Sealing(rig.db).seal(run, null, null) }
+                        rig.waiting(run, comes(rig)) { Sealing(rig.db).seal(run, null, null) }
                         rig.result(run)!!.failure() shouldBe failure(null, cause.kind)
                     }
                 }
@@ -261,7 +236,7 @@ class WriteGateSpec :
                 journal.enter(run, "release", step, "i")
                 rig.execute("UPDATE automation.runs SET deadline = clock_timestamp() + interval '30 seconds'")
                 val go =
-                    waiting(rig, run, { Thread.sleep(2000) }) {
+                    rig.waiting(run, { Thread.sleep(2000) }) {
                         journal.leave(run, "release", step, "k", 3, SoFar())
                     }
                 go.shouldBeInstanceOf<Leave.Go>().rest!! shouldBeLessThanOrEqualTo Duration.ofSeconds(28)

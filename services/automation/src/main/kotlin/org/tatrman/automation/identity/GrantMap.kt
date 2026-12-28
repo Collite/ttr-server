@@ -42,20 +42,31 @@ sealed interface RunAsRef {
 
 /** `who:` of a `def grant` — a model role, a user, a named identity calling as itself, or anyone (`who: *`). */
 sealed interface Who {
+    /** As the model writes it. */
+    val wire: String
+
     data class Role(
         val name: String,
-    ) : Who
+    ) : Who {
+        override val wire get() = "role.$name"
+    }
 
     data class User(
         val name: String,
-    ) : Who
+    ) : Who {
+        override val wire get() = "user.$name"
+    }
 
     data class Identity(
         val name: String,
-    ) : Who
+    ) : Who {
+        override val wire get() = "identity.$name"
+    }
 
     /** `who: *` — every verified caller (review-114: `ttr-metadata` reads `*`/`"*"` as `GrantWho.Anyone`). */
-    data object Anyone : Who
+    data object Anyone : Who {
+        override val wire = "*"
+    }
 
     companion object {
         fun parse(text: String): Who {
@@ -133,13 +144,13 @@ class GrantMap(
                 matches(grant.who, caller)
         }
 
-    /** May this caller ask for this workflow, run as that identity. */
-    fun allowsWorkflow(
+    /** The first grant by which this caller may ask for this workflow, run as that identity; null when there is none. */
+    fun workflowGrant(
         caller: Caller,
         workflow: String,
         runAs: RunAsRef,
-    ): Boolean =
-        workflowGrants.any { grant ->
+    ): WorkflowGrantDecl? =
+        workflowGrants.firstOrNull { grant ->
             grant.runAs == runAs &&
                 (grant.workflow == null || grant.workflow == workflow) &&
                 matches(grant.who, caller)
