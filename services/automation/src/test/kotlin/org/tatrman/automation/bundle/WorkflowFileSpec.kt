@@ -466,16 +466,36 @@ class WorkflowFileSpec :
             WorkflowFileCheck.problem(other.keyed(), "file").orEmpty() shouldStartWith "file, line 9: "
         }
 
-        "refused: a workflow whose name is none" {
+        "refused without its manifest: a process that belongs to no loop" {
+            val file = written("answer_only")
+            val main = file.substring(file.indexOf("  <process "), file.indexOf("</definitions>"))
+            val own = Regex("wf_answer_only_[0-9a-f]{12}").find(main)!!.value
+            val other = file.with("</definitions>", main.replace(own, "wf_other_000000000000") + "</definitions>")
+            WorkflowFileCheck.problem(file, "file") shouldBe null
+            WorkflowFileCheck.problem(other.keyed(own), "file").orEmpty() shouldStartWith
+                "file, line ${file.lines().indexOf("</definitions>") + 1}: "
+        }
+
+        "refused: a workflow whose name is none, though its key has it too" {
             val dir = WorkflowBundles.compiled()
-            val from = dir.resolve("automation/answer_only")
-            val to = dir.resolve("automation/answer only")
-            from.moveTo(to)
-            to.resolve("answer_only.bundle").moveTo(to.resolve("answer only.bundle"))
-            val manifest = to.resolve("answer only.bundle/manifest.json")
-            manifest.writeText(
-                manifest.readText().with("\"name\": \"answer_only\"", "\"name\": \"answer only\""),
-            )
+            dir.resolve("automation/answer_only").moveTo(dir.resolve("automation/answer only"))
+            val bundle = dir.resolve("automation/answer only/answer only.bundle")
+            dir.resolve("automation/answer only/answer_only.bundle").moveTo(bundle)
+            val process = bundle.resolve("bpmn/answer_only.bpmn")
+            val before = process.readText()
+            val key = Regex("wf_answer_only_[0-9a-f]{12}").find(before)!!.value
+            val named = key.replace("answer_only", "answer only")
+            val after = before.replace(key, named).let { it.replace(named, WorkflowBundles.keyOf(named, it)) }
+            process.writeText(after)
+            bundle.resolve("manifest.json").let {
+                it.writeText(
+                    it
+                        .readText()
+                        .with("\"name\": \"answer_only\"", "\"name\": \"answer only\"")
+                        .replace(key, WorkflowBundles.keyOf(named, before.replace(key, named)))
+                        .replace(Fingerprints.sha256(before), Fingerprints.sha256(after)),
+                )
+            }
             findings(dir).first() shouldBe
                 "bundle answer only: the key of its process is not one of the workflow answer only"
         }
