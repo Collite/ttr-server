@@ -49,6 +49,7 @@ import org.tatrman.translate.v1.ExplainResponse
 import org.tatrman.translate.v1.Language
 import org.tatrman.translate.v1.ParseRequest
 import org.tatrman.translate.v1.StageArtifact
+import org.tatrman.translate.v1.TranslateResponse
 import org.tatrman.translate.v1.TranslateServiceGrpcKt
 import org.tatrman.translate.v1.UnparseRequest
 import org.tatrman.translate.v1.UnparseResponse
@@ -110,7 +111,19 @@ class PayloadValuesTest :
                 "args { name: \"p_city\" value { string_value: <masked> type: \"text\" } }"
         }
 
-        "the translator's answer has its bindings masked and its statement readable" {
+        "what the translator wrote is masked, in its answers and in a receipt" {
+            val masked = "output: <masked>"
+            formatPayload(UnparseResponse.newBuilder().setOutput("city = 'Zanzibar'").build()) shouldBe masked
+            formatPayload(TranslateResponse.newBuilder().setOutput("city = 'Zanzibar'").build()) shouldBe masked
+            formatPayload(
+                ResultBatch
+                    .newBuilder()
+                    .setReceipt(ExecutionReceipt.newBuilder().setStatement("VALUES ('Zanzibar')"))
+                    .build(),
+            ) shouldBe "receipt { statement: <masked> }"
+        }
+
+        "the translator's answer has its bindings masked by name and type" {
             val answer =
                 UnparseResponse
                     .newBuilder()
@@ -121,7 +134,8 @@ class PayloadValuesTest :
             val logged = formatPayload(answer)
 
             VALUES.forEach { logged shouldNotContain it }
-            logged shouldContain "output: \"INSERT INTO customer (city) VALUES (?)\""
+            logged shouldContain "output: <masked>"
+            logged shouldContain "parameters { name: \"city\" type: \"text\" value { string_value: <masked> } }"
         }
 
         "a receipt has the values of its plan masked, its parameters by name and type" {

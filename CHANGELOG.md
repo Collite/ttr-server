@@ -16,9 +16,9 @@ outside this repo could notice is in.
 
 ## Unreleased
 
-- **`logging-config`: the call log masks the values of parameters and literals.** `GRPC_LOG_SHOW_VALUES=true` shows them. A
-  `source` that is not SQL, the plan in a stage of `Explain`, a bytes field and a field the service does not know are masked
-  with them. The rendering of a request or an answer stops at the cut, and the end of the line gives the message's size in
+- **`logging-config`: the call log masks the values of parameters and literals.** `GRPC_LOG_SHOW_VALUES=true` shows them. Masked
+  with them are a `source` that is not SQL, what the translator wrote (its `output`, a receipt's `statement`, a stage of
+  `Explain`), a bytes field and a field the service does not know. The rendering of a request or an answer stops at the cut, and the end of the line gives the message's size in
   bytes. What is masked and what is not is in the [reference](docs/reference/libraries.md#the-call-log).
 - **`LOG_LEVEL` defaults to INFO** in `automation`, `chrono`, `dispatch`, `geo`, `grounding-mcp`, `money`, `query`, `translate`,
   `validate`, `worker-mssql` and `worker-postgres`. It is the level of a service's own log, of its call log

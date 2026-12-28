@@ -20,7 +20,8 @@ import com.google.protobuf.UnknownFieldSet
  * - the value of a `plan.v1` `Value` or `Literal`, wherever it stands; its kind, its type and a null stay readable;
  * - `source`, unless the `source_language` beside it is SQL: in the other languages it is a plan or a tree, with its
  *   literals inside. A statement's text stays readable, and so does a literal somebody wrote into it;
- * - the plan in text of a translator's stage;
+ * - what a translator wrote: its `output`, which is a plan or a statement with the plan's literals in it, the same
+ *   statement in a receipt, and the plan in text of a stage;
  * - the content of a bytes field, of which the length is shown;
  * - a field this library's wire does not have, of which only the number is known.
  *
@@ -154,6 +155,10 @@ internal class PayloadRenderer(
                 field.name != "is_null" &&
                     field.name != "type"
             "org.tatrman.translate.v1.StageArtifact" -> field.name == "canonical_form"
+            "org.tatrman.translate.v1.UnparseResponse", "org.tatrman.translate.v1.TranslateResponse" ->
+                field.name ==
+                    "output"
+            "org.tatrman.worker.v1.ExecutionReceipt" -> field.name == "statement"
             else -> field.name == "source" && isNoStatement(message)
         }
 

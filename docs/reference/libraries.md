@@ -348,11 +348,12 @@ Masked unless values are shown:
 - the value of a parameter and of a literal in a plan (the `Value` and `Literal` of `org.tatrman.plan.v1`); the
   name, the type and the plan's shape stay readable;
 - a `source` whose `source_language` is not SQL;
-- a stage's `canonical_form` in the translator's `Explain`;
+- what the translator wrote: the `output` of its answers, the `statement` of an execution receipt and a stage's
+  `canonical_form` in `Explain`;
 - a bytes field, such as the rows of an answer: its length is shown;
 - a field that the service's version of the message does not have: its number is shown.
 
-Not masked: a value written into a statement or a question; what a service read from a question or found for it in
+Not masked: a value that the caller wrote into a SQL `source` or a question; what a service read from a question or found for it in
 the data, such as the resolver's labels, which can be the names of members; and the text of an error. At INFO neither a request nor an answer is logged; the description of a failed call is, as a warning.
 
 ## mcp-identity
