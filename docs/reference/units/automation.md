@@ -107,8 +107,8 @@ parameter or of a variable, is answered whole.
 
 When a `statement` is refused (`400 statement`) and the refusal says where, `detail.line` is the line of the mistake, counted from 1.
 It is left out where the line could be a wrong one, because the statement is rewritten before it is read: when `TOP` and its number
-stand on two lines, when the statement has a table hint (`WITH (...)`), and when the name in a `{name}` holds a line end. For a
-named `query` there is no line, since its text is the model's.
+stand on two lines, when it has a `TOP` and a second `TOP`, a `LIMIT` or a `FETCH`, when it has a table hint (`WITH (...)`), and when
+the name in a `{name}` holds a line end. For a named `query` there is no line, since its text is the model's.
 
 A request that has to name a `storage` and does not is told so, but not which storages there are. A storage that is not set up is
 answered with `storage-unmapped`.

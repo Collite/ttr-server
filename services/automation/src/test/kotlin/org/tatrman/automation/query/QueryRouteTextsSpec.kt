@@ -350,7 +350,7 @@ class QueryRouteTextsSpec :
 
         "a statement made to be slow is answered at once" {
             val many = 200_000
-            for (part in listOf("{", "\n", " ", "TOP\n", "WITH ", "{ ")) {
+            for (part in listOf("{", "\n", " ", "TOP\n", "WITH ", "{ ", "LIMIT ", "TOP ")) {
                 for (start in listOf("TOP", "WITH", "{")) {
                     val body = buildJsonObject { put("statement", "SELECT $start" + part.repeat(many)) }
                     val service = Service(compiled = { refusal("parse_failed", place = 1 to 1) })

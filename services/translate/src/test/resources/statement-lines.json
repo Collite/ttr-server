@@ -144,6 +144,14 @@
     "given": false
   },
   {
+    "what": "the same directly behind an accent of its own",
+    "statement": "SELECT id FROM customer AS c\u0301WITH (\nNOLOCK)\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
     "what": "a line end after an inner bracket of a hint",
     "statement": "SELECT id FROM customer WITH (INDEX(0)\n, NOLOCK)\nWHERE no_such = 1",
     "parameters": [],
@@ -188,6 +196,46 @@
     "statement": "SELECT id FROM customer\nWHERE name = '{a\nb}'\nAND no_such = 1",
     "parameters": ["a\nb"],
     "line": 4,
+    "told": 4,
+    "given": false
+  },
+  {
+    "what": "a TOP in one half of a UNION",
+    "statement": "SELECT TOP 5 id FROM customer\nUNION\nSELECT id FROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 4,
+    "told": 4,
+    "given": true
+  },
+  {
+    "what": "a TOP with PERCENT is not rewritten",
+    "statement": "SELECT TOP 5\nPERCENT id\nFROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 1,
+    "told": 1,
+    "given": true
+  },
+  {
+    "what": "a TOP in each half of a UNION, whose numbers both move to the end",
+    "statement": "SELECT TOP 5 id FROM customer\nUNION\nSELECT TOP 3 id FROM customer\nWHERE id = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 4,
+    "given": false
+  },
+  {
+    "what": "a TOP and a LIMIT in a sub-query",
+    "statement": "SELECT id\nFROM customer\nWHERE id IN (SELECT TOP 5 id\nFROM customer\nLIMIT 3\n)",
+    "parameters": [],
+    "line": 5,
+    "told": 6,
+    "given": false
+  },
+  {
+    "what": "a TOP and a FETCH, and a comment behind them",
+    "statement": "SELECT TOP 5 id\nFROM customer\nFETCH FIRST 3 ROWS ONLY\n/* c */",
+    "parameters": [],
+    "line": 3,
     "told": 4,
     "given": false
   }

@@ -462,7 +462,7 @@ class QueryStep(
 
     /**
      * The line of the mistake, from 1, in a statement that the caller wrote; the text of a named query is the model's. None
-     * where the translator's line can be another than the caller's ([LINE_MOVES]). The column is not given: the translator
+     * where the translator's line can be another than the caller's ([lineMoves]). The column is not given: the translator
      * counts it in a text in which it has already rewritten the parameters.
      */
     private fun line(
@@ -471,7 +471,22 @@ class QueryStep(
     ): Int? =
         (detail?.get("line") as? JsonPrimitive)
             ?.intOrNull
-            ?.takeIf { it > 0 && lane.qname == null && !LINE_MOVES.containsMatchIn(lane.sql) }
+            ?.takeIf { it > 0 && lane.qname == null && !lineMoves(lane.sql) }
+
+    /**
+     * Whether the translator can tell another line than the caller's for a mistake in [sql]. May only err towards true, and
+     * looks at each character once per part. True for what holds a line end where the translator takes it out ([LINE_MOVES]),
+     * and for a `TOP` with a second limit: its number is moved to the end of its query and refused there, behind the limit
+     * that the caller wrote. In any order, since that can only leave out more.
+     *
+     * `StatementLineSpec` of services/translate measures the translator's lines, and the cases of its
+     * `statement-lines.json` are run through this function in QueryRouteTextsSpec: change the three together.
+     */
+    private fun lineMoves(sql: String): Boolean {
+        if (LINE_MOVES.containsMatchIn(sql)) return true
+        val limits = LIMITS.findAll(sql).map { it.value.uppercase() }.toList()
+        return limits.size > 1 && "TOP" in limits
+    }
 
     private sealed interface Lane {
         val observation: AdHocLane
@@ -679,24 +694,22 @@ class QueryStep(
         val SLOT = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)}")
 
         /**
-         * A statement in which the translator can tell another line than the caller's, because what it takes out or moves
-         * before it reads the statement can hold a line end: a `TOP` with its number, a table hint, a `{name}`. May only err
-         * towards such a statement, and looks at each character once per part.
-         *
-         * `StatementLineSpec` of services/translate measures the translator's lines, and the cases of its
-         * `statement-lines.json` are run through this pattern in QueryRouteTextsSpec: change the three together.
+         * What the translator takes out or moves before it reads a statement, when it can hold a line end; see [lineMoves]. No
+         * word boundary before a word: behind an accent that is a character of its own there is none, and the translator takes
+         * the word all the same.
          */
         val LINE_MOVES =
             Regex(
                 // TOP and its number on two lines.
-                """(?iu)\bTOP\b[^\w\r\n]*+[\r\n][\W&&\P{Nd}]*+\p{Nd}""" +
+                """(?iu)(?<!\w)TOP\b[^\w\r\n]*+[\r\n][\W&&\P{Nd}]*+\p{Nd}""" +
                     // A digit of another script in that number: the mistake is told where the number is moved to.
-                    """|\bTOP\b[\W&&\P{Nd}]*+\d*+[\p{Nd}&&\D]""" +
+                    """|(?<!\w)TOP\b[\W&&\P{Nd}]*+\d*+[\p{Nd}&&\D]""" +
                     // A table hint, wherever it is closed.
-                    """|\bWITH\b[^\w(]*+\(""" +
+                    """|(?<!\w)WITH\b[^\w(]*+\(""" +
                     // A line end between the braces of a parameter.
                     """|\{[^{}\r\n]*+[\r\n]""",
             )
+        val LIMITS = Regex("""(?i)(?<!\w)(?:TOP|LIMIT|FETCH)\b""")
         val BREAKS = Regex("[\\s\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+")
     }
 }
