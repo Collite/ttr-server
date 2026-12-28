@@ -790,6 +790,9 @@ A person can try a workflow or a recipe of [their own preview](#who-refreshes-wh
 - **The run stays with the bundle the preview had.** A later refresh of the preview does not change it. A caller that wants to try
   exactly what it looked at sends that bundle's id as `bundleId`, and gets `409 preview_moved` when the preview has another one.
 - **The result** has two more fields, `slot` and `bundleId`.
+- **Only that person reads it.** The result, by run id or by request id, the cancel and [why not](#why-not) are answered to the client that
+  asked, with the person's own token in `X-Ttr-On-Behalf-Of` again. Without it, or with somebody else's, the answer is the `404` of
+  a request nobody made; with a token that no longer verifies it is `401`. An operator reads the protocol and `why` as of every run.
 - **The request id** also belongs to the person: the same id from somebody else of the client is `409 request_id_conflict`.
   `slot` and `bundleId` are part of its content too.
 
@@ -814,6 +817,8 @@ decision that was made, and not one on the data of today.
 
 | Status, code | When |
 |---|---|
+| `403 identity` | the caller has no role in `ops.roles` and sends no token of a person, whatever the run |
+| `404 request_unknown` | a person's token was sent, and the run is no [trial](#a-trial-on-a-preview) of theirs by this client, or there is none |
 | `400 bad-request` | `key` is missing or is no JSON object |
 | `404 step_unknown` | the run has no decision at this path |
 | `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |

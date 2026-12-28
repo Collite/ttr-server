@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.identity.unauthenticated
+import org.tatrman.automation.identity.CallerVerifier
+import org.tatrman.automation.identity.CallerCheck
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
@@ -49,6 +52,24 @@ internal fun RunRequest.triedBy(user: Caller?): PreviewPerson? {
         throw RequestRefused(RequestErrorCode.USER_REQUIRED, "a request on a preview names the user the preview is of")
     }
     return user.previewPerson() ?: slotUnknown()
+}
+
+/**
+ * Who asks about a trial that has been made: the person whose own token came with the call, or nobody. What is not theirs
+ * is answered as what is not there; a token that does not verify is said to be one, for both alike.
+ */
+class TrialReader(
+    token: String?,
+    callers: CallerVerifier,
+) {
+    private val check = token?.let(callers::checkToken)
+
+    val person: PreviewPerson? = (check as? CallerCheck.Verified)?.caller?.previewPerson()
+
+    fun refuse(): Nothing {
+        if (check is CallerCheck.Refused) throw unauthenticated(check.reason, "the user's token is not valid")
+        throw RequestRefused(RequestErrorCode.REQUEST_UNKNOWN, "no such request of this client")
+    }
 }
 
 /** One answer for a slot that is not there and for somebody else's: nothing tells that a preview is there. */

@@ -349,7 +349,11 @@ class SingleRecipeSpec :
                     }
                     val protocol = ProtocolRecorder(Ledger(Duration.ofMinutes(30), clock, window))
                     val why = WhyNot(rig.db, bundles::bundle, decisions(door), Duration.ofSeconds(20))
-                    routing { authenticate(AUTOMATION_AUTH) { whyRoutes(why, protocol, setOf("hartland-ops")) } }
+                    routing {
+                        authenticate(
+                            AUTOMATION_AUTH,
+                        ) { whyRoutes(why, protocol, setOf("hartland-ops"), verifier) }
+                    }
                 }
                 val got =
                     client.get("/automation/runs/$run/steps/${path.encodeURLPathPart()}/why") {

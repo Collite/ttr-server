@@ -405,6 +405,7 @@ fun Application.module(
                 WhyNot(db.getDataSource(), bundles::bundle, decisions, automation.workflow.longestStep),
                 ProtocolRecorder(ledger),
                 automation.ops.roles,
+                callers,
             )
             devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
             queryRoutes(queryStep, served, ledger, pause::holds)
