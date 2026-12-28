@@ -104,8 +104,8 @@ from the same [table](#workflow-runs) as for a run: `validation_failed: the stat
 schema, so it is only in the service's log, on a line with the run's id; for a mistake in a statement that line also says what is
 wrong and where. What the service itself says of the request, of a parameter or of a variable, is answered whole.
 
-A request that needs a `storage` and has none is told so, and not which storages there are. One that is not set up is
-`storage-unmapped`.
+A request that has to name a `storage` and does not is told so, but not which storages there are. A storage that is not set up is
+answered with `storage-unmapped`.
 
 ### Ad hoc attempt observations
 
