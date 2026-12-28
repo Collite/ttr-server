@@ -43,8 +43,11 @@ import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorQuery
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.runner.duration
+import org.tatrman.automation.workflow.FailureCode
+import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.ttr.metadata.model.Query
 import org.tatrman.automation.identity.RunAsRef
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
@@ -134,6 +137,8 @@ class QueryStep(
     private val clock: Clock = Clock.systemUTC(),
     private val attempts: AdHocTelemetry? = null,
 ) {
+    private val log = LoggerFactory.getLogger(QueryStep::class.java)
+
     suspend fun run(
         request: QueryRequest,
         caller: Caller,
@@ -406,24 +411,46 @@ class QueryStep(
                 )
             }
             is Lane.Sql -> {
-                val result =
-                    door.query(
-                        DoorQuery(
-                            run,
-                            lane.name,
-                            world,
-                            requireNotNull(storage),
-                            lane.sql,
-                            lane.bindings,
-                            identity,
-                            bundle.modelFp,
-                            limit,
-                            budget,
-                        ),
+                val asked =
+                    DoorQuery(
+                        run,
+                        lane.name,
+                        world,
+                        requireNotNull(storage),
+                        lane.sql,
+                        lane.bindings,
+                        identity,
+                        bundle.modelFp,
+                        limit,
+                        budget,
                     )
+                val result =
+                    try {
+                        door.query(asked)
+                    } catch (e: AutomationException) {
+                        throw told(run, e)
+                    }
                 Answer(result.table, result.truncated, QueryVerdict.ANSWERED, result.warnings, lane.sql, result.world)
             }
         }
+
+    /**
+     * The door's [failure] as the caller reads it. Its text can come from the query service or a database and name a host or
+     * a schema, so it goes to the log, and the caller has the code and this service's sentence for it.
+     */
+    private fun told(
+        run: UUID,
+        failure: AutomationException,
+    ): AutomationException {
+        val detail = failure.detail as? JsonObject
+        val code = FailureCode.of(detail?.text("code")).value
+        log.warn("query refused runId={} code={}: {}", run, code, failure.message)
+        return AutomationException(
+            failure.code,
+            FailureTexts.of(code),
+            JsonObject(detail.orEmpty() + ("code" to JsonPrimitive(code))),
+        )
+    }
 
     private sealed interface Lane {
         val observation: AdHocLane
@@ -547,7 +574,7 @@ class QueryStep(
 
     /**
      * The door route of the read: the named [storage], or the world's only routed storage that is not the ledger's
-     * (`automation_*`). Never a guess between two.
+     * (`automation_*`). Never a guess between two, and the caller is not told which there are.
      */
     private fun storage(
         world: String,
@@ -558,14 +585,18 @@ class QueryStep(
             if (storage !in routed) {
                 throw AutomationException(
                     ErrorCode.DOOR_REFUSED,
-                    "no door route for $world/$storage",
-                    buildJsonObject { put("code", "storage-unmapped") },
+                    FailureTexts.of(FailureTexts.STORAGE_UNMAPPED),
+                    buildJsonObject { put("code", FailureTexts.STORAGE_UNMAPPED) },
                 )
             }
             return storage
         }
-        return routed.filterNot { it.startsWith("automation") }.singleOrNull()
-            ?: bad("name a storage: world $world routes ${routed.sorted()}")
+        val readable = routed.filterNot { it.startsWith("automation") }
+        return readable.singleOrNull()
+            ?: bad(
+                "name a storage: world $world has " +
+                    if (readable.isEmpty()) "none that is read without its name" else "more than one",
+            )
     }
 
     private fun identity(

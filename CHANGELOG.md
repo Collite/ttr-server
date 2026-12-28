@@ -16,6 +16,12 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a failed `POST /automation/query` answers in the service's own words.** The `message` of an error of the read is now
+  its code and a sentence, as `validation_failed: the statement does not fit the model or the database`; until now it was the text of
+  the query service or the database, which can name a host or a schema. The status, the error's `code` and `detail.code` are as
+  before, except that a `detail.code` that is no plain word becomes `step-broken`. **The author of a statement no longer reads which
+  attribute is wrong and where**: that is in the service's log, on a line with the run's id. A request without a storage is no longer
+  told which storages a world has. More in the [reference](docs/reference/units/automation.md#what-a-failed-query-says).
 - **`automation`: the descriptor names what must be approved before a workflow can run.** `GET /automation/` has a new array
   `workflows`: one entry per deployment of a workflow or of a single recipe, with every approval a request for it is checked
   for. The other arrays are unchanged. `scripts/approve-all.sh` approves from it too; it now ends with 1, in a dry run as

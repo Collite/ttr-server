@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.query
+
+import io.grpc.Status
+import io.grpc.StatusException
+import io.grpc.StatusRuntimeException
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.authenticate
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.tatrman.automation.Logged
+import org.tatrman.automation.api.installAutomationErrors
+import org.tatrman.automation.api.queryRoutes
+import org.tatrman.automation.bundle.BundleKind
+import org.tatrman.automation.bundle.Checkout
+import org.tatrman.automation.bundle.RecipeLoader
+import org.tatrman.automation.identity.AUTOMATION_AUTH
+import org.tatrman.automation.identity.AuthorMap
+import org.tatrman.automation.identity.AutomationBearerProvider
+import org.tatrman.automation.identity.CallerVerifier
+import org.tatrman.automation.identity.ServiceTokens
+import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.ledger.Claim
+import org.tatrman.automation.ledger.Ledger
+import org.tatrman.automation.runner.QueryDoor
+import org.tatrman.automation.runner.QueryRun
+import org.tatrman.automation.workflow.FailureTexts
+import org.tatrman.common.v1.ResponseMessage
+import org.tatrman.common.v1.Severity
+import org.tatrman.mcp.identity.HttpJwksKeySource
+import org.tatrman.mcp.identity.JwksBearerVerifier
+import org.tatrman.query.v1.CompileResponse
+import org.tatrman.query.v1.RunRequest
+import org.tatrman.worker.v1.ResultBatch
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+
+/** What the caller of `POST /automation/query` reads when it fails. The query service's every message names a host and a schema. */
+class QueryRouteTextsSpec :
+    StringSpec({
+        val realm = TestRealm()
+        afterSpec { realm.close() }
+        val token = realm.person()
+        val run = UUID.fromString("6f0c2c1e-0000-4000-8000-000000000001")
+        val bundle =
+            RecipeLoader(AuthorMap(emptyMap())).load(
+                Checkout(
+                    Path.of("src/test/resources/bundles/hartland"),
+                    "master",
+                    "0123456789abcdef",
+                    "po",
+                    "po@example.org",
+                ),
+                BundleKind.SERVED,
+            )
+        val outside = "db1.internal:5432 says: relation secret_schema.orders"
+
+        fun refusal(code: String): ResponseMessage =
+            ResponseMessage
+                .newBuilder()
+                .setSeverity(Severity.ERROR)
+                .setCode(code)
+                .setHumanMessage(outside)
+                .build()
+
+        class Service(
+            val compiled: suspend () -> ResponseMessage? = { null },
+            val ran: suspend () -> ResponseMessage? = { null },
+        ) : QueryRun {
+            var asked = 0
+
+            override suspend fun compile(request: RunRequest): CompileResponse {
+                asked++
+                return CompileResponse.newBuilder().apply { compiled()?.let { addMessages(it) } }.build()
+            }
+
+            override fun run(request: RunRequest): Flow<ResultBatch> =
+                flow { emit(ResultBatch.newBuilder().apply { ran()?.let { addMessages(it) } }.build()) }
+        }
+
+        class Reply(
+            val status: Int,
+            val text: String,
+            /** What the ledger was told of the run, once it had one. */
+            val kept: List<JsonElement?>,
+            val logged: List<String>,
+        ) {
+            val error = Json.parseToJsonElement(text).jsonObject["error"]!!.jsonObject
+            val code = error["code"]!!.jsonPrimitive.content
+            val message = error["message"]!!.jsonPrimitive.content
+            val detail = error["detail"] as? JsonObject
+        }
+
+        fun ask(
+            body: String,
+            service: QueryRun = Service(),
+            routes: Map<String, String> = mapOf("demo/erp_db" to "us-erp"),
+            budget: Duration = Duration.ofSeconds(20),
+        ): Reply {
+            val kept = mutableListOf<JsonElement?>()
+            val ledger = mockk<Ledger>()
+            every { ledger.claimRun(any()) } returns Claim.Claimed(run, startedAt = Instant.EPOCH)
+            every { ledger.finishAdHocRun(any(), any(), any()) } answers { kept += thirdArg<JsonElement?>() }
+            val tokens = ServiceTokens(emptyMap(), { error("no token is needed") })
+            val step =
+                QueryStep(
+                    { bundle },
+                    QueryDoor(service, routes, tokens),
+                    NoGolem,
+                    ledger,
+                    tokens,
+                    routes.keys,
+                    QueryLimits(budget = budget),
+                )
+            lateinit var reply: Reply
+            Logged().use { log ->
+                testApplication {
+                    application {
+                        install(ContentNegotiation) { json() }
+                        install(StatusPages) { installAutomationErrors() }
+                        val verifier =
+                            JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), TestRealm.ISSUER, TestRealm.AUDIENCE)
+                        install(Authentication) { AutomationBearerProvider.register(this, CallerVerifier(verifier)) }
+                        routing { authenticate(AUTOMATION_AUTH) { queryRoutes(step, { bundle }, ledger) { false } } }
+                    }
+                    val response =
+                        client.post("/automation/query") {
+                            bearerAuth(token)
+                            contentType(ContentType.Application.Json)
+                            setBody(body)
+                        }
+                    reply =
+                        Reply(response.status.value, response.bodyAsText(), kept, log.of(QueryStep::class.java))
+                }
+            }
+            return reply
+        }
+
+        val statement = """{"statement":"SELECT customer.sk FROM customer"}"""
+
+        fun silent(reply: Reply) {
+            for (word in listOf("db1", "5432", "secret_schema")) reply.text shouldNotContain word
+        }
+
+        "a statement that is refused is told by its code and the service's sentence" {
+            for (code in listOf("validation_failed", "access_denied", "code_nobody_knows")) {
+                withClue(code) {
+                    val reply = ask(statement, Service(compiled = { refusal(code) }))
+                    reply.status shouldBe 400
+                    reply.code shouldBe "statement"
+                    reply.message shouldBe FailureTexts.of(code)
+                    reply.detail.toString() shouldBe """{"code":"$code"}"""
+                    silent(reply)
+                }
+            }
+        }
+
+        "a refusal while the query runs is told the same way, and keeps its status" {
+            val reply = ask(statement, Service(ran = { refusal("worker_execution_failed") }))
+            reply.status shouldBe 502
+            reply.code shouldBe "door-refused"
+            reply.message shouldBe "worker_execution_failed: the database raised an error"
+            reply.detail.toString() shouldBe """{"code":"worker_execution_failed"}"""
+            silent(reply)
+        }
+
+        "a query service that cannot be reached" {
+            val away = Status.UNAVAILABLE.withDescription(outside)
+            for (failure in listOf(StatusException(away), StatusRuntimeException(away))) {
+                val reply = ask(statement, Service(compiled = { throw failure }))
+                reply.status shouldBe 502
+                reply.code shouldBe "door-refused"
+                reply.message shouldBe "UNAVAILABLE: the query service could not be reached"
+                reply.detail.toString() shouldBe """{"code":"UNAVAILABLE"}"""
+                silent(reply)
+            }
+        }
+
+        "no answer in time" {
+            val reply = ask(statement, Service(ran = { awaitCancellation() }), budget = Duration.ofMillis(300))
+            reply.status shouldBe 502
+            reply.code shouldBe "door-refused"
+            reply.message shouldBe "deadline-exceeded: no answer came in the step's time"
+            reply.detail.toString() shouldBe """{"code":"deadline-exceeded"}"""
+        }
+
+        "a code that is no plain word is not repeated" {
+            val reply = ask(statement, Service(compiled = { refusal("db1.internal is away") }))
+            reply.status shouldBe 400
+            reply.message shouldBe "step-broken: an unexpected error ended the step"
+            reply.detail.toString() shouldBe """{"code":"step-broken"}"""
+            silent(reply)
+        }
+
+        "the text from outside is in the log with the run, and the run keeps the code only" {
+            val reply = ask(statement, Service(compiled = { refusal("validation_failed") }))
+            val line = reply.logged.single()
+            line shouldContain outside
+            line shouldContain "$run"
+            line shouldContain "validation_failed"
+            reply.kept.map { "$it" } shouldBe listOf("""{"code":"statement"}""")
+        }
+
+        "a request without a storage does not hear which ones there are" {
+            val service = Service()
+            val two = mapOf("demo/erp_db" to "us-erp", "demo/hr_db" to "us-hr", "demo/automation_db" to "us-automation")
+            val several = ask(statement, service, two)
+            several.status shouldBe 400
+            several.code shouldBe "bad-request"
+            several.message shouldBe "name a storage: world demo has more than one"
+            val none = ask(statement, service, mapOf("demo/automation_db" to "us-automation"))
+            none.status shouldBe 400
+            none.message shouldBe "name a storage: world demo has none that is read without its name"
+            for (reply in listOf(several, none)) {
+                for (word in listOf("erp", "hr_db", "automation")) reply.text shouldNotContain word
+            }
+            service.asked shouldBe 0
+        }
+
+        "an unknown storage has a code and its sentence" {
+            val reply = ask("""{"statement":"SELECT 1","storage":"hr_db"}""")
+            reply.status shouldBe 502
+            reply.code shouldBe "door-refused"
+            reply.message shouldBe "storage-unmapped: it is not set up which storage this call goes to"
+            reply.detail.toString() shouldBe """{"code":"storage-unmapped"}"""
+            reply.text shouldNotContain "erp"
+        }
+
+        "what the service itself says of the request stays whole, and nothing is logged of it" {
+            val own =
+                mapOf(
+                    """{"statement":"SELECT 1","asOf":"2026-11-02"}""" to
+                        "a query reads the current data; asOf is not supported",
+                    """{"statement":"SELECT 1","deployment":"no-such"}""" to "no deployment no-such is served",
+                    """{"statement":"SELECT 1","world":"no-such"}""" to "no world no-such is served",
+                    """{"statement":"SELECT 1","limit":0}""" to "limit must be in 1..10000",
+                    """{"statement":" "}""" to "the statement is empty",
+                    """{"statement":"SELECT {x}","parameters":{"x":[1]}}""" to "parameter x is not a scalar",
+                    """{"query":"no_such"}""" to "no query no_such is served",
+                    """{"golem":{"agent":"a","question":"q"}}""" to "no Golem (iris-bff) is configured",
+                )
+            for ((body, message) in own) {
+                withClue(body) {
+                    val reply = ask(body)
+                    reply.message shouldBe message
+                    reply.logged.shouldBeEmpty()
+                }
+            }
+        }
+
+        "a mistake in the statement has a sentence of its own" {
+            val sentences =
+                mapOf(
+                    "parse_failed" to "the statement could not be read as SQL",
+                    "validation_failed" to "the statement does not fit the model or the database",
+                    "parameter_unknown" to "the statement has a parameter that was not given",
+                    "parameter_in_string_literal" to "a parameter stands inside a quoted text of the statement",
+                    "parameter_unbound" to "a parameter of the statement has no value",
+                    "translator_rejected" to "the statement could not be translated",
+                    "unknown_world" to "the query service does not serve the world this call goes to",
+                )
+            for ((code, sentence) in sentences) {
+                withClue(code) {
+                    ask(statement, Service(compiled = { refusal(code) })).message shouldBe "$code: $sentence"
+                }
+            }
+        }
+    })
