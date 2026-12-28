@@ -29,7 +29,9 @@ outside this repo could notice is in.
 - **`charon`: large moves that come at once now wait for each other** instead of being refused, so more of them work and a
   single one takes longer: with several at a time it can take several times as long. **A caller's deadline has to allow for
   the wait**: up to `charon.move.wait-ms` (30 seconds), twice that for a large table that is read again, and with Redis up to
-  20 seconds more.
+  20 seconds more. At the default limits large moves pass practically one at a time. **With more of them at once than can pass
+  in that time, or on a slow machine, a move is refused with `memory_exhausted` after the wait**, and nothing is written: send
+  it again, or raise `charon.move.wait-ms`.
 - **`charon`: tables of wide rows or of many columns are read in smaller batches**, of at most 16 MiB. A target can so get
   more and smaller batches than `chunk_rows` asks for. One fetch from PostgreSQL is limited to 64 MiB. **Rows wider than that
   together are now refused with `memory_exhausted`**; `maxResultBuffer` in a connection's `jdbc_url` changes the limit.

@@ -165,6 +165,12 @@ move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and
 the same move can work later or is too large for this charon. A move into a table keeps its memory while it waits for a
 connection, for up to 30 seconds.
 
+**How many large moves at once are too many.** At the default limits large moves pass practically one at a time. If more
+of them come at once than can pass within `charon.move.wait-ms`, or if the machine is slow, some find no room in time. Such
+a move answers `memory_exhausted` after its wait, and nothing was written. The caller sends it again, better with fewer
+large moves at once, or the operator raises `charon.move.wait-ms`; the callers' deadlines then have to allow for the longer
+wait. Small moves pass meanwhile.
+
 One batch of a table takes at most 16 MiB outside the heap, however many columns the table has, unless a single row is
 wider. From PostgreSQL charon fetches at most 64 MiB of rows at once; rows that are wider than that together are refused
 with `memory_exhausted`, and trying again does not help. `maxResultBuffer` in the connection's `jdbc_url` sets another
@@ -186,7 +192,17 @@ out, because object storage was killed on the way and the load fell. **The figur
 other conditions went higher with the variable too, to 788 MiB on amd64 and to 998 on amd64 under emulation.
 
 Since large moves wait for each other, the container took at most 715 MiB in three runs of ten minutes on arm64, with reads
-of large tables beside other large moves. That is no upper bound either.
+of large tables beside other large moves, and every move worked. That is no upper bound either.
+
+Two more runs of ten minutes, on a native amd64 machine that was busy with other work at the same time:
+
+| Load | Most the container took | Moves that worked |
+|---|---|---|
+| the same as on arm64: six large moves and two small ones at once | 705 MiB | all; a large one took 20 seconds in the median, 32 at the longest |
+| beside them a table of 120 MiB, a table of rows of 1,000 bytes, and writes into a table | 740 MiB | all small ones, and 127 of 178 large ones; the other 51 answered `memory_exhausted` after a wait of about 30 seconds |
+
+In the second run nine large moves were too many for that machine: a large move that worked took about 30 seconds. The
+written table had exactly the rows of its source. The second load was not measured on a machine without other work.
 
 **The variable changes the memory, not what is refused.** Under such a load a move can still answer `memory_exhausted`
 and work when it is tried again.
