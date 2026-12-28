@@ -24,6 +24,7 @@ import org.tatrman.automation.identity.GrantMap
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.unauthenticated
 import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.identity.WorkflowGrantDecl
 import org.tatrman.ttr.metadata.model.WorkflowDeployment
 import org.tatrman.ttr.metadata.model.WorkflowRunAs
 import org.tatrman.ttr.metadata.model.WorldClient
@@ -59,6 +60,9 @@ data class Admitted(
     /** The user who takes part in the run; who else the request was made for is not kept. */
     val user: Caller? = null,
     val dryRun: Boolean = false,
+    /** The grant that let the caller in, and the deployment as the model declares it: for the run's protocol. */
+    val grant: WorkflowGrantDecl? = null,
+    val settings: WorkflowDeployment? = null,
 )
 
 /**
@@ -136,7 +140,8 @@ class ServedAdmission(
             val (piece, deployment) = deployed(request)
             WorkflowPieces.unsupported(bundle, piece, performers)?.let { throw it }
             val takingPart = takingPart(deployment, user)
-            val identity = granted(piece.name, deployment)
+            val grant = granted(piece.name, deployment)
+            val identity = identity(deployment)
             approved(piece, deployment)
             checkKey(piece, request.key)
             request.callback?.let { checkCallback(it) }
@@ -151,6 +156,8 @@ class ServedAdmission(
                 user = takingPart,
                 // A request can make its run dry, never the other way.
                 dryRun = deployment.dryRun || request.dryRun,
+                grant = grant,
+                settings = deployment,
             )
         }
 
@@ -205,18 +212,21 @@ class ServedAdmission(
         }
 
         /**
-         * The identity the run gets, null when it runs as its caller or on behalf of its user. A grant opens the deployments
-         * whose `run_as` is its `as`, and no others. What runs inside the workflow needs no grant of its own.
+         * A grant opens the deployments whose `run_as` is its `as`, and no others. What runs inside the workflow needs no
+         * grant of its own.
          */
         private fun granted(
             workflow: String,
             deployment: WorkflowDeployment,
-        ): String? {
+        ): WorkflowGrantDecl {
             val runAs = BundleLoader.runAs(deployment.runAs)
-            if (!grants.allowsWorkflow(caller, workflow, runAs)) {
-                noGrant("no grant lets ${caller.principal} run the workflow $workflow as ${runAs.wire}")
-            }
-            return when (runAs) {
+            return grants.workflowGrant(caller, workflow, runAs)
+                ?: noGrant("no grant lets ${caller.principal} run the workflow $workflow as ${runAs.wire}")
+        }
+
+        /** The identity the run gets, null when it runs as its caller or on behalf of its user. */
+        private fun identity(deployment: WorkflowDeployment): String? =
+            when (val runAs = BundleLoader.runAs(deployment.runAs)) {
                 is RunAsRef.Named -> runAs.identity
                 // Only where the author is an identity of the world.
                 RunAsRef.Author ->
@@ -225,7 +235,6 @@ class ServedAdmission(
                 // As a person or a client: whom, the run's row says.
                 RunAsRef.Caller, RunAsRef.OnBehalfOf -> null
             }
-        }
 
         private fun noGrant(message: String): Nothing = throw RequestRefused(RequestErrorCode.NO_GRANT, message)
 

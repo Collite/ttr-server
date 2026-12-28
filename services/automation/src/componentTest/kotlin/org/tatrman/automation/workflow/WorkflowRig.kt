@@ -24,7 +24,9 @@ import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 
 const val PROCESS_KEY = "wf_demo_orders_release_order_0a1b2c3d4e5f"
@@ -134,7 +136,7 @@ class WorkflowRig(
         dry: Boolean = false,
     ): UUID = runs.request(CALLER, RunRequest(workflow, key = key(order), requestId = id, dryRun = dry).body()).id
 
-    fun result(run: UUID): JsonObject? = runs.read(CALLER, run.toString()).result
+    fun result(run: UUID): JsonObject? = runs.read(CALLER, RunRef.ByRun(run.toString())).result
 
     fun sealed(
         run: UUID,
@@ -160,11 +162,26 @@ class WorkflowRig(
             run,
         ) { it.getString(1) }
 
-    /** Sets the mark of a cancel as its route will: under the lock of the run's row. */
-    fun cancel(run: UUID) =
-        db.readCommitted { c ->
-            c.query("SELECT id FROM automation.runs WHERE id = ? FOR UPDATE", run) {}
-            c.exec("UPDATE automation.runs SET cancel_requested_at = clock_timestamp() WHERE id = ?", run)
+    fun cancel(run: UUID): RunView = runs.cancel(CALLER, RunRef.ByRun(run.toString()))
+
+    /** Lets [ask] wait for the run's row, which another transaction holds; [meanwhile] happens in that wait. */
+    fun <T> waiting(
+        run: UUID,
+        meanwhile: (Connection) -> Unit,
+        ask: () -> T,
+    ): T =
+        LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { holder ->
+            holder.autoCommit = false
+            holder.query("SELECT 1 FROM automation.runs WHERE id = ? FOR UPDATE", run) {}
+            val asked = CompletableFuture.supplyAsync(ask)
+            await("it waits for the run's row") {
+                rows("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") { it.getInt(1) }
+                    .single()
+                    .takeIf { it > 0 }
+            }
+            meanwhile(holder)
+            holder.commit()
+            asked.get(20, TimeUnit.SECONDS)
         }
 
     /** The run's own records in the protocol, oldest first. */
