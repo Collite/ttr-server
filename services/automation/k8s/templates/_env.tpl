@@ -48,6 +48,10 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
 - name: AUTOMATION_AUTH_REFRESH_ROLES
   value: {{ join "," . | quote }}
 {{- end }}
+{{- with .Values.previews.refreshRoles }}
+- name: AUTOMATION_PREVIEWS_REFRESH_ROLES
+  value: {{ join "," . | quote }}
+{{- end }}
 {{- with .Values.bundle.git.url }}
 - name: AUTOMATION_BUNDLE_GIT_URL
   value: {{ . | quote }}

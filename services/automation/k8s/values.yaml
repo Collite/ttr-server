@@ -92,13 +92,19 @@ door:
 # client is accepted (the service logs a warning at start) — set it once the realm has this service's
 # client. `tokenUrl` (the named identities' client credentials) defaults to the JWKS URL's sibling.
 # `authorMap`: `author=principal` pairs, comma-separated (D-90). `refreshRoles`: the realm roles that
-# may call POST /automation/refresh; empty = the service's default, `ops`.
+# may refresh the served bundle with POST /automation/refresh; empty = the service's default, `ops`.
 auth:
   jwksUrl: ""
   issuer: ""
   audience: ""
   tokenUrl: ""
   authorMap: ""
+  refreshRoles: []
+
+# `refreshRoles`: the realm roles that may refresh a preview with POST /automation/refresh?branch=…, and see the previews that
+# are their own; empty = those of `auth.refreshRoles`. When set, name the role of the people too, not only that of a service
+# that refreshes for them: without it they do not see their previews.
+previews:
   refreshRoles: []
 
 # The repository the bundles are read from (S0.2's /refresh). The token by Secret ref.
