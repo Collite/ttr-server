@@ -70,7 +70,7 @@ require the bearer. `{id}` is a run UUID.
 |---|---|---|
 | GET | `/automation/runs/{id}/routes/{route}` | Rows of one route of a closed run, from its stored history: the key columns, the columns an action's wiring names, and `verdict_reason`; `detail` is empty. `offset` (≥ 0) and `limit` (1 to `displayRows`); `rowCount` and `truncated` count the whole route. A run captured before this shape reads back with only the key and `verdict_reason`. `409 run-closed` when the run keeps no rows of the route. |
 | GET | `/automation/runs/{id}` | Durable status from the ledger: status, verdict, guards, pinned recipe/program/deployment, batch summary, actions, error. `Retry-After: 15` while open or running. |
-| GET | `/automation/runs/{id}/protocol` | The protocol document (`protocol/v1`, nine sections) of a past run, whoever opened it, or of a query or an import, for a caller with a role in `ops.roles`. A workflow run is answered with [`protocol/v2`](#the-protocol-of-a-workflow-run) and its seven sections. Everybody else gets one `403 identity`, whether they opened the run, another subject did or it does not exist, and also with a subject in `ops.readerSubjects`. The default and `?render=raw` return `410 protocol-expired` once a terminal run's stored end reaches the configured age limit. `?render=pt` answers `501 protocol-renderer-unavailable`. The last `writes` entry is the run's final count: `rows`, `applied`, `failed`, `skipped`, `unknown`, `staleState`, `settled`, `reconciled`, `history` and the same per entity, plus `held` and `groups` when rows wait for a decision. `state` is `committed`, `held`, or `deadline-exceeded` for a run abandoned after it had sent rows. That last state also counts `unsent` rows, and its `unknown` history includes requests that were never answered. |
+| GET | `/automation/runs/{id}/protocol` | The protocol document (`protocol/v1`, nine sections) of a past run, whoever opened it, or of a query or an import, for a caller with a role in `ops.roles`. A workflow run, and the run of a [direct call](#a-direct-call), is answered with [`protocol/v2`](#the-protocol-of-a-workflow-run) and its seven sections. Everybody else gets one `403 identity`, whether they opened the run, another subject did or it does not exist, and also with a subject in `ops.readerSubjects`. The default and `?render=raw` return `410 protocol-expired` once a terminal run's stored end reaches the configured age limit. `?render=pt` answers `501 protocol-renderer-unavailable`. The last `writes` entry is the run's final count: `rows`, `applied`, `failed`, `skipped`, `unknown`, `staleState`, `settled`, `reconciled`, `history` and the same per entity, plus `held` and `groups` when rows wait for a decision. `state` is `committed`, `held`, or `deadline-exceeded` for a run abandoned after it had sent rows. That last state also counts `unsent` rows, and its `unknown` history includes requests that were never answered. |
 | GET | `/automation/runs/{id}/batch` | The run's ordered apply batch (`mode: "preview"` rows). `409 batch-not-ready` before evaluation completes. |
 
 **Workflow runs**
@@ -83,6 +83,13 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/requests/{runId}/cancel` | Ask for the run's end: `{runId, status: "running", cancelled: true}`, or the result when the run has ended. See [The cancel](#the-cancel). |
 | POST | `/automation/requests/cancel?requestId=<id>` | The same, for the run this client made with that id. |
 | GET | `/automation/runs/{runId}/steps/{path}/why?key=<the candidate's key as JSON>` | Why a `decide` gave a candidate the route it has, and no other: see [Why not](#why-not). For a caller with a role in `ops.roles`; everybody else gets the protocol's `403 identity`, also for a run that does not exist. |
+
+**Direct calls**
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/automation/operations/{operation}/call` | Perform one operation of the model that writes, outside any workflow: `{args, requestId}`. See [A direct call](#a-direct-call). |
+| POST | `/automation/raw/procedure` | Call a procedure that no model names: `{world, connection, procedure, args, outs?, code?, returns?, onError?, idempotency?, requestId}`. Not there with `raw.enabled = false`. |
 
 A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used.
 
@@ -454,7 +461,7 @@ let go just before still leaves.
 
 While the service is paused:
 
-- **`POST /automation/requests` and `POST /automation/query` are answered `503 paused`** with `Retry-After: 30`, before the token is
+- **`POST /automation/requests`, `POST /automation/query` and the two [direct calls](#a-direct-call) are answered `503 paused`** with `Retry-After: 30`, before the token is
   read, also for a request id that is known. No refusal is recorded.
 - **A running workflow goes on until it reaches a write.** Reads, `let`, `if`, `switch` and `return` are carried out. A write is
   held, and the run ends `failed` with the kind `paused`. **It is not taken up again when the pause ends**: ask for it anew, with a new
@@ -551,7 +558,84 @@ database is reached.
   again within `retry`. **When the process ends during the check of a write that has no send left, which is every write without a key,
   the effect is `done_not_confirmed`**, although this send never left. **A run without a user is not gated**: it writes by the rule of its identity alone.
 - **Time.** The database is told to give up one second before the time of the send is over, so that its own answer still arrives.
-- **In the protocol** the step has its `inputs` and the `route` its call went to.
+- **In the protocol** the step has its `inputs`, the `route` its call went to and, when the procedure answered, `returned`: every output it gave,
+  whatever the code.
+
+#### A direct call
+
+A write can be made without a workflow, by an operation of the model or by a procedure that no model names. Each is a run of one step
+`call`, and everything of [A write](#a-write) holds for it: the policy, the key, what is sent again, the pause and what
+is kept.
+
+**Who may.** The caller's token must have a role of the service's own client in the realm, the one that `auth.audience` names
+(Keycloak: `resource_access.<client>.roles`):
+
+| Route | Client role |
+|---|---|
+| `POST /automation/operations/{operation}/call` | `guarded-write` |
+| `POST /automation/raw/procedure` | `raw-write` |
+
+A realm role of the same name, a grant and the other route's role open nothing: `403 identity`, and no run is made. Without
+`auth.audience` nobody holds either role, and the service says so at its start. The call of an operation also needs a client that a world of
+the model declares, or it is `403 client_unknown`; that world is where the call goes. A raw call names its world.
+
+**As whom.** As the caller, by the realm roles of the token. A user's token in `X-Ttr-On-Behalf-Of` is ignored, and nothing of it is kept.
+
+**The call of an operation** takes the `args` that the operation's request declares:
+
+```json
+{"args": {"block_id": 7}, "requestId": "7f3a"}
+```
+
+Only an operation of the kind `procedure` that writes can be called so. Any other is `501 workflow_not_supported`, one that is not served
+`404 operation_unknown`, and `args` that do not fit `422 args_invalid`.
+
+**A raw call** says in its body what an operation says in the model:
+
+```json
+{"world": "hero", "connection": "hartland_erp", "procedure": "erp.release_order_block",
+ "args": {"block_id": 7, "action_id": null}, "code": "result_code",
+ "returns": {"0": "done", "1": {"refused": "the block is already released"}},
+ "idempotency": "action_id", "requestId": "7f3b"}
+```
+
+- **`args`**: a text, a whole number, a number with a fraction (a decimal, exact), a boolean or null. Every other type is written with its
+  name: `{"type": "date", "value": "2026-12-24"}`. The types are `int`, `decimal`, `float`, `bool`, `text`, `date` and `timestamp`.
+  A `timestamp` needs its offset, as `2026-12-24T10:00:00Z` or `…+01:00`; without one it is `422`. Two arguments whose names differ only in
+  upper and lower case are `422`: a database could take them for one.
+- **`outs`**: the output parameters to read, each with one of these types.
+- **`code`**: the output parameter with the code; without it, the procedure's return value. PostgreSQL has none, so there it is needed.
+- **`returns`**: what each code means. A code is written as the plain number, `"0"` and not `"00"`, which is `422`. A code that is not there, or a body without `returns`, ends as `done_not_confirmed` with `undeclared_code`.
+- **`onError`**: `not_confirmed` (as without it) or `refused`, for an error that the database raises.
+- **`idempotency`**: the argument that takes the key, `<run id>/call`. It must stand among `args` too, as null, or the answer is `422`. **Without it the call is sent once**, and a lost answer is not
+  asked for again.
+
+On both routes the service gives the key itself: a value for that argument is `422 args_invalid`. So is a field that is not known here,
+and `dryRun` or `callback` with any value: there is no trial of a direct call.
+
+**The answer** is `200 {"runId", "status", "effect"}` when the run ends within 30 seconds. When it takes longer, it is
+`202 {"runId"}` with a `Location`; so it is at once with `Prefer: respond-async`, also for a repeated request whose run has ended. The run
+is read and cancelled at `/automation/requests/{runId}`, and its result has `call` or `raw` in place of `workflow` and no `returned`.
+
+- **The outputs.** What the procedure put out stands in the effect as `outputs`, by name, when the effect is `done_confirmed` and there are any:
+  the operation's declared response, or the `outs` of a raw call. After any other effect they are in the protocol only.
+- **Without an effect.** `effect` is not there when nothing could be sent. The `200` does not say why: the reason is in `failure` of the
+  result at `/automation/requests/{runId}`.
+
+**The request id** is one per client over these routes and `/automation/requests`. The same id with the same content is the same run, and
+nothing is sent again. Another content, another route or another person is `409 request_id_conflict`. The content of a raw call is
+its body as it was sent, with its numbers compared by value: `1` and `1.0` are the same content, though one is sent as an `int` and
+the other as a `decimal`.
+
+**The times** are the service's own, also where the operation names others: `engine.longestStepSeconds` for the step, `calls.defaultRetry`
+sends for a call with a key, and `requests.defaultDeadline` for the run. An operation with `retry: none` is sent once.
+
+**What is recorded.** Every refusal of a caller whose token verified, also the `403` for a missing role, is a row of the ledger's
+`automation.admission_refusals`: when, the client, the principal and the code. For a missing role its `workflow` is the path that was called,
+else the operation or the procedure. While the service is paused nothing is recorded.
+
+A call that is let in leaves its run, as every other, and a [protocol](#the-protocol-of-a-workflow-run) with the sections
+`request`, `admission`, `step` and `result`. `request` has the arguments as they were sent.
 
 ### Decisions
 
@@ -639,7 +723,7 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
 
 | Section | What it has |
 |---|---|
-| `request` | what was asked: the client, the request id, the workflow and the key; the deployment, the origin and the callback where the request has them; the user who takes part in the run. `dryRun` is in `admission` |
+| `request` | what was asked: the client, the request id, the workflow and the key (of a direct call `call` with its `args`, or `raw` with the body, in their place); the deployment, the origin and the callback where the request has them; the user who takes part in the run. `dryRun` is in `admission` |
 | `admission` | who was let in, by which grant, and to which settings |
 | `cancel` | who asked for the cancel of the running run, and when |
 | `pins` | what the run is performed from |
@@ -720,7 +804,7 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | the key of a process does not belong to its file | also when the file has the key with zeros for its digits |
 | the key of a process is held with other content | a key stands for one file; the finding names the workflow and the key |
 | the name of a step or a branch is not one of the language | letters that an id in XML can hold, digits and `_`, no digit first, no `__` in it, at most 64 characters; it is not `request` and does not begin with `ttr` |
-| a workflow's process has the key `ttr_recipe` | it is the service's own, for a recipe asked for by itself |
+| a workflow's process has the key `ttr_recipe` or `ttr_direct` | they are the service's own, for a recipe asked for by itself and for a direct call |
 | the engine refuses the process file | |
 
 #### The forms of a process file
@@ -809,7 +893,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DOOR_METADATA_URL` (`door.metadataUrl`) | required | `metadata` gRPC address. |
 | `AUTOMATION_DOOR_ROUTES` (`door.routes`) | empty | `world/storage=alias` pairs, comma-separated: the `query` world each logical storage reads through (each alias must exist in query's `QUERY_WORLDS`). An unmapped storage refuses before any read. |
 | `AUTOMATION_DOOR_WRITE_ROUTES` (`door.writeRoutes`) | empty | The same shape for row writes; never falls back to `door.routes`. Each alias needs a writable world in `query`. |
-| `AUTOMATION_DOOR_PROCEDURE_ROUTES` (`door.procedureRoutes`) | empty | `world/connection=query-world/connection-id` entries, comma-separated: where a workflow's procedure calls go. The left side is the model's, the right side is `query`'s world and the id of its database there. Never falls back to the other routes: a call without an entry is not made. |
+| `AUTOMATION_DOOR_PROCEDURE_ROUTES` (`door.procedureRoutes`) | empty | `world/connection=query-world/connection-id` entries, comma-separated: where the procedure calls of workflows and the direct calls go. The left side is the model's, the right side is `query`'s world and the id of its database there. Never falls back to the other routes: a call without an entry is not made. |
 | `AUTOMATION_DOOR_SIDECAR_URL` (`door.sidecarUrl`) | unset | Loaded, not used by the current code. |
 | `AUTOMATION_DOOR_IRIS_URL` (`door.irisUrl`) | unset | Base URL of the agent front for the `golem` lane of `POST /automation/query`; unset disables that lane. |
 | `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read; a read of a `decide` must stay under it. |
@@ -854,6 +938,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
 | `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |
+| `AUTOMATION_RAW_ENABLED` (`raw.enabled`) | `true` | `false` takes `POST /automation/raw/procedure` away: `404`. |
 | `AUTOMATION_OPS_PAUSE_ROLES` (`ops.pauseRoles`) | empty | Realm roles that may read and set the pause, comma-separated; empty: nobody. As every key under `ops` it needs `AUTOMATION_AUTH_AUDIENCE`; without one the service does not start. |
 | `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount `POST /automation/dev/approvals`. |
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |

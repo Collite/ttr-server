@@ -60,10 +60,7 @@ data class RunRequest(
                     ("dryRun" to JsonPrimitive(true)).takeIf { dryRun },
                 ).toMap(),
             )
-        return MessageDigest
-            .getInstance("SHA-256")
-            .digest(canonical(content).toByteArray())
-            .joinToString("") { "%02x".format(it) }
+        return hash(content)
     }
 
     companion object {
@@ -90,7 +87,7 @@ data class RunRequest(
             return request
         }
 
-        private const val MAX_REQUEST_ID = 200
+        internal const val MAX_REQUEST_ID = 200
         private const val MAX_ORIGIN = 500
 
         /** The length a number may have, and the size of its exponent: far inside what the ledger's jsonb holds. */
@@ -103,7 +100,14 @@ data class RunRequest(
                 JsonObject(mapOf("problem" to JsonPrimitive(message))),
             )
 
-        private fun texts(value: JsonElement): Sequence<String> =
+        /** Of every body that comes with a request id: equal contents have one hash, and different ones never. */
+        internal fun hash(content: JsonObject): String =
+            MessageDigest
+                .getInstance("SHA-256")
+                .digest(canonical(content).toByteArray())
+                .joinToString("") { "%02x".format(it) }
+
+        internal fun texts(value: JsonElement): Sequence<String> =
             when (value) {
                 is JsonObject -> value.asSequence().flatMap { (name, item) -> sequenceOf(name) + texts(item) }
                 is JsonArray -> value.asSequence().flatMap(::texts)
@@ -136,11 +140,11 @@ data class RunRequest(
         private fun number(text: String): String =
             text
                 .takeIf { it.length <= MAX_DIGITS }
-                ?.also { if (!NUMBER.matches(it)) refuse("key holds a word or a number that JSON does not have") }
+                ?.also { if (!NUMBER.matches(it)) refuse("the body holds a word or a number that JSON does not have") }
                 ?.toBigDecimalOrNull()
                 ?.takeIf { it.scale() in -MAX_DIGITS..MAX_DIGITS }
                 ?.stripTrailingZeros()
                 ?.toString()
-                ?: refuse("key holds a number that cannot be stored")
+                ?: refuse("the body holds a number that cannot be stored")
     }
 }

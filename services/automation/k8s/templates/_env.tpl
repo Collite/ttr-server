@@ -123,6 +123,8 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
   value: {{ .Values.verdicts.sink | quote }}
 - name: AUTOMATION_PAUSED
   value: {{ .Values.paused | quote }}
+- name: AUTOMATION_RAW_ENABLED
+  value: {{ .Values.raw.enabled | quote }}
 {{- with .Values.ops.pauseRoles }}
 - name: AUTOMATION_OPS_PAUSE_ROLES
   value: {{ join "," . | quote }}

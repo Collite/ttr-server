@@ -26,7 +26,6 @@ import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.notInList
 import org.jetbrains.exposed.v1.core.vendors.ForUpdateOption
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -158,6 +157,16 @@ const val RUN_KIND_IMPORT = "import"
 
 /** A run of `POST /automation/requests`; the workflow engine takes it through its steps. */
 const val RUN_KIND_WORKFLOW = "workflow"
+
+/** One call outside any workflow: of a modeled operation, and of a procedure that no model names. */
+const val RUN_KIND_CALL = "call"
+const val RUN_KIND_RAW = "raw"
+
+/** The runs that the workflow engine takes through their steps. Each ends by its own deadline, there. */
+val ENGINE_RUN_KINDS = listOf(RUN_KIND_WORKFLOW, RUN_KIND_CALL, RUN_KIND_RAW)
+
+/** The same as SQL. */
+val ENGINE_RUN_KINDS_SQL = ENGINE_RUN_KINDS.joinToString(", ", "(", ")") { "'$it'" }
 
 internal data class OfflineRunImport(
     val recipe: String,
@@ -1933,8 +1942,8 @@ class Ledger(
                         """
                         SELECT id FROM automation.runs
                         WHERE status IN ('open', 'running', 'evaluated')
-                          -- A workflow run ends by its own deadline, in the workflow engine.
-                          AND kind <> '$RUN_KIND_WORKFLOW'
+                          -- These end by their own deadline, in the workflow engine.
+                          AND kind NOT IN $ENGINE_RUN_KINDS_SQL
                           AND EXTRACT(EPOCH FROM (?::timestamptz - started_at)) * 1000
                               > (CASE WHEN mode = ? THEN COALESCE(budget_sync, budget_batch, ?)
                                       ELSE COALESCE(budget_batch, budget_sync, ?) END)::numeric + ?
@@ -1996,7 +2005,7 @@ class Ledger(
                     Runs
                         .selectAll()
                         .where {
-                            (Runs.status eq RunStatus.WAITING.wire) and (Runs.kind neq RUN_KIND_WORKFLOW) and
+                            (Runs.status eq RunStatus.WAITING.wire) and (Runs.kind notInList ENGINE_RUN_KINDS) and
                                 (Runs.id notInList except)
                         }.orderBy(Runs.startedAt to SortOrder.ASC, Runs.id to SortOrder.ASC)
                         .limit(1)
@@ -2449,7 +2458,7 @@ class Ledger(
                     .select(Runs.kind)
                     .where { readable }
                     .firstOrNull() ?: throw NoSuchRun(runId)
-            val workflow = run[Runs.kind] == RUN_KIND_WORKFLOW
+            val workflow = run[Runs.kind] in ENGINE_RUN_KINDS
             val sections =
                 if (workflow) WorkflowSection.entries.map { it.wire } else ProtocolSection.entries.map { it.wire }
             val rows =

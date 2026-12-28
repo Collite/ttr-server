@@ -2,6 +2,7 @@
 package org.tatrman.automation.bundle
 
 import kotlinx.serialization.json.JsonNull
+import org.tatrman.automation.workflow.DirectProcess
 import org.tatrman.automation.workflow.SingleRecipe
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
@@ -251,7 +252,7 @@ internal class WorkflowFileCheck private constructor(
 
     companion object {
         /** The service's own processes. They are parts of its release, and their keys have no digits. */
-        val OWN_PROCESSES = setOf(SingleRecipe.PROCESS)
+        val OWN_PROCESSES = setOf(SingleRecipe.PROCESS, DirectProcess.PROCESS)
 
         /** Of the file of a bundle: its steps are those of the manifest. */
         fun problem(
