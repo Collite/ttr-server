@@ -105,6 +105,12 @@ class DirectRoutesSpec :
                             .ProcedureRoute("erp-write", "erp-main"),
                 )
             runs.served(if (mapped) routes else emptyMap(), start) { r ->
+                // As the engine's start does, which here comes later or not at all.
+                if (!start) {
+                    r.rig.workflows
+                        .all()
+                        .forEach(r.rig.engine::deploy)
+                }
                 testApplication {
                     application {
                         install(ContentNegotiation) { json() }
@@ -213,6 +219,19 @@ class DirectRoutesSpec :
                 of(run, "bundle_id") { it.getString(1) } shouldBe null
                 get("/automation/requests/$run").answered().text("raw") shouldBe "erp.release_order_block"
                 replica.rig.engineIsEmpty()
+            }
+        }
+
+        for ((path, other) in listOf(call("release_order_block") to RAW_WRITE, RAW to GUARDED)) {
+            "a try at $path without its role is recorded, and makes no run" {
+                api {
+                    post(path, ask(), runs.token(other)).refused(HttpStatusCode.Forbidden, "identity")
+                    replica.rig.rows(
+                        "SELECT client, principal, request_id, workflow, code FROM automation.admission_refusals",
+                    ) { row -> (1..5).map { row.getString(it) } } shouldBe
+                        listOf(listOf("chat", "chat", null, path, "identity"))
+                    count() shouldBe 0
+                }
             }
         }
 

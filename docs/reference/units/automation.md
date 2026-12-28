@@ -621,8 +621,12 @@ its body as it was sent.
 **The times** are the service's own, also where the operation names others: `engine.longestStepSeconds` for the step, `calls.defaultRetry`
 sends for a call with a key, and `requests.defaultDeadline` for the run. An operation with `retry: none` is sent once.
 
-**What is recorded.** The run, as every other, and a [protocol](#the-protocol-of-a-workflow-run) with the sections `request`,
-`admission`, `step` and `result`. `request` has the arguments as they were sent.
+**What is recorded.** Every refusal of a direct call, also the `403` for a missing role, is a row of the ledger's
+`automation.admission_refusals`: when, the client, the principal and the code. For a missing role its `workflow` is the path that was called,
+else the operation or the procedure. While the service is paused nothing is recorded.
+
+A call that is let in leaves its run, as every other, and a [protocol](#the-protocol-of-a-workflow-run) with the sections
+`request`, `admission`, `step` and `result`. `request` has the arguments as they were sent.
 
 ### Decisions
 

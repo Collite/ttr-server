@@ -41,7 +41,11 @@ class DirectRoutesUnitSpec :
         afterSpec { realm.close() }
         val run = UUID.fromString("11111111-2222-3333-4444-555555555555")
         val asked = mutableListOf<String>()
-        beforeEach { asked.clear() }
+        val refused = mutableListOf<String>()
+        beforeEach {
+            asked.clear()
+            refused.clear()
+        }
 
         class Calls(
             private val result: String?,
@@ -56,6 +60,14 @@ class DirectRoutesUnitSpec :
                 caller: Caller,
                 body: String,
             ) = RunView(run, null).also { asked += "raw ${caller.principal} $body" }
+
+            override fun refused(
+                caller: Caller,
+                path: String,
+                code: String,
+            ) {
+                refused += "${caller.principal} $path $code"
+            }
 
             override suspend fun ended(run: RunView): RunView {
                 asked += "ended"
@@ -132,8 +144,12 @@ class DirectRoutesUnitSpec :
                     }
                 }
                 asked shouldBe emptyList()
+                // Each of the four tries at each route, and no call that was let in.
+                refused.groupingBy { it }.eachCount() shouldBe paths.keys.associate { "chat $it identity" to 4 }
+                refused.clear()
                 ask(CALL, token("guarded-write")).status shouldBe HttpStatusCode.Accepted
                 ask(RAW, token("raw-write")).status shouldBe HttpStatusCode.Accepted
+                refused shouldBe emptyList()
                 asked shouldContainExactly listOf("call chat note_block ", "ended", "raw chat ", "ended")
             }
         }
@@ -142,6 +158,7 @@ class DirectRoutesUnitSpec :
             api(audience = null) {
                 for ((path, own) in paths) ask(path, token(own)).status shouldBe HttpStatusCode.Forbidden
                 asked shouldBe emptyList()
+                refused shouldContainExactly paths.keys.map { "chat $it identity" }
             }
         }
 

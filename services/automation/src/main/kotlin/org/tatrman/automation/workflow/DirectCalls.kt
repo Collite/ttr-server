@@ -47,6 +47,13 @@ interface DirectRuns {
 
     /** [run] once it has ended, or as it is when the time for waiting is over. */
     suspend fun ended(run: RunView): RunView
+
+    /** Records that [caller] was refused with [code] at the route [path], before its body was read. */
+    fun refused(
+        caller: Caller,
+        path: String,
+        code: String,
+    )
 }
 
 /** Admission of the direct calls: each is a run of one step, on a process that the service brings itself. */
@@ -97,6 +104,12 @@ class DirectCalls(
                 NewCall(RUN_KIND_RAW, request.procedure, args, raw = request.content)
             }
         }
+
+    override fun refused(
+        caller: Caller,
+        path: String,
+        code: String,
+    ) = refusals.record(caller, AdmissionRefusals.Asked(workflow = path), code)
 
     /** Asks the ledger: another replica may be the one that performs the call. */
     override suspend fun ended(run: RunView): RunView {

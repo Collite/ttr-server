@@ -4,6 +4,7 @@ package org.tatrman.automation.api
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.request.path
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
@@ -39,12 +40,12 @@ fun Route.directRoutes(
     paused: () -> Boolean,
 ) {
     post("/automation/operations/{operation}/call") {
-        val caller = call.requireRole(audience, GUARDED_WRITE)
+        val caller = call.requireRole(calls, audience, GUARDED_WRITE)
         call.respondDirect(calls) { body -> calls.call(caller, call.parameters["operation"].orEmpty(), body) }
     }.refusedWhilePaused(paused)
     if (raw) {
         post("/automation/raw/procedure") {
-            val caller = call.requireRole(audience, RAW_WRITE)
+            val caller = call.requireRole(calls, audience, RAW_WRITE)
             call.respondDirect(calls) { body -> calls.raw(caller, body) }
         }.refusedWhilePaused(paused)
     }
@@ -58,15 +59,17 @@ fun directCallsClosed(audience: String?): String? =
         "auth.audience is not set, so nobody holds $GUARDED_WRITE or $RAW_WRITE: every direct call is answered 403"
     }
 
-private fun RoutingCall.requireRole(
+/** A try without the role is recorded: it is what an operator looks for first at a route that writes. */
+private suspend fun RoutingCall.requireRole(
+    calls: DirectRuns,
     audience: String?,
     role: String,
-): Caller =
-    caller().also {
-        if (audience == null || role !in it.clientRoles(audience)) {
-            throw AutomationException(ErrorCode.IDENTITY, "this call needs the role $role of this service")
-        }
-    }
+): Caller {
+    val caller = caller()
+    if (audience != null && role in caller.clientRoles(audience)) return caller
+    withContext(Dispatchers.IO) { calls.refused(caller, request.path(), ErrorCode.IDENTITY.code) }
+    throw AutomationException(ErrorCode.IDENTITY, "this call needs the role $role of this service")
+}
 
 private suspend fun RoutingCall.respondDirect(
     calls: DirectRuns,
