@@ -42,6 +42,8 @@ tasks.test {
     inputs.dir("src/test/resources/approval-evidence")
     inputs.dir("src/test/resources/calendar-preview")
     inputs.dir("src/test/resources/runner")
+    // QueryRouteTextsSpec reads the lines that services/translate measures.
+    inputs.file("../translate/src/test/resources/statement-lines.json")
 }
 
 tasks.named<Test>("componentTest") {

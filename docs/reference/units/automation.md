@@ -91,11 +91,27 @@ A run starts when every step of its workflow is of a kind this version carries o
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/automation/query` | Run one governed read: exactly one lane of `query` (a `def query`, by name or qname), `statement` (SQL over ER entities, `{name}` parameters) or `golem` (a question to an agent front). `200` answered or replayed, `202` while the key's run is live. |
+| POST | `/automation/query` | Run one governed read: exactly one lane of `query` (a `def query`, by name or qname), `statement` (SQL over ER entities, `{name}` parameters) or `golem` (a question to an agent front). `200` answered or replayed, `202` while the key's run is live. A failure of the read is told by its [code and sentence](#what-a-failed-query-says). |
 | GET | `/automation/queries` | The served bundle's `def query` objects and their parameters. |
 | GET | `/automation/runs` | The caller's runs, newest first. `status` (default `closed`; `any` for all), `kind` (`recipe`, `query`, `perform`, `answer`, `import`), `deployment`, `since` (ISO-8601), `limit` (default 100), `cursor`. |
 | GET | `/automation/templates/{target}` | Engine templates for `camunda-7`, `camunda-8` or `n8n`. Not served yet: answers a `templates` error naming the reason. |
 | POST | `/automation/runs/import` | Import offline (ungoverned) run evidence from a service subject allowed by `ops.importDeployments`. JSON body up to 1 MiB, at most 64 runs. Since 0.12.0 it refuses every run: an import names a program, and a model can no longer declare one. |
+
+### What a failed query says
+
+When the read of a `query` or a `statement` fails, the `message` of the error is the code and the service's own sentence for it,
+from the same [table](#workflow-runs) as for a run: `parse_failed: the statement could not be read as SQL`.
+`detail.code` has the code alone, or `step-broken` when what came is no plain word. The text that came with it can name a host or a
+schema, so it is only in the service's log, on a line with the run's id. What the service itself says of the request, of a
+parameter or of a variable, is answered whole.
+
+When a `statement` is refused (`400 statement`) and the refusal says where, `detail.line` is the line of the mistake, counted from 1.
+It is left out where the line could be a wrong one, because the statement is rewritten before it is read: when `TOP` and its number
+stand on two lines, when it has a `TOP` and a second `TOP`, a `LIMIT` or a `FETCH`, when it has a table hint (`WITH (...)`), and when
+the name in a `{name}` holds a line end. For a named `query` there is no line, since its text is the model's.
+
+A request that has to name a `storage` and does not is told so, but not which storages there are. A storage that is not set up is
+answered with `storage-unmapped`.
 
 ### Ad hoc attempt observations
 
@@ -303,10 +319,16 @@ service is updated to it is told as `step-broken`.
 | `identity-unavailable` | the identity provider could not be reached |
 | `identity-unmapped` | the token of the run's identity names nobody |
 | `invalid-result` | the answer could not be read |
+| `join_unconditioned` | a join in the statement has no condition, and the model gives none |
 | `metadata_unavailable` | the model could not be read |
 | `no_procedure_worker` | no worker that can do this is ready |
 | `no_stateful_worker_available` | no worker that can do this is ready |
 | `no_worker_for_connection` | no worker that can do this is ready |
+| `parameter_in_string_literal` | a parameter stands inside a quoted text of the statement |
+| `parameter_unbound` | a parameter of the statement has no value |
+| `parameter_unknown` | the statement has a parameter that was not given |
+| `parse_failed` | the statement could not be read as SQL |
+| `parse_pipeline_failed` | the statement could not be translated |
 | `procedure_connection_mismatch` | the call names another connection than its world has |
 | `procedure_connection_missing` | the call names no connection |
 | `procedure_failed` | the database raised an error, and nothing of the call stayed |
@@ -316,6 +338,7 @@ service is updated to it is told as `step-broken`.
 | `procedure_request_invalid` | the call carried what a procedure call cannot have |
 | `procedure_shape` | the call or its answer does not fit the procedure |
 | `query_failed` | the query service failed and gave no reason |
+| `rel_conversion_failed` | the statement fits the model, but an expression or a value in it could not be converted |
 | `role_source_unavailable` | the roles of the identity could not be read |
 | `schema_ambiguous` | the statement does not fit the model or the database |
 | `schema_mixed` | the statement does not fit the model or the database |
@@ -323,8 +346,11 @@ service is updated to it is told as `step-broken`.
 | `step-broken` | an unexpected error ended the step |
 | `storage-unmapped` | it is not set up which storage this call goes to |
 | `translator_failed` | the statement could not be translated |
+| `translator_rejected` | the statement could not be translated |
 | `translator_unavailable` | the translator could not be reached |
 | `unknown_table` | the statement does not fit the model or the database |
+| `unknown_world` | the query service does not serve the world this call goes to |
+| `validation_failed` | the statement does not fit the model: a name in it is unknown there, or a type does not fit |
 | `validator_unavailable` | the policy could not be asked |
 | `worker_execution_failed` | the database raised an error |
 | `worker_stream_failed` | the connection to the worker was lost |

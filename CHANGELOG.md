@@ -26,6 +26,13 @@ outside this repo could notice is in.
   roles also open the ops package and the policies (`/automation/ops/…`). The protocol of a workflow run is not served yet:
   a caller with the role gets `501 protocol-not-served`. The status, the batch, the route rows and the result of a run are
   read as before.
+- **`automation`: a failed `POST /automation/query` answers in the service's own words.** The `message` of an error of the read is now
+  its code and a sentence, as `parse_failed: the statement could not be read as SQL`; until now it was the text of
+  the query service or the database, which can name a host or a schema. The status, the error's `code` and `detail.code` are as
+  before, except that a `detail.code` that is no plain word becomes `step-broken`. **The author of a statement no longer reads which
+  name is wrong**: that is in the service's log, on a line with the run's id. For a `statement` the answer still says
+  in which line, as the number `detail.line`, when it is known. A request without a storage is no longer told which
+  storages a world has. More in the [reference](docs/reference/units/automation.md#what-a-failed-query-says).
 - **`automation`: the descriptor names what must be approved before a workflow can run.** `GET /automation/` has a new array
   `workflows`: one entry per deployment of a workflow or of a single recipe, with every approval a request for it is checked
   for. The other arrays are unchanged. `scripts/approve-all.sh` approves from it too; it now ends with 1, in a dry run as

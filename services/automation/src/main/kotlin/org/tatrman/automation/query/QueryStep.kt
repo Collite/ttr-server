@@ -15,6 +15,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -43,8 +44,11 @@ import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorQuery
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.runner.duration
+import org.tatrman.automation.workflow.FailureCode
+import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.ttr.metadata.model.Query
 import org.tatrman.automation.identity.RunAsRef
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
@@ -134,6 +138,8 @@ class QueryStep(
     private val clock: Clock = Clock.systemUTC(),
     private val attempts: AdHocTelemetry? = null,
 ) {
+    private val log = LoggerFactory.getLogger(QueryStep::class.java)
+
     suspend fun run(
         request: QueryRequest,
         caller: Caller,
@@ -406,24 +412,81 @@ class QueryStep(
                 )
             }
             is Lane.Sql -> {
-                val result =
-                    door.query(
-                        DoorQuery(
-                            run,
-                            lane.name,
-                            world,
-                            requireNotNull(storage),
-                            lane.sql,
-                            lane.bindings,
-                            identity,
-                            bundle.modelFp,
-                            limit,
-                            budget,
-                        ),
+                val asked =
+                    DoorQuery(
+                        run,
+                        lane.name,
+                        world,
+                        requireNotNull(storage),
+                        lane.sql,
+                        lane.bindings,
+                        identity,
+                        bundle.modelFp,
+                        limit,
+                        budget,
                     )
+                val result =
+                    try {
+                        door.query(asked)
+                    } catch (e: AutomationException) {
+                        throw told(run, lane, e)
+                    }
                 Answer(result.table, result.truncated, QueryVerdict.ANSWERED, result.warnings, lane.sql, result.world)
             }
         }
+
+    /**
+     * The door's [failure] as the caller reads it. Its text can come from the query service or a database and name a host or
+     * a schema, so it goes to the log. The caller has the code, this service's sentence for it and the [line]; nothing else
+     * of the detail is passed on.
+     */
+    private fun told(
+        run: UUID,
+        lane: Lane.Sql,
+        failure: AutomationException,
+    ): AutomationException {
+        val detail = failure.detail as? JsonObject
+        val code = FailureCode.of(detail?.text("code")).value
+        // One line, whatever came: a parser's text has several and repeats the statement.
+        val text = failure.message.orEmpty().replace(BREAKS, " ")
+        log.warn("query refused runId={} code={}: {}", run, code, text)
+        return AutomationException(
+            failure.code,
+            FailureTexts.of(code),
+            buildJsonObject {
+                put("code", code)
+                line(lane, detail)?.let { put("line", it) }
+            },
+        )
+    }
+
+    /**
+     * The line of the mistake, from 1, in a statement that the caller wrote; the text of a named query is the model's. None
+     * where the translator's line can be another than the caller's ([lineMoves]). The column is not given: the translator
+     * counts it in a text in which it has already rewritten the parameters.
+     */
+    private fun line(
+        lane: Lane.Sql,
+        detail: JsonObject?,
+    ): Int? =
+        (detail?.get("line") as? JsonPrimitive)
+            ?.intOrNull
+            ?.takeIf { it > 0 && lane.qname == null && !lineMoves(lane.sql) }
+
+    /**
+     * Whether the translator can tell another line than the caller's for a mistake in [sql]. May only err towards true, and
+     * looks at each character once per part. True for what holds a line end where the translator takes it out ([LINE_MOVES]),
+     * and for a `TOP` with a second limit: its number is moved to the end of its query and refused there, behind the limit
+     * that the caller wrote. In any order, since that can only leave out more.
+     *
+     * `StatementLineSpec` of services/translate measures the translator's lines, and the cases of its
+     * `statement-lines.json` are run through this function in QueryRouteTextsSpec: change the three together.
+     */
+    private fun lineMoves(sql: String): Boolean {
+        if (LINE_MOVES.containsMatchIn(sql)) return true
+        val limits = LIMITS.findAll(sql).map { it.value.uppercase() }.toList()
+        return limits.size > 1 && "TOP" in limits
+    }
 
     private sealed interface Lane {
         val observation: AdHocLane
@@ -547,7 +610,7 @@ class QueryStep(
 
     /**
      * The door route of the read: the named [storage], or the world's only routed storage that is not the ledger's
-     * (`automation_*`). Never a guess between two.
+     * (`automation_*`). Never a guess between two, and the caller is not told which there are.
      */
     private fun storage(
         world: String,
@@ -558,14 +621,18 @@ class QueryStep(
             if (storage !in routed) {
                 throw AutomationException(
                     ErrorCode.DOOR_REFUSED,
-                    "no door route for $world/$storage",
-                    buildJsonObject { put("code", "storage-unmapped") },
+                    FailureTexts.of(FailureTexts.STORAGE_UNMAPPED),
+                    buildJsonObject { put("code", FailureTexts.STORAGE_UNMAPPED) },
                 )
             }
             return storage
         }
-        return routed.filterNot { it.startsWith("automation") }.singleOrNull()
-            ?: bad("name a storage: world $world routes ${routed.sorted()}")
+        val readable = routed.filterNot { it.startsWith("automation") }
+        return readable.singleOrNull()
+            ?: bad(
+                "name a storage: world $world has " +
+                    if (readable.isEmpty()) "none that is read without its name" else "more than one",
+            )
     }
 
     private fun identity(
@@ -625,5 +692,24 @@ class QueryStep(
 
     private companion object {
         val SLOT = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)}")
+
+        /**
+         * What the translator takes out or moves before it reads a statement, when it can hold a line end; see [lineMoves]. No
+         * word boundary before a word: behind an accent that is a character of its own there is none, and the translator takes
+         * the word all the same.
+         */
+        val LINE_MOVES =
+            Regex(
+                // TOP and its number on two lines.
+                """(?iu)(?<!\w)TOP\b[^\w\r\n]*+[\r\n][\W&&\P{Nd}]*+\p{Nd}""" +
+                    // A digit of another script in that number: the mistake is told where the number is moved to.
+                    """|(?<!\w)TOP\b[\W&&\P{Nd}]*+\d*+[\p{Nd}&&\D]""" +
+                    // A table hint, wherever it is closed.
+                    """|(?<!\w)WITH\b[^\w(]*+\(""" +
+                    // A line end between the braces of a parameter.
+                    """|\{[^{}\r\n]*+[\r\n]""",
+            )
+        val LIMITS = Regex("""(?i)(?<!\w)(?:TOP|LIMIT|FETCH)\b""")
+        val BREAKS = Regex("[\\s\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+")
     }
 }

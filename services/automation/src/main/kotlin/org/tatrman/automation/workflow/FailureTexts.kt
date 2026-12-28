@@ -77,6 +77,19 @@ object FailureTexts {
             "worker_execution_failed" to "the database raised an error",
             "translator_unavailable" to "the translator could not be reached",
             "translator_failed" to "the statement could not be translated",
+            "translator_rejected" to "the statement could not be translated",
+            // The translator's own codes for a mistake in the statement.
+            "parse_failed" to "the statement could not be read as SQL",
+            "validation_failed" to
+                "the statement does not fit the model: a name in it is unknown there, or a type does not fit",
+            "rel_conversion_failed" to
+                "the statement fits the model, but an expression or a value in it could not be converted",
+            "join_unconditioned" to "a join in the statement has no condition, and the model gives none",
+            "parse_pipeline_failed" to "the statement could not be translated",
+            "parameter_unknown" to "the statement has a parameter that was not given",
+            "parameter_in_string_literal" to "a parameter stands inside a quoted text of the statement",
+            "parameter_unbound" to "a parameter of the statement has no value",
+            "unknown_world" to "the query service does not serve the world this call goes to",
             "validator_unavailable" to "the policy could not be asked",
             "role_source_unavailable" to "the roles of the identity could not be read",
             "metadata_unavailable" to "the model could not be read",
