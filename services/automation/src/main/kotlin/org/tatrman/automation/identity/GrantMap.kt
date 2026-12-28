@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.identity
 
+import org.tatrman.automation.bundle.PieceManifest
+
 /**
  * `run_as` of a `def deployment` and `as` of a `def grant` (D-90): the caller's own bearer, the deployment's
  * author, or a named service principal of `schema world`.
@@ -101,11 +103,13 @@ data class RoleDecl(
     val resolveKind: String? = null,
 )
 
-/** `def grant { who, workflow, as }`; a null [workflow] is every workflow. */
+/** `def grant { who, workflow | recipe, as }`; a null [name] is every workflow, or every recipe. */
 data class WorkflowGrantDecl(
     val who: Who,
-    val workflow: String?,
+    val name: String?,
     val runAs: RunAsRef,
+    /** `workflow` or `recipe`: a grant on the one opens nothing of the other. */
+    val kind: String = PieceManifest.WORKFLOW,
 )
 
 /** `def grant { who, program, as }` — [program] `*` is every program. */
@@ -144,15 +148,20 @@ class GrantMap(
                 matches(grant.who, caller)
         }
 
-    /** The first grant by which this caller may ask for this workflow, run as that identity; null when there is none. */
+    /**
+     * The first grant by which this caller may ask for this workflow, or for this recipe, run as that identity; null when
+     * there is none.
+     */
     fun workflowGrant(
         caller: Caller,
-        workflow: String,
+        name: String,
         runAs: RunAsRef,
+        kind: String = PieceManifest.WORKFLOW,
     ): WorkflowGrantDecl? =
         workflowGrants.firstOrNull { grant ->
-            grant.runAs == runAs &&
-                (grant.workflow == null || grant.workflow == workflow) &&
+            grant.kind == kind &&
+                grant.runAs == runAs &&
+                (grant.name == null || grant.name == name) &&
                 matches(grant.who, caller)
         }
 

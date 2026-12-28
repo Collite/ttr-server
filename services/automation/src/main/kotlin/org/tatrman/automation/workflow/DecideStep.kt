@@ -78,7 +78,7 @@ class DecideStep(
                     asOf,
                     minOf(timeout, rest),
                 )
-            answer(step, call, ask, decisions.decide(ask))
+            answer(piece, step, call, ask, decisions.decide(ask))
         } catch (e: ValueException) {
             StepAnswer.Failed(checkNotNull(e.message), e.code)
         } catch (e: NotDecided) {
@@ -87,6 +87,7 @@ class DecideStep(
     }
 
     private fun answer(
+        piece: LoadedPiece,
         step: WorkflowStep,
         call: StepCall,
         ask: DecisionAsk,
@@ -103,6 +104,8 @@ class DecideStep(
                 verdicts,
             )
         }
+        // Nobody reads a set of a recipe that was asked for by itself, so none is staged, however many verdicts there are.
+        if (SingleRecipe.runs(piece)) return StepAnswer.Done(null, decided.record, verdicts)
         val set = step.out?.get("set").toString() == "true"
         if (!set) return StepAnswer.Done(verdicts.only(declared(step)), decided.record, verdicts)
         return try {

@@ -9,17 +9,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.EncodeDefault
 import org.tatrman.automation.api.scalar
 import kotlinx.serialization.json.JsonElement
-import org.tatrman.automation.api.AutomationException
-import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.protocolNotAvailable
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.RunOutput
-import org.tatrman.automation.ledger.WorkflowRunProtocol
 import org.tatrman.automation.runner.BoundValue
 import java.util.UUID
 
-/** Entries keep their original section sequence and timestamp; every document includes all nine sections. */
+/** Entries keep their original section sequence and timestamp; every document has all the sections of its schema. */
 @Serializable
 data class ProtocolEntry(
     val seq: Int,
@@ -31,8 +28,15 @@ data class ProtocolEntry(
 data class ProtocolDocument(
     val run: String,
     val sections: Map<String, List<ProtocolEntry>>,
-    @EncodeDefault val schema: String = "protocol/v1",
-)
+    @EncodeDefault val schema: String = RECIPE,
+) {
+    companion object {
+        const val RECIPE = "protocol/v1"
+
+        /** The schema of a workflow run's document. */
+        const val WORKFLOW = "protocol/v2"
+    }
+}
 
 @Serializable
 data class ProtocolParameter(
@@ -98,11 +102,6 @@ class ProtocolRecorder(
             } catch (_: NoSuchRun) {
                 // The same answer as to a caller without the role.
                 throw protocolNotAvailable()
-            } catch (_: WorkflowRunProtocol) {
-                throw AutomationException(
-                    ErrorCode.PROTOCOL_NOT_SERVED,
-                    "the protocol of a workflow run is not served yet",
-                )
             }
         }
 

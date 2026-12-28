@@ -11,6 +11,9 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import kotlin.io.path.readText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -341,38 +344,42 @@ class DecisionsSpec :
             }
         }
 
-        "a key decides for its candidate what the recipe without a key decides for it" {
+        /** Rows for every recipe that a step can ask by a key. */
+        fun doors(): Map<String, PartsDoor> {
             val blocks = listOf(listOf(1L, 10L, "active"), listOf(2L, 10L, "removed"), listOf(3L, 30L, null))
             // Block 2 was decided before, and is of the order of block 1.
             val earlier = listOf(listOf("r1", 2L, 10L, "keep"))
-            val doors =
-                mapOf(
-                    "still_blocked" to PartsDoor(BLOCKS to blocks),
-                    "clerk_block" to PartsDoor(BLOCKS to blocks),
-                    "notify_block" to PartsDoor(BLOCKS to blocks),
-                    "order_seen_before" to PartsDoor(BLOCKS to blocks, EARLIER to earlier),
-                    "block_before" to
-                        PartsDoor(WHOLE_BLOCKS to blocks.map { it.take(2) + "t" + it[2] }, EARLIER to earlier),
-                    "release_payment_block" to
-                        PartsDoor(
-                            PAYMENT_BLOCKS to blocks.map { it + 7L },
-                            INVOICES to
-                                listOf(
-                                    listOf(1L, 7L, 100L, "90.00".toBigDecimal()),
-                                    listOf(2L, 7L, 101L, null),
-                                ),
-                        ),
-                    "release_stock_block" to
-                        PartsDoor(
-                            STOCK_BLOCKS to listOf(blocks[0] + false, blocks[1] + null, blocks[2] + true),
-                            MISSING to listOf(listOf(1L, 5L, 2L), listOf(1L, 6L, 1L), listOf(2L, 7L, 3L)),
-                        ),
-                    "line_fits" to
-                        PartsDoor(
-                            LINES to listOf(listOf(1L, 5L, 1L), listOf(2L, 9L, 2L), listOf(3L, 7L, 3L)),
-                            LIMITS to listOf(listOf(1L, 6L, 9L), listOf(2L, 1L, 9L), listOf(3L, 1L, 2L)),
-                        ),
-                )
+            return mapOf(
+                "still_blocked" to PartsDoor(BLOCKS to blocks),
+                "clerk_block" to PartsDoor(BLOCKS to blocks),
+                "notify_block" to PartsDoor(BLOCKS to blocks),
+                "order_seen_before" to PartsDoor(BLOCKS to blocks, EARLIER to earlier),
+                "block_before" to
+                    PartsDoor(WHOLE_BLOCKS to blocks.map { it.take(2) + "t" + it[2] }, EARLIER to earlier),
+                "release_payment_block" to
+                    PartsDoor(
+                        PAYMENT_BLOCKS to blocks.map { it + 7L },
+                        INVOICES to
+                            listOf(
+                                listOf(1L, 7L, 100L, "90.00".toBigDecimal()),
+                                listOf(2L, 7L, 101L, null),
+                            ),
+                    ),
+                "release_stock_block" to
+                    PartsDoor(
+                        STOCK_BLOCKS to listOf(blocks[0] + false, blocks[1] + null, blocks[2] + true),
+                        MISSING to listOf(listOf(1L, 5L, 2L), listOf(1L, 6L, 1L), listOf(2L, 7L, 3L)),
+                    ),
+                "line_fits" to
+                    PartsDoor(
+                        LINES to listOf(listOf(1L, 5L, 1L), listOf(2L, 9L, 2L), listOf(3L, 7L, 3L)),
+                        LIMITS to listOf(listOf(1L, 6L, 9L), listOf(2L, 1L, 9L), listOf(3L, 1L, 2L)),
+                    ),
+            )
+        }
+
+        "a key decides for its candidate what the recipe without a key decides for it" {
+            val doors = doors()
             // Every recipe that a step can ask by a key: a new one has to be added here.
             doors.keys shouldBe
                 bundle.pieces.values
@@ -400,6 +407,140 @@ class DecisionsSpec :
                                 .toLong()
                         decide(door, recipe, mapOf(name to key)).verdicts.rows shouldBe rows
                     }
+                }
+            }
+        }
+
+        /** What the protocol has of a decision, once the ledger has kept it. */
+        fun Decided.kept() = Json.parseToJsonElement("$record").jsonObject
+
+        "a decision made again from its record is the same, with the same explanation, and reads nothing" {
+            for ((recipe, door) in doors()) {
+                val piece = bundle.pieces.getValue(recipe).recipe!!
+                val name = piece.recipe.keyColumns.single()
+                for (key in 1L..3L) {
+                    withClue("$recipe $key") {
+                        val first = decide(door, recipe, mapOf(name to key))
+                        val reads = door.asked.size
+                        val again =
+                            Decisions(door, 1000, 1_000_000)
+                                .again(recipe, piece, first.kept(), Duration.ofSeconds(20))!!
+                        again.verdicts shouldBe first.verdicts
+                        again.record.getValue("explain") shouldBe first.record.getValue("explain")
+                        door.asked.size shouldBe reads
+                    }
+                }
+            }
+        }
+
+        "a value of every type is the same when it is read from the record" {
+            val typed =
+                listOf(
+                    "date",
+                    "timestamp",
+                    "timestamptz",
+                    "float",
+                    "decimal",
+                    "bool",
+                ).map { ManifestColumn("a_$it", it) }
+            val whole =
+                PartsDoor(
+                    BLOCKS + typed.map { it.name } to
+                        listOf(
+                            listOf(
+                                1L,
+                                9_007_199_254_740_993L,
+                                "active",
+                                LocalDate.parse("2026-02-28"),
+                                LocalDateTime.parse("2026-02-28T23:59:59.123456"),
+                                OffsetDateTime.parse("2026-02-28T23:59:59+02:00"),
+                                0.1,
+                                "12345678901234567890.10".toBigDecimal(),
+                                false,
+                            ),
+                            listOf(1L, null, null, null, null, null, Double.POSITIVE_INFINITY, null, null).let {
+                                listOf(2L) + it.drop(1)
+                            },
+                        ),
+                )
+
+            fun RecipeBlock.typed() = copy(parts = parts.map { it.copy(columns = it.columns + typed) })
+            val piece = bundle.pieces.getValue("still_blocked").recipe!!
+            for (key in 1L..2L) {
+                val first = decide(whole, "still_blocked", mapOf("block_id" to key)) { it.typed() }
+                val changed = piece.with(piece.body.copy(recipe = piece.recipe.typed()), null)
+                val again = Decisions(whole, 1000, 1_000_000).again("still_blocked", changed, first.kept(), TIME)!!
+                again.record.getValue("inputs") shouldBe first.record.getValue("inputs")
+                again.verdicts shouldBe first.verdicts
+            }
+        }
+
+        "a decision made again is as of the start of its run, and not of today" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            val piece = bundle.pieces.getValue("still_blocked").recipe!!
+            val text = piece.statement(piece.decision!!.combine.file).trim().removeSuffix(";")
+            val timed = "SELECT * REPLACE ('at ' || CAST(epoch_ms(:as_of) AS VARCHAR) AS because) FROM ($text)"
+            val first = decide(door, "still_blocked", mapOf("block_id" to 1L), statement = timed)
+            first.said() shouldBe listOf("1 active: at ${start.toEpochMilli()}")
+            val again =
+                Decisions(door, 1000, 1_000_000)
+                    .again("still_blocked", piece.with(piece.body, timed), first.kept(), TIME)!!
+            again.verdicts shouldBe first.verdicts
+            again.record.getValue("asOf") shouldBe first.record.getValue("asOf")
+        }
+
+        "the candidate as the result has it is the one that was decided, for a key of every type" {
+            val piece = bundle.pieces.getValue("still_blocked").recipe!!
+
+            fun List<ManifestColumn>.keyed(type: String) =
+                map { if (it.name == "block_id") it.copy(type = type) else it }
+
+            /** The type, the key as it is bound, and what the row of the candidate has. */
+            val keys =
+                listOf(
+                    Triple("int", 1L, 1L),
+                    Triple("varchar", "A", "A  "),
+                    Triple("varchar", "A  ", "A"),
+                    // Of a type with a length, which no list of types has.
+                    Triple("char(3)", "A", "A  "),
+                    Triple("decimal", "1.5".toBigDecimal(), "1.50".toBigDecimal()),
+                    Triple("float", 0.1, 0.1),
+                    Triple("bool", true, true),
+                    Triple("date", LocalDate.parse("2026-02-28"), LocalDate.parse("2026-02-28")),
+                    Triple(
+                        "timestamp",
+                        LocalDateTime.parse("2026-02-28T22:30"),
+                        LocalDateTime.parse("2026-02-28T22:30"),
+                    ),
+                    Triple(
+                        "timestamptz",
+                        LocalDateTime.parse("2026-02-28T22:30"),
+                        OffsetDateTime.parse("2026-03-01T00:30+02:00"),
+                    ),
+                )
+            for ((type, asked, row) in keys) {
+                withClue("$type $asked") {
+                    // Read whole: the door of the specs does not pass over the blanks, as a database does.
+                    val recipe =
+                        piece.recipe.copy(
+                            parts = piece.recipe.parts.map { it.copy(columns = it.columns.keyed(type), keyed = false) },
+                        )
+                    val islands =
+                        piece.body.islands.map { island ->
+                            island.copy(outputs = island.outputs.map { it.copy(columns = it.columns.keyed(type)) })
+                        }
+                    val typed = piece.with(piece.body.copy(islands = islands, recipe = recipe), null)
+                    val door = PartsDoor(BLOCKS to listOf(listOf(row, 10L, "active")))
+                    val first = decide(door, "still_blocked", mapOf("block_id" to asked), performed = typed)
+                    val kept = RecordedDecision("still_blocked", typed, first.kept())
+                    kept.isOf(
+                        first.verdicts.rows
+                            .single()
+                            .candidate,
+                    ) shouldBe true
+                    kept.isOf(first.kept().getValue("key").jsonObject) shouldBe true
+                    val again = Decisions(door, 1000, 1_000_000).again("still_blocked", typed, first.kept(), TIME)!!
+                    again.verdicts shouldBe first.verdicts
                 }
             }
         }
@@ -758,6 +899,7 @@ class DecisionsSpec :
         }
     })
 
+private val TIME: Duration = Duration.ofSeconds(20)
 private val BLOCKS = listOf("block_id", "order_number", "state")
 private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
 private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")

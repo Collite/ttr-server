@@ -55,7 +55,8 @@ class DecisionAsk(
     val name: String,
     val fingerprint: String,
     val recipe: RecipePiece,
-    val scope: CallScope,
+    /** Null when nothing is read. */
+    val scope: CallScope?,
     /** The step's path. */
     val path: String,
     val modelFp: String,
@@ -71,6 +72,8 @@ class Decided(
     /** The rows with a route or without one, but none that was refused, as the decision gave them. */
     val table: Table,
     val record: JsonObject,
+    /** What the decision says of each candidate, whole: the record may have less. */
+    val explained: List<Pair<JsonObject, JsonElement>> = emptyList(),
 ) {
     /** For a key: whether there is such a candidate. One that no row of the table matches has a verdict without a route. */
     val found: Boolean get() = verdicts.rows.isNotEmpty()
@@ -99,10 +102,29 @@ class Decisions(
     /** The clock that a decision's time is measured by, in nanoseconds. */
     private val now: () -> Long = System::nanoTime,
 ) {
-    fun decide(ask: DecisionAsk): Decided {
-        val evaluation = Evaluation(ask)
-        return try {
-            evaluation.run()
+    fun decide(ask: DecisionAsk): Decided = settled(Evaluation(ask)) { run() }
+
+    /**
+     * The decision of one candidate made again from what its [record] kept; nothing is read. Null when the rows it was
+     * given were not kept. A database without a door behind it is all this needs.
+     */
+    fun again(
+        name: String,
+        recipe: RecipePiece,
+        record: JsonObject,
+        timeout: Duration,
+    ): Decided? {
+        val kept = RecordedDecision(name, recipe, record)
+        val inputs = kept.inputs ?: return null
+        return settled(Evaluation(kept.ask(timeout))) { over(inputs) }
+    }
+
+    private fun settled(
+        evaluation: Evaluation,
+        work: Evaluation.() -> Decided,
+    ): Decided =
+        try {
+            evaluation.work()
         } catch (e: ValueException) {
             throw evaluation.failed(e)
         } catch (_: TimeoutCancellationException) {
@@ -114,7 +136,6 @@ class Decisions(
         } catch (e: IllegalStateException) {
             throw evaluation.broken(e)
         }
-    }
 
     private inner class Evaluation(
         private val ask: DecisionAsk,
@@ -157,7 +178,16 @@ class Decisions(
 
         fun run(): Decided {
             bind()
-            val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
+            return decided(runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } })
+        }
+
+        /** [parts] are the rows that a decision was given before. */
+        fun over(parts: Map<String, Table>): Decided {
+            bind()
+            return decided(island.parts.associateWith { parts.getValue(it.name) })
+        }
+
+        private fun decided(parts: Map<ManifestPart, Table>): Decided {
             val answer =
                 try {
                     DuckDbCombiner(DuckDb.CLOSED).use { db ->
@@ -183,7 +213,7 @@ class Decisions(
                     "decision" to verdicts.counts(),
                     "explain" to explained(read),
                 ) + if (ask.key == null) emptyMap() else mapOf("inputs" to bounded(inputs(parts)))
-            return Decided(verdicts, read.decided, record(more))
+            return Decided(verdicts, read.decided, record(more), read.explained)
         }
 
         private fun candidates(
@@ -289,16 +319,17 @@ class Decisions(
                         listOf(ask.key.mapValues { it.value.value }),
                     )
                 }
+            val scope = checkNotNull(ask.scope) { "a decision that reads has to say for whom" }
             val given = bindings.filterKeys { it in part.params } + wrapped.bindings
             given.forEach { (name, value) -> exactAtDoor(name, value) }
             return DoorRead(
-                run = ask.scope.run,
+                run = scope.run,
                 island = "${ask.path}/${part.name}",
-                world = ask.scope.world,
+                world = scope.world,
                 storage = part.storage,
                 sql = wrapped.sql,
                 bindings = given,
-                identity = ask.scope.identity,
+                identity = scope.identity,
                 modelFp = ask.modelFp,
                 readCeiling = readCeiling,
                 columns = part.columns,

@@ -262,7 +262,7 @@ class WorkflowRuns(
     /**
      * On the engine's connection. False when the client's id is taken; a claim racing this one waits here until the
      * first has committed. `caller_subject` stays empty: to the recipe-run routes, which look for the caller's own runs,
-     * this kind is no run at all. The protocol's route looks for no subject, and refuses the kind by name.
+     * this kind is no run at all. The protocol's route looks for no subject.
      */
     private fun insert(
         c: Connection,
@@ -283,7 +283,7 @@ class WorkflowRuns(
                     " t.at, t.at + ? * interval '1 millisecond' " +
                     "FROM (SELECT clock_timestamp() AS at) t ON CONFLICT (client, request_id) DO NOTHING",
                 run.id,
-                workflow.name,
+                run.request.recipe ?: workflow.name,
                 workflow.name,
                 admitted.fingerprint,
                 workflow.bundle,
@@ -356,7 +356,7 @@ class WorkflowRuns(
             admitted.grant?.let { grant ->
                 putJsonObject("grant") {
                     put("who", grant.who.wire)
-                    put("workflow", grant.workflow ?: "*")
+                    put(grant.kind, grant.name ?: "*")
                     put("as", grant.runAs.wire)
                 }
             }
@@ -391,7 +391,7 @@ class WorkflowRuns(
             val request = run.request
             put("client", run.client)
             put("requestId", request.requestId)
-            put("workflow", run.admitted.workflow.name)
+            if (request.recipe == null) put("workflow", run.admitted.workflow.name) else put("recipe", request.recipe)
             put("key", request.key)
             request.deployment?.let { put("deployment", it) }
             run.admitted.user?.let { put("user", it.principal) }

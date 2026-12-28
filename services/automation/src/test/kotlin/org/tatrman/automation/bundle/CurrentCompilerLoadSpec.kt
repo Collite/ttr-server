@@ -135,15 +135,11 @@ class CurrentCompilerLoadSpec :
             val other = replica().apply { follow() }
             for (b in listOf(first, other.served.shouldNotBeNull())) {
                 b.id shouldBe first.id
-                b.warnings shouldBe
-                    listOf(
-                        "deployment pick_payment: it is of the recipe release_payment_block, " +
-                            "which cannot be asked for yet",
-                    )
+                b.warnings shouldBe emptyList()
                 b.worlds.values
                     .single()
                     .workflowGrants
-                    .filter { it.workflow == "rate_steps" }
+                    .filter { it.name == "rate_steps" }
                     .map { it.runAs } shouldBe listOf(RunAsRef.Caller, RunAsRef.OnBehalfOf, RunAsRef.Author)
             }
         }
