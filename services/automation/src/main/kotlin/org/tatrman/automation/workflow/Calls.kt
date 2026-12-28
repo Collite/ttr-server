@@ -34,6 +34,7 @@ class ServicePerformers(
     private val defaults: CallDefaults,
     /** Null where the verdicts go to a place this version does not write to. */
     private val decide: DecideStep? = null,
+    private val procedures: ProcedureCall? = null,
 ) : Performers by ValuePerformers {
     override fun within(bundle: Bundle): Performers = InBundle(bundle)
 
@@ -66,6 +67,11 @@ class ServicePerformers(
             val kind = operation?.operationKind
             bundle.model.ambiguous(step.operation)?.let { return it }
             return when {
+                kind == PROCEDURE && procedures != null ->
+                    procedures.lacks(bundle, checkNotNull(operation), piece, step)
+                        ?: ValuePerformers.unreadable(piece, step)
+                kind == "http" -> "the operation ${step.operation} calls a web service, and none can be called yet"
+                kind == "golem" -> "the operation ${step.operation} asks an agent, and none can be asked yet"
                 kind != QUERY -> "a call of the operation ${step.operation} (${kind ?: "unknown"}) cannot be made yet"
                 step.writes != false -> "a query that writes cannot be made"
                 step.approval == "required" -> "nobody can be asked for an approval yet"
@@ -87,6 +93,12 @@ class ServicePerformers(
             step: WorkflowStep,
             call: StepCall,
         ): StepAnswer {
+            val operation = checkNotNull(bundle.operation(step.operation)) { "no operation ${step.operation}" }
+            val limit = step.timeout?.duration() ?: defaults.timeout
+            val sends = step.sends ?: defaults.retry
+            if (operation.operationKind == PROCEDURE) {
+                return checkNotNull(procedures).perform(bundle, operation, piece, step, call, sends, limit)
+            }
             var inputs: Map<String, JsonElement> = emptyMap()
             val answer =
                 try {
@@ -98,10 +110,8 @@ class ServicePerformers(
                     val values = RunValues.read(c, call.run, references.values)
                     inputs = references.mapValues { (_, reference) -> values.getValue(reference) }
                     val arguments = references.mapValues { (name, r) -> argument(r, inputs.getValue(name)) }
-                    val operation = checkNotNull(bundle.operation(step.operation)) { "no operation ${step.operation}" }
                     val scope = RunScopes.read(c, call.run, bundle)
-                    val limit = step.timeout?.duration() ?: defaults.timeout
-                    Sends(step.sends ?: defaults.retry, limit, repeatable = true, write = false)
+                    Sends(sends, limit, repeatable = true, write = false)
                         .perform(call.sends(null)) { attempt, rest ->
                             queries.send(bundle, operation, step, scope, arguments, attempt, rest)
                         }
@@ -114,40 +124,41 @@ class ServicePerformers(
 
     private companion object {
         const val QUERY = "query"
+        const val PROCEDURE = "procedure"
         const val NO_SINK = "its verdicts would be written through the door (verdicts.sink), which cannot be done yet"
+    }
+}
 
-        /** The tag a value of each type travels under at the door. */
-        fun argument(
-            reference: Reference,
-            value: JsonElement,
-        ): BoundValue {
-            val type = checkNotNull(reference.type)
-            val tag =
-                when (type) {
-                    ValueType.INTEGER -> "int"
-                    ValueType.NUMBER -> "decimal"
-                    ValueType.FLOAT -> "float"
-                    ValueType.BOOLEAN -> "bool"
-                    ValueType.TEXT -> "text"
-                    ValueType.DATE -> "date"
-                    ValueType.TIME -> "timestamp"
-                }
-            return BoundValue(tag, ValuePerformers.bound(reference, value).value)
+/** The tag a value of each type travels under at the door. */
+internal fun argument(
+    reference: Reference,
+    value: JsonElement,
+): BoundValue {
+    val type = checkNotNull(reference.type)
+    val tag =
+        when (type) {
+            ValueType.INTEGER -> "int"
+            ValueType.NUMBER -> "decimal"
+            ValueType.FLOAT -> "float"
+            ValueType.BOOLEAN -> "bool"
+            ValueType.TEXT -> "text"
+            ValueType.DATE -> "date"
+            ValueType.TIME -> "timestamp"
         }
+    return BoundValue(tag, ValuePerformers.bound(reference, value).value)
+}
 
-        fun StepAnswer.saying(
-            name: String,
-            value: JsonElement,
-        ): StepAnswer {
-            val all = JsonObject(evaluation.orEmpty() + (name to value))
-            return when (this) {
-                is StepAnswer.Done -> copy(evaluation = all)
-                is StepAnswer.Failed -> copy(evaluation = all)
-                is StepAnswer.Wrote -> copy(evaluation = all)
-                is StepAnswer.NotSent -> copy(evaluation = all)
-                is StepAnswer.Settled -> this
-            }
-        }
+internal fun StepAnswer.saying(
+    name: String,
+    value: JsonElement,
+): StepAnswer {
+    val all = JsonObject(evaluation.orEmpty() + (name to value))
+    return when (this) {
+        is StepAnswer.Done -> copy(evaluation = all)
+        is StepAnswer.Failed -> copy(evaluation = all)
+        is StepAnswer.Wrote -> copy(evaluation = all)
+        is StepAnswer.NotSent -> copy(evaluation = all)
+        is StepAnswer.Settled -> this
     }
 }
 
@@ -217,7 +228,16 @@ internal object RunScopes {
                 "caller" -> RunIdentity(stored.caller, RunAsRef.Caller, stored.caller.principal, credential = null)
                 else -> throw ValueException("the run does not say whom it runs as", FailureCode.OWN)
             }
-        return CallScope(run, world.name, identity)
+        val forUser = stored.mode == "on_behalf_of"
+        val gates = world.workflowDeployments.first { it.qname.name == stored.deployment }.userGatesWrites
+        val gate = stored.user?.takeIf { gates && !forUser }
+        return CallScope(
+            run,
+            world.name,
+            identity,
+            gate?.let { RunIdentity(it, RunAsRef.Caller, it.principal, credential = null) },
+            forUser,
+        )
     }
 
     private fun person(

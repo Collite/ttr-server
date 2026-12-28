@@ -1,0 +1,97 @@
+// The writes of the workflows beside this file: procedures of the ERP's database.
+package hartland.automation
+model automation
+
+def schema block_written { columns: [def column effect { type: text }, def column reason { type: text, optional: true }] }
+
+def schema settle_request {
+    columns: [
+        def column invoice { type: int },
+        def column amount { type: { type: decimal, length: 12, precision: 2 } },
+        def column paid_on { type: date },
+        def column paid_at { type: datetime },
+        def column rate { type: float },
+        def column partial { type: bool }
+    ]
+}
+def schema settle_in {
+    columns: [
+        def column invoice { type: int },
+        def column amount { type: { type: decimal, length: 12, precision: 2 } },
+        def column paid_on { type: date },
+        def column paid_at { type: datetime },
+        def column rate { type: float },
+        def column partial { type: bool },
+        def column note { type: text, optional: true },
+        def column clerk { type: int, optional: true },
+        def column action_id { type: text }
+    ]
+}
+def schema settle_out {
+    columns: [
+        def column balance { type: { type: decimal, length: 12, precision: 2 }, optional: true },
+        def column due { type: date, optional: true },
+        def column result_code { type: int },
+        def column booked_at { type: datetime, optional: true },
+        def column share { type: float, optional: true },
+        def column closed { type: bool, optional: true },
+        def column entries { type: int, optional: true },
+        def column said { type: text, optional: true }
+    ]
+}
+def schema settled {
+    columns: [
+        def column effect { type: text },
+        def column code { type: int, optional: true },
+        def column balance { type: { type: decimal, length: 12, precision: 2 }, optional: true },
+        def column due { type: date, optional: true },
+        def column booked_at { type: datetime, optional: true }
+    ]
+}
+
+// Every type a parameter can have, and an error of the database that the operation reads as a refusal.
+def operation settle_invoice {
+    kind: procedure,
+    connection: hartland_erp,
+    procedure: "erp.settle_invoice",
+    write: true,
+    request: settle_in,
+    response: settle_out,
+    idempotency: action_id,
+    code: result_code,
+    returns: { 0: done, 1: refused "the invoice is paid already" },
+    on_error: refused,
+    timeout: 20 seconds
+}
+
+def schema note_in  { columns: [def column block_id { type: int }] }
+def schema note_out { columns: [def column result_code { type: int }] }
+
+// It takes no key, so it is sent once.
+def operation note_block {
+    kind: procedure,
+    connection: hartland_erp,
+    procedure: "erp.note_block",
+    write: true,
+    request: note_in,
+    response: note_out,
+    idempotency: none,
+    code: result_code,
+    returns: { 0: done },
+    timeout: 20 seconds
+}
+
+// It takes a key, and may be sent once.
+def operation release_block_once {
+    kind: procedure,
+    connection: hartland_erp,
+    procedure: "erp.release_order_block",
+    write: true,
+    request: release_block_in,
+    response: release_block_out,
+    idempotency: action_id,
+    code: result_code,
+    returns: { 0: done },
+    retry: none,
+    timeout: 20 seconds
+}

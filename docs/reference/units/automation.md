@@ -85,7 +85,7 @@ require the bearer. `{id}` is a run UUID.
 
 A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used.
 
-A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query`, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
+A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query` or a `procedure` that writes, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
 
 **Queries and lists**
 
@@ -495,8 +495,10 @@ The branch a step took is kept with its answer, so a step that is entered again 
 
 ### Calls
 
-A `call` performs an operation of the model. This version makes the calls of operations of the kind `query`; any other kind, and a
-call that needs an approval, is not admitted.
+A `call` performs an operation of the model. This version makes the calls of operations of the kind `query`, and of the kind
+`procedure` when they write. Any other kind, a procedure that writes nothing, and a call that needs an approval, is not admitted.
+
+Of a query:
 
 - **What it reads, and as whom.** The query runs through `query` with the step's values bound as parameters, never written into its
   text. It runs as the identity the run was admitted with, or as the run's caller or user where the deployment says so, by the
@@ -507,6 +509,9 @@ call that needs an approval, is not admitted.
   can read a set yet. An answer with more than `query.maxLimit` rows, or larger than `staging.maxOutputBytes`, fails the
   step, which names itself and the limit; a set is never cut. So does an answer without a declared column.
 - **Numbers.** `query` takes a number as a 64-bit float. A decimal that this would change fails the step.
+
+Of every call:
+
 - **How often it is sent.** `retry` counts the sends of the step, `calls.defaultRetry` where nothing says it, and `none` is one
   send. A read that got no answer is sent again: `query`, a service behind it or the identity provider was not reached (HTTP 429,
   every 5xx and a redirect too, which is never followed; its other errors are final), a worker was lost or none is there, or `query` gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
@@ -514,6 +519,35 @@ call that needs an approval, is not admitted.
   the run's time. Between two
   sends it waits 200 ms, then twice as long each time. So a second send helps after a quick loss, such as a dead worker; a
   target that is silent for the whole time-out gets one send.
+
+#### A write
+
+A `procedure` that writes is called through `query`, where the policy decides on the connection and the procedure before the
+database is reached.
+
+- **Where it goes.** `door.procedureRoutes` maps the model's world and connection to a world of `query` and to the id that the
+  database has there. Without an entry the step fails with `connection-unmapped`; no other route is taken.
+- **Its arguments** are bound by their names. A parameter that the operation declares and the step does not give is sent as NULL,
+  so a default of the procedure does not apply. A decimal is sent and read exactly, and a time in UTC.
+- **The key.** The parameter that `idempotency` names gets `<run id>/<step path>`, the same at every send. A write that got no answer
+  is sent again only with a key and within `retry`. Without a key (`idempotency: none`) it is sent once, also when that send
+  never left.
+- **What it came to.** The code the procedure returns is read by the operation's `returns`: done, or refused with the declared reason;
+  a code that is not in it is `done_not_confirmed`. An error of the database is `done_not_confirmed` too, or a refusal where the
+  operation says `on_error: refused`. A call that surely did not run (no worker is there, the policy could not be asked, the call does
+  not fit the procedure) has no effect, and the step fails.
+- **The outputs** are read into the types the operation declares. One that does not fit is null and the protocol says why, as `unread`;
+  the code alone decides the effect.
+- **A database's own code** stands in the effect when it has one to ten letters and digits. Any other is in the protocol only.
+- **As whom.** The identity the run was admitted with. A refusal of the policy fails the step, and `whose` in the effect says
+  whose rule it was: `identity`, or `user` for a run on behalf of a user.
+- **`user: gates_writes`.** Before each send the policy is asked whether the user of the run may make this call too, by the realm roles
+  the user had when the run was asked for; the groups are kept with the run and not sent. That check executes nothing. The user's no is a
+  refusal with `whose: user`, and the identity does not write. If the check cannot be made, the write is not sent; with a key it is tried
+  again. **When the process ends during the check of a write without a key, the effect is `done_not_confirmed`**, although
+  nothing was sent. **A run without a user is not gated**: it writes by the rule of its identity alone.
+- **Time.** The database is told to give up one second before the time of the send is over, so that its own answer still arrives.
+- **In the protocol** the step has its `inputs` and the `route` its call went to.
 
 ### Decisions
 

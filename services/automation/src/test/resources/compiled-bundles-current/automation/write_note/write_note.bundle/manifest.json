@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "write_note",
+  "fingerprints": {
+    "text": "sha256:3b09aca60315f953549eb6fd5900bf86d9fd74da3c0ae86fe688b55e14a11a48",
+    "values": "sha256:c96d4df5e5e0efbc4b2827ef49cfe2f71a25fa4e56a7c4079212e90c77371547",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "note_block",
+      "fingerprint": "sha256:5963a7ea5252acb14c6a77ff582dc95ec10403d5ba1b21f9b7aa4a356649a696"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/write_note.bpmn",
+      "sha256": "sha256:86420420247ce8e14f24222f241afd82734cd78b0cfdd837407edf36a97b6626"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/write_note.bpmn",
+      "sha256": "sha256:86420420247ce8e14f24222f241afd82734cd78b0cfdd837407edf36a97b6626",
+      "binding": 1,
+      "processKey": "wf_write_note_156b931b094e"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "release",
+        "path": "release",
+        "operation": "note_block",
+        "write": true,
+        "retryable": false,
+        "in": {
+          "block_id": {
+            "ref": "request.block",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "result_code"
+            ],
+            "properties": {
+              "result_code": {
+                "type": "integer"
+              }
+            }
+          },
+          "set": false
+        },
+        "timeout": {
+          "amount": 20,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "effect": "release.effect",
+          "reason": "release.reason"
+        }
+      }
+    ]
+  }
+}
