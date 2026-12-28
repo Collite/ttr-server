@@ -38,7 +38,7 @@ internal object CandidateKeys {
     }
 
     /** One value for all the ways a database, a request and a step write it. A column of a fixed width pads its texts. */
-    private fun comparable(value: Any?): Any? =
+    fun comparable(value: Any?): Any? =
         when (value) {
             is Double -> if (value.isFinite()) BigDecimal(value.toString()).stripTrailingZeros() else value
             is Number -> BigDecimal(value.toString()).stripTrailingZeros()

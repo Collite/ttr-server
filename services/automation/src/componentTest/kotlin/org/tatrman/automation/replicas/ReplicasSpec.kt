@@ -207,9 +207,12 @@ class ReplicasSpec :
                     val runs = (1..4).map { a.request("paused-$it") }
                     val inFlight = await("a write is in flight") { runs.singleOrNull(a::entered) }
 
-                    val protocol = { a.get("/automation/runs/$inFlight/protocol", operator).statusCode() }
+                    val path = "/automation/runs/$inFlight/protocol"
+                    val protocol = { a.get(path, operator).statusCode() }
                     val before = protocol()
-                    before shouldBe 501
+                    before shouldBe 200
+                    json(a.get(path, operator).body()).text("schema") shouldBe "protocol/v2"
+                    withClue("not even to who asked for the run") { a.get(path, client).statusCode() shouldBe 403 }
 
                     val state = b.pause("""{"paused": true, "reason": "stocktaking"}""")
                     listOf("paused", "reason", "by", "static").map(state::text) shouldBe

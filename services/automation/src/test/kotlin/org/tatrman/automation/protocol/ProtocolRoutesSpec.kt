@@ -23,7 +23,6 @@ import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.ProtocolSection
-import org.tatrman.automation.ledger.WorkflowRunProtocol
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
@@ -53,17 +52,29 @@ class ProtocolRoutesSpec :
                 },
             )
         val workflow = UUID.randomUUID()
+        val ofWorkflow =
+            ProtocolDocument(
+                workflow.toString(),
+                mapOf(
+                    "request" to
+                        listOf(ProtocolEntry(1, "2026-10-23T12:00:00Z", buildJsonObject { put("client", "shop") })),
+                    "cancel" to emptyList(),
+                ),
+                "protocol/v2",
+            )
         val ledger = mockk<Ledger>()
         beforeEach {
             clearMocks(ledger)
             every { ledger.isProtocolGetExpired(any()) } answers {
-                if (firstArg<UUID>() == workflow) throw WorkflowRunProtocol(workflow)
-                if (firstArg<UUID>() != id) throw NoSuchRun(firstArg())
+                if (firstArg<UUID>() !in setOf(id, workflow)) throw NoSuchRun(firstArg())
                 false
             }
             every { ledger.readProtocol(any()) } answers {
-                if (firstArg<UUID>() != id) throw NoSuchRun(firstArg())
-                document
+                when (firstArg<UUID>()) {
+                    id -> document
+                    workflow -> ofWorkflow
+                    else -> throw NoSuchRun(firstArg())
+                }
             }
         }
 
@@ -159,19 +170,19 @@ class ProtocolRoutesSpec :
             }
         }
 
-        "a workflow run's protocol is refused to an operator, with a code of its own" {
+        "a workflow run's protocol is answered to an operator as the ledger gives it" {
             api {
-                for (query in listOf("", "?render=raw", "?render=pt")) {
+                for (query in listOf("", "?render=raw")) {
                     val response = client.get("/automation/runs/$workflow/protocol$query") { bearerAuth(token) }
-                    response.status shouldBe HttpStatusCode.NotImplemented
-                    Json.parseToJsonElement(response.bodyAsText()) shouldBe
-                        Json.parseToJsonElement(
-                            """{"error":{"code":"protocol-not-served",
-                                "message":"the protocol of a workflow run is not served yet","detail":null}}""",
-                        )
+                    response.status shouldBe HttpStatusCode.OK
+                    response.bodyAsText() shouldBe
+                        """{"run":"$workflow","sections":{"request":[{"seq":1,"at":"2026-10-23T12:00:00Z",""" +
+                        """"payload":{"client":"shop"}}],"cancel":[]},"schema":"protocol/v2"}"""
                 }
+                val pt = client.get("/automation/runs/$workflow/protocol?render=pt") { bearerAuth(token) }
+                pt.status shouldBe HttpStatusCode.NotImplemented
+                pt.bodyAsText().contains("\"protocol-renderer-unavailable\"") shouldBe true
             }
-            verify(exactly = 0) { ledger.readProtocol(any()) }
         }
 
         "raw rendering works, PT refuses explicitly until configured and unknown rendering is a client error" {

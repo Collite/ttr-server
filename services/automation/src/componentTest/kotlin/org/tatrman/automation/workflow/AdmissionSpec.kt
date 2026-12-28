@@ -1057,7 +1057,7 @@ class AdmissionSpec :
             }
         }
 
-        "a recipe that is asked for by itself is not served" {
+        "a recipe without a deployment is not served" {
             served { r ->
                 val body = """{"recipe": "release_comment_block", "key": {"block_id": 1}, "requestId": "r"}"""
                 val answer = ask(plain.copy(raw = body))

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.api.RequestRefused
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -232,6 +234,9 @@ class DecideStepsSpec :
         "a key that names no candidate fails the step by its own kind, also a key without a value" {
             val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
             served(door) { b ->
+                val why = WhyNot(b.rig.db, b.bundles::bundle, Decisions(door, 1_000, 1_000_000), Duration.ofSeconds(20))
+                // Of a key without a value nothing was read, so there are no rows to explain it from.
+                val told = mapOf("9" to "candidate_unknown", "null" to "inputs_not_kept")
                 for ((id, key) in listOf("9" to "9", "none" to "null")) {
                     val run = b.ask("decide_state", """{"block": $key}""", id)
                     b.rig.sealed(run).getValue("failure") shouldBe
@@ -240,6 +245,8 @@ class DecideStepsSpec :
                                 "message": "the recipe still_blocked has no candidate with block_id = $key"}""",
                         )
                     b.verdicts(run).shouldBeEmpty()
+                    shouldThrow<RequestRefused> { why.of(run, "verdict", """{"block_id": $key}""") }.code.code shouldBe
+                        told.getValue(key)
                 }
             }
         }

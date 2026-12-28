@@ -85,6 +85,19 @@ enum class ProtocolSection(
     RECEIPTS("receipts"),
 }
 
+/** The sections of a workflow run's document, in its order. */
+enum class WorkflowSection(
+    val wire: String,
+) {
+    REQUEST("request"),
+    ADMISSION("admission"),
+    CANCEL("cancel"),
+    PINS("pins"),
+    STEP("step"),
+    RESULT("result"),
+    ADDENDUM("addendum"),
+}
+
 /** What opening a run records (AU contracts §2 `runs`). The fingerprints are the approved-against set (D-60). */
 data class RunOpen(
     val recipe: String,
@@ -206,11 +219,6 @@ data class RunOutput(
 class NoSuchRun(
     val runId: UUID,
 ) : RuntimeException("no run `$runId`")
-
-/** The run is a workflow's, whose protocol the route does not serve yet. */
-class WorkflowRunProtocol(
-    val runId: UUID,
-) : RuntimeException("the protocol of the workflow run $runId is not served")
 
 class NoRunBatch(
     val runId: UUID,
@@ -2399,19 +2407,15 @@ class Ledger(
         }
     }
 
-    /**
-     * Whether the GET may no longer hand the protocol out; read before it is loaded. The route has asked the role. A
-     * workflow run is refused here: its sections have names that a [ProtocolDocument] does not know, and would read as none.
-     */
+    /** Whether the GET may no longer hand the protocol out; read before it is loaded. The route has asked the role. */
     internal fun isProtocolGetExpired(runId: UUID): Boolean {
         outermost("isProtocolGetExpired")
         return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
             val row =
                 Runs
-                    .select(Runs.status, Runs.endedAt, Runs.kind)
+                    .select(Runs.status, Runs.endedAt)
                     .where { Runs.id eq runId }
                     .firstOrNull() ?: throw NoSuchRun(runId)
-            if (row[Runs.kind] == RUN_KIND_WORKFLOW) throw WorkflowRunProtocol(runId)
             val endedAt = row[Runs.endedAt]?.toInstant()
             val now = clock.instant()
             RunStatus.of(row[Runs.status]).terminal && endedAt != null && !now.isBefore(endedAt.plus(protocolHistory))
@@ -2433,16 +2437,21 @@ class Ledger(
     /** The protocol of any run, whoever started it. It asks nobody's right: the caller of this function has. */
     fun readProtocol(runId: UUID): ProtocolDocument = protocol(Runs.id eq runId, runId)
 
+    /** The run's kind says which sections there are. */
     private fun protocol(
         readable: Op<Boolean>,
         runId: UUID,
     ): ProtocolDocument {
         outermost("readProtocol")
         return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
-            Runs
-                .select(Runs.id)
-                .where { readable }
-                .firstOrNull() ?: throw NoSuchRun(runId)
+            val run =
+                Runs
+                    .select(Runs.kind)
+                    .where { readable }
+                    .firstOrNull() ?: throw NoSuchRun(runId)
+            val workflow = run[Runs.kind] == RUN_KIND_WORKFLOW
+            val sections =
+                if (workflow) WorkflowSection.entries.map { it.wire } else ProtocolSection.entries.map { it.wire }
             val rows =
                 RunProtocol
                     .selectAll()
@@ -2451,19 +2460,19 @@ class Ledger(
                     .toList()
             ProtocolDocument(
                 runId.toString(),
-                ProtocolSection.entries.associate { section ->
-                    section.wire to
-                        rows.filter { it[RunProtocol.section] == section.wire }.map { row ->
-                            val seq = row[RunProtocol.seq]
-                            val payload = row[RunProtocol.payload]
-                            val opening = section == ProtocolSection.AUTOMATION && seq == 1
-                            ProtocolEntry(
-                                seq,
-                                row[RunProtocol.at].toInstant().toString(),
-                                if (opening) restoreOpeningParameters(payload) else payload,
-                            )
-                        }
+                sections.associateWith { section ->
+                    rows.filter { it[RunProtocol.section] == section }.map { row ->
+                        val seq = row[RunProtocol.seq]
+                        val payload = row[RunProtocol.payload]
+                        val opening = section == ProtocolSection.AUTOMATION.wire && seq == 1
+                        ProtocolEntry(
+                            seq,
+                            row[RunProtocol.at].toInstant().toString(),
+                            if (opening) restoreOpeningParameters(payload) else payload,
+                        )
+                    }
                 },
+                if (workflow) ProtocolDocument.WORKFLOW else ProtocolDocument.RECIPE,
             )
         }
     }

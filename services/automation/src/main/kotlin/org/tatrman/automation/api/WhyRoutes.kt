@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.api
+
+import io.ktor.http.ContentType
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.tatrman.automation.identity.caller
+import org.tatrman.automation.protocol.ProtocolRecorder
+import org.tatrman.automation.workflow.WhyNot
+
+/**
+ * Why a step of a run decided about a candidate as it did. The answer holds what the protocol holds, so it is for who
+ * reads a protocol ([protocolRoutes]): a caller with one of [roles]. To anyone else, and for a run that is not there, it
+ * is the same refusal. It is answered as long as the protocol is.
+ */
+fun Route.whyRoutes(
+    why: WhyNot,
+    protocol: ProtocolRecorder,
+    roles: Set<String>,
+) {
+    get("/automation/runs/{id}/steps/{path}/why") {
+        val run = call.runId()
+        if (call.caller().roles.none(roles::contains)) throw protocolNotAvailable()
+        if (protocol.isGetExpired(run)) {
+            throw AutomationException(ErrorCode.PROTOCOL_EXPIRED, "the protocol is outside the historical read window")
+        }
+        val key = call.request.queryParameters["key"] ?: throw BadRequestException("key is required")
+        val path = call.parameters["path"].orEmpty()
+        val answer = withContext(Dispatchers.IO) { why.of(run, path, key) } ?: throw protocolNotAvailable()
+        // As text, like the run's result: the JSON plugin would pass the decimals through Double.
+        call.respondText(answer.toString(), ContentType.Application.Json)
+    }
+}
