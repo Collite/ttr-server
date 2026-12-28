@@ -11,7 +11,9 @@ plus the list of security rules it applied (`SecurityRuleApplied`), which the ex
 - **Strict coercion** (request option `strict_coercion`): rejects implicit type widening the database would do
   silently (`strict_coercion_rejected`).
 - **LLM guard** (opt-in): an LLM review of the validated plan through the [llm-gateway](llm-gateway.md), failing closed
-  or open by configuration. Off by default; no LLM is on the path unless an operator turns this on.
+  or open by configuration. Off by default; no LLM is on the path unless an operator turns this on. A row write and a
+  procedure call are never sent to the model, because their plan holds the written values: they pass this step with
+  the warning `llm_guard_not_applicable`.
 - **Admin bypass.** `apply_security = false` is honoured only when the caller holds the configured admin role;
   otherwise security stays on with a `security_bypass_denied` warning.
 

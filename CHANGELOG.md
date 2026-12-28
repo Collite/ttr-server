@@ -16,6 +16,16 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`worker-postgres`: a row write with parameters no longer costs the square of its rows.** Every row is translated by a call of
+  its own, and each call carried the parameters of all rows. It now carries only those that the row names. In a test with
+  seven parameters per row, 3,000 rows sent 3.0 GB to the translator before and 1.5 MB now. The statements, the bound values, the
+  transaction, the answer and the receipt are as before.
+- **`query`, `validate`: the plan of a row write or of a procedure call stays out of receipts and of the LLM guard**, because the
+  written values are part of it. `ExecutionReceipt.plan_omitted_reason` has a new value for it, `values_in_plan`, beside
+  `over_cap`; no answer of today has it, as `query` adds no plan to the receipt of either. With the LLM guard on,
+  `validate` sends neither to the model and passes them with the warning `llm_guard_not_applicable`; until now they were
+  reviewed as a read is.
+
 - **`automation`: a preview's refresh can have roles of its own, and a service can refresh a preview for the person who made
   the change.** The new `previews.refreshRoles` (`AUTOMATION_PREVIEWS_REFRESH_ROLES`, in the chart
   `automation.previews.refreshRoles`) says who may call `POST /automation/refresh?branch=…`; `auth.refreshRoles` then gates the served

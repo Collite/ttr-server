@@ -32,8 +32,10 @@ does not own the tables, so the database enforces its policies. Reads on write-c
 read-only transactions.
 
 **Row writes.** One request is one transaction, on a connection that is not `read-only`. It answers one batch with one row
-per write: `seq`, `rows_affected` and `prior`. That batch comes only after a commit that the worker has seen succeed. A
-write that fails is the message `worker_execution_failed` or the translator's own code, and its text says where:
+per write: `seq`, `rows_affected` and `prior`. Every row is translated by a call of its own, which carries only the
+parameters that the row names, so the cost of a request grows with its rows and not with their square. The answer's batch
+comes only after a commit that the worker has seen succeed. A write that fails is the message
+`worker_execution_failed` or the translator's own code, and its text says where:
 
 - `row_writes seq N: …`: the write at position N failed and the whole request was rolled back.
 - `row_writes commit: …`: the commit failed. Nothing may be stored, but a session lost at the commit can have written
