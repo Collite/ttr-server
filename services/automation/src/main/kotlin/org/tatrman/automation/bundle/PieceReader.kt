@@ -39,6 +39,7 @@ internal class PiecesRead(
  */
 internal class PieceReader(
     private val longestStep: Duration,
+    private val held: List<HeldFiles>,
 ) {
     /** The bundles of [skip] are read elsewhere. Only when [limited] is a step judged by the longest one allowed. */
     fun read(
@@ -129,7 +130,10 @@ internal class PieceReader(
             problems +=
                 processProblems(piece, bpmn) + piece.steps.mapNotNull(::callProblem) +
                 piece.steps.mapNotNull { timeoutProblem(it, limited) } + piece.steps.mapNotNull(::retryProblem)
-            if (problems.isEmpty()) problems += listOfNotNull(WorkflowFileCheck.problem(piece, bpmn))
+            if (problems.isEmpty()) {
+                problems += held.mapNotNull { it.problem(piece) }.distinct()
+                problems += listOfNotNull(WorkflowFileCheck.problem(piece, bpmn))
+            }
             if (problems.isEmpty()) return piece
         }
         problems += recipe?.let(RecipePiece::problems).orEmpty()

@@ -281,6 +281,13 @@ internal class WorkflowFileCheck private constructor(
                 ?: check.nameProblem() ?: check.formProblem() ?: if (own) null else check.digitsProblem()
         }
 
+        /** The key of the workflow in a file; null when it cannot be read. */
+        fun keyOf(text: String): String? {
+            var key: String? = null
+            reading(text, "") { key = of(text, "", it).processKey }
+            return key
+        }
+
         private fun of(
             text: String,
             file: String,

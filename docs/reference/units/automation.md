@@ -718,6 +718,7 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | a text of the model uses what the grammar has cut | since 0.12.0 also `def program`, `program:` of a grant or a deployment, and `def approval program`; the finding names what replaces it |
 | the process file has something in it that the compiler does not write for these steps | see [the forms of a process file](#the-forms-of-a-process-file); the finding names the line |
 | the key of a process does not belong to its file | also when the file has the key with zeros for its digits |
+| the key of a process is held with other content | a key stands for one file; the finding names the workflow and the key |
 | the name of a step or a branch is not one of the language | letters that an id in XML can hold, digits and `_`, no digit first, no `__` in it, at most 64 characters; it is not `request` and does not begin with `ttr` |
 | a workflow's process has the key `ttr_recipe` | it is the service's own, for a recipe asked for by itself |
 | the engine refuses the process file | |
@@ -753,6 +754,10 @@ each with these attributes and no other; `<step>` is a name of the manifest:
 | `extensionElements` | `endEvent`, `callActivity` | |
 | `camunda:executionListener` | every `endEvent` but `ttr_finish` | `event="start"`; `expression`: `${ttrRuns.done(execution)}`, or `${ttrRuns.end(execution, '<why>', '<where>')}` with `'deadline', ''`, `'step', '<step>'` or `'fail', 'ttr_fail_<n>'` |
 | `camunda:in` | `callActivity` | `businessKey="${execution.processBusinessKey}"` |
+
+**A key stands for one file.** The loader takes one file per process key and refuses a second file under a key it already holds, in the
+stored bundles and previews or in the engine; the bundle or the preview is then not served. The same file again is taken. When
+two contents meet under one key, the later one is refused, whoever it comes from. The engine asks the same of every definition of a workflow.
 
 Every replica gives the engine the process files of a bundle before it serves the bundle; the same file is deployed once.
 

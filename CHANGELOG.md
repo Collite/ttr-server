@@ -16,6 +16,8 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the loader takes one file per process key and refuses a second file under a key it already holds**, with
+  `422 bundle-invalid`. More in the [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
 - **`automation`: the loader checks a workflow's file against the forms the compiler writes, and its key against its content.** A
   commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
   [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).

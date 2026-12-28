@@ -63,8 +63,10 @@ open class BundleLoader(
     private val clock: Clock,
     /** The longest a step's call may take; a new commit with a step that may take longer is refused. */
     longestStep: Duration,
+    /** Every place that keeps process files. A file under a key that one of them holds with other content is refused. */
+    held: List<HeldFiles>,
 ) {
-    private val reader = PieceReader(longestStep)
+    private val reader = PieceReader(longestStep, held)
 
     /** A [stored] bundle was judged when it was new: a lower limit since then must not strand the runs pinned to it. */
     open fun load(

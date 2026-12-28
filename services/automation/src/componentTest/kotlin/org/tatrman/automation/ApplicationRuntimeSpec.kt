@@ -1158,7 +1158,7 @@ private class ApplicationRuntimeFixture(
                     } else {
                         module(
                             config,
-                            loaderOf = { _, clock -> RecipeLoader(AuthorMap(emptyMap()), clock) },
+                            loaderOf = { _, clock, _ -> RecipeLoader(AuthorMap(emptyMap()), clock) },
                         )
                     }
                     installed = this

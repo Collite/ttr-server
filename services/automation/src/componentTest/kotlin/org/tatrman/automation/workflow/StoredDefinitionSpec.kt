@@ -119,7 +119,7 @@ class StoredDefinitionSpec :
                     it.engine.start()
                     it.storeNext(file)
                     it.versions() shouldContainExactly listOf(1, 2)
-                    it.refuses("r", finding)
+                    it.refuses("r", "the key $key is held with other content")
                     it.engine.deploy(served.workflow)
                     it.sealed(it.request("again")).text("status") shouldBe "done"
                 }

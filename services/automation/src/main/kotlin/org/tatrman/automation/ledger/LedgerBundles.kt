@@ -23,11 +23,15 @@ import java.util.UUID
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleBook
 import org.tatrman.automation.bundle.BundleFile
+import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.bundle.BundleKind
+import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.BundleSlot
 import org.tatrman.automation.bundle.GivenApproval
+import org.tatrman.automation.bundle.HeldFiles
 import org.tatrman.automation.bundle.SharedPreview
 import org.tatrman.automation.bundle.StoredBundle
+import org.tatrman.automation.bundle.problem
 import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.Op
@@ -76,7 +80,7 @@ class LedgerBundles :
         files: List<BundleFile>,
         expected: String?,
     ): Boolean =
-        transaction {
+        storing(bundle) {
             val current =
                 ServedBundles
                     .select(ServedBundles.bundleId)
@@ -85,7 +89,7 @@ class LedgerBundles :
                     .singleOrNull()
                     ?.get(ServedBundles.bundleId)
             // Two replicas that refresh to the same commit agree.
-            if (current != expected && current != bundle.id) return@transaction false
+            if (current != expected && current != bundle.id) return@storing false
             // From here on nothing asks for the earlier one but the runs pinned to it.
             if (current != null && current != bundle.id) {
                 Bundles.update({ Bundles.id eq current }) { it[lastUsedAt] = bundle.loadedAt.atOffset(ZoneOffset.UTC) }
@@ -100,10 +104,47 @@ class LedgerBundles :
         files: List<BundleFile>,
         preview: SharedPreview,
         at: Instant,
-    ) = transaction {
+    ) = storing(bundle) {
         store(bundle, files, at)
         point(bundle.branch, bundle, preview)
     }
+
+    /**
+     * One bundle is stored at a time, by all replicas together, so that what is held under its keys is also what another
+     * replica has just stored. A transaction that sees the database as it was at its first statement would not see it.
+     */
+    private fun <T> storing(
+        bundle: Bundle,
+        block: () -> T,
+    ): T =
+        transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
+            exec("SELECT pg_advisory_xact_lock(hashtext(?))", listOf(TextColumnType() to "automation/bundles")) {}
+            val findings =
+                bundle.pieces.values.mapNotNull { p -> problem(p)?.let { "bundle ${p.manifest.name}: $it" } }
+            if (findings.isNotEmpty()) throw BundleInvalidException(findings)
+            block()
+        }
+
+    /** The key has the workflow's name, so that only the files of this workflow's bundles can have it. */
+    override fun under(
+        workflow: String,
+        key: String,
+    ): ByteArray? =
+        transaction {
+            exec(
+                """
+                SELECT content FROM (
+                    SELECT DISTINCT ON (f.sha256) f.content, b.loaded_at, b.id
+                    FROM automation.bundle_files f JOIN automation.bundles b ON b.id = f.bundle_id
+                    WHERE starts_with(f.path, ?) AND f.path NOT LIKE '%/manifest.json'
+                    ORDER BY f.sha256, b.loaded_at, b.id
+                ) held
+                ORDER BY loaded_at, id
+                """.trimIndent(),
+                listOf(TextColumnType() to "${BundleLoader.AUTOMATION_DIR}/$workflow/$workflow.bundle/"),
+                StatementType.SELECT,
+            ) { rows -> HeldFiles.first(key, generateSequence { if (rows.next()) rows.getBytes(1) else null }) }
+        }
 
     private fun store(
         bundle: Bundle,
