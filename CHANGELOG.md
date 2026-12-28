@@ -37,6 +37,16 @@ outside this repo could notice is in.
 - **`automation`: the loader checks a workflow's file against the forms the compiler writes, and its key against its content.** A
   commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
   [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
+- **`worker-postgres`: a row write with parameters no longer costs the square of its rows.** Every row is translated by a call of
+  its own, and each call carried the parameters of all rows. It now carries only those that the row names. The
+  statements, the bound values, the transaction, the answer and the receipt are as before. Two measures of 3,000 rows with seven
+  parameters each, one run each: a unit probe with a fake database sent 3.0 GB to the translator before and 1.5 MB now; the real
+  worker, called directly, with the real translate service and PostgreSQL 16 took 174 s before and 4 s now.
+- **`query`, `validate`: a plan that writes rows which stand in the plan itself stays out of receipts and of the LLM guard**: a
+  row write, a procedure call's arguments, a store over literal rows. `ExecutionReceipt.plan_omitted_reason` has a new value for
+  it, `values_in_plan`, beside `over_cap`. With the LLM guard on, `validate` does not send such a plan to the model and passes
+  it with the warning `llm_guard_not_applicable`; until now it was reviewed as a read is. A store whose rows come from a read is
+  kept and reviewed as before.
 - **`automation`: a preview's refresh can have roles of its own, and a service can refresh a preview for the person who made
   the change.** The new `previews.refreshRoles` (`AUTOMATION_PREVIEWS_REFRESH_ROLES`, in the chart
   `automation.previews.refreshRoles`) says who may call `POST /automation/refresh?branch=…`; `auth.refreshRoles` then gates the served
