@@ -50,6 +50,14 @@ fun Route.directRoutes(
     }
 }
 
+/** What the start says of the two roles; null when they can be held. */
+fun directCallsClosed(audience: String?): String? =
+    if (audience != null) {
+        null
+    } else {
+        "auth.audience is not set, so nobody holds $GUARDED_WRITE or $RAW_WRITE: every direct call is answered 403"
+    }
+
 private fun RoutingCall.requireRole(
     audience: String?,
     role: String,

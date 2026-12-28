@@ -145,6 +145,12 @@ class DirectRoutesUnitSpec :
             }
         }
 
+        "the start says that nobody holds a role, and only then" {
+            directCallsClosed(null) shouldBe
+                "auth.audience is not set, so nobody holds guarded-write or raw-write: every direct call is answered 403"
+            directCallsClosed("automation") shouldBe null
+        }
+
         "the raw route can be switched off alone" {
             api(raw = false) {
                 ask(RAW, token("raw-write")).status shouldBe HttpStatusCode.NotFound

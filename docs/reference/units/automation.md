@@ -84,6 +84,13 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/requests/cancel?requestId=<id>` | The same, for the run this client made with that id. |
 | GET | `/automation/runs/{runId}/steps/{path}/why?key=<the candidate's key as JSON>` | Why a `decide` gave a candidate the route it has, and no other: see [Why not](#why-not). For a caller with a role in `ops.roles`; everybody else gets the protocol's `403 identity`, also for a run that does not exist. |
 
+**Direct calls**
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/automation/operations/{operation}/call` | Perform one operation of the model that writes, outside any workflow: `{args, requestId}`. See [A direct call](#a-direct-call). |
+| POST | `/automation/raw/procedure` | Call a procedure that no model names: `{world, connection, procedure, args, outs?, code?, returns?, onError?, idempotency?, requestId}`. Not there with `raw.enabled = false`. |
+
 A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used.
 
 A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query` or a `procedure` that writes, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
@@ -454,7 +461,7 @@ let go just before still leaves.
 
 While the service is paused:
 
-- **`POST /automation/requests` and `POST /automation/query` are answered `503 paused`** with `Retry-After: 30`, before the token is
+- **`POST /automation/requests`, `POST /automation/query` and the two [direct calls](#a-direct-call) are answered `503 paused`** with `Retry-After: 30`, before the token is
   read, also for a request id that is known. No refusal is recorded.
 - **A running workflow goes on until it reaches a write.** Reads, `let`, `if`, `switch` and `return` are carried out. A write is
   held, and the run ends `failed` with the kind `paused`. **It is not taken up again when the pause ends**: ask for it anew, with a new
@@ -552,6 +559,70 @@ database is reached.
   the effect is `done_not_confirmed`**, although this send never left. **A run without a user is not gated**: it writes by the rule of its identity alone.
 - **Time.** The database is told to give up one second before the time of the send is over, so that its own answer still arrives.
 - **In the protocol** the step has its `inputs` and the `route` its call went to.
+
+#### A direct call
+
+A write can be made without a workflow, by an operation of the model or by a procedure that no model names. Each is a run of one step
+`call`, and everything of [A write](#a-write) holds for it: the policy, the key, what is sent again, the pause and what
+is kept.
+
+**Who may.** The caller's token must have a role of the service's own client in the realm, the one that `auth.audience` names
+(Keycloak: `resource_access.<client>.roles`):
+
+| Route | Client role |
+|---|---|
+| `POST /automation/operations/{operation}/call` | `guarded-write` |
+| `POST /automation/raw/procedure` | `raw-write` |
+
+A realm role of the same name, a grant and the other route's role open nothing: `403 identity`, and no run is made. Without
+`auth.audience` nobody holds either role, and the service says so at its start. The call of an operation also needs a client that a world of
+the model declares, or it is `403 client_unknown`; that world is where the call goes. A raw call names its world.
+
+**As whom.** As the caller, by the realm roles of the token. A user's token in `X-Ttr-On-Behalf-Of` is ignored, and nothing of it is kept.
+
+**The call of an operation** takes the `args` that the operation's request declares:
+
+```json
+{"args": {"block_id": 7}, "requestId": "7f3a"}
+```
+
+Only an operation of the kind `procedure` that writes can be called so. Any other is `501 workflow_not_supported`, one that is not served
+`404 operation_unknown`, and `args` that do not fit `422 args_invalid`.
+
+**A raw call** says in its body what an operation says in the model:
+
+```json
+{"world": "hero", "connection": "hartland_erp", "procedure": "erp.release_order_block",
+ "args": {"block_id": 7, "action_id": null}, "code": "result_code",
+ "returns": {"0": "done", "1": {"refused": "the block is already released"}},
+ "idempotency": "action_id", "requestId": "7f3b"}
+```
+
+- **`args`**: a text, a whole number, a number with a fraction (a decimal, exact), a boolean or null. Every other type is written with its
+  name: `{"type": "date", "value": "2026-12-24"}`. The types are `int`, `decimal`, `float`, `bool`, `text`, `date` and `timestamp`.
+- **`outs`**: the output parameters to read, each with one of these types.
+- **`code`**: the output parameter with the code; without it, the procedure's return value. PostgreSQL has none, so there it is needed.
+- **`returns`**: what each code means. A code that is not there, or a body without `returns`, ends as `done_not_confirmed` with `undeclared_code`.
+- **`onError`**: `not_confirmed` (as without it) or `refused`, for an error that the database raises.
+- **`idempotency`**: the argument that takes the key, `<run id>/call`. **Without it the call is sent once**, and a lost answer is not
+  asked for again.
+
+On both routes the service gives the key itself: a value for that argument is `422 args_invalid`. So is a field that is not known here,
+and `dryRun` or `callback` with any value: there is no trial of a direct call.
+
+**The answer** is `200 {"runId", "status", "effect"}` when the run ends within 30 seconds; `effect` is not there when nothing could be sent.
+After that, and at once with `Prefer: respond-async`, it is `202 {"runId"}` with a `Location`. The run is read and cancelled at
+`/automation/requests/{runId}`, and its result has `call` or `raw` in place of `workflow` and no `returned`.
+
+**The request id** is one per client over these routes and `/automation/requests`. The same id with the same content is the same run, and
+nothing is sent again. Another content, another route or another person is `409 request_id_conflict`. The content of a raw call is
+its body as it was sent.
+
+**The times** are the service's own, also where the operation names others: `engine.longestStepSeconds` for the step, `calls.defaultRetry`
+sends for a call with a key, and `requests.defaultDeadline` for the run. An operation with `retry: none` is sent once.
+
+**What is recorded.** The run, as every other, and a [protocol](#the-protocol-of-a-workflow-run) with the sections `request`,
+`admission`, `step` and `result`. `request` has the arguments as they were sent.
 
 ### Decisions
 
@@ -743,7 +814,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DOOR_METADATA_URL` (`door.metadataUrl`) | required | `metadata` gRPC address. |
 | `AUTOMATION_DOOR_ROUTES` (`door.routes`) | empty | `world/storage=alias` pairs, comma-separated: the `query` world each logical storage reads through (each alias must exist in query's `QUERY_WORLDS`). An unmapped storage refuses before any read. |
 | `AUTOMATION_DOOR_WRITE_ROUTES` (`door.writeRoutes`) | empty | The same shape for row writes; never falls back to `door.routes`. Each alias needs a writable world in `query`. |
-| `AUTOMATION_DOOR_PROCEDURE_ROUTES` (`door.procedureRoutes`) | empty | `world/connection=query-world/connection-id` entries, comma-separated: where a workflow's procedure calls go. The left side is the model's, the right side is `query`'s world and the id of its database there. Never falls back to the other routes: a call without an entry is not made. |
+| `AUTOMATION_DOOR_PROCEDURE_ROUTES` (`door.procedureRoutes`) | empty | `world/connection=query-world/connection-id` entries, comma-separated: where the procedure calls of workflows and the direct calls go. The left side is the model's, the right side is `query`'s world and the id of its database there. Never falls back to the other routes: a call without an entry is not made. |
 | `AUTOMATION_DOOR_SIDECAR_URL` (`door.sidecarUrl`) | unset | Loaded, not used by the current code. |
 | `AUTOMATION_DOOR_IRIS_URL` (`door.irisUrl`) | unset | Base URL of the agent front for the `golem` lane of `POST /automation/query`; unset disables that lane. |
 | `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read; a read of a `decide` must stay under it. |
@@ -787,6 +858,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
 | `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |
+| `AUTOMATION_RAW_ENABLED` (`raw.enabled`) | `true` | `false` takes `POST /automation/raw/procedure` away: `404`. |
 | `AUTOMATION_OPS_PAUSE_ROLES` (`ops.pauseRoles`) | empty | Realm roles that may read and set the pause, comma-separated; empty: nobody. As every key under `ops` it needs `AUTOMATION_AUTH_AUDIENCE`; without one the service does not start. |
 | `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount `POST /automation/dev/approvals`. |
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |

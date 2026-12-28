@@ -16,6 +16,12 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a write without a workflow.** `POST /automation/operations/{operation}/call` performs one operation of the model, and
+  `POST /automation/raw/procedure` a procedure that no model names. They need the client roles `guarded-write` and `raw-write` of the
+  client that `auth.audience` names; without `auth.audience` every such call is `403`. **The raw route is on by default**: set
+  `AUTOMATION_RAW_ENABLED=false` (in the chart `raw.enabled`) to take it away. More in the
+  [reference](docs/reference/units/automation.md#a-direct-call). **Update with all replicas stopped (`Recreate`)**: the migration V28 adds two
+  kinds of runs, which a replica of an older version cannot perform and would end as abandoned.
 - **`automation`: a workflow can write, by a stored procedure.** A `call` of an operation of the kind `procedure` is no longer answered
   `501` when it writes. It goes through `query`, where the policy decides; the result's `effects` say what became of it. **Set
   `AUTOMATION_DOOR_PROCEDURE_ROUTES`** (in the chart `door.procedureRoutes`) for each database that is written to: without an entry

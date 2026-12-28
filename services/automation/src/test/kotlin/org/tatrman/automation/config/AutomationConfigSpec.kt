@@ -65,6 +65,13 @@ class AutomationConfigSpec :
                 .message shouldBe "automation.verdicts.sink must be door or direct, not table"
         }
 
+        "the raw route is on unless the operator switches it off" {
+            load(required).rawEnabled shouldBe true
+            load("$required\nautomation.raw.enabled = false").rawEnabled shouldBe false
+            // As the chart gives it.
+            load("$required\nautomation.raw.enabled = \"false\"").rawEnabled shouldBe false
+        }
+
         "several replicas need a staging store they share" {
             load(required).replicas shouldBe 1
             val refused = shouldThrow<IllegalArgumentException> { load("$required\nautomation.replicas = 2") }

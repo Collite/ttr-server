@@ -447,6 +447,8 @@ data class AutomationConfig(
     val workflow: WorkflowConfig = WorkflowConfig(replica = "automation"),
     val calls: CallsConfig = CallsConfig(),
     val verdictSink: VerdictSink = VerdictSink.DOOR,
+    /** Whether a procedure that no model names can be called. */
+    val rawEnabled: Boolean = true,
     /** The release this process is of, as its image names it. */
     val version: String = "dev",
     /** How many processes serve this ledger together. The chart sets it; a process cannot count the others. */
@@ -578,6 +580,7 @@ data class AutomationConfig(
                 devRoutes = c.hasPath("devRoutes") && c.getBoolean("devRoutes"),
                 verdictSink =
                     if (c.hasPath("verdicts.sink")) VerdictSink.of(c.getString("verdicts.sink")) else VerdictSink.DOOR,
+                rawEnabled = !c.hasPath("raw.enabled") || c.getBoolean("raw.enabled"),
                 version = if (c.hasPath("version")) c.getString("version") else "dev",
                 calls = CallsConfig(if (c.hasPath("calls.defaultRetry")) c.getInt("calls.defaultRetry") else 3),
                 query =

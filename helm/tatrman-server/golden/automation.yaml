@@ -744,6 +744,8 @@ spec:
               value: "door"
             - name: AUTOMATION_PAUSED
               value: "false"
+            - name: AUTOMATION_RAW_ENABLED
+              value: "true"
             - name: TTR_CONN_AUTOMATION
               valueFrom:
                 secretKeyRef:
