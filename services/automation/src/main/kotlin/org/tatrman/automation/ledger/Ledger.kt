@@ -15,6 +15,7 @@ import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.IntegerColumnType
 import org.jetbrains.exposed.v1.core.LongColumnType
+import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.TextColumnType
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.and
@@ -205,6 +206,11 @@ data class RunOutput(
 class NoSuchRun(
     val runId: UUID,
 ) : RuntimeException("no run `$runId`")
+
+/** The run is a workflow's, whose protocol the route does not serve yet. */
+class WorkflowRunProtocol(
+    val runId: UUID,
+) : RuntimeException("the protocol of the workflow run $runId is not served")
 
 class NoRunBatch(
     val runId: UUID,
@@ -2393,19 +2399,19 @@ class Ledger(
         }
     }
 
-    /** Authorizes the GET using only run metadata. Internal evidence readers use [readProtocol] directly. */
-    internal fun isProtocolGetExpired(
-        runId: UUID,
-        subject: String,
-    ): Boolean {
-        require(subject.isNotBlank())
+    /**
+     * Whether the GET may no longer hand the protocol out; read before it is loaded. The route has asked the role. A
+     * workflow run is refused here: its sections have names that a [ProtocolDocument] does not know, and would read as none.
+     */
+    internal fun isProtocolGetExpired(runId: UUID): Boolean {
         outermost("isProtocolGetExpired")
         return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
             val row =
                 Runs
-                    .select(Runs.status, Runs.endedAt)
-                    .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
+                    .select(Runs.status, Runs.endedAt, Runs.kind)
+                    .where { Runs.id eq runId }
                     .firstOrNull() ?: throw NoSuchRun(runId)
+            if (row[Runs.kind] == RUN_KIND_WORKFLOW) throw WorkflowRunProtocol(runId)
             val endedAt = row[Runs.endedAt]?.toInstant()
             val now = clock.instant()
             RunStatus.of(row[Runs.status]).terminal && endedAt != null && !now.isBefore(endedAt.plus(protocolHistory))
@@ -2421,11 +2427,21 @@ class Ledger(
         subject: String,
     ): ProtocolDocument {
         require(subject.isNotBlank())
+        return protocol((Runs.id eq runId) and (Runs.callerSubject eq subject), runId)
+    }
+
+    /** The protocol of any run, whoever started it. It asks nobody's right: the caller of this function has. */
+    fun readProtocol(runId: UUID): ProtocolDocument = protocol(Runs.id eq runId, runId)
+
+    private fun protocol(
+        readable: Op<Boolean>,
+        runId: UUID,
+    ): ProtocolDocument {
         outermost("readProtocol")
         return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
             Runs
                 .select(Runs.id)
-                .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
+                .where { readable }
                 .firstOrNull() ?: throw NoSuchRun(runId)
             val rows =
                 RunProtocol

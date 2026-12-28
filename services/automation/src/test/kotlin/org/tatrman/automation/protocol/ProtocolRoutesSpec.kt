@@ -14,6 +14,7 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.ktor.util.toMap
 import io.mockk.*
 import kotlinx.serialization.json.*
 import org.tatrman.automation.api.installAutomationErrors
@@ -22,6 +23,7 @@ import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.ProtocolSection
+import org.tatrman.automation.ledger.WorkflowRunProtocol
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
@@ -34,7 +36,8 @@ class ProtocolRoutesSpec :
         val realm = TestRealm()
         afterSpec { realm.close() }
         val id = UUID.randomUUID()
-        val token = realm.person()
+        val token = realm.person(username = "operator", roles = listOf("ops"))
+        val starter = realm.person()
         val document =
             ProtocolDocument(
                 id.toString(),
@@ -49,45 +52,44 @@ class ProtocolRoutesSpec :
                         }
                 },
             )
+        val workflow = UUID.randomUUID()
         val ledger = mockk<Ledger>()
         beforeEach {
             clearMocks(ledger)
-            every { ledger.isProtocolGetExpired(any(), any()) } answers {
-                if (firstArg<UUID>() != id || secondArg<String>() != "sub-maya") throw NoSuchRun(firstArg())
+            every { ledger.isProtocolGetExpired(any()) } answers {
+                if (firstArg<UUID>() == workflow) throw WorkflowRunProtocol(workflow)
+                if (firstArg<UUID>() != id) throw NoSuchRun(firstArg())
                 false
             }
-            every { ledger.readProtocol(any(), any()) } answers {
-                if (firstArg<UUID>() == id &&
-                    secondArg<String>() == "sub-maya"
-                ) {
-                    document
-                } else {
-                    throw NoSuchRun(firstArg())
-                }
+            every { ledger.readProtocol(any()) } answers {
+                if (firstArg<UUID>() != id) throw NoSuchRun(firstArg())
+                document
             }
         }
 
-        suspend fun api(block: suspend io.ktor.server.testing.ApplicationTestBuilder.() -> Unit) =
-            testApplication {
-                application {
-                    install(ContentNegotiation) { json() }
-                    install(StatusPages) { installAutomationErrors() }
-                    install(Authentication) {
-                        AutomationBearerProvider.register(
-                            this,
-                            CallerVerifier(
-                                JwksBearerVerifier(
-                                    HttpJwksKeySource(realm.jwksUrl),
-                                    TestRealm.ISSUER,
-                                    TestRealm.AUDIENCE,
-                                ),
+        suspend fun api(
+            roles: Set<String> = setOf("ops"),
+            block: suspend io.ktor.server.testing.ApplicationTestBuilder.() -> Unit,
+        ) = testApplication {
+            application {
+                install(ContentNegotiation) { json() }
+                install(StatusPages) { installAutomationErrors() }
+                install(Authentication) {
+                    AutomationBearerProvider.register(
+                        this,
+                        CallerVerifier(
+                            JwksBearerVerifier(
+                                HttpJwksKeySource(realm.jwksUrl),
+                                TestRealm.ISSUER,
+                                TestRealm.AUDIENCE,
                             ),
-                        )
-                    }
-                    routing { authenticate(AUTOMATION_AUTH) { protocolRoutes(ProtocolRecorder(ledger)) } }
+                        ),
+                    )
                 }
-                block()
+                routing { authenticate(AUTOMATION_AUTH) { protocolRoutes(ProtocolRecorder(ledger), roles) } }
             }
+            block()
+        }
 
         "the authenticated reader serializes protocol/v1 and all nine ordered sections without an execution session" {
             repeat(2) {
@@ -102,8 +104,8 @@ class ProtocolRoutesSpec :
                     response.bodyAsText().contains(token) shouldBe false
                 }
             }
-            verify(exactly = 2) { ledger.isProtocolGetExpired(id, "sub-maya") }
-            verify(exactly = 2) { ledger.readProtocol(id, "sub-maya") }
+            verify(exactly = 2) { ledger.isProtocolGetExpired(id) }
+            verify(exactly = 2) { ledger.readProtocol(id) }
             confirmVerified(ledger)
         }
 
@@ -116,27 +118,60 @@ class ProtocolRoutesSpec :
             verify { ledger wasNot Called }
         }
 
-        "a renamed caller keeps access, and a reused display principal cannot read the original subject's protocol" {
+        "everybody without the role gets one answer, asked before the run is looked up" {
             api {
-                client
-                    .get("/automation/runs/$id/protocol") {
-                        bearerAuth(realm.person(username = "renamed", subject = "sub-maya"))
-                    }.status shouldBe HttpStatusCode.OK
                 val hidden = mutableListOf<String>()
-                for (url in listOf(
-                    "/automation/runs/$id/protocol",
-                    "/automation/runs/$id/protocol?render=pt",
-                    "/automation/runs/${UUID.randomUUID()}/protocol",
-                )) {
-                    val response =
-                        client.get(
-                            url,
-                        ) { bearerAuth(realm.person(username = "maya", subject = "different-subject")) }
-                    response.status shouldBe HttpStatusCode.Forbidden
-                    hidden += response.bodyAsText()
+                val headers = mutableListOf<Map<String, List<String>>>()
+                for (bearer in listOf(starter, realm.person(username = "other"), realm.service("starter"))) {
+                    for (run in listOf(id, workflow, UUID.randomUUID())) {
+                        for (query in listOf("", "?render=raw", "?render=pt", "?render=unknown")) {
+                            val response = client.get("/automation/runs/$run/protocol$query") { bearerAuth(bearer) }
+                            response.status shouldBe HttpStatusCode.Forbidden
+                            hidden += response.bodyAsText()
+                            headers += response.headers.toMap()
+                        }
+                    }
                 }
-                hidden.distinct().size shouldBe 1
+                verify { ledger wasNot Called }
+                // An operator who asks for a run that nobody opened is told no more than the others.
+                val unknown = client.get("/automation/runs/${UUID.randomUUID()}/protocol") { bearerAuth(token) }
+                unknown.status shouldBe HttpStatusCode.Forbidden
+                hidden += unknown.bodyAsText()
+                headers += unknown.headers.toMap()
+                headers.distinct().size shouldBe 1
+                hidden.distinct().single().let(Json::parseToJsonElement) shouldBe
+                    Json.parseToJsonElement(
+                        """{"error":{"code":"identity","message":"the protocol is not available to this caller","detail":null}}""",
+                    )
             }
+        }
+
+        "a caller needs one of the roles, and with no role set nobody reads" {
+            api(setOf("ops", "on-call")) {
+                val onCall = realm.person(roles = listOf("sales", "on-call"))
+                client.get("/automation/runs/$id/protocol") { bearerAuth(onCall) }.status shouldBe HttpStatusCode.OK
+            }
+            api(emptySet()) {
+                for (bearer in listOf(token, starter)) {
+                    client.get("/automation/runs/$id/protocol") { bearerAuth(bearer) }.status shouldBe
+                        HttpStatusCode.Forbidden
+                }
+            }
+        }
+
+        "a workflow run's protocol is refused to an operator, with a code of its own" {
+            api {
+                for (query in listOf("", "?render=raw", "?render=pt")) {
+                    val response = client.get("/automation/runs/$workflow/protocol$query") { bearerAuth(token) }
+                    response.status shouldBe HttpStatusCode.NotImplemented
+                    Json.parseToJsonElement(response.bodyAsText()) shouldBe
+                        Json.parseToJsonElement(
+                            """{"error":{"code":"protocol-not-served",
+                                "message":"the protocol of a workflow run is not served yet","detail":null}}""",
+                        )
+                }
+            }
+            verify(exactly = 0) { ledger.readProtocol(any()) }
         }
 
         "raw rendering works, PT refuses explicitly until configured and unknown rendering is a client error" {
@@ -153,7 +188,7 @@ class ProtocolRoutesSpec :
         }
 
         "expired raw reads return the standard refusal without loading the protocol document" {
-            every { ledger.isProtocolGetExpired(id, "sub-maya") } returns true
+            every { ledger.isProtocolGetExpired(id) } returns true
             api {
                 val response = client.get("/automation/runs/$id/protocol?render=raw") { bearerAuth(token) }
                 response.status shouldBe HttpStatusCode.Gone
@@ -162,7 +197,7 @@ class ProtocolRoutesSpec :
                 error.getValue("code") shouldBe JsonPrimitive("protocol-expired")
                 error.getOrDefault("detail", JsonNull) shouldBe JsonNull
             }
-            verify(exactly = 0) { ledger.readProtocol(any(), any()) }
+            verify(exactly = 0) { ledger.readProtocol(any()) }
         }
 
         "declared parameter values retain nulls, exact decimals and canonical temporal values" {

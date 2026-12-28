@@ -237,7 +237,7 @@ class RunRuntimeComponentSpec :
                     transaction { RunOutputs.selectAll().count() } shouldBe 3L
                     runtime.sessions.evaluate(id, f.caller) shouldBe result
                     f.reads.get() shouldBe 3
-                    val protocol = runtime.protocol.read(id, f.caller)
+                    val protocol = runtime.protocol.read(id)
                     val openedEvidence =
                         protocol.sections.values
                             .flatten()
@@ -255,12 +255,12 @@ class RunRuntimeComponentSpec :
                     read["storage"] shouldBe JsonPrimitive("erp_db")
                     read["rows"] shouldBe JsonPrimitive(6)
                     runtime.closer.close(id, f.caller)
-                    val sealed = runtime.protocol.read(id, f.caller)
+                    val sealed = runtime.protocol.read(id)
                     runtime.shutdown()
                     val restarted = f.start()
                     try {
                         restarted.status.read(id, f.caller).actions shouldBe actions
-                        restarted.protocol.read(id, f.caller) shouldBe sealed
+                        restarted.protocol.read(id) shouldBe sealed
                         f.reads.get() shouldBe 3
                     } finally {
                         restarted.shutdown()
@@ -795,7 +795,7 @@ class RunRuntimeComponentSpec :
                     runtime.sessions.evaluate(id, f.caller)
                     val lookup =
                         runtime.protocol
-                            .read(id, f.caller)
+                            .read(id)
                             .sections.values
                             .flatten()
                             .map { it.payload }
@@ -840,7 +840,7 @@ class RunRuntimeComponentSpec :
                 runtime.sessions.evaluate(id, f.caller) shouldBe result
                 runtime.status.batch(id, f.caller) shouldBe batch
                 runtime.closer.close(id, f.caller)
-                val protocol = runtime.protocol.read(id, f.caller)
+                val protocol = runtime.protocol.read(id)
                 val lookup =
                     protocol.sections.values
                         .flatten()
@@ -857,7 +857,7 @@ class RunRuntimeComponentSpec :
                 try {
                     restarted.status.batch(id, f.caller) shouldBe batch
                     restarted.status.read(id, f.caller).actions shouldBe actions
-                    restarted.protocol.read(id, f.caller) shouldBe protocol
+                    restarted.protocol.read(id) shouldBe protocol
                     f.reads.get() shouldBe 3
                 } finally {
                     restarted.shutdown()
@@ -896,7 +896,7 @@ class RunRuntimeComponentSpec :
                 // Earlier verified reads remain; the refused lookup never stages narrowed Arrow for matching.
                 transaction { RunOutputs.selectAll().count() } shouldBe 2L
                 runtime.protocol
-                    .read(id, f.caller)
+                    .read(id)
                     .sections.values
                     .flatten()
                     .isNotEmpty() shouldBe true
@@ -984,13 +984,13 @@ class RunRuntimeComponentSpec :
                 runtime.status.batch(id, f.caller) shouldBe batch
                 f.reads.get() shouldBe 2
                 runtime.closer.close(id, f.caller)
-                val protocol = runtime.protocol.read(id, f.caller)
+                val protocol = runtime.protocol.read(id)
                 runtime.shutdown()
                 val restarted = f.start()
                 try {
                     restarted.status.batch(id, f.caller) shouldBe batch
                     restarted.status.read(id, f.caller).actions shouldBe actions
-                    restarted.protocol.read(id, f.caller) shouldBe protocol
+                    restarted.protocol.read(id) shouldBe protocol
                     transaction { Batches.selectAll().count() } shouldBe 1L
                     f.reads.get() shouldBe 2
                 } finally {
@@ -1021,7 +1021,7 @@ class RunRuntimeComponentSpec :
                             .jsonPrimitive.content,
                     ).toString() shouldBe
                     "2026-11-24"
-                val entries = runtime.protocol.read(id, f.caller).sections
+                val entries = runtime.protocol.read(id).sections
                 val writes =
                     entries
                         .getValue("writes")
@@ -1150,12 +1150,12 @@ class RunRuntimeComponentSpec :
                 f.reads.get() shouldBe 2
                 transaction { Batches.selectAll().count() } shouldBe 1L
                 runtime.closer.close(id, f.caller)
-                val protocol = runtime.protocol.read(id, f.caller)
+                val protocol = runtime.protocol.read(id)
                 runtime.shutdown()
                 val restarted = f.start()
                 try {
                     restarted.status.batch(id, f.caller) shouldBe batch
-                    restarted.protocol.read(id, f.caller) shouldBe protocol
+                    restarted.protocol.read(id) shouldBe protocol
                     restarted.status.read(id, f.caller).actions shouldBe actions
                     restarted.sessions
                         .open("release_order", request, f.caller)
@@ -1426,12 +1426,12 @@ class RunRuntimeComponentSpec :
                 progress.actions.single().arguments["run"] shouldBe row["run"]
                 progress.actions.single().arguments["opened"] shouldBe row["opened"]
                 runtime.closer.close(id, f.caller)
-                val protocol = runtime.protocol.read(id, f.caller)
+                val protocol = runtime.protocol.read(id)
                 runtime.shutdown()
                 val restarted = f.start()
                 try {
                     restarted.status.batch(id, f.caller) shouldBe batch
-                    restarted.protocol.read(id, f.caller) shouldBe protocol
+                    restarted.protocol.read(id) shouldBe protocol
                     f.reads.get() shouldBe 2
                     transaction { Batches.selectAll().count() } shouldBe 1L
                 } finally {
@@ -1476,7 +1476,7 @@ class RunRuntimeComponentSpec :
                         )
                     runtime.sessions.evaluate(id, f.caller)
                     runtime.closer.close(id, f.caller)
-                    val document = runtime.protocol.read(id, f.caller)
+                    val document = runtime.protocol.read(id)
                     if (routed) {
                         document.sections.filterValues { it.isNotEmpty() }.keys.containsAll(
                             setOf("automation", "decision", "writes"),

@@ -16,6 +16,16 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a run's protocol is read with an operator's role. Breaking for who reads their own.**
+  `GET /automation/runs/{id}/protocol` now asks for a role in `ops.roles`. A caller with it reads the protocol of a run also when
+  somebody else opened it. Without it nobody does, not even who opened the run: the answer is the same `403 identity` as for a
+  run that does not exist. The protocol holds what was read under the deployment's identity, which its caller may not have
+  been allowed to see. `ops.roles` is empty by default, and then nobody reads a protocol by the route. **Set it before the
+  update** to the operator role of the installation's own realm, in the chart's `configFragment.content`:
+  `automation.ops.roles = ["<operator role>"]`. It needs `automation.auth.audience`, or the service does not start. The same
+  roles also open the ops package and the policies (`/automation/ops/…`). The protocol of a workflow run is not served yet:
+  a caller with the role gets `501 protocol-not-served`. The status, the batch, the route rows and the result of a run are
+  read as before.
 - **`automation`: the descriptor names what must be approved before a workflow can run.** `GET /automation/` has a new array
   `workflows`: one entry per deployment of a workflow or of a single recipe, with every approval a request for it is checked
   for. The other arrays are unchanged. `scripts/approve-all.sh` approves from it too; it now ends with 1, in a dry run as

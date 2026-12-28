@@ -189,6 +189,7 @@ class ReplicasSpec :
                 """
                 automation.engine.threads = 1
                 automation.auth.audience = "${TestRealm.AUDIENCE}"
+                automation.ops.roles = ["ops"]
                 automation.ops.pauseRoles = "pausers"
                 """.trimIndent()
             val pauser = realm.person(roles = listOf("pausers"))
@@ -206,8 +207,9 @@ class ReplicasSpec :
                     val runs = (1..4).map { a.request("paused-$it") }
                     val inFlight = await("a write is in flight") { runs.singleOrNull(a::entered) }
 
-                    val protocol = { a.get("/automation/runs/$inFlight/protocol", client).statusCode() }
+                    val protocol = { a.get("/automation/runs/$inFlight/protocol", operator).statusCode() }
                     val before = protocol()
+                    before shouldBe 501
 
                     val state = b.pause("""{"paused": true, "reason": "stocktaking"}""")
                     listOf("paused", "reason", "by", "static").map(state::text) shouldBe
