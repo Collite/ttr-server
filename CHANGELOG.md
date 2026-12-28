@@ -22,10 +22,10 @@ outside this repo could notice is in.
   (`AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES`, in the chart `grpc.maxMessageSizeBytes`). **Update the three together**, and look at their
   memory: each holds a whole answer while it is under way. More in the
   [reference](docs/reference/units/automation.md#the-size-of-a-message).
-- **`automation`: what is too large says so, and is not tried again.** A step whose request or answer is over the limit fails at once, and the
-  message names the size; until now a write of verdicts was sent again until the step's time was over. A `decide` whose verdicts
-  need more than half of a message to be replaced fails before anything is sent. `POST /automation/query` has the new code
-  `message-too-large`.
+- **`automation`: what is too large says so, and is not tried again.** A step whose request or answer is over the limit between
+  `automation`, `query`, `dispatch` and the worker fails at once, and the message names the size; until now a write of verdicts was
+  sent again until the step's time was over. A `decide` whose verdicts need more than half of a message to be replaced fails before
+  anything is sent. `POST /automation/query` has the new code `message-too-large`.
 - **`logging-config`: the call log masks the values of parameters and literals.** `GRPC_LOG_SHOW_VALUES=true` shows them. Masked
   with them are a `source` that is not SQL, what the translator wrote (its `output`, a receipt's `statement`, a stage of
   `Explain`), a bytes field and a field the service does not know. The rendering of a request or an answer stops at the cut, and

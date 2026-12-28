@@ -726,10 +726,10 @@ changes its type. Drop or rename the table then.
   - The answer is smaller than the request: 45 % of it for a recipe like the sample, and up to 99 % for one with 200 integer columns.
   - A `decide` that gives `query.maxLimit` rows (10,000) or more fails before anything is sent. In a table with `mode: all` one
     candidate can have several rows.
-- **How long it takes.** With `dispatch` and `worker-postgres` on one machine, a request with 1,000 new rows took 1.8 s, and one that
-  replaced 1,000 rows 1.8 s; with 3,000 rows it was 3.4 s and 4.5 s. In that measurement `translate` ran inside the test's process, `query`
-  and `validate` took no part, the services logged at DEBUG, and the machine's load was about 3. A deployment takes longer. The step's
-  time has to hold it, beside the evaluation.
+- **How long it takes.** With `query`, `dispatch` and `worker-postgres` on one machine, a request with 1,000 new rows took 2.2 s, and one
+  that replaced 1,000 rows 1.8 s; with 3,000 rows it was 3.6 s and 4.7 s, with 9,999 rows 9.5 s and 13.4 s. That is one run of each. The
+  services logged at INFO with a heap of 256 MiB each, `translate` ran inside the test's process, `validate` only gave back what it got,
+  and the machine's load was between 6 and 10. A deployment takes longer. The step's time has to hold it, beside the evaluation.
 - **When an answer is refused for its size**, on any of the ways between `automation`, `query`, `dispatch` and the worker, the step
   fails at once, with the size in its message, and the protocol has `no_answer` under `verdictTable`: the rows may be there.
 - **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
@@ -766,7 +766,19 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   `AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES`. The other services have no environment variable for it: there it is set in the
   configuration file, or for a JVM service as a system property (`-Dgrpc.max-message-size-bytes=…` in `JAVA_TOOL_OPTIONS`). In
   `worker-polars` the key is `grpc.max-message-bytes`.
+- **A lower limit in `translate` or `validate` is not told as a size.** `query` then answers `translator_unavailable` or
+  `validator_unavailable`, and a write of verdicts is sent again until the step's time is over. With one limit everywhere this does not
+  happen: the request to `query` is the largest message of the write.
 - **It costs memory.** Each of the services holds a whole message, often more than once, for each answer that is under way.
+  - **A `decide` of many small columns takes many times its message.** 9,999 candidates with 40 more integer columns are a message of
+    16 MB, and with a heap of 256 MiB `automation` runs out of memory over it. Give it a heap of **512 MiB** for such decisions: every
+    case that was tried worked there. Without an option Java takes a quarter of the pod's memory limit, 256 MiB of the chart's
+    1 GiB. Set it with `JDK_JAVA_OPTIONS=-Xmx512m` in the chart's `extraEnv`; `JAVA_TOOL_OPTIONS` is taken
+    when the chart's config fragment is on.
+  - **Leave room beside the heap.** With one answer of 32 MiB on its way `automation` used about 430 MiB outside its heap, and each
+    more at the same time adds to that. A heap of 512 MiB in a pod of 1 GiB held one such answer beside a `decide` of that size; with
+    three at once the kernel ended the pod in one of three runs. Where that can happen, raise the pod's limit too.
+  - **Large reads add up in the heap as well.** With 256 MiB, four answers of 27 MB at the same time went well and six did not.
 - **Two clients keep the library's 4 MiB:** the workers' for `translate`, which carries one statement or one row at a time, and
   `automation`'s for `metadata`, which asks for the model's version. Neither carries a set of rows.
 
