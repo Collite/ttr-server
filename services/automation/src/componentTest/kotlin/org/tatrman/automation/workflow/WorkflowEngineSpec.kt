@@ -38,7 +38,7 @@ class WorkflowEngineSpec :
                     "SELECT d.name_, p.key_, p.version_ FROM engine.act_re_deployment d " +
                         "LEFT JOIN engine.act_re_procdef p ON p.deployment_id_ = d.id_",
                 ) { r -> Triple(r.getString(1), r.getString(2), r.getInt(3)) } shouldBe
-                    listOf(Triple(PROCESS_KEY, PROCESS_KEY, 1))
+                    one.workflow.processKey.let { key -> listOf(Triple(key, key, 1)) }
             }
         }
 
