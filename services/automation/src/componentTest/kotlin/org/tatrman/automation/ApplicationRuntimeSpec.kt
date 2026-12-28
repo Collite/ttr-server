@@ -484,6 +484,7 @@ class ApplicationRuntimeSpec :
                 val head = f.previewColumn(branch)
                 val verifier = realm.service(clientId = "change-verifier")
                 val serviceProof = AtomicReference<ChangePreviewProof?>()
+                lateinit var serving: String
                 val proof =
                     ChangePreviewProof(
                         "00000000-0000-0000-0000-000000000001",
@@ -576,7 +577,7 @@ class ApplicationRuntimeSpec :
                     namedRequests.size shouldBe 0
                     columns() shouldBe before
                     // Force a new served commit, so the check exercises DDL rather than the same-commit shortcut.
-                    f.changeVerdictCatalog { it + "\n// served refresh after preview\n" }
+                    serving = f.changeVerdictCatalog { it + "\n// served refresh after preview\n" }
                     client.post("/automation/refresh") { bearerAuth(operator) }.status shouldBe HttpStatusCode.OK
                     columns() shouldBe before
                 }
@@ -593,6 +594,7 @@ class ApplicationRuntimeSpec :
                     previewAuthorityOrigin = origin,
                     previewTokenUrl = tokenUrl,
                     extraConfig = """automation.previews.refreshRoles = "analysts"""",
+                    serving = serving,
                 ) { _ ->
                     val studio = realm.service(clientId = "studio", roles = listOf("analysts"))
                     val maya = realm.person(roles = listOf("analysts"))
@@ -1086,6 +1088,8 @@ private class ApplicationRuntimeFixture(
         extraConfig: String = "",
         /** The service's own loader, which passes the recipes of the fixture over. */
         asShipped: Boolean = false,
+        /** The commit that is served once the service is up. */
+        serving: String = commit,
         block: suspend ApplicationTestBuilder.(Application) -> Unit,
     ) {
         val db = LedgerTestDb.db
@@ -1163,7 +1167,7 @@ private class ApplicationRuntimeFixture(
                 withTimeout(15_000) {
                     while (true) {
                         val health = client.get("/automation/health").bodyAsText()
-                        if (health.contains(commit)) break
+                        if (health.contains(serving)) break
                         delay(20)
                     }
                 }
