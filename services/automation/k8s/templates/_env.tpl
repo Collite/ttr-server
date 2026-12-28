@@ -48,6 +48,9 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
 - name: AUTOMATION_AUTH_REFRESH_ROLES
   value: {{ join "," . | quote }}
 {{- end }}
+{{- if hasKey (.Values.bundle.previews | default dict) "refreshRoles" }}
+{{- fail "automation: bundle.previews.refreshRoles is not a value of this chart; it is previews.refreshRoles" }}
+{{- end }}
 {{- with .Values.previews.refreshRoles }}
 - name: AUTOMATION_PREVIEWS_REFRESH_ROLES
   value: {{ join "," . | quote }}

@@ -111,6 +111,8 @@ expect_lines "automation: the staging store's bounds as set" \
   "$(automation_deployment --set automation.staging.expiryHours=100 --set automation.staging.maxOutputBytes=33554432)" \
   '- name: AUTOMATION_STAGING_EXPIRY_HOURS~ +value: "100"~' \
   '- name: AUTOMATION_STAGING_MAX_OUTPUT_BYTES~ +value: "33554432"~'
+expect_refusal "automation: a preview's refresh roles in the wrong place" "it is previews.refreshRoles" \
+  "${AUTOMATION[@]}" --set 'automation.bundle.previews.refreshRoles={studio}'
 expect_lines "automation: who may refresh a preview" \
   "$(automation_deployment --set 'automation.previews.refreshRoles={analysts,studio}')" \
   '- name: AUTOMATION_PREVIEWS_REFRESH_ROLES~ +value: "analysts,studio"~'

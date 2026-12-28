@@ -102,7 +102,7 @@ auth:
   refreshRoles: []
 
 # `refreshRoles`: the realm roles that may refresh a preview with POST /automation/refresh?branch=…; empty = those of
-# `auth.refreshRoles`.
+# `auth.refreshRoles`. A list here; in `configFragment.content` it is `automation.previews.refreshRoles`, one text with commas.
 previews:
   refreshRoles: []
 

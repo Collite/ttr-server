@@ -560,22 +560,6 @@ A start takes the bundle the slot names, and git is read only when there is none
 not pick up a newer commit**; that takes a refresh or the poll. A preview has a slot of its own, and its owner can use it on
 every replica.
 
-### Who refreshes what
-
-| Refresh | Role | Whose it is |
-|---|---|---|
-| the served bundle: no `?branch=`, or the served branch by its name | `auth.refreshRoles` | everybody's |
-| a preview, with a person's token | `previews.refreshRoles` | that person's; only a change of their own is authorized |
-| a preview, with a service's token | `previews.refreshRoles` | the person's who made the change, as if they had refreshed it. The service that asked cannot read it |
-
-For a service's token the preview authority is asked without a `person`, and its answer names the person as
-`creator: {issuer, subject}`; an answer without one is `403 refresh-forbidden`. Everything after that is asked for the
-creator, as for a refresh of their own. A field of the authority's answer that the service does not know is passed over.
-
-**Without `previews.refreshRoles` the roles of `auth.refreshRoles` refresh both.** The roles say who refreshes. Seeing and using
-a preview asks none: the person whose preview it is lists and reads it with their own token, as long as the preview authority
-confirms them, which is asked at every use. For anybody else, and for every service, the list is empty and the bundle is `404`.
-
 The stored files of a bundle go a day after it was last served or used, unless an unfinished run was started with it. A run
 keeps the bundle it was started with until it ends, also after a refresh.
 
@@ -633,6 +617,25 @@ Every replica gives the engine the process files of a bundle before it serves th
 stored is served as before, and the runs started with it go on. On a stop, a step of it that takes longer than the new value
 is left to the other replicas, and a write among them ends as `done_not_confirmed` unless it may be repeated. A statement of
 the database is cut off by the new value too.
+
+### Who refreshes what
+
+| Refresh | Role | Whose it is |
+|---|---|---|
+| the served bundle: no `?branch=`, or the served branch by its name | `auth.refreshRoles` | everybody's |
+| a preview, with a person's token | `previews.refreshRoles` | that person's; only a change of their own is authorized |
+| a preview, with a service's token | `previews.refreshRoles` | the person's who made the change, as if they had refreshed it. The service that asked cannot read it |
+
+For a service's token the preview authority is asked without a `person`, and its answer names the person as
+`creator: {issuer, subject}`; an answer without one is `403 refresh-forbidden`. Everything after that is asked for the
+creator, as for a refresh of their own. A field of the authority's answer that the service does not know is passed over.
+
+**Without `previews.refreshRoles` the roles of `auth.refreshRoles` refresh both.** The roles say who refreshes. Seeing and using
+a preview asks none: the person whose preview it is lists and reads it with their own token, as long as the preview authority
+confirms them, which is asked at every use. For anybody else, and for every service, the list is empty and the bundle is `404`.
+
+In a configuration file the key is `automation.previews.refreshRoles`, one text with commas. The other settings of previews are
+under `bundle.previews`; written there, this one is passed over without a word and the roles of `auth.refreshRoles` stay in force.
 
 ## Configuration
 
