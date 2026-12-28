@@ -34,7 +34,7 @@ class DirectRequestsSpec :
         val raw =
             json(
                 """{"world": "hero", "connection": "hartland_erp", "procedure": "erp.release_order_block",
-                    "args": {"block_id": 7, "action_id": null}, "outs": {"said": "text"}, "code": "result_code",
+                    "args": {"block_id": 7, "action_id": null, "other_id": null}, "outs": {"said": "text"}, "code": "result_code",
                     "returns": {"0": "done", "1": {"refused": "it is released already"}}, "onError": "refused",
                     "idempotency": "action_id", "requestId": "r-1"}""",
             ).jsonObject
@@ -90,7 +90,7 @@ class DirectRequestsSpec :
 
         "a plain value is typed by its kind, and a number keeps its digits" {
             args(
-                """{"text": "7", "whole": -7, "fraction": 1200.10, "long": 0.12345678901234567890123,
+                """{"text": "7", "whole": -7, "fraction": 1200.10, "long": 0.12345678901234567890123, "power": 1e2, "point": 7.0,
                     "large": 99999999999999999999, "yes": true, "nothing": null}""",
             ) shouldContainExactly
                 listOf(
@@ -98,6 +98,8 @@ class DirectRequestsSpec :
                     NamedValue("whole", "int", -7L),
                     NamedValue("fraction", "decimal", BigDecimal("1200.10")),
                     NamedValue("long", "decimal", BigDecimal("0.12345678901234567890123")),
+                    NamedValue("power", "int", 100L),
+                    NamedValue("point", "decimal", BigDecimal("7.0")),
                     NamedValue("large", "decimal", BigDecimal("99999999999999999999")),
                     NamedValue("yes", "bool", true),
                     NamedValue("nothing", "text", null),
@@ -170,6 +172,26 @@ class DirectRequestsSpec :
             }
         }
 
+        "a value for the argument that takes the key is refused" {
+            invalid("given") { raw("args" to json("""{"block_id": 7, "action_id": "mine"}""")) } shouldContain
+                "action_id"
+        }
+
+        "what was kept of a raw body is read as the body was" {
+            val first = raw()
+            val again = RawRequest.stored(first.content)
+            again.args shouldContainExactly first.args
+            again.returns shouldBe first.returns
+            listOf(again.world, again.code, again.onError, again.idempotency) shouldContainExactly
+                listOf(first.world, first.code, first.onError, first.idempotency)
+        }
+
+        "the same body of another person is another request, on both routes" {
+            val call = OperationRequest.parse("note_block", """{"args": {}, "requestId": "r"}""")
+            call.contentHash("maya") shouldNotBe call.contentHash("chat")
+            raw().contentHash("maya") shouldNotBe raw().contentHash("chat")
+        }
+
         "a trial or a callback is refused on both routes, whatever its value" {
             for ((name, value) in listOf(
                 "dryRun" to JsonPrimitive(true),
@@ -223,16 +245,16 @@ class DirectRequestsSpec :
             val other =
                 JsonObject(
                     raw.entries.reversed().associate { it.toPair() } +
-                        ("args" to json("""{"action_id": null, "block_id": 7.0}""")),
+                        ("args" to json("""{"other_id": null, "action_id": null, "block_id": 7.0}""")),
                 )
-            val hash = raw().contentHash()
+            val hash = raw().contentHash("chat")
             RawRequest
                 .parse(
                     JsonObject(raw.entries.reversed().associate { it.toPair() }).toString(),
-                ).contentHash() shouldBe
+                ).contentHash("chat") shouldBe
                 hash
-            RawRequest.parse(other.toString()).contentHash() shouldBe hash
-            raw("requestId" to JsonPrimitive("r-2")).contentHash() shouldBe hash
+            RawRequest.parse(other.toString()).contentHash("chat") shouldBe hash
+            raw("requestId" to JsonPrimitive("r-2")).contentHash("chat") shouldBe hash
         }
 
         "a raw body with any one field changed is another request" {
@@ -241,7 +263,7 @@ class DirectRequestsSpec :
                     "world" to JsonPrimitive("other"),
                     "connection" to JsonPrimitive("other"),
                     "procedure" to JsonPrimitive("erp.other"),
-                    "args" to json("""{"block_id": 8, "action_id": null}"""),
+                    "args" to json("""{"block_id": 8, "action_id": null, "other_id": null}"""),
                     "outs" to json("""{"said": "int"}"""),
                     "outs" to null,
                     "code" to JsonPrimitive("other"),
@@ -250,31 +272,36 @@ class DirectRequestsSpec :
                     "returns" to null,
                     "onError" to JsonPrimitive("not_confirmed"),
                     "onError" to null,
-                    "idempotency" to JsonPrimitive("block_id"),
+                    "idempotency" to JsonPrimitive("other_id"),
                     "idempotency" to null,
                 )
             // Every field there is, but the id.
             changes.map { it.first }.toSet() shouldBe raw.keys - "requestId"
-            val hashes = changes.map { raw(it).contentHash() } + raw().contentHash()
+            val hashes = changes.map { raw(it).contentHash("chat") } + raw().contentHash("chat")
             hashes.toSet().size shouldBe hashes.size
         }
 
         "the route and the operation are a part of what an id stands for" {
             val args = """{"block_id": 7}"""
 
-            fun call(name: String) = OperationRequest.parse(name, """{"args": $args, "requestId": "r"}""").contentHash()
+            fun call(name: String) =
+                OperationRequest.parse(name, """{"args": $args, "requestId": "r"}""").contentHash("chat")
             val same = "note_block"
             val hashes =
                 listOf(
                     call(same),
                     call("release_order_block"),
-                    raw("procedure" to JsonPrimitive(same), "args" to json(args), "idempotency" to null).contentHash(),
+                    raw(
+                        "procedure" to JsonPrimitive(same),
+                        "args" to json(args),
+                        "idempotency" to null,
+                    ).contentHash("chat"),
                     RunRequest(workflow = same, key = json(args).jsonObject, requestId = "r").contentHash(),
                     RunRequest(recipe = same, key = json(args).jsonObject, requestId = "r").contentHash(),
                 )
             hashes.toSet().size shouldBe hashes.size
             call(same) shouldBe call(same)
             call(same) shouldNotBe
-                OperationRequest.parse(same, """{"args": {"block_id": 8}, "requestId": "r"}""").contentHash()
+                OperationRequest.parse(same, """{"args": {"block_id": 8}, "requestId": "r"}""").contentHash("chat")
         }
     })

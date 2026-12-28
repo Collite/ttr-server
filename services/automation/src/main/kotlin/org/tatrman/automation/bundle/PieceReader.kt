@@ -8,6 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import org.tatrman.automation.workflow.RequestKey
+import org.tatrman.automation.workflow.DirectProcess
 import org.tatrman.automation.workflow.SingleRecipe
 import org.w3c.dom.Element
 import org.xml.sax.helpers.DefaultHandler
@@ -213,6 +214,7 @@ internal class PieceReader(
                     piece.stepsOf.keys intersect
                         setOf(
                             SingleRecipe.PROCESS,
+                            DirectProcess.PROCESS,
                         )
                 ).map { "the process $it is the service's own" } +
                 stepProblems(piece.steps)

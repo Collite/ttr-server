@@ -8,6 +8,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
@@ -38,15 +39,19 @@ import org.tatrman.automation.api.ON_BEHALF_OF
 import org.tatrman.automation.api.directRoutes
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
+import org.tatrman.automation.api.protocolRoutes
 import org.tatrman.automation.api.requestRoutes
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.ledger.Ledger
+import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.workflow.ProcedureStandIn.Asked
 import org.tatrman.automation.workflow.ProcedureStandIn.Companion.message
 import org.tatrman.automation.workflow.ProcedureStandIn.Companion.row
 import org.tatrman.automation.workflow.ProcedureStandIn.Companion.status
 import org.tatrman.worker.v1.ResultBatch
+import java.time.Duration
 import java.util.UUID
 
 /** The two direct routes over HTTP with verified tokens, on the product's own door over a stand-in `query`. */
@@ -112,6 +117,7 @@ class DirectRoutesSpec :
                             authenticate(AUTOMATION_AUTH) {
                                 directRoutes(runs.direct(r), audience, raw, r.rig.pause::holds)
                                 requestRoutes(r.rig.runs, r.rig.pause::holds)
+                                protocolRoutes(ProtocolRecorder(Ledger(Duration.ofMinutes(30))), setOf(OPS))
                             }
                         }
                     }
@@ -470,18 +476,24 @@ class DirectRoutesSpec :
 
         "an id that was used for a raw call is a conflict when any one field differs" {
             runs.query.answers(row(0))
-            val all = arrayOf("outs" to json("""{"said": "text"}"""), "onError" to JsonPrimitive("refused"), *key)
+            val all =
+                arrayOf(
+                    "outs" to json("""{"said": "text"}"""),
+                    "onError" to JsonPrimitive("refused"),
+                    "args" to json("""{"block_id": 7, "action_id": null, "other_id": null}"""),
+                    "idempotency" to JsonPrimitive("action_id"),
+                )
             val changes =
                 mapOf(
                     "world" to JsonPrimitive("other"),
                     "connection" to JsonPrimitive("other"),
                     "procedure" to JsonPrimitive("erp.note_block"),
-                    "args" to json("""{"block_id": 8, "action_id": null}"""),
+                    "args" to json("""{"block_id": 8, "action_id": null, "other_id": null}"""),
                     "outs" to json("""{"said": "int"}"""),
                     "code" to JsonPrimitive("other"),
                     "returns" to json("""{"0": "done"}"""),
                     "onError" to JsonPrimitive("not_confirmed"),
-                    "idempotency" to JsonPrimitive("block_id"),
+                    "idempotency" to JsonPrimitive("other_id"),
                 )
             api {
                 post(RAW, raw(*all)).answered()
@@ -493,6 +505,99 @@ class DirectRoutesSpec :
                 }
                 count() shouldBe 1
                 runs.query.asked.size shouldBe 1
+            }
+        }
+
+        "the same id and body of another person at the same client is a conflict, and does not name the run" {
+            runs.query.answers(row(0))
+            api {
+                for ((path, body) in listOf(
+                    call("release_order_block") to ask(id = "a"),
+                    RAW to raw("requestId" to JsonPrimitive("b")),
+                )) {
+                    val run = post(path, body).answered().run()
+                    val other = post(path, body, runs.signedIn("maya", GUARDED, RAW_WRITE))
+                    other.refused(HttpStatusCode.Conflict, "request_id_conflict")
+                    other.bodyAsText() shouldNotContain "$run"
+                }
+                runs.query.asked.size shouldBe 2
+            }
+        }
+
+        "a client that no world declares calls no operation; the raw route names its world and asks for none" {
+            runs.query.answers(row(0))
+            api {
+                val token = runs.token(GUARDED, RAW_WRITE, name = "nobody")
+                post(call("release_order_block"), ask(), token).refused(HttpStatusCode.Forbidden, "client_unknown")
+                count() shouldBe 0
+                post(RAW, raw(), token).answered()
+            }
+        }
+
+        "a value for the argument that takes the key is refused on both routes" {
+            api {
+                val args = """{"block_id": 7, "action_id": "mine"}"""
+                post(call("release_order_block"), ask(args)).refused(HttpStatusCode.UnprocessableEntity, "args_invalid")
+                post(RAW, raw("args" to json(args), "idempotency" to JsonPrimitive("action_id")))
+                    .refused(HttpStatusCode.UnprocessableEntity, "args_invalid")
+                count() shouldBe 0
+            }
+        }
+
+        "an operator reads the protocol of both kinds, and its caller does not" {
+            runs.query.answers(row(0))
+            api {
+                for ((path, body) in listOf(
+                    call("release_order_block") to ask(id = "a"),
+                    RAW to raw("requestId" to JsonPrimitive("b")),
+                )) {
+                    val run = post(path, body).answered().run()
+                    val read = "/automation/runs/$run/protocol"
+                    http.client.get(read) { bearerAuth(runs.token()) }.status shouldBe HttpStatusCode.Forbidden
+                    val document = http.client.get(read) { bearerAuth(runs.token(roles = listOf(OPS))) }.answered()
+                    document
+                        .getValue("sections")
+                        .jsonObject
+                        .filterValues { it.jsonArray.isNotEmpty() }
+                        .keys shouldBe setOf("request", "admission", "step", "result")
+                }
+            }
+        }
+
+        "a call that is under way is not ended by the sweep of abandoned runs" {
+            runs.query.answers(row(0))
+            api(start = false) {
+                val async = arrayOf("Prefer" to "respond-async")
+                val under =
+                    listOf(
+                        post(call("release_order_block"), ask(id = "a"), headers = async),
+                        post(RAW, raw("requestId" to JsonPrimitive("b")), headers = async),
+                    ).map { it.answered(HttpStatusCode.Accepted).run() }
+                for (run in under) {
+                    replica.rig.execute(
+                        "UPDATE automation.runs SET started_at = started_at - interval '1 day' WHERE id = ?",
+                        run,
+                    )
+                }
+                Ledger(Duration.ofMinutes(30)).abandonExpiredRuns() shouldBe emptyList()
+                replica.rig.engine.start()
+                for (run in under) replica.sealed(run).text("status") shouldBe "done"
+            }
+        }
+
+        "a workflow run that is pinned to no bundle is performed no more than before" {
+            api(start = false) {
+                val body = """{"workflow": "write_note", "requestId": "a", "key": {"block": 7}}"""
+                val run = post("/automation/requests", body).answered(HttpStatusCode.Accepted).run()
+                replica.rig.execute("UPDATE automation.runs SET bundle_id = NULL WHERE id = ?", run)
+                replica.rig.engine.start()
+                await("the step was refused") {
+                    replica.rig
+                        .rows("SELECT exception_msg_ FROM engine.act_ru_job WHERE exception_msg_ IS NOT NULL") {
+                            it.getString(1)
+                        }.firstOrNull()
+                } shouldContain "pinned to no bundle"
+                runs.query.asked shouldBe emptyList()
             }
         }
 
@@ -522,6 +627,7 @@ class DirectRoutesSpec :
 
 private const val GUARDED = "guarded-write"
 private const val RAW_WRITE = "raw-write"
+private const val OPS = "ops"
 private const val RAW = "/automation/raw/procedure"
 
 /** Stands for what the installation has set up, and no caller may read. */

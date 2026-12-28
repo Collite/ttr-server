@@ -74,6 +74,12 @@ class ProcedureRuns : AutoCloseable {
         groups: List<String> = emptyList(),
     ) = realm.person(name, roles, groups = groups)
 
+    /** The token of [person], who signed in at `chat`; [own] are their roles of the service's client. */
+    fun signedIn(
+        person: String,
+        vararg own: String,
+    ) = realm.person(person, clientId = "chat", clientRoles = mapOf(TestRealm.AUDIENCE to own.toList()))
+
     /** A client's own token; [own] are its roles of the service's client. */
     fun token(
         vararg own: String,

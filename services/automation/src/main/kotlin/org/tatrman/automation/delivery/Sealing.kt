@@ -21,6 +21,7 @@ import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.journal.storable
+import org.tatrman.automation.ledger.RUN_KIND_WORKFLOW
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.automation.workflow.SingleRecipe
@@ -239,23 +240,28 @@ class Sealing(
             }
         return c
             .query(
-                "SELECT request_id, workflow, key::text, dry_run, started_at, clock_timestamp(), recipe " +
+                "SELECT request_id, workflow, key::text, dry_run, started_at, clock_timestamp(), recipe, kind " +
                     "FROM automation.runs WHERE id = ?",
                 run,
             ) { row ->
-                val ofRecipe = row.getString(2) == SingleRecipe.WORKFLOW
+                val (subject, name) =
+                    when {
+                        row.getString(8) != RUN_KIND_WORKFLOW -> row.getString(8) to row.getString(7)
+                        row.getString(2) == SingleRecipe.WORKFLOW -> "recipe" to row.getString(7)
+                        else -> "workflow" to row.getString(2)
+                    }
                 buildJsonObject {
                     put("schema", "result/v1")
                     put("runId", run.toString())
                     put("requestId", row.getString(1))
-                    if (ofRecipe) put("recipe", row.getString(7)) else put("workflow", row.getString(2))
+                    put(subject, name)
                     put("key", Json.parseToJsonElement(row.getString(3)))
                     put("status", status)
                     put("dryRun", row.getBoolean(4))
                     put("startedAt", instant(row.getObject(5, OffsetDateTime::class.java)))
                     put("sealedAt", instant(row.getObject(6, OffsetDateTime::class.java)))
-                    // A recipe has no `return`.
-                    if (failure == null && !ofRecipe) put("returned", returned)
+                    // Nothing else has a `return`.
+                    if (failure == null && subject == "workflow") put("returned", returned)
                     put("decisions", JsonArray(verdicts(c, run, Verdicts.DECISIONS)))
                     put("refused", JsonArray(refused))
                     put("effects", JsonArray(effects))

@@ -17,13 +17,17 @@ import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.runner.NamedType
 import org.tatrman.automation.runner.NamedValue
 import org.tatrman.ttr.metadata.model.OperationReturn
+import java.math.BigDecimal
 
 /** What one of the two direct routes is asked for: one call, outside any workflow. */
 internal sealed interface DirectRequest {
     val requestId: String
 
-    /** What the request id stands for, over every route of the service that takes one. */
-    fun contentHash(): String
+    /**
+     * What the request id stands for, over every route of the service that takes one. [principal] is who asks: the call
+     * goes as they, so another person's is another call.
+     */
+    fun contentHash(principal: String): String
 }
 
 /** The body of `POST /automation/operations/{operation}/call`. */
@@ -32,7 +36,16 @@ internal class OperationRequest private constructor(
     val args: JsonObject,
     override val requestId: String,
 ) : DirectRequest {
-    override fun contentHash() = RunRequest.hash(JsonObject(mapOf("call" to JsonPrimitive(operation), "args" to args)))
+    override fun contentHash(principal: String) =
+        RunRequest.hash(
+            JsonObject(
+                mapOf(
+                    "call" to JsonPrimitive(operation),
+                    "args" to args,
+                    "principal" to JsonPrimitive(principal),
+                ),
+            ),
+        )
 
     companion object {
         fun parse(
@@ -59,7 +72,8 @@ internal class RawRequest private constructor(
     /** The body as it was sent, without the request id. */
     val content: JsonObject,
 ) : DirectRequest {
-    override fun contentHash() = RunRequest.hash(JsonObject(mapOf("raw" to content)))
+    override fun contentHash(principal: String) =
+        RunRequest.hash(JsonObject(mapOf("raw" to content, "principal" to JsonPrimitive(principal))))
 
     companion object {
         private val FIELDS =
@@ -67,8 +81,13 @@ internal class RawRequest private constructor(
         private val ON_ERROR = setOf("not_confirmed", "refused")
         private val CODE = Regex("-?[0-9]{1,10}")
 
-        fun parse(body: String): RawRequest =
-            DirectBody.of(body, FIELDS).run {
+        fun parse(body: String): RawRequest = of(DirectBody.of(body, FIELDS))
+
+        /** From the [content] that was kept of one that was admitted. */
+        fun stored(content: JsonObject): RawRequest = of(DirectBody(content, requestId = ""))
+
+        private fun of(body: DirectBody): RawRequest =
+            body.run {
                 val args = args()
                 RawRequest(
                     world = name("world") ?: invalid("world is missing"),
@@ -85,6 +104,7 @@ internal class RawRequest private constructor(
                     idempotency =
                         name("idempotency")?.also {
                             if (it !in args) invalid("idempotency names $it, which is not among the args")
+                            keyIsFree(it, args)
                         },
                     requestId = requestId,
                     content = JsonObject(json - DirectBody.REQUEST_ID),
@@ -177,7 +197,6 @@ internal object DirectValues {
             "date" to ValueType.DATE,
             "timestamp" to ValueType.TIME,
         )
-    private val WHOLE = Regex("-?[0-9]+")
 
     fun tag(
         name: String,
@@ -185,6 +204,8 @@ internal object DirectValues {
     ): String =
         (type as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it in TYPES }
             ?: invalid("$name must have one of the types ${TYPES.keys.joinToString()}")
+
+    fun type(tag: String): ValueType = TYPES.getValue(tag)
 
     fun read(
         name: String,
@@ -207,8 +228,11 @@ internal object DirectValues {
         when {
             value.isString -> "text"
             value.content == "true" || value.content == "false" -> "bool"
-            WHOLE.matches(value.content) && value.content.toLongOrNull() != null -> "int"
-            else -> "decimal"
+            else -> {
+                // `1e2` is a whole number too; the ledger gives it back as `100`.
+                val number = BigDecimal(value.content)
+                if (number.scale() <= 0 && runCatching { number.longValueExact() }.isSuccess) "int" else "decimal"
+            }
         }
 
     private fun bound(
@@ -221,6 +245,14 @@ internal object DirectValues {
         } catch (e: ValueException) {
             invalid("$name cannot be read: ${e.message}")
         }
+}
+
+/** The service gives the key itself: a value of the caller's is not replaced without a word. */
+internal fun keyIsFree(
+    name: String,
+    args: JsonObject,
+) {
+    if ((args[name] ?: JsonNull) != JsonNull) invalid("$name takes the key, which the service gives; leave it null")
 }
 
 /** The body can be read, and does not say one call that could be made. */
