@@ -216,32 +216,44 @@ class VerdictTable internal constructor(
         end: Long,
     ) {
         val write = target.write
-        // The longest that a time is written.
-        val at = clock().truncatedTo(ChronoUnit.SECONDS).plusNanos(999_999_000)
-        val request = Request(target)
-        write.rows.forEach { request.delete(target.key(it) + (WRITTEN_AT to JsonPrimitive(at.toString()))) }
-        write.rows.forEach { request.insert(it, at) }
-        val size = door.size(write.request(target, request, end)) ?: return
-        val most = size.limit / 2
-        if (size.bytes > most) {
+        val most = (door.size(write.request(target, emptyList(), end)) ?: return).limit / 2
+
+        fun refuse(bytes: String): Nothing =
             throw ValueException(
-                "the recipe ${write.name} gave ${write.rows.size} verdicts that need a message of ${size.bytes} " +
-                    "bytes to be replaced, and a decide of more than $most, half of grpc.max-message-size-bytes, is not sent",
+                "the recipe ${write.name} gave ${write.rows.size} verdicts that need a message of $bytes bytes to be " +
+                    "replaced, and a decide of more than $most, half of grpc.max-message-size-bytes, is not sent",
                 FailureCode.OWN,
             )
-        }
+
+        // The longest that a time is written.
+        val at = clock().truncatedTo(ChronoUnit.SECONDS).plusNanos(999_999_000)
+        val rows = Rows(target)
+        val replacing =
+            write.rows.asSequence().map { rows.delete(target.key(it) + (WRITTEN_AT to JsonPrimitive(at.toString()))) } +
+                write.rows.asSequence().map { rows.insert(it, at) }
+        // One row at a time: far over the limit, all of them together could exhaust the memory.
+        val least = replacing.sumOf { inMessage(it) }
+        if (least > most) refuse("at least $least")
+        val size = door.size(write.request(target, replacing.toList(), end)) ?: return
+        if (size.bytes > most) refuse("${size.bytes}")
+    }
+
+    /** The bytes that [row] has in a message, without its frame: a plan travels as text, one letter for each byte. */
+    private fun inMessage(row: RowWrite): Long {
+        val bytes = row.toByteArray()
+        return bytes.size.toLong() + bytes.count { it < 0 }
     }
 
     private fun VerdictWrite.request(
         target: Target,
-        request: Request,
+        rows: List<RowWrite>,
         end: Long,
     ) = DoorWrite(
         run = scope.run,
         label = "$path/verdicts",
         world = scope.world,
         storage = target.storage,
-        rows = RowWrites.newBuilder().addAllRows(request.rows).build(),
+        rows = RowWrites.newBuilder().addAllRows(rows).build(),
         parameters = emptyList(),
         identity = writer(scope),
         modelFp = bundle.modelFp,
@@ -256,13 +268,11 @@ class VerdictTable internal constructor(
     ): Boolean {
         val write = target.write
         val there = runBlocking { target.keys(rest(end, write)) }
-        val request = Request(target)
-        there.forEach(request::delete)
         val at = clock().truncatedTo(ChronoUnit.MICROS)
-        write.rows.forEach { request.insert(it, at) }
+        val rows = Rows(target).run { there.map(::delete) + write.rows.map { insert(it, at) } }
         if (!entries.maySend(write, again)) return false
-        if (request.rows.isEmpty()) return true
-        runBlocking { door.write(write.request(target, request, end)) }
+        if (rows.isEmpty()) return true
+        runBlocking { door.write(write.request(target, rows, end)) }
         return true
     }
 
@@ -441,16 +451,15 @@ class VerdictTable internal constructor(
      * The rows of one request. Every value is a literal of its row, which the database is given as a bound value; the
      * request has no parameters.
      */
-    private class Request(
+    private class Rows(
         private val target: Target,
     ) {
         private val write = target.write
-        val rows = mutableListOf<RowWrite>()
         private val step =
             mapOf(RUN to JsonPrimitive(write.scope.run.toString()), STEP to JsonPrimitive(write.path))
 
         /** Only the row that was read: one that a later entry has put in its place stays, and the insert beside it fails. */
-        fun delete(read: Map<String, JsonElement>) {
+        fun delete(read: Map<String, JsonElement>): RowWrite {
             val equal =
                 (step + read).map { (name, value) ->
                     call(
@@ -459,13 +468,13 @@ class VerdictTable internal constructor(
                         bound(name, value),
                     )
                 }
-            rows += row(RowWriteOp.DELETE).setWhere(call("and", *equal.toTypedArray())).build()
+            return row(RowWriteOp.DELETE).setWhere(call("and", *equal.toTypedArray())).build()
         }
 
         fun insert(
             verdict: VerdictRow,
             at: Instant,
-        ) {
+        ): RowWrite {
             val own =
                 mapOf(
                     ORDINAL to JsonPrimitive(verdict.ordinal),
@@ -477,17 +486,16 @@ class VerdictTable internal constructor(
                     "run_as" to JsonPrimitive(write.scope.identity.principal),
                     WRITTEN_AT to JsonPrimitive(at.toString()),
                 )
-            rows +=
-                row(RowWriteOp.INSERT)
-                    .addAllValues(
-                        (step + verdict.candidate + verdict.values + own).map { (name, value) ->
-                            ColumnValue
-                                .newBuilder()
-                                .setName(name)
-                                .setValue(bound(name, value))
-                                .build()
-                        },
-                    ).build()
+            return row(RowWriteOp.INSERT)
+                .addAllValues(
+                    (step + verdict.candidate + verdict.values + own).map { (name, value) ->
+                        ColumnValue
+                            .newBuilder()
+                            .setName(name)
+                            .setValue(bound(name, value))
+                            .build()
+                    },
+                ).build()
         }
 
         private fun row(op: RowWriteOp) =

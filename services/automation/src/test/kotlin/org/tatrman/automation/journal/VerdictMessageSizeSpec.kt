@@ -32,6 +32,7 @@ import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.DoorWrite
+import org.tatrman.automation.runner.MessageSize
 import org.tatrman.automation.runner.QueryDoor
 import org.tatrman.automation.runner.QueryRun
 import org.tatrman.automation.runner.ReadResult
@@ -53,7 +54,7 @@ class VerdictMessageSizeSpec :
         val scope =
             CallScope(UUID.randomUUID(), "hero", RunIdentity(caller, RunAsRef.Caller, "svc-decider", credential = null))
         val now = Instant.parse("2026-01-02T03:04:09.123456Z")
-        val columns =
+        val verdictColumns =
             listOf(
                 "run",
                 "step",
@@ -70,6 +71,8 @@ class VerdictMessageSizeSpec :
         fun writing(
             count: Int,
             because: String = "it is owed",
+            columns: List<Pair<String, String>> = verdictColumns,
+            values: JsonObject = buildJsonObject { put("amount_owed", Json.parseToJsonElement("110.50")) },
         ) = VerdictWrite(
             bundle,
             NAME,
@@ -96,7 +99,7 @@ class VerdictMessageSizeSpec :
                     0,
                     "keep",
                     because,
-                    buildJsonObject { put("amount_owed", Json.parseToJsonElement("110.50")) },
+                    values,
                 )
             },
         )
@@ -106,10 +109,14 @@ class VerdictMessageSizeSpec :
             limit: Int,
             there: Int = 0,
             onRead: () -> Unit = {},
+            ceiling: Int = 1000,
             answer: (Int) -> ResultBatch = ::written,
         ) {
             val query = Sent(limit, answer)
             var reads = 0
+
+            /** How many rows each request had that was built to be measured. */
+            val measured = mutableListOf<Int>()
             var time = 0L
             private val real =
                 QueryDoor(
@@ -129,10 +136,13 @@ class VerdictMessageSizeSpec :
 
                     override suspend fun write(write: DoorWrite) = real.write(write)
 
-                    override fun size(write: DoorWrite) = real.size(write)
+                    override fun size(write: DoorWrite): MessageSize? {
+                        measured += write.rows.rowsCount
+                        return real.size(write)
+                    }
                 }
             private val table =
-                VerdictTable(door, { _, _ -> true }, setOf("hero/automation_db"), 1000, { now }, { time }) {
+                VerdictTable(door, { _, _ -> true }, setOf("hero/automation_db"), ceiling, { now }, { time }) {
                     time += it.toNanos()
                 }
 
@@ -150,6 +160,22 @@ class VerdictMessageSizeSpec :
                 .also { it.replace(writing(count, because)).failure shouldBe null }
                 .query.requests
                 .single()
+
+        "a decide far over the limit is refused with its size, and its request is never built" {
+            val wide = List(200) { "v${100 + it}" }
+            val values = JsonObject(wide.associateWith { JsonPrimitive(1) })
+            val many = writing(9_999, columns = verdictColumns + wide.map { it to "int" }, values = values)
+            val rig = Rig(33_554_432, ceiling = 10_000)
+            val failure = rig.replace(many).failure!!
+            val least = checkNotNull(AT_LEAST.find(failure.message)) { failure.message }.groupValues[1].toInt()
+            least shouldBeGreaterThan 33_554_432
+            failure.message shouldContain
+                "a decide of more than 16777216, half of grpc.max-message-size-bytes, is not sent"
+            failure.code.value shouldBe "(own text)"
+            withClue("only the empty request was measured") { rig.measured shouldBe listOf(0) }
+            rig.reads shouldBe 0
+            rig.query.requests.shouldBeEmpty()
+        }
 
         "a decide whose replacing request is half of the limit is written, and one byte more is not sent" {
             val size = replacing(20).serializedSize
@@ -174,7 +200,10 @@ class VerdictMessageSizeSpec :
             val request = replacing(20, "ž".repeat(200))
             request.serializedSize shouldBeGreaterThan request.source.length + 8000
             val rig = Rig(request.source.length * 2 + 2)
-            rig.replace(writing(20, "ž".repeat(200))).failure!!.message shouldContain "${request.serializedSize} bytes"
+            val said = rig.replace(writing(20, "ž".repeat(200))).failure!!.message
+            val least = checkNotNull(AT_LEAST.find(said)) { said }.groupValues[1].toInt()
+            least shouldBeGreaterThan request.source.length + 8000
+            least shouldBeLessThan request.serializedSize
             rig.query.requests.shouldBeEmpty()
         }
 
@@ -246,6 +275,7 @@ class VerdictMessageSizeSpec :
     })
 
 private const val NAME = "release_payment_block"
+private val AT_LEAST = Regex("need a message of at least (\\d+) bytes to be replaced")
 
 private fun refused(text: String) = Status.RESOURCE_EXHAUSTED.withDescription(text).asRuntimeException()
 
