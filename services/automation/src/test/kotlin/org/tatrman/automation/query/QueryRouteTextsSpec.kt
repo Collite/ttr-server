@@ -83,12 +83,15 @@ class QueryRouteTextsSpec :
             )
         val outside = "db1.internal:5432 says: relation secret_schema.orders"
 
-        fun refusal(code: String): ResponseMessage =
+        fun refusal(
+            code: String,
+            text: String = outside,
+        ): ResponseMessage =
             ResponseMessage
                 .newBuilder()
                 .setSeverity(Severity.ERROR)
                 .setCode(code)
-                .setHumanMessage(outside)
+                .setHumanMessage(text)
                 .build()
 
         class Service(
@@ -227,6 +230,13 @@ class QueryRouteTextsSpec :
             line shouldContain "$run"
             line shouldContain "validation_failed"
             reply.kept.map { "$it" } shouldBe listOf("""{"code":"statement"}""")
+        }
+
+        "a text of several lines, which can repeat the statement, is one line of the log" {
+            val several = "Encountered \"FORM\" at line 1.\r\nWas expecting:\n    \"FROM\"\n12:00:00 WARN made up"
+            val line = ask(statement, Service(compiled = { refusal("parse_failed", several) })).logged.single()
+            line.lines().size shouldBe 1
+            line shouldContain """Encountered "FORM" at line 1. Was expecting: "FROM" 12:00:00 WARN made up"""
         }
 
         "a request without a storage does not hear which ones there are" {

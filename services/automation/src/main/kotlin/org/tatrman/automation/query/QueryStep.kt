@@ -444,7 +444,9 @@ class QueryStep(
     ): AutomationException {
         val detail = failure.detail as? JsonObject
         val code = FailureCode.of(detail?.text("code")).value
-        log.warn("query refused runId={} code={}: {}", run, code, failure.message)
+        // One line, whatever came: a parser's text has several and repeats the statement.
+        val text = failure.message.orEmpty().replace(BREAKS, " ")
+        log.warn("query refused runId={} code={}: {}", run, code, text)
         return AutomationException(
             failure.code,
             FailureTexts.of(code),
@@ -656,5 +658,6 @@ class QueryStep(
 
     private companion object {
         val SLOT = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)}")
+        val BREAKS = Regex("[\\s\\p{Cntrl}\\p{Zl}\\p{Zp}]+")
     }
 }
