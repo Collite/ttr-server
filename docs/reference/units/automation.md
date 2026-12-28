@@ -320,7 +320,8 @@ send it again.
 **In the protocol.** The section `cancel` has when the cancel came and the principal that asked. The section `admission` of every run
 says who was let in: the principals and roles of the caller and of the user who takes part, the mode, the first
 grant in the model's order that matched (`"workflow": "*"` for a grant on every workflow), the deployment as the model declares it,
-and the run's deadline and whether it is dry. Neither has a token.
+and the run's deadline and whether it is dry. Neither has a token. These sections are kept in the ledger; no route gives out
+the protocol of a workflow run yet (`501 protocol-not-served`).
 
 ### The pause
 
