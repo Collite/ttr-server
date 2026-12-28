@@ -589,8 +589,13 @@ handed to it is not admitted. Where its verdicts are kept is said by `verdicts.s
 ### The verdict table
 
 With `verdicts.sink: door` the verdicts of a recipe go to the table of its entity `<recipe>_verdict`, which the compiler generates. The
-service creates the table when it first serves the recipe, in the storage of the run's world whose `writable` names the entity. It
-adds missing columns, removes nothing, and refuses a commit when a table of that name has another key.
+rows are sent to the storage of the run's world whose `writable` names the entity. **The table is created in the service's own database**,
+in the schema that `AUTOMATION_PG_SCHEMAS` names for the world, when the service first serves the recipe. So the routes of that storage
+must lead to this database and this schema.
+
+The service adds missing columns and removes nothing. It refuses a commit, under either sink, when a table of that name has another
+key, when it has a column that the entity no longer has, and when a column has another type: so also when a rule set loses a named value or
+changes its type. Drop or rename the table then.
 
 | Column | |
 |---|---|
@@ -603,9 +608,16 @@ adds missing columns, removes nothing, and refuses a commit when a table of that
 | `as_of`, `written_at` | the run's start, and when the row was sent. **Both are in UTC**, in a column without a time zone |
 | `parameters_fp`, `run_as` | the fingerprint of the recipe's parameters, and as whom it decided |
 
-- **What it needs.** A route for the storage in both `AUTOMATION_DOOR_ROUTES` and `AUTOMATION_DOOR_WRITE_ROUTES`, to the same database and
-  not to a copy that lags behind it; and that the run's identity may write rows and read the table: `query` is asked as that identity. Without a write route, or when no storage of the world may be
-  written to for the entity, the step fails with `not-writable` and nothing is sent.
+- **What it needs.** Without any one of these a `decide` fails:
+  - a route for the storage in both `AUTOMATION_DOOR_ROUTES` and `AUTOMATION_DOOR_WRITE_ROUTES`, to the same database and not to a copy
+    that lags behind it. Without a write route, or when no storage of the world may be written to for the entity, the step fails with
+    `not-writable` and nothing is sent;
+  - the run's identity in `QUERY_ROW_WRITES_PRINCIPALS` of [`query`](query.md), which is asked as that identity, and a policy that lets it
+    read and write the table;
+  - the entity's package in `TRANSLATE_PLACED_PACKAGES` of [`translate`](translate.md): the recipe's own package with `.generated` behind
+    it, and `automation.generated` for a recipe that declares none;
+  - the rights of the database user behind the routes: when it is another one than the service's own, name it in `AUTOMATION_PG_DOOR_ROLE`,
+    and the service grants it the use of the tables it creates.
 - **A recipe of an older compiler** has a table without the columns `step` and `ordinal`. A workflow with it is
   `501 workflow_not_supported` until it is built again; with `verdicts.sink: direct` it is performed.
 - **How a step's rows are replaced.** The service reads the rows that the step has, and one request deletes them and inserts the
