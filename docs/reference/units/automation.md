@@ -56,7 +56,7 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/health` | Liveness: `{"status":"UP"}`. |
 | GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`. |
 | GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused` (by either switch; without the ledger, by the installation's own). |
-| GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run. `?bundle=<id>` describes a loaded preview bundle. |
+| GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run; `workflows` has what must be approved for [each deployment of a workflow](#what-must-be-approved). `?bundle=<id>` describes a loaded preview bundle. |
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
 | GET | `/automation/programs/{p}/manifest` | The program's recipe `manifest.json`, byte for byte, with an ETag. `?bundle=<id>` reads a preview bundle. |
@@ -134,7 +134,7 @@ Both need a role in `ops.pauseRoles`, else `403 identity`; it is empty by defaul
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/automation/dev/approvals` | Record one approval of a served object's current fingerprints. `objectKind`: `recipe` and `workflow` (each with the kinds of its own name and `values`), `rule_set`, `context`, `deployment`. `program` is refused with `400`. |
+| POST | `/automation/dev/approvals` | Record one approval of a served object's current fingerprints. `objectKind`: `recipe` and `workflow` (each with the kinds of its own name and `values`), `rule_set`, `context`, `deployment`. `program` is refused with `400`. `scripts/approve-all.sh` sends one for everything the descriptor names. |
 
 ### No longer served
 
@@ -225,7 +225,7 @@ others. No deployment runs without a grant, one as its caller included.
 **The approvals.** Asked of are the workflow, the deployment, and everything the workflow uses, at any depth: a workflow and
 a recipe on their text and on their values, a rule set and a shared context on their fingerprint. An LLM call cannot be
 approved yet, so a workflow that uses one is refused. Any change of a deployment's property needs a new approval,
-and so does its move to another world.
+and so does its move to another world. [What must be approved](#what-must-be-approved) can be read beforehand.
 
 **What is kept.** Each refusal of a caller whose token verified leaves a row in `automation.admission_refusals`: the time, the
 client, the caller, the code, and the request id and the name asked for as far as they could be read. It is deleted after
@@ -294,6 +294,35 @@ with a message. Behind a connection pooler, use one that keeps a session per cli
 A connection that dies without a word, as after a network cut, ends by itself: a statement that waits longer than
 `engine.longestStepSeconds` and 30 seconds fails, the renewal of locks after `engine.lockRenewSeconds`, and the database
 ends a transaction of the service's own pool that is idle as long. A step's call is not affected, however long it takes.
+
+### What must be approved
+
+`workflows` of `GET /automation/` has one entry per deployment of a workflow or of a single recipe, in every world of the
+bundle, and in `asks` everything a request for it is checked for:
+
+```json
+{
+  "deployment": "release_blocked_order",
+  "workflow": "release_blocked_order",
+  "asks": [
+    {"objectKind": "workflow", "object": "release_blocked_order", "kind": "workflow", "fingerprint": "sha256:5c1e…"},
+    {"objectKind": "workflow", "object": "release_blocked_order", "kind": "values", "fingerprint": "sha256:90ab…"},
+    {"objectKind": "recipe", "object": "release_stock_block", "kind": "recipe", "fingerprint": "sha256:77d2…", "served": false},
+    {"objectKind": "deployment", "object": "release_blocked_order", "kind": "deployment", "fingerprint": "sha256:e40f…"}
+  ]
+}
+```
+
+A deployment of a single recipe has `recipe` in place of `workflow`; it cannot be asked for yet. `"served": false` says that
+the bundle does not serve this piece as its user names it. If the workflow or the recipe of the deployment is not there at
+all, its entry has no `fingerprint`. The array does not say what is approved already.
+
+Every caller reads the whole array, also for deployments it has no grant for. It shows which deployment uses which piece. A
+fingerprint shows no value, but it confirms a guess of one.
+
+For development, `scripts/approve-all.sh` approves what the descriptor names, each approval once. A piece that is not
+served as its user names it is listed and not sent, and the script ends with 1; `--dry-run` does the same without sending
+anything. An LLM call cannot be approved yet: the script sends it, and lists the refusal.
 
 ### The cancel
 
