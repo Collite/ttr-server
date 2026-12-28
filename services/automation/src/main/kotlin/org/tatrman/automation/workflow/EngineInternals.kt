@@ -16,6 +16,7 @@ import org.cibseven.bpm.engine.impl.persistence.deploy.cache.ProcessDefinitionCa
 import org.cibseven.bpm.engine.impl.persistence.entity.DeploymentEntity
 import org.cibseven.bpm.engine.impl.persistence.entity.ProcessDefinitionEntity
 import org.cibseven.bpm.impl.juel.ExpressionAccessPolicy
+import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.HeldFiles
 import org.tatrman.automation.bundle.WorkflowFileCheck
@@ -26,6 +27,7 @@ import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
 
 /**
@@ -189,9 +191,35 @@ internal class EngineInternals(
  * enters the run's next one. This one lets the steps in flight end and nothing else.
  */
 internal class DrainingJobExecutor : DefaultJobExecutor() {
+    /** From the end of the start to the beginning of the stop. */
+    @Volatile
+    private var acquiring = false
+    private val reported = AtomicBoolean()
+
+    override fun start() {
+        super.start()
+        acquiring = true
+    }
+
+    /**
+     * False when no job is acquired any more though it should be: an Error ends the engine's one thread for it, and the
+     * engine starts no other. It is logged once.
+     */
+    fun acquires(): Boolean {
+        if (!acquiring || jobAcquisitionThread?.isAlive == true || !acquiring) return true
+        if (reported.compareAndSet(false, true)) {
+            log.error(
+                "the workflow engine takes up no job any more: its thread for it has ended; " +
+                    "the service has to be started again",
+            )
+        }
+        return false
+    }
+
     /** No job is acquired after this, and none that waits for a thread is executed. */
     fun stopAcquiring() {
         if (!isActive) return
+        acquiring = false
         // First of all: an active executor locks the job of the run's next step for itself.
         isActive = false
         acquireJobsRunnable.stop()
@@ -203,6 +231,10 @@ internal class DrainingJobExecutor : DefaultJobExecutor() {
     /** False when a step is still in flight after [grace]. */
     fun awaitSteps(grace: Duration): Boolean =
         threadPoolExecutor?.awaitTermination(grace.toMillis(), TimeUnit.MILLISECONDS) ?: true
+
+    private companion object {
+        val log: Logger = LoggerFactory.getLogger(DrainingJobExecutor::class.java)
+    }
 }
 
 /**

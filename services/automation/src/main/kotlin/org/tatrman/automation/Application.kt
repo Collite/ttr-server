@@ -245,7 +245,7 @@ fun Application.module(
             refreshRoles = automation.previews.refreshRoles,
         )
     val pause = Pause(db.getDataSource(), automation.paused)
-    val sources = LedgerHealthSources(ledger, pause, bundles)
+    val sources = LedgerHealthSources(ledger, pause, bundles) { workflowEngine.working() }
 
     if (automation.auth.audience == null) {
         log.warn(
@@ -502,8 +502,11 @@ private class LedgerHealthSources(
     private val ledger: Ledger,
     private val pause: Pause,
     private val bundles: Bundles,
+    private val engineWorks: () -> Boolean,
 ) : HealthSources {
     override fun dbReachable(): Boolean = ledger.ping()
+
+    override fun working(): Boolean = engineWorks()
 
     override fun abandoned(): Long = ledger.countAbandoned()
 
