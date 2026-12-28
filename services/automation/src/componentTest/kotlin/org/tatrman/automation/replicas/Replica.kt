@@ -96,6 +96,12 @@ class Replica(
     ): HttpResponse<String> =
         send(token, path) { header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)) }
 
+    fun put(
+        path: String,
+        body: String,
+        token: String,
+    ): HttpResponse<String> = send(token, path) { PUT(HttpRequest.BodyPublishers.ofString(body)) }
+
     private fun send(
         token: String?,
         path: String,
@@ -169,7 +175,7 @@ object ReplicaProcess {
                 .parseFile(File(config))
                 .withFallback(ConfigFactory.parseResources("application.conf"))
                 .resolve(),
-            { workflows },
+            { _, _ -> workflows },
             { EveryClient(workflows) },
         )
     }

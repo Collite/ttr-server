@@ -68,6 +68,8 @@ class AutomationConfigSpec :
         "the workflow engine: the packaged values are the class's defaults, and unsafe ones are refused" {
             val replica = "\nautomation.engine.replica = pod-1"
             load(required + replica).workflow shouldBe WorkflowConfig("pod-1")
+            load(required).calls shouldBe CallsConfig()
+            load(required + "\nautomation.calls.defaultRetry = 5").calls.defaultRetry shouldBe 5
             load(required + "\nautomation.engine.replica = \"\"").workflow.replica.isNotBlank() shouldBe true
             for ((bad, message) in listOf(
                 "engine.threads = 0" to "automation.engine.threads must be in 1..256",
@@ -76,6 +78,7 @@ class AutomationConfigSpec :
                 "engine.lockRenewSeconds = 30" to "automation.engine.lockRenewSeconds must be positive and below",
                 "engine.acquireWaitMs = 5001" to "automation.engine.acquireWaitMs must be positive and at most",
                 "engine.longestStepSeconds = 0" to "automation.engine.longestStepSeconds must be positive",
+                "calls.defaultRetry = 0" to "automation.calls.defaultRetry must be positive",
                 "requests.defaultDeadline = 0s" to "automation.requests.defaultDeadline must be positive",
             )) {
                 shouldThrow<IllegalArgumentException> { load(required + "\nautomation.$bad") }.message shouldContain
@@ -286,6 +289,14 @@ class AutomationConfigSpec :
                     load(required + "\nautomation.auth.authorMap = \"a=b, lonely\"")
                 }
             e.message shouldContain "'lonely'"
+        }
+
+        "who may pause: names separated by commas, nobody unless they are given; it needs an audience" {
+            load(required).ops.pauseRoles shouldBe emptySet()
+            val roles = "\nautomation.ops.pauseRoles = \"operators, on-call\""
+            load("$required\nautomation.auth.audience = automation$roles").ops.pauseRoles shouldBe
+                setOf("operators", "on-call")
+            shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
         }
 
         "connections: HOCON first, the TTR_CONN_<NAME> env over it; other env ignored" {

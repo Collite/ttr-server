@@ -8,6 +8,7 @@ import org.tatrman.automation.identity.IdentityDecl
 import org.tatrman.automation.identity.RoleDecl
 import org.tatrman.automation.identity.Who
 import org.tatrman.automation.identity.WorkflowGrantDecl
+import org.tatrman.automation.workflow.ambiguous
 import org.tatrman.ttr.metadata.model.AutomationDuration
 import org.tatrman.ttr.metadata.model.AutomationSchema
 import org.tatrman.ttr.metadata.model.GrantObject
@@ -17,6 +18,7 @@ import org.tatrman.ttr.metadata.model.ModelDescriptor
 import org.tatrman.ttr.parser.model.AutoValue
 import org.tatrman.ttr.metadata.model.RoleMembership
 import org.tatrman.ttr.metadata.model.RunAsRef
+import org.tatrman.ttr.metadata.model.WorkflowRunAs
 import org.tatrman.ttr.metadata.model.World
 import org.tatrman.ttr.metadata.model.WorldSchema
 import org.tatrman.ttr.metadata.reconcile.ModelReconciler
@@ -139,6 +141,13 @@ open class BundleLoader(
             }
         }
         findings += workflowMembers(scopes.values, declared, read.pieces, warnings)
+        for (piece in read.pieces.values) {
+            for (step in piece.steps) {
+                model.ambiguous(step.operation)?.let {
+                    warnings += "workflow ${piece.name}: the step ${step.path} cannot be performed: $it"
+                }
+            }
+        }
         for (p in programs.values) {
             val recipe = p.recipe
             if (recipe != null && recipe !in recipes && recipe !in read.recipeNames) {
@@ -221,8 +230,11 @@ open class BundleLoader(
             if (deadline != null && duration(deadline) == null) {
                 findings += "deployment $name: its deadline cannot be read here: ${deadline.amount} ${deadline.unit}"
             }
-            if (pieces[d.workflow]?.manifest?.kind != PieceManifest.WORKFLOW) {
-                warnings += "deployment $name: the workflow ${d.workflow} is not loaded; it cannot be asked for"
+            val workflow = d.workflow
+            if (workflow == null) {
+                warnings += "deployment $name: it is of the recipe ${d.recipe}, which cannot be asked for yet"
+            } else if (pieces[workflow]?.manifest?.kind != PieceManifest.WORKFLOW) {
+                warnings += "deployment $name: the workflow $workflow is not loaded; it cannot be asked for"
             }
         }
         // A token names its client by this id alone, so the id must lead to one client.
@@ -431,6 +443,14 @@ open class BundleLoader(
                 RunAsRef.Caller -> GrantRunAs.Caller
                 RunAsRef.Author -> GrantRunAs.Author
                 is RunAsRef.Identity -> GrantRunAs.Named(r.name)
+            }
+
+        fun runAs(r: WorkflowRunAs): GrantRunAs =
+            when (r) {
+                WorkflowRunAs.Caller -> GrantRunAs.Caller
+                WorkflowRunAs.Author -> GrantRunAs.Author
+                WorkflowRunAs.OnBehalfOf -> GrantRunAs.OnBehalfOf
+                is WorkflowRunAs.Identity -> GrantRunAs.Named(r.name)
             }
     }
 }

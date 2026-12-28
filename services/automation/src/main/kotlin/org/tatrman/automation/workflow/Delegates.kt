@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import kotlinx.serialization.json.JsonPrimitive
+import org.cibseven.bpm.engine.OptimisticLockingException
 import org.cibseven.bpm.engine.delegate.DelegateExecution
 import org.cibseven.bpm.engine.delegate.DelegateVariableMapping
 import org.cibseven.bpm.engine.delegate.JavaDelegate
@@ -49,6 +50,9 @@ internal class TtrStep(
             internals.hold(Context.getCommandContext().currentJob?.id) {
                 perform(run, pathOf(execution, name), step, execution.processInstanceId)
             }
+                ?: throw OptimisticLockingException(
+                    "another entry into the step $name of the run $run sent last, and ends it",
+                )
         execution.setVariable("ttr_${name}_outcome", answer.outcome)
         // Always there, or the gateway's condition could not be read; empty when no branch was taken.
         if (step.kind in WorkflowStep.BRANCHING) {
@@ -62,14 +66,15 @@ internal class TtrStep(
         path: String,
         step: Step,
         instance: String,
-    ): Entry.Answered =
+    ): Entry.Answered? =
         when (val entry = journal.enter(run, path, step, instance)) {
             is Entry.Answered -> entry
             is Entry.Perform ->
                 try {
-                    val answer = step.perform(StepCall(run, path, entry.attempt))
+                    val call = StepCall(run, path, entry.attempt) { key -> journal.sends(run, path, step, key) }
+                    val answer = step.perform(call)
                     val outcome = journal.finish(run, path, step, entry.attempt, answer)
-                    Entry.Answered(outcome, (answer as? StepAnswer.Done)?.output)
+                    outcome?.let { Entry.Answered(it, (answer as? StepAnswer.Done)?.output) }
                 } catch (e: Exception) {
                     runCatching { journal.broke(run, path, e) }.exceptionOrNull()?.let(e::addSuppressed)
                     throw e

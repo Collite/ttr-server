@@ -24,6 +24,7 @@ import org.tatrman.automation.identity.GrantMap
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.unauthenticated
 import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.identity.WorkflowGrantDecl
 import org.tatrman.ttr.metadata.model.WorkflowDeployment
 import org.tatrman.ttr.metadata.model.WorkflowRunAs
 import org.tatrman.ttr.metadata.model.WorldClient
@@ -59,6 +60,9 @@ data class Admitted(
     /** The user who takes part in the run; who else the request was made for is not kept. */
     val user: Caller? = null,
     val dryRun: Boolean = false,
+    /** The grant that let the caller in, and the deployment as the model declares it: for the run's protocol. */
+    val grant: WorkflowGrantDecl? = null,
+    val settings: WorkflowDeployment? = null,
 )
 
 /**
@@ -136,7 +140,8 @@ class ServedAdmission(
             val (piece, deployment) = deployed(request)
             WorkflowPieces.unsupported(bundle, piece, performers)?.let { throw it }
             val takingPart = takingPart(deployment, user)
-            val identity = granted(piece.name, deployment)
+            val grant = granted(piece.name, deployment)
+            val identity = identity(deployment)
             approved(piece, deployment)
             checkKey(piece, request.key)
             request.callback?.let { checkCallback(it) }
@@ -149,7 +154,10 @@ class ServedAdmission(
                 mode = mode(deployment.runAs),
                 identity = identity,
                 user = takingPart,
-                dryRun = deployment.dryRun,
+                // A request can make its run dry, never the other way.
+                dryRun = deployment.dryRun || request.dryRun,
+                grant = grant,
+                settings = deployment,
             )
         }
 
@@ -203,28 +211,29 @@ class ServedAdmission(
             }
         }
 
-        /** The identity the run gets. What runs inside the workflow needs no grant of its own. */
+        /**
+         * A grant opens the deployments whose `run_as` is its `as`, and no others. What runs inside the workflow needs no
+         * grant of its own.
+         */
         private fun granted(
             workflow: String,
             deployment: WorkflowDeployment,
-        ): String? {
-            val runAs = grantable(deployment)
-            if (!grants.allowsWorkflow(caller, workflow, runAs)) {
-                noGrant("no grant lets ${caller.principal} run the workflow $workflow as ${runAs.wire}")
-            }
-            if (runAs is RunAsRef.Named) return runAs.identity
-            // As the author only where the author is an identity of the world.
-            return world.identities.firstOrNull { it.principal == bundle.author }?.name
-                ?: noGrant("the author of the served bundle is no identity of the world")
+        ): WorkflowGrantDecl {
+            val runAs = BundleLoader.runAs(deployment.runAs)
+            return grants.workflowGrant(caller, workflow, runAs)
+                ?: noGrant("no grant lets ${caller.principal} run the workflow $workflow as ${runAs.wire}")
         }
 
-        /** What the `as` of a grant must be. No text can grant a run as its caller or on behalf of a user. */
-        private fun grantable(deployment: WorkflowDeployment): RunAsRef =
-            when (val runAs = deployment.runAs) {
-                is WorkflowRunAs.Identity -> RunAsRef.Named(runAs.name)
-                WorkflowRunAs.Author -> RunAsRef.Author
-                WorkflowRunAs.OnBehalfOf, WorkflowRunAs.Caller ->
-                    noGrant("no grant can be written for a deployment that runs as ${mode(runAs)}")
+        /** The identity the run gets, null when it runs as its caller or on behalf of its user. */
+        private fun identity(deployment: WorkflowDeployment): String? =
+            when (val runAs = BundleLoader.runAs(deployment.runAs)) {
+                is RunAsRef.Named -> runAs.identity
+                // Only where the author is an identity of the world.
+                RunAsRef.Author ->
+                    world.identities.firstOrNull { it.principal == bundle.author }?.name
+                        ?: noGrant("the author of the served bundle is no identity of the world")
+                // As a person or a client: whom, the run's row says.
+                RunAsRef.Caller, RunAsRef.OnBehalfOf -> null
             }
 
         private fun noGrant(message: String): Nothing = throw RequestRefused(RequestErrorCode.NO_GRANT, message)
@@ -320,7 +329,8 @@ internal object WorkflowPieces {
     }
 
     /**
-     * The refusal of a workflow with a step that cannot be performed, its own or one of a workflow it runs. A loop and a
+     * The refusal of a workflow with a value whose type cannot be read, for a run would find it out after its writes, or
+     * with a step that cannot be performed: its own, or one of a workflow it runs. A loop and a
      * call that is answered later are not built, whatever the performers say: a loop would do its work once, and the
      * call would be sent again when its answer comes.
      */
@@ -330,12 +340,22 @@ internal object WorkflowPieces {
         performers: Performers,
     ): RequestRefused? {
         for ((prefix, p) in withCalled(bundle, piece)) {
+            p.unreadable.firstOrNull()?.let { value ->
+                return RequestRefused(
+                    RequestErrorCode.WORKFLOW_NOT_SUPPORTED,
+                    "this version of the service cannot read how the workflow ${p.name} declares $value",
+                    buildJsonObject {
+                        put("workflow", p.name)
+                        put("field", value)
+                    },
+                )
+            }
             for (step in p.steps) {
                 val lacks =
                     when {
                         step.kind == WorkflowStep.FOR_EACH -> "a loop cannot be run yet"
                         step.mode != null && step.mode != "sync" -> "a call that is answered later cannot be made yet"
-                        else -> performers.lacks(p, step)
+                        else -> performers.within(bundle).lacks(p, step)
                     } ?: continue
                 val path = prefix + (step.path ?: step.name ?: step.id)
                 return RequestRefused(

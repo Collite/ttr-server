@@ -106,7 +106,7 @@ class RunRequestSpec :
                 "{" to "",
                 """{"workflow": "w", "key": {"n": 1}}""" to "requestId",
                 """{"workflow": "w", "requestId": "r", "key": 1}""" to "",
-                """{"workflow": "w", "requestId": "r", "key": {}, "dryRun": false}""" to "dryRun",
+                """{"workflow": "w", "requestId": "r", "key": {}, "dryRun": "yes"}""" to "dryRun",
                 """{"workflow": "w", "requestId": "r", "key": {}, "slot": null}""" to "slot",
                 """{workflow: "w", "requestId": "r", "key": {}}""" to "",
                 """{"requestId": "r", "key": {}}""" to "workflow",
@@ -121,6 +121,14 @@ class RunRequestSpec :
                 }
             }
             RunRequest.parse("""{"workflow": "w", "requestId": "r", "key": {}, "later": 1}""").workflow shouldBe "w"
+        }
+
+        "a dry run is another content; not asked for, it leaves the content as it was before there was one" {
+            fun hash(more: String) =
+                RunRequest.parse("""{"workflow": "w", "requestId": "r", "key": {}$more}""").contentHash()
+            hash("") shouldBe "00d342ea3900f3c3a646a51269b41a0300eaf211cde5bcf066ac2ffd9843cbdb"
+            hash(""", "dryRun": false""") shouldBe hash("")
+            hash(""", "dryRun": true""") shouldNotBe hash("")
         }
 
         "numbers keep every digit" {

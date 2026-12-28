@@ -22,6 +22,16 @@ data class DoorConfig(
     val irisUrl: String? = null,
 )
 
+/** The calls of a workflow's steps. */
+data class CallsConfig(
+    /** How often a read, or a write with a key, may be sent when neither its step nor its operation says. */
+    val defaultRetry: Int = 3,
+) {
+    init {
+        require(defaultRetry > 0) { "automation.calls.defaultRetry must be positive" }
+    }
+}
+
 /** S3.1 `POST /automation/query`: the row limit (default, ceiling) and `table`'s `max_table_rows`. */
 data class QueryConfig(
     val defaultLimit: Int = 1000,
@@ -336,6 +346,8 @@ data class OpsConfig(
     val roles: Set<String> = emptySet(),
     val readerSubjects: Set<String> = emptySet(),
     val importDeployments: Map<String, Set<String>> = emptyMap(),
+    /** Who may pause the service by the route; nobody when it is empty. */
+    val pauseRoles: Set<String> = emptySet(),
 ) {
     init {
         require((roles + readerSubjects + importDeployments.keys).all { it.isNotBlank() && it == it.trim() }) {
@@ -366,6 +378,7 @@ data class OpsConfig(
                                 .joinPath(it),
                         ).toSet()
                 },
+                if (ops.hasPath("pauseRoles")) AutomationConfig.names(ops.getString("pauseRoles")) else emptySet(),
             )
         }
     }
@@ -410,6 +423,7 @@ data class AutomationConfig(
     val engine: EngineConfig = EngineConfig(),
     val ops: OpsConfig = OpsConfig(),
     val workflow: WorkflowConfig = WorkflowConfig(replica = "automation"),
+    val calls: CallsConfig = CallsConfig(),
     /** How many processes serve this ledger together. The chart sets it; a process cannot count the others. */
     val replicas: Int = 1,
 ) {
@@ -531,6 +545,7 @@ data class AutomationConfig(
                 pgSchemas = pgSchemas(env["AUTOMATION_PG_SCHEMAS"] ?: c.optString("pgSchemas")),
                 worldZones = worldZones(env["AUTOMATION_WORLD_ZONES"] ?: c.optString("worldZones")),
                 devRoutes = c.hasPath("devRoutes") && c.getBoolean("devRoutes"),
+                calls = CallsConfig(if (c.hasPath("calls.defaultRetry")) c.getInt("calls.defaultRetry") else 3),
                 query =
                     QueryConfig(
                         defaultLimit = if (c.hasPath("query.defaultLimit")) c.getInt("query.defaultLimit") else 1000,
@@ -670,13 +685,15 @@ data class AutomationConfig(
 
         /** `ops, release-ci` → the set; unset or blank → `ops`. An empty set would let nobody refresh by hand. */
         internal fun refreshRoles(raw: String?): Set<String> =
+            names(raw.orEmpty()).ifEmpty { setOf(AuthConfig.DEFAULT_REFRESH_ROLE) }
+
+        /** Names separated by commas. */
+        internal fun names(raw: String): Set<String> =
             raw
-                .orEmpty()
                 .split(',')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .toSet()
-                .ifEmpty { setOf(AuthConfig.DEFAULT_REFRESH_ROLE) }
 
         /** HOCON's `automation.connections` first, the `TTR_CONN_<NAME>` env over it. */
         private fun connections(

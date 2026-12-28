@@ -232,7 +232,8 @@ Package `org.tatrman.keycloak.auth`. A service-account token for calls to other 
 - `TokenProvider`: `suspend fun getToken(): String`.
 - `KeycloakTokenProvider.create(tokenUrl, clientId, clientSecret, …)` posts the
   `client_credentials` grant to the token URL. Options: timeout, `strictEndpoint` (no redirects),
-  `redactFailureDetails`, an own `SSLContext`. `fromConfig(config, path)` builds the URL from
+  `redactFailureDetails`, an own `SSLContext`. An answer that is not a success throws
+  `TokenEndpointStatusException` with its HTTP `status`. `fromConfig(config, path)` builds the URL from
   `host`, `port`, `protocol` and `realm` and reads `client-id` and `client-secret`.
 - `CachingTokenProvider.create(...)` wraps a provider in a Caffeine cache that renews the token
   before it expires.

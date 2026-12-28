@@ -5,7 +5,6 @@ import com.typesafe.config.Config
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.apache.Apache
-import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.forms.FormDataContent
@@ -32,7 +31,7 @@ class KeycloakTokenProvider private constructor(
     override suspend fun getToken(): String {
         logger.debug("Fetching token from Keycloak at {} for {}", tokenUrl, clientId)
         try {
-            val response: TokenResponse =
+            val answer =
                 httpClient
                     .post(tokenUrl) {
                         contentType(ContentType.Application.FormUrlEncoded)
@@ -45,7 +44,10 @@ class KeycloakTokenProvider private constructor(
                                 },
                             ),
                         )
-                    }.body()
+                    }
+            // Before its body is read: that of an error is no token.
+            if (!answer.status.isSuccess()) throw TokenEndpointStatusException(answer.status.value)
+            val response: TokenResponse = answer.body()
             logger.debug("Successfully fetched token, expires in {} seconds", response.expiresIn)
             return response.accessToken
         } catch (e: Exception) {
@@ -60,7 +62,8 @@ class KeycloakTokenProvider private constructor(
         }
     }
 
-    private class TokenEndpointStatusException(
+    /** The token endpoint answered, with an HTTP [status] other than success. */
+    class TokenEndpointStatusException(
         val status: Int,
     ) : IllegalStateException("Keycloak token endpoint returned HTTP $status")
 
@@ -124,13 +127,6 @@ class KeycloakTokenProvider private constructor(
                         followRedirects = false
                         engine {
                             customizeRequest { setRedirectsEnabled(false) }
-                        }
-                        HttpResponseValidator {
-                            validateResponse { response ->
-                                if (!response.status.isSuccess()) {
-                                    throw TokenEndpointStatusException(response.status.value)
-                                }
-                            }
                         }
                     }
                     install(ContentNegotiation) {

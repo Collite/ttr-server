@@ -18,10 +18,12 @@ data class Workflow(
 )
 
 /** One entry of a step: which run, where in it, and how often it was sent. */
-data class StepCall(
+class StepCall(
     val run: UUID,
     val path: String,
     val attempt: Int,
+    /** What the ledger keeps of the sends that leave with this key; for a step that is [counted][Step.counted]. */
+    val sends: (key: String?) -> Counting = { error("this step's sends are not counted") },
 )
 
 /** A step's answer. A step that throws has no answer: the engine enters it again. */
@@ -38,6 +40,34 @@ sealed interface StepAnswer {
         val message: String,
         override val evaluation: JsonObject? = null,
     ) : StepAnswer
+
+    /**
+     * A write reached its end with an [effect]. With a [failure] the step fails nevertheless. [own] is the number of the last
+     * send of the entry that answers, when it can speak only of its own sends; null when the target said what became of the
+     * write, whoever sent it.
+     */
+    data class Wrote(
+        val effect: String,
+        val detail: JsonObject = JsonObject(emptyMap()),
+        val output: JsonObject? = null,
+        val failure: String? = null,
+        override val evaluation: JsonObject? = null,
+        val own: Int? = null,
+    ) : StepAnswer
+
+    /** Nothing of a write was started: the step fails, and there is no effect. [own] as at [Wrote]. */
+    data class NotSent(
+        val message: String,
+        override val evaluation: JsonObject? = null,
+        val own: Int? = null,
+    ) : StepAnswer
+
+    /** The ledger has given the step its end meanwhile, by the run's seal or the gate; nothing is left to write. */
+    data class Settled(
+        val outcome: String,
+    ) : StepAnswer {
+        override val evaluation: JsonObject? get() = null
+    }
 }
 
 /** What the text says of an end: the `return` or the `fail` behind it. */
@@ -61,6 +91,8 @@ class Step(
     val write: Boolean,
     val retryable: Boolean = !write,
     val operation: String? = null,
+    /** The step counts each of its sends before it leaves. Otherwise every entry into it counts as one. */
+    val counted: Boolean = false,
     val perform: (StepCall) -> StepAnswer,
 ) {
     init {

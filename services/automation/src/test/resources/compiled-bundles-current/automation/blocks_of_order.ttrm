@@ -1,0 +1,16 @@
+// What a workflow over a whole order reads: the blocks that still hold it.
+package hartland.automation
+import hartland.queries.*
+model automation
+
+def schema order_key     { columns: [def column order_number { type: int }] }
+def schema order_blocks  { columns: [def column block_id { type: int }, def column block_type { type: text }] }
+
+def operation read_blocks_of_order {
+    kind: query,
+    write: false,
+    request: order_key,
+    response: order_blocks,
+    query: active_order_blocks,
+    timeout: 10 seconds
+}

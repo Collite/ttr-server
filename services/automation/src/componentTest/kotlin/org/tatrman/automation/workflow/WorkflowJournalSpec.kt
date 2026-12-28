@@ -50,7 +50,9 @@ class WorkflowJournalSpec :
         )
 
         fun WorkflowRig.sections(run: UUID) =
-            rows("SELECT section FROM automation.run_protocol WHERE run = ? ORDER BY at, seq", run) { it.getString(1) }
+            rows("SELECT section FROM automation.run_protocol WHERE run = ? ORDER BY at, seq, section", run) {
+                it.getString(1)
+            }
 
         fun failure(result: JsonObject) = result.getValue("failure").jsonObject
 
@@ -293,8 +295,10 @@ class WorkflowJournalSpec :
                 result.containsKey("returned") shouldBe false
                 calls.shouldBeEmpty()
                 it.rows(
-                    "SELECT concat_ws(' ', section, seq, payload ->> 'step') FROM automation.run_protocol ORDER BY at, seq",
-                ) { r -> r.getString(1) } shouldContainExactly listOf("request 1", "step 1 a", "step 2 b", "result 1")
+                    "SELECT concat_ws(' ', section, seq, payload ->> 'step') FROM automation.run_protocol " +
+                        "ORDER BY at, seq, section",
+                ) { r -> r.getString(1) } shouldContainExactly
+                    listOf("admission 1", "request 1", "step 1 a", "step 2 b", "result 1")
             }
         }
 
@@ -358,7 +362,7 @@ class WorkflowJournalSpec :
                     it.engineIsEmpty()
                     it.result(run) shouldBe result
                     it.journal(run) shouldContainExactly listOf("a started - 1")
-                    it.sections(run) shouldContainExactly listOf("request", "result")
+                    it.sections(run) shouldContainExactly listOf("admission", "request", "result")
                 } finally {
                     go.countDown()
                 }
@@ -370,14 +374,14 @@ class WorkflowJournalSpec :
                 it.engine.deploy(it.workflows.all().single())
                 val run = it.request("r")
                 val step = read()
-                val journal = Journal(it.db, "replica-0")
+                val journal = Journal(it.db, "replica-0", it.pause)
                 journal.enter(run, "a", step, "instance") shouldBe Entry.Perform(1)
                 journal.enter(run, "a", step, "instance") shouldBe Entry.Perform(2)
                 journal.finish(run, "a", step, 2, StepAnswer.Done(JsonObject(mapOf("rows" to JsonPrimitive(3)))))
                 journal.finish(run, "a", step, 1, StepAnswer.Failed("no such order"))
                 it.journal(run) shouldContainExactly listOf("a finished ok - 2")
                 it.rows("SELECT output ->> 'rows' FROM automation.effects") { r -> r.getString(1) } shouldBe listOf("3")
-                it.sections(run) shouldContainExactly listOf("request", "step")
+                it.sections(run) shouldContainExactly listOf("admission", "request", "step")
             }
         }
 

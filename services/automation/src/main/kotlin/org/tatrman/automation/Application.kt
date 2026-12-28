@@ -20,6 +20,7 @@ import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.api.descriptorRoutes
 import org.tatrman.automation.api.healthRoutes
 import org.tatrman.automation.api.installAutomationErrors
+import org.tatrman.automation.api.pauseRoutes
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.launchPreviewEviction
 import org.tatrman.automation.bundle.Bundles
@@ -37,6 +38,7 @@ import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.ServiceTokens
+import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.api.opsRoutes
 import org.tatrman.automation.api.runImportRoutes
@@ -46,12 +48,15 @@ import org.tatrman.automation.api.refusingWhile
 import org.tatrman.automation.api.requestRoutes
 import org.tatrman.automation.workflow.Admission
 import org.tatrman.automation.workflow.AdmissionRefusals
+import org.tatrman.automation.workflow.CallDefaults
+import org.tatrman.automation.workflow.Performers
+import org.tatrman.automation.workflow.QueryCall
 import org.tatrman.automation.workflow.ServedAdmission
 import org.tatrman.automation.workflow.ServedWorkflows
-import org.tatrman.automation.workflow.ValuePerformers
-import org.tatrman.automation.workflow.Workflows
+import org.tatrman.automation.workflow.ServicePerformers
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.WorkflowRuns
+import org.tatrman.automation.workflow.Workflows
 import org.tatrman.automation.workflow.workflows
 import org.tatrman.automation.runner.GrpcQueryRun
 import org.tatrman.automation.api.devRoutes
@@ -112,7 +117,7 @@ fun main() = serve(ConfigFactory.load())
 
 fun serve(
     config: Config,
-    workflowsOf: (Bundles) -> Workflows = ::servedWorkflows,
+    workflowsOf: (Bundles, Performers) -> Workflows = ::ServedWorkflows,
     admissionOf: (Admission) -> Admission = { it },
 ) {
     // Ktor's own hook closes the port first. Here it stays open until the steps in flight have ended: a client that still
@@ -153,7 +158,7 @@ val Draining = EventDefinition<Application>()
  */
 fun Application.module(
     config: Config,
-    workflowsOf: (Bundles) -> Workflows = ::servedWorkflows,
+    workflowsOf: (Bundles, Performers) -> Workflows = ::ServedWorkflows,
     admissionOf: (Admission) -> Admission = { it },
     loaderOf: (AutomationConfig, Clock) -> BundleLoader = ::bundleLoader,
 ) {
@@ -227,7 +232,8 @@ fun Application.module(
             previewAuthority = previewAuthority,
             refreshRoles = automation.auth.refreshRoles,
         )
-    val sources = LedgerHealthSources(ledger, automation, bundles)
+    val pause = Pause(db.getDataSource(), automation.paused)
+    val sources = LedgerHealthSources(ledger, pause, bundles)
 
     if (automation.auth.audience == null) {
         log.warn(
@@ -247,9 +253,21 @@ fun Application.module(
     val metadataStatus = GrpcMetadataStatus(automation.door.metadataUrl)
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
     val query = GrpcQueryRun(automation.door.queryUrl)
-    val workflows = workflowsOf(bundles)
+    val door = QueryDoor(query, automation.door.routes.toMap(), tokens, automation.door.writeRoutes)
+    val performers =
+        ServicePerformers(
+            QueryCall(
+                door,
+                automation.door.routes.keys
+                    .toSet(),
+                staging,
+                automation.query.maxLimit,
+            ),
+            CallDefaults(automation.calls.defaultRetry, automation.workflow.longestStep),
+        )
+    val workflows = workflowsOf(bundles, performers)
     // It stops the start when the database does not suit it.
-    workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow)
+    workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow, pause)
     val draining = AtomicBoolean()
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
@@ -277,7 +295,7 @@ fun Application.module(
     }
     workflowEngine.start()
     val served = { bundles.served }
-    val admission = admissionOf(ServedAdmission(served, ValuePerformers, ledgerBundles, callers))
+    val admission = admissionOf(ServedAdmission(served, performers, ledgerBundles, callers))
     val workflowRuns =
         WorkflowRuns(admission, workflowEngine, db.getDataSource(), automation.workflow.defaultDeadline)
     val refusals = AdmissionRefusals(db.getDataSource())
@@ -285,13 +303,12 @@ fun Application.module(
     val queryStep =
         QueryStep(
             served,
-            QueryDoor(query, automation.door.routes.toMap(), tokens, automation.door.writeRoutes),
+            door,
             automation.door.irisUrl?.let { IrisGolem(it) } ?: NoGolem,
             ledger,
             tokens,
             automation.door.routes.keys
                 .toSet(),
-            { automation.paused },
             QueryLimits(
                 automation.query.defaultLimit,
                 automation.query.maxLimit,
@@ -328,8 +345,9 @@ fun Application.module(
             followingBundle(bundles)
             durableRunRoutes(RunStatusReader(ledger), ProtocolRecorder(ledger), automation.budgets.displayRows)
             devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
-            queryRoutes(queryStep, served, ledger)
-            requestRoutes(workflowRuns)
+            queryRoutes(queryStep, served, ledger, pause::holds)
+            requestRoutes(workflowRuns, pause::holds)
+            pauseRoutes(pause, automation.ops.pauseRoles)
             opsRoutes(automation.ops)
             runImportRoutes(automation.ops, bundles, ledger)
             descriptorRoutes(
@@ -339,7 +357,7 @@ fun Application.module(
                     approvals = ledgerBundles,
                     tokens = tokens,
                     metadata = MetadataHandshake(metadataStatus, automation.bundleGit.metadataSource),
-                    paused = { automation.paused },
+                    paused = pause::holds,
                     refreshRoles = automation.auth.refreshRoles,
                     deploymentDefinitions =
                         automation.engine.url?.let {
@@ -369,8 +387,6 @@ fun Application.module(
         }
     }
 }
-
-private fun servedWorkflows(bundles: Bundles) = ServedWorkflows(bundles)
 
 private fun bundleLoader(
     automation: AutomationConfig,
@@ -416,7 +432,7 @@ private suspend fun refreshQuietly(refresh: suspend () -> Unit) {
 /** The health report's reads, over the ledger and the bundle registry. */
 private class LedgerHealthSources(
     private val ledger: Ledger,
-    private val automation: AutomationConfig,
+    private val pause: Pause,
     private val bundles: Bundles,
 ) : HealthSources {
     override fun dbReachable(): Boolean = ledger.ping()
@@ -432,5 +448,7 @@ private class LedgerHealthSources(
 
     override fun refreshFailed(): Boolean = bundles.refreshFailed
 
-    override fun paused(): Boolean = automation.paused
+    override fun paused(): Boolean = pause.holds()
+
+    override fun pausedByInstallation(): Boolean = pause.static
 }

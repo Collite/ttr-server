@@ -130,7 +130,6 @@ class QueryStep(
     private val ledger: Ledger,
     private val tokens: ServiceTokens,
     private val doorRoutes: Set<String>,
-    private val paused: () -> Boolean,
     private val limits: QueryLimits = QueryLimits(),
     private val clock: Clock = Clock.systemUTC(),
     private val attempts: AdHocTelemetry? = null,
@@ -139,7 +138,6 @@ class QueryStep(
         request: QueryRequest,
         caller: Caller,
     ): QueryOutcome {
-        if (paused()) throw AutomationException(ErrorCode.PAUSED, "automation is paused")
         val lanes = listOfNotNull(request.query, request.statement, request.golem)
         if (lanes.size != 1) statement("name exactly one of query, statement or golem")
         if (request.asOf != null && request.asOf != "now") {
@@ -464,10 +462,8 @@ class QueryStep(
         request: QueryRequest,
     ): Lane {
         request.query?.let { name ->
-            val query = named(bundle, name)
-            if (!query.sourceLanguage.equals("sql", ignoreCase = true)) {
-                statement("query ${query.qname.dotted()} is ${query.sourceLanguage}, not SQL over entities")
-            }
+            val query = ModelQueries.named(bundle, name)
+            ModelQueries.unreadable(query)?.let { statement(it) }
             return Lane.Sql(
                 AdHocLane.QUERY,
                 query.qname.dotted(),
@@ -498,21 +494,6 @@ class QueryStep(
                 (value as? JsonPrimitive)?.contentOrNull ?: value.toString()
             }
         return Lane.Golem(golem.agent, question)
-    }
-
-    private fun named(
-        bundle: Bundle,
-        name: String,
-    ): Query {
-        val queries = bundle.model.queries.values
-        return queries.singleOrNull { it.qname.dotted() == name }
-            ?: queries.filter { it.qname.name == name }.let { found ->
-                when (found.size) {
-                    1 -> found.single()
-                    0 -> throw AutomationException(ErrorCode.QUERY, "no query $name is served")
-                    else -> statement("query $name is ambiguous: ${found.map { it.qname.dotted() }.sorted()}")
-                }
-            }
     }
 
     /** Binds the request's parameters to the query's declared ones; a declared default fills an omitted value. */

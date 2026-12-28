@@ -20,6 +20,7 @@ import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowBundles.declare
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.ledger.LedgerBundles
 import shared.libs.db.common.DatabaseConnection
 import java.nio.file.Path
@@ -197,6 +198,39 @@ class ValueStepsSpec :
                         (got - "rate" - "inverse") shouldBe (expected - "rate" - "inverse")
                     }
                 }
+            }
+        }
+
+        "a computed float reaches the next step and the result unchanged, and a decimal stays exact" {
+            dir.toFile().deleteRecursively()
+            dir = WorkflowBundles.compiledNow()
+            served { r ->
+                for (rate in listOf(0.1, 2.0, 1e300)) {
+                    val key = """{"rate": $rate, "divisor": 1e40, "amount": 1234567890.05}"""
+                    val run = r.ask("rate_steps", key, "rate-$rate")
+                    val result = r.rig.sealed(run)
+                    withClue("$rate: $result") {
+                        result.text("status") shouldBe "done"
+                        val got = result.getValue("returned").jsonObject
+                        got.text("share").toDouble() shouldBe rate / 3
+                        got.text("copied") shouldBe got.text("share")
+                        got.text("small").toDouble() shouldBe rate / 1e40
+                        got.text("raised").toDouble() shouldBe rate / 1e40 * 1e40
+                        got.text("kept") shouldBe "617283945.025"
+                        r.output(run, "copied").text("copied") shouldBe r.output(run, "share").text("share")
+                    }
+                }
+            }
+        }
+
+        "a number of the request that no float holds fails the step that reads it" {
+            dir.toFile().deleteRecursively()
+            dir = WorkflowBundles.compiledNow()
+            served { r ->
+                val result = r.sealed("rate_steps", """{"rate": 1e309, "divisor": 2, "amount": 1}""")
+                result.text("status") shouldBe "failed"
+                result.getValue("failure").jsonObject.text("message") shouldBe
+                    "request.rate cannot be read: it is beyond what a float holds"
             }
         }
 
@@ -475,7 +509,8 @@ object ServingProcess {
                 LedgerBundles(),
                 deploy = { bundle -> bundle.workflows().forEach(engine::deploy) },
             )
-        engine = WorkflowEngine(db, service, ServedWorkflows(bundles, ValuePerformers), WorkflowConfig(name))
+        engine =
+            WorkflowEngine(db, service, ServedWorkflows(bundles, ValuePerformers), WorkflowConfig(name), Pause(service))
         runBlocking { bundles.refresh() }
         engine.start()
         Thread.sleep(Long.MAX_VALUE)

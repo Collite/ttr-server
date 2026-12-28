@@ -39,6 +39,21 @@ outside this repo could notice is in.
   longer `commit_outcome_unknown`.
 - **`charon`: when Redis has let a command wait for its whole time limit, later moves with Redis are refused after about a
   second** with `endpoint_unavailable`, until it answers again. Before, each waited for the whole limit.
+- **`automation`, `metadata`, `resolver`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.1.** A model may now
+  have a deployment of a recipe (`recipe:`), a grant whose `as` is `caller` or `on_behalf_of`, and a `golem` operation without
+  `response`; an older `automation` refuses a commit with any of them. **Update the services before such a model.** A recipe's
+  deployment loads with a warning and cannot be asked for yet (`404 workflow_unknown`), and a workflow that asks an agent is
+  still answered `501 workflow_not_supported`.
+- **`automation`: a grant opens every way a deployment runs.** A deployment that runs as its `caller` or `on_behalf_of` a user
+  answered `403 no_grant` to everybody. It can now be asked for by whom a grant with the same `as` names; nothing runs without
+  a grant.
+- **`automation`: a computed float is read unchanged by the steps after it.** One with 16 or 17 digits could change in its last
+  digit, and a very small or very large one failed the step that read it. This holds for bundles of compiler 0.23.1 and
+  later; one of 0.23.0 does not say which number is a float and is read as before. Decimals stay exact.
+- **`automation`: a workflow with a value whose declaration cannot be read is not run.** An unknown type, or digits that no
+  decimal can have, such as 40 after the point, loaded without a word, and the run failed, at the worst after its writes.
+  Now the load names the field in its warnings, and a request for the workflow, or for one that runs it, is answered
+  `501 workflow_not_supported` with the field in `detail`.
 - **`automation`: a workflow of `let`, `if`, `switch`, `return` and `fail` runs.** It is admitted when all of its steps are
   of these kinds and read single values. The result has the mapped values in `returned`, or the `fail`'s message. A decimal
   is rounded by the type the text gives it. More in the
@@ -52,11 +67,48 @@ outside this repo could notice is in.
   decimal, whatever its value.
 - **`automation`: a key it does not know in a declared request or result no longer stops the workflow.** It is passed over and
   named in the warnings of the load.
+- **`automation`: a workflow can call an operation of the kind `query`.** The query runs with the step's values bound, as the
+  identity the run was admitted with. Its rows are staged as one set; no later step can read a set yet. A call that got no
+  answer is sent again, up to `retry` times or the new `calls.defaultRetry` (3), inside the step's time-out. More in the
+  [reference](docs/reference/units/automation.md#calls). **Update with all replicas stopped (`Recreate`)**, or send no such
+  request until the last old replica is gone: one that takes the step of such a run fails the run.
+- **`automation`: the codes `identity-unavailable` and `identity-refused`** say that a query was not asked: the identity provider
+  could not be reached (HTTP 429 and every 5xx too), or it gave no token. Until now `POST /automation/query` said
+  `invalid-result` for both. The time of a query now covers the fetch of the token.
+- **`keycloak-auth`: without `strictEndpoint` too, the client now throws the HTTP status of an error answer**, as
+  `KeycloakTokenProvider.TokenEndpointStatusException`, a new public type. Until now the body was read as a token: for a real
+  error that failed too, with an exception about its JSON; an error that carried `access_token` and `expires_in` was taken
+  for a token, and `CachingTokenProvider` kept it. No signature changes.
+- **`automation`: a request can ask for a dry run with `dryRun: true`.** Reads are made and every write is `skipped`. A
+  deployment with `dry_run` stays dry whatever the request says. Until now the field was refused with `400`.
+- **`automation`: a commit with a call that is answered later (`mode: async`) is refused at the refresh**, and so is one with a
+  `retry` that is neither `none` nor a number above zero. Until now it was loaded, and its requests were answered `501`.
+- **`automation`: a write's answer that comes after its run was sealed is kept** in the run's protocol, in the new section
+  `addendum`. The update brings one migration, `V22`.
 - **`automation`: outputs kept in a staging store have an expiry and a largest size.** What is written to `redis` goes by
   itself after `staging.expiryHours` (72). **With `redis` the service does not start when `retention.stagingHours` is as long or
   longer**: where you set that to 72 or more, set the new value higher with the update. An output over
   `staging.maxOutputBytes` (16 MiB) fails its step. The chart has both as `automation.staging.expiryHours` and
   `automation.staging.maxOutputBytes`.
+- **`automation`: an operator can pause the service while it runs**, for every replica at once, with `PUT /automation/pause`; `GET`
+  says who paused it, when and why. Both need a role in the new `ops.pauseRoles` (`AUTOMATION_OPS_PAUSE_ROLES`, in the chart
+  `automation.ops.pauseRoles`), which is empty by default: then nobody may. It needs `auth.audience`. More in the
+  [reference](docs/reference/units/automation.md#the-pause).
+- **`automation`: a paused service refuses `POST /automation/requests` too, and holds the writes of running workflows.** A run that reaches
+  a write ends `failed` with the new kind `paused`. Until now `AUTOMATION_PAUSED` refused queries only. `503 paused` now has
+  `Retry-After: 30` and is answered before the token is checked.
+- **`automation`: a run that its deadline ends between two sends of a write says what became of them**: no effect when none of them
+  left, `why: no_answer` when an answer was lost. The update brings one migration, `V23`, which changes `automation.effects`. **Update
+  with no older replica running (`Recreate`).** Under `RollingUpdate` the migration can wait behind a workflow step in flight on an
+  older replica, and a write that was done can then read `done_not_confirmed`; an older replica also does not know the pause and holds
+  no write. **Stay on `Recreate` for later updates too**, until the changelog says that a rolling update is supported.
+- **`automation`: a client can cancel its workflow run and read it by its own request id.** `POST
+  /automation/requests/{runId}/cancel` or `POST /automation/requests/cancel?requestId=<id>`: once it is answered no write of the run
+  starts, and the run ends `failed` with the new kind `cancelled`. A write already sent is not recalled; the result says what became
+  of it. `GET /automation/requests?requestId=<id>` answers as the read by run id. More in the
+  [reference](docs/reference/units/automation.md#the-cancel). An older replica does not know the cancel and goes on writing.
+- **`automation`: the protocol of a workflow run says who was admitted**, by which grant and under which settings, in the new section
+  `admission`. The update brings one migration, `V24`.
 - **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
   first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
   itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and

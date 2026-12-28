@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.journal
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.workflow.Counting
+import org.tatrman.automation.workflow.Leave
+import org.tatrman.automation.workflow.SoFar
 import org.tatrman.automation.workflow.Step
 import org.tatrman.automation.workflow.StepAnswer
 import java.sql.Connection
+import java.time.Duration
 import java.util.UUID
 import javax.sql.DataSource
 
@@ -32,22 +34,34 @@ sealed interface Entry {
     ) : Entry
 }
 
-/** The run's row, locked: whether it is sealed, and whether its deadline has passed by the database's clock. */
+/** The run's row, locked: whether it is sealed or cancelled, and whether its deadline has passed by the database's clock. */
 internal data class LockedRun(
     val sealed: Boolean,
     val late: Boolean,
+    val dry: Boolean,
+    /** Its caller has asked for its end. */
+    val cancelled: Boolean,
+    /** What is left until the deadline; null for a run without one. */
+    val rest: Duration?,
 )
 
 internal fun lockRun(
     c: Connection,
     run: UUID,
-): LockedRun =
-    c
+): LockedRun {
+    // The clock is read by a statement of its own: one that waits for the lock may have read it before the wait.
+    c.query("SELECT 1 FROM automation.runs WHERE id = ? FOR UPDATE", run) {}
+    return c
         .query(
-            "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline FROM automation.runs WHERE id = ? FOR UPDATE",
+            "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline, dry_run, " +
+                "floor(extract(epoch FROM deadline - clock_timestamp()) * 1000)::text, " +
+                "cancel_requested_at IS NOT NULL FROM automation.runs WHERE id = ?",
             run,
-        ) { LockedRun(it.getBoolean(1), it.getBoolean(2)) }
-        .single()
+        ) {
+            val rest = it.getString(4)?.let { left -> Duration.ofMillis(left.toLong()) }
+            LockedRun(it.getBoolean(1), it.getBoolean(2), it.getBoolean(3), it.getBoolean(5), rest)
+        }.single()
+}
 
 /** One entry of a workflow run's protocol; the caller holds the run's row. */
 internal fun protocol(
@@ -75,8 +89,10 @@ internal fun protocol(
 class Journal(
     private val db: DataSource,
     private val replica: String,
+    pause: Pause,
 ) {
     private val log = LoggerFactory.getLogger(Journal::class.java)
+    private val gate = Gate(pause)
 
     fun enter(
         run: UUID,
@@ -90,73 +106,287 @@ class Journal(
             when {
                 state.sealed -> Entry.Answered(OUTCOME_FAILED)
                 row != null && row.state != "started" -> Entry.Answered(row.outcome ?: OUTCOME_FAILED, row.output)
-                state.late -> notPerformed(c, run, path, step, instance, row)
-                row == null -> {
-                    insert(c, run, path, step, instance, "started")
-                    Entry.Perform(1)
-                }
-                step.retryable -> {
-                    c.exec(
-                        "UPDATE automation.effects SET attempt = attempt + 1, replica = ? WHERE run_id = ? AND step_path = ?",
-                        replica,
-                        run,
-                        path,
-                    )
-                    Entry.Perform(row.attempt + 1)
-                }
                 else -> {
-                    notConfirmed(c, run, path, row, OUTCOME_OK)
-                    stepEntry(c, run, path, step, row.attempt, OUTCOME_OK)
-                    Entry.Answered(OUTCOME_OK)
+                    // A step that counts its sends asks again before each of them, and knows then whether one is left.
+                    val leaves = step.write && (row == null || !step.counted && step.retryable)
+                    val held = gate.holds(c, state, leaves)
+                    held?.let { notPerformed(c, run, path, step, instance, row, it) }
+                        ?: begin(c, run, path, step, instance, state, row)
                 }
             }
         }
 
-    /** The step's answer. A row is finished at most once, and a sealed run changes no more. */
+    private fun begin(
+        c: Connection,
+        run: UUID,
+        path: String,
+        step: Step,
+        instance: String,
+        state: LockedRun,
+        row: Row?,
+    ): Entry =
+        when {
+            state.dry && step.write -> skipped(c, run, path, step, instance)
+            row == null -> {
+                insert(c, run, path, step, instance, "started")
+                Entry.Perform(step.firstAttempt)
+            }
+            // Of a step that counts its sends, a row without one says that nothing has left yet.
+            step.retryable || row.attempt == 0 -> {
+                val more = if (step.counted) 0 else 1
+                c.exec(
+                    "UPDATE automation.effects SET attempt = attempt + ?, replica = ? WHERE run_id = ? AND step_path = ?",
+                    more,
+                    replica,
+                    run,
+                    path,
+                )
+                Entry.Perform(row.attempt + more)
+            }
+            else -> {
+                notConfirmed(c, run, path, why(row.whyUnconfirmed), OUTCOME_OK)
+                stepEntry(c, run, path, row.attempt, OUTCOME_OK)
+                Entry.Answered(OUTCOME_OK)
+            }
+        }
+
+    /**
+     * Counts a send of a step before it leaves, and keeps the [key] it leaves with. Nothing leaves for a run that is sealed,
+     * for one that the [gate] holds, or when [limit] sends have left already. A write that is held is one that may have run, or
+     * one that never left, by what the row says of its sends ([met]).
+     */
+    fun leave(
+        run: UUID,
+        path: String,
+        step: Step,
+        key: String?,
+        limit: Int?,
+        so: SoFar,
+    ): Leave =
+        db.readCommitted { c ->
+            val state = lockRun(c, run)
+            val row = checkNotNull(row(c, run, path)) { "the step $path was not entered" }
+            if (state.sealed) return@readCommitted Leave.Over(OUTCOME_FAILED)
+            if (row.state != "started") return@readCommitted Leave.Over(row.outcome ?: OUTCOME_FAILED)
+            // A write that would not leave anyway ends without the pause.
+            val spent = limit != null && row.attempt >= limit
+            val held = gate.holds(c, state, leaves = step.write && !spent)
+            when {
+                // Another entry has sent after this one, and is the one to say what became of the write.
+                held != null && so.last in 1..<row.attempt -> Leave.NoneLeft(row.attempt, row.whyUnconfirmed)
+                held != null -> {
+                    notPerformed(c, run, path, step, "", row, held, so.met)
+                    Leave.Over(OUTCOME_FAILED)
+                }
+                spent -> Leave.NoneLeft(row.attempt, row.whyUnconfirmed)
+                else -> {
+                    c.exec(
+                        "UPDATE automation.effects SET attempt = attempt + 1, idempotency_key = ? " +
+                            "WHERE run_id = ? AND step_path = ?",
+                        key,
+                        run,
+                        path,
+                    )
+                    Leave.Go(row.attempt + 1, row.whyUnconfirmed, state.rest)
+                }
+            }
+        }
+
+    /** The sends of one entry into a step, which leave with this [key]. */
+    fun sends(
+        run: UUID,
+        path: String,
+        step: Step,
+        key: String?,
+    ) = object : Counting {
+        override fun leave(
+            limit: Int?,
+            so: SoFar,
+        ) = leave(run, path, step, key, limit, so)
+
+        override fun met(
+            attempt: Int,
+            answer: StepAnswer,
+        ) {
+            met(run, path, step, attempt, answer)
+        }
+    }
+
+    /**
+     * What send [attempt] of a write met when another may follow. It is written before the entry waits for that one: whoever
+     * ends the run meanwhile has only the row to go by. An answer that comes after the end is kept beside it.
+     */
+    fun met(
+        run: UUID,
+        path: String,
+        step: Step,
+        attempt: Int,
+        answer: StepAnswer,
+    ) = db.readCommitted { c ->
+        val sealed = lockRun(c, run).sealed
+        val row = checkNotNull(row(c, run, path)) { "the step $path was not entered" }
+        if (sealed || row.state != "started") {
+            aside(c, run, path, step, attempt, end(step, answer), answer.evaluation, sealed)
+        } else {
+            c.exec(
+                "UPDATE automation.effects SET sends = ?::jsonb WHERE run_id = ? AND step_path = ?",
+                row.sends
+                    .after(attempt, answer)
+                    .json()
+                    .toString(),
+                run,
+                path,
+            )
+        }
+    }
+
+    /** How a row ends by its step's answer. */
+    private class End(
+        val state: String,
+        val outcome: String,
+        val effect: String? = null,
+        val detail: JsonObject? = null,
+        val output: JsonObject? = null,
+        val error: String? = null,
+    )
+
+    private fun end(
+        step: Step,
+        answer: StepAnswer,
+    ): End =
+        when (answer) {
+            is StepAnswer.Done ->
+                End("finished", OUTCOME_OK, if (step.write) CONFIRMED else null, output = answer.output)
+            is StepAnswer.Failed ->
+                if (step.write) {
+                    End("not_confirmed", OUTCOME_FAILED, NOT_CONFIRMED, why("target_error"), error = answer.message)
+                } else {
+                    End("failed", OUTCOME_FAILED, error = answer.message)
+                }
+            is StepAnswer.Wrote ->
+                End(
+                    if (answer.effect == NOT_CONFIRMED) "not_confirmed" else "finished",
+                    if (answer.failure == null) OUTCOME_OK else OUTCOME_FAILED,
+                    answer.effect,
+                    answer.detail,
+                    answer.output,
+                    answer.failure,
+                )
+            is StepAnswer.NotSent -> End("not_sent", OUTCOME_FAILED, error = answer.message)
+            is StepAnswer.Settled -> error("the ledger has given this step its end")
+        }
+
+    /**
+     * The step's answer, and its outcome for the engine. A row is finished at most once, and a sealed run changes no more.
+     * When another entry has finished the row, the engine goes on by that end, and what a write answered here is kept beside
+     * it. Null when another entry has sent the write after this one, which can speak only of its own sends: the row stays
+     * as it is, and the step is the other entry's to end.
+     */
     fun finish(
         run: UUID,
         path: String,
         step: Step,
         attempt: Int,
         answer: StepAnswer,
-    ): String {
-        val outcome = if (answer is StepAnswer.Done) OUTCOME_OK else OUTCOME_FAILED
-        val state =
-            when {
-                answer is StepAnswer.Done -> "finished"
-                step.write -> "not_confirmed"
-                else -> "failed"
-            }
-        val effect =
-            when {
-                !step.write -> null
-                answer is StepAnswer.Done -> CONFIRMED
-                else -> NOT_CONFIRMED
-            }
-        val detail = if (effect == NOT_CONFIRMED) why("target_error") else null
-        db.readCommitted { c ->
+    ): String? {
+        if (answer is StepAnswer.Settled) return answer.outcome
+        val own = (answer as? StepAnswer.Wrote)?.own ?: (answer as? StepAnswer.NotSent)?.own
+        val end = end(step, answer)
+        return db.readCommitted { c ->
             if (lockRun(c, run).sealed) {
                 log.info("run {}: the answer of step {} came after the run was sealed", run, path)
-                return@readCommitted
+                if (step.write) {
+                    aside(
+                        c,
+                        run,
+                        path,
+                        step,
+                        own ?: count(c, run, path, step, attempt),
+                        end,
+                        answer.evaluation,
+                        sealed = true,
+                    )
+                }
+                return@readCommitted end.outcome
+            }
+            if (step.write && own != null) {
+                val row = checkNotNull(row(c, run, path)) { "the step $path was not entered" }
+                if (row.state == "started" && row.attempt > own) {
+                    aside(c, run, path, step, own, end, answer.evaluation, sealed = false)
+                    return@readCommitted null
+                }
             }
             val finished =
                 c.exec(
                     "UPDATE automation.effects SET state = ?, outcome = ?, effect = ?, effect_detail = ?::jsonb, " +
                         "output = ?::jsonb, error = ?, finished_at = clock_timestamp() " +
                         "WHERE run_id = ? AND step_path = ? AND state = 'started'",
-                    state,
-                    outcome,
-                    effect,
-                    detail?.toString(),
-                    (answer as? StepAnswer.Done)?.output?.toString(),
-                    (answer as? StepAnswer.Failed)?.message?.let(::storable),
+                    end.state,
+                    end.outcome,
+                    end.effect,
+                    end.detail?.toString(),
+                    end.output?.toString(),
+                    end.error?.let(::storable),
                     run,
                     path,
                 )
-            if (finished == 1) stepEntry(c, run, path, step, attempt, outcome, answer.evaluation)
+            if (finished == 1) {
+                stepEntry(c, run, path, count(c, run, path, step, attempt), end.outcome, answer.evaluation)
+                return@readCommitted end.outcome
+            }
+            log.info("run {}: the answer of step {} came after the step had its end", run, path)
+            if (step.write) {
+                aside(
+                    c,
+                    run,
+                    path,
+                    step,
+                    own ?: count(c, run, path, step, attempt),
+                    end,
+                    answer.evaluation,
+                    sealed = false,
+                )
+            }
+            row(c, run, path)?.outcome ?: end.outcome
         }
-        return outcome
     }
+
+    /** The sends of the step so far; [attempt] for a step that does not count them itself. */
+    private fun count(
+        c: Connection,
+        run: UUID,
+        path: String,
+        step: Step,
+        attempt: Int,
+    ): Int = if (step.counted) checkNotNull(row(c, run, path)).attempt else attempt
+
+    /** The row stays as it is, and so does a result; whoever looks into the write finds here what became of it. */
+    private fun aside(
+        c: Connection,
+        run: UUID,
+        path: String,
+        step: Step,
+        attempt: Int,
+        end: End,
+        evaluation: JsonObject?,
+        sealed: Boolean,
+    ) = protocol(
+        c,
+        run,
+        if (sealed) "addendum" else "step",
+        buildJsonObject {
+            put("what", if (sealed) "late_answer" else "other_entry")
+            put("step", path)
+            put("attempt", attempt)
+            step.operation?.let { put("operation", it) }
+            put("state", end.state)
+            end.effect?.let { put("effect", it) }
+            end.detail?.let { put("detail", it) }
+            end.output?.let { put("output", it) }
+            end.error?.let { put("error", storable(it)) }
+            evaluation?.forEach { (name, value) -> put(name, value) }
+        },
+    )
 
     /** An exception on its way to the engine, which enters the step again when the job's lock has lapsed. */
     fun broke(
@@ -174,7 +404,26 @@ class Journal(
         }
     }
 
-    /** The deadline has passed: nothing starts, and nothing already started is sent again. */
+    /** A dry run sends no write: its step succeeds, and the steps after it say that it was skipped. */
+    private fun skipped(
+        c: Connection,
+        run: UUID,
+        path: String,
+        step: Step,
+        instance: String,
+    ): Entry {
+        insert(c, run, path, step, instance, "skipped")
+        c.exec(
+            "UPDATE automation.effects SET attempt = 0, outcome = '$OUTCOME_OK', effect = '$SKIPPED', " +
+                "finished_at = clock_timestamp() WHERE run_id = ? AND step_path = ?",
+            run,
+            path,
+        )
+        stepEntry(c, run, path, 0, OUTCOME_OK)
+        return Entry.Answered(OUTCOME_OK)
+    }
+
+    /** The gate is closed: nothing starts, and nothing already started is sent again. [met] is for the protocol. */
     private fun notPerformed(
         c: Connection,
         run: UUID,
@@ -182,10 +431,15 @@ class Journal(
         step: Step,
         instance: String,
         row: Row?,
+        cause: Cause,
+        met: JsonObject? = null,
     ): Entry {
+        val unknown = row?.let { it.unconfirmed(it.whyUnconfirmed) }
         when {
             row == null -> insert(c, run, path, step, instance, "held")
-            step.write -> notConfirmed(c, run, path, row, OUTCOME_FAILED)
+            row.attempt == 0 || step.write && unknown == null ->
+                c.exec("UPDATE automation.effects SET state = 'held' WHERE run_id = ? AND step_path = ?", run, path)
+            step.write -> notConfirmed(c, run, path, checkNotNull(unknown), OUTCOME_FAILED)
             else ->
                 c.exec(
                     "UPDATE automation.effects SET state = 'failed' WHERE run_id = ? AND step_path = ?",
@@ -194,12 +448,13 @@ class Journal(
                 )
         }
         c.exec(
-            "UPDATE automation.effects SET held_by = 'deadline', outcome = '$OUTCOME_FAILED', " +
+            "UPDATE automation.effects SET held_by = ?, outcome = '$OUTCOME_FAILED', " +
                 "finished_at = clock_timestamp() WHERE run_id = ? AND step_path = ?",
+            cause.heldBy,
             run,
             path,
         )
-        stepEntry(c, run, path, step, row?.attempt ?: 1, OUTCOME_FAILED)
+        stepEntry(c, run, path, row?.attempt ?: step.firstAttempt, OUTCOME_FAILED, met ?: row?.sends?.met)
         return Entry.Answered(OUTCOME_FAILED)
     }
 
@@ -212,8 +467,8 @@ class Journal(
         state: String,
     ) {
         c.exec(
-            "INSERT INTO automation.effects (run_id, step_path, kind, operation, write, retryable, state, " +
-                "engine_instance, replica) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO automation.effects (run_id, step_path, kind, operation, write, retryable, state, attempt, " +
+                "engine_instance, replica) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             run,
             path,
             step.kind,
@@ -221,95 +476,37 @@ class Journal(
             step.write,
             step.retryable,
             state,
+            step.firstAttempt,
             instance,
             replica,
         )
     }
 
-    /** A write whose answer is lost: by an exception, else by the end of the process that sent it. */
+    /** A write that may have run, and [why] nobody can say. */
     private fun notConfirmed(
         c: Connection,
         run: UUID,
         path: String,
-        row: Row,
+        why: JsonObject,
         outcome: String,
     ) {
         c.exec(
             "UPDATE automation.effects SET state = 'not_confirmed', effect = '$NOT_CONFIRMED', " +
                 "effect_detail = ?::jsonb, outcome = ?, finished_at = clock_timestamp() " +
                 "WHERE run_id = ? AND step_path = ?",
-            why(if (row.error == null) "restart" else "no_answer").toString(),
+            why.toString(),
             outcome,
             run,
             path,
         )
     }
 
-    private fun stepEntry(
-        c: Connection,
-        run: UUID,
-        path: String,
-        step: Step,
-        attempt: Int,
-        outcome: String,
-        evaluation: JsonObject? = null,
-    ) {
-        val row = checkNotNull(row(c, run, path))
-        protocol(
-            c,
-            run,
-            "step",
-            buildJsonObject {
-                put("step", path)
-                put("attempt", attempt)
-                put("kind", step.kind)
-                step.operation?.let { put("operation", it) }
-                put("state", row.state)
-                put("outcome", outcome)
-                row.effect?.let { put("effect", it) }
-                row.heldBy?.let { put("heldBy", it) }
-                row.error?.let { put("error", it) }
-                evaluation?.forEach { (name, value) -> put(name, value) }
-            },
-        )
-    }
-
-    private data class Row(
-        val state: String,
-        val outcome: String?,
-        val attempt: Int,
-        val effect: String?,
-        val heldBy: String?,
-        val error: String?,
-        val output: JsonObject?,
-    )
-
-    private fun row(
-        c: Connection,
-        run: UUID,
-        path: String,
-    ): Row? =
-        c
-            .query(
-                "SELECT state, outcome, attempt, effect, held_by, error, output::text FROM automation.effects " +
-                    "WHERE run_id = ? AND step_path = ?",
-                run,
-                path,
-            ) {
-                Row(
-                    it.getString(1),
-                    it.getString(2),
-                    it.getInt(3),
-                    it.getString(4),
-                    it.getString(5),
-                    it.getString(6),
-                    it.getString(7)?.let { output -> Json.parseToJsonElement(output).jsonObject },
-                )
-            }.firstOrNull()
+    private val Step.firstAttempt: Int get() = if (counted) 0 else 1
 
     companion object {
         internal const val CONFIRMED = "done_confirmed"
         internal const val NOT_CONFIRMED = "done_not_confirmed"
+        internal const val SKIPPED = "skipped"
 
         internal fun why(reason: String) = JsonObject(mapOf("why" to JsonPrimitive(reason)))
     }

@@ -7,6 +7,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Duration
 
 /**
  * The `manifest.json` of one named piece, `schemaVersion: 5`: the head every kind has, and the [workflow] of
@@ -111,6 +115,10 @@ data class WorkflowStep(
     /** Null when the manifest does not say it. */
     val writes: Boolean? get() = (write as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
 
+    /** How often it may be sent; null when the manifest does not say, or not as a number. */
+    val sends: Int?
+        get() = if (retry?.isString == true) 1.takeIf { retry.content == "none" } else retry?.intOrNull
+
     companion object {
         const val CALL = "call"
         const val DO = "do"
@@ -155,7 +163,25 @@ data class StepInput(
 data class StepDuration(
     val amount: JsonPrimitive,
     val unit: String,
-)
+) {
+    /** Null when the amount is no number above zero, or the unit is none of a workflow's. */
+    fun duration(): Duration? {
+        val one = MILLISECONDS[unit] ?: return null
+        val number = amount.content.toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: return null
+        return runCatching { Duration.ofMillis((number * one).setScale(0, RoundingMode.CEILING).longValueExact()) }
+            .getOrNull()
+    }
+
+    private companion object {
+        val MILLISECONDS =
+            mapOf(
+                "milliseconds" to BigDecimal.ONE,
+                "seconds" to BigDecimal(1000),
+                "minutes" to BigDecimal(60_000),
+                "hours" to BigDecimal(3_600_000),
+            )
+    }
+}
 
 @Serializable
 data class WorkflowBranch(
@@ -185,6 +211,15 @@ class LoadedPiece(
         stepsOf.mapValues { (_, steps) -> steps.mapNotNull { s -> s.name?.let { it to s } }.toMap() }
 
     val steps: List<WorkflowStep> = stepsOf.values.flatten()
+
+    /**
+     * Whether a `number` without `precision` and `scale` is a float. Compiler 0.23.0 wrote a decimal so too, and nothing
+     * tells the two apart: there each is read as a decimal.
+     */
+    val floats: Boolean = manifest.toolchain.substringAfterLast(':') != "0.23.0"
+
+    /** The values the manifest types in a way this service cannot read, as `request.weight`; none may be run. */
+    val unreadable: List<String> = manifest.workflow?.let { DeclaredValues.unreadable(it, steps) }.orEmpty()
 
     /** The step an activity of the file belongs to: its id is the step's name, or that and a suffix of the binding. */
     fun stepAt(

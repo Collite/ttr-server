@@ -10,19 +10,23 @@ import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 
 const val PROCESS_KEY = "wf_demo_orders_release_order_0a1b2c3d4e5f"
@@ -104,6 +108,7 @@ class EveryClient(
             ) = Admitted(
                 request.workflow?.let(workflows::named)
                     ?: throw RequestRefused(RequestErrorCode.WORKFLOW_UNKNOWN, "no such workflow"),
+                dryRun = request.dryRun,
             )
         }
 }
@@ -119,17 +124,19 @@ class WorkflowRig(
     engineDb: Config = LedgerTestDb.config,
     val service: DataSource = db,
     admission: Admission = EveryClient(workflows),
+    val pause: Pause = Pause(service),
 ) : AutoCloseable {
-    val engine = WorkflowEngine(engineDb, service, workflows, config)
+    val engine = WorkflowEngine(engineDb, service, workflows, config, pause)
     val runs = WorkflowRuns(admission, engine, db, Duration.ofMinutes(2))
 
     fun request(
         id: String,
         order: Int = 1,
         workflow: String = WORKFLOW,
-    ): UUID = runs.request(CALLER, RunRequest(workflow, key = key(order), requestId = id).body()).id
+        dry: Boolean = false,
+    ): UUID = runs.request(CALLER, RunRequest(workflow, key = key(order), requestId = id, dryRun = dry).body()).id
 
-    fun result(run: UUID): JsonObject? = runs.read(CALLER, run.toString()).result
+    fun result(run: UUID): JsonObject? = runs.read(CALLER, RunRef.ByRun(run.toString())).result
 
     fun sealed(
         run: UUID,
@@ -154,6 +161,41 @@ class WorkflowRig(
                 "FROM automation.effects WHERE run_id = ? ORDER BY started_at",
             run,
         ) { it.getString(1) }
+
+    fun cancel(run: UUID): RunView = runs.cancel(CALLER, RunRef.ByRun(run.toString()))
+
+    /** Lets [ask] wait for the run's row, which another transaction holds; [meanwhile] happens in that wait. */
+    fun <T> waiting(
+        run: UUID,
+        meanwhile: (Connection) -> Unit,
+        ask: () -> T,
+    ): T =
+        LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { holder ->
+            holder.autoCommit = false
+            holder.query("SELECT 1 FROM automation.runs WHERE id = ? FOR UPDATE", run) {}
+            val asked = CompletableFuture.supplyAsync(ask)
+            await("it waits for the run's row") {
+                rows("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") { it.getInt(1) }
+                    .single()
+                    .takeIf { it > 0 }
+            }
+            meanwhile(holder)
+            holder.commit()
+            asked.get(20, TimeUnit.SECONDS)
+        }
+
+    /** The run's own records in the protocol, oldest first. */
+    fun protocol(
+        run: UUID,
+        section: String = "step",
+    ): List<JsonObject> =
+        rows(
+            "SELECT payload::text FROM automation.run_protocol WHERE run = ? AND section = ? ORDER BY seq",
+            run,
+            section,
+        ) {
+            Json.parseToJsonElement(it.getString(1)).jsonObject
+        }
 
     /** Moves the run's deadline into the past; the engine's timer still stands where it was. */
     fun expire(run: UUID) =
