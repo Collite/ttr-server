@@ -15,6 +15,7 @@ import kotlinx.serialization.Serializable
 import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.WorldScope
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.caller
@@ -77,10 +78,7 @@ internal fun approvalWorlds(
                 if (objectKind == "deployment") {
                     d.qname.name == obj
                 } else {
-                    d.workflow
-                        ?.let { bundle.approvalsOf[it] }
-                        .orEmpty()
-                        .any { it.name == obj }
+                    NeededApprovals.piecesOf(d, bundle).any { it.name == obj }
                 }
             }
         }

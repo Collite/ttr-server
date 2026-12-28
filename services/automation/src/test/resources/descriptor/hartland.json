@@ -324,6 +324,7 @@
             "fingerprint": "sha256:9de0fec473589f92d1c51d7372ef80be01751aa6979825596ddd2fae119240a8"
         }
     ],
+    "workflows": [],
     "connectors": [],
     "registry": [
         {

@@ -13,7 +13,7 @@ import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.LoadedPiece
-import org.tatrman.automation.bundle.NeededApproval
+import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.PieceManifest
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.bundle.WorldScope
@@ -142,7 +142,7 @@ class ServedAdmission(
             val takingPart = takingPart(deployment, user)
             val grant = granted(piece.name, deployment)
             val identity = identity(deployment)
-            approved(piece, deployment)
+            approved(deployment)
             checkKey(piece, request.key)
             request.callback?.let { checkCallback(it) }
             return Admitted(
@@ -238,17 +238,8 @@ class ServedAdmission(
 
         private fun noGrant(message: String): Nothing = throw RequestRefused(RequestErrorCode.NO_GRANT, message)
 
-        private fun approved(
-            piece: LoadedPiece,
-            deployment: WorkflowDeployment,
-        ) {
-            val asked =
-                bundle.approvalsOf.getValue(piece.name) +
-                    NeededApproval(
-                        "deployment",
-                        deployment.qname.name,
-                        bundle.deploymentFps.getValue(deployment.qname.name),
-                    )
+        private fun approved(deployment: WorkflowDeployment) {
+            val asked = NeededApprovals.ofDeployment(deployment, bundle)
             val given = approvals.snapshot(asked.map { it.name }.distinct())
             val missing =
                 asked.firstOrNull { !it.served || !given.approved(it.kind, it.name, it.fingerprint) } ?: return
