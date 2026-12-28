@@ -283,7 +283,7 @@ class WorkflowRuns(
                     " t.at, t.at + ? * interval '1 millisecond' " +
                     "FROM (SELECT clock_timestamp() AS at) t ON CONFLICT (client, request_id) DO NOTHING",
                 run.id,
-                workflow.name,
+                run.request.recipe ?: workflow.name,
                 workflow.name,
                 admitted.fingerprint,
                 workflow.bundle,
@@ -391,7 +391,7 @@ class WorkflowRuns(
             val request = run.request
             put("client", run.client)
             put("requestId", request.requestId)
-            put("workflow", run.admitted.workflow.name)
+            if (request.recipe == null) put("workflow", run.admitted.workflow.name) else put("recipe", request.recipe)
             put("key", request.key)
             request.deployment?.let { put("deployment", it) }
             run.admitted.user?.let { put("user", it.principal) }
