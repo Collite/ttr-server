@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+// A write that takes and gives a value of every type.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow write_settle {
+    request: settle_request
+    result:  settled
+
+    paid := call settle_invoice(
+        invoice: request.invoice, amount: request.amount, paid_on: request.paid_on, paid_at: request.paid_at,
+        rate: request.rate, partial: request.partial
+    )
+    return { effect: paid.effect, code: paid.result_code, balance: paid.balance, due: paid.due, booked_at: paid.booked_at }
+}

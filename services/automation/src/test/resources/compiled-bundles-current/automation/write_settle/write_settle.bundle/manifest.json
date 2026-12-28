@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "write_settle",
+  "fingerprints": {
+    "text": "sha256:d38f17cdf899a5804445331c37569435ddb3175a98977d48c21d59006a78b059",
+    "values": "sha256:378e2a1af41e5d9de68211711feb3f20700a3a18da818bb2e67df60a7108bcab",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "settle_invoice",
+      "fingerprint": "sha256:6d51e2afd37b702f565ecf75ad5023f9520c0adbf4dceb16c07ecb13c5f7ab18"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/write_settle.bpmn",
+      "sha256": "sha256:9b1a4ad7213c50724f8d65eef093b89a6b697438cb6f2691c75efb2698b6df5d"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "invoice",
+        "amount",
+        "paid_on",
+        "paid_at",
+        "rate",
+        "partial"
+      ],
+      "properties": {
+        "invoice": {
+          "type": "integer"
+        },
+        "amount": {
+          "type": "number",
+          "precision": 12,
+          "scale": 2
+        },
+        "paid_on": {
+          "type": "string",
+          "format": "date"
+        },
+        "paid_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "rate": {
+          "type": "number"
+        },
+        "partial": {
+          "type": "boolean"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "type": "string"
+        },
+        "code": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "balance": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "precision": 12,
+          "scale": 2
+        },
+        "due": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "booked_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/write_settle.bpmn",
+      "sha256": "sha256:9b1a4ad7213c50724f8d65eef093b89a6b697438cb6f2691c75efb2698b6df5d",
+      "binding": 1,
+      "processKey": "wf_write_settle_4c3a8c69ec95"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "paid",
+        "path": "paid",
+        "operation": "settle_invoice",
+        "write": true,
+        "retryable": true,
+        "in": {
+          "invoice": {
+            "ref": "request.invoice",
+            "set": false
+          },
+          "amount": {
+            "ref": "request.amount",
+            "set": false
+          },
+          "paid_on": {
+            "ref": "request.paid_on",
+            "set": false
+          },
+          "paid_at": {
+            "ref": "request.paid_at",
+            "set": false
+          },
+          "rate": {
+            "ref": "request.rate",
+            "set": false
+          },
+          "partial": {
+            "ref": "request.partial",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "result_code"
+            ],
+            "properties": {
+              "balance": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "precision": 12,
+                "scale": 2
+              },
+              "due": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "result_code": {
+                "type": "integer"
+              },
+              "booked_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "share": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "closed": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "entries": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "said": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": false
+        },
+        "timeout": {
+          "amount": 20,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "effect": "paid.effect",
+          "code": "paid.result_code",
+          "balance": "paid.balance",
+          "due": "paid.due",
+          "booked_at": "paid.booked_at"
+        }
+      }
+    ]
+  }
+}

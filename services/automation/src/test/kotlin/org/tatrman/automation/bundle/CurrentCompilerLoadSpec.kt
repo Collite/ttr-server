@@ -41,6 +41,10 @@ class CurrentCompilerLoadSpec :
                     "rate_steps",
                     "release_blocked_order",
                     "release_order",
+                    "write_note",
+                    "write_once",
+                    "write_release",
+                    "write_settle",
                 )
             b.pieces.values
                 .map { it.manifest.toolchain }

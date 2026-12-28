@@ -820,6 +820,7 @@ private fun callOf(
     rest: Duration,
 ) = DoorCall(
     identity = RunIdentity(WorkflowRig.CALLER, RunAsRef.Caller, WorkflowRig.CALLER.principal, credential = null),
+    world = "demo",
     connection = "erp",
     procedure = "erp.release_order",
     args = listOfNotNull(key?.let { NamedValue("action_id", "text", it) }),

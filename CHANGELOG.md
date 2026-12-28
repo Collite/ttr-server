@@ -24,6 +24,15 @@ outside this repo could notice is in.
   cannot read it. It needs a preview authority that answers a question without a `person`. A field of its answer that the
   service does not know no longer fails the refresh. **The person whose preview it is now sees and uses it without a refresh
   role**; until now that asked one too. More in the [reference](docs/reference/units/automation.md#who-refreshes-what).
+- **`automation`: a workflow can write, by a stored procedure.** A `call` of an operation of the kind `procedure` is no longer answered
+  `501` when it writes. It goes through `query`, where the policy decides; the result's `effects` say what became of it. **Set
+  `AUTOMATION_DOOR_PROCEDURE_ROUTES`** (in the chart `door.procedureRoutes`) for each database that is written to: without an entry
+  the call is not made (`connection-unmapped`). A deployment with `user: gates_writes` asks the policy for the run's user before each
+  write; a run without a user is not gated. More in the [reference](docs/reference/units/automation.md#a-write).
+- **`automation`: update it with the strategy `Recreate`.** The migration V27 adds an empty column to the runs, for the
+  groups of a run's user. A replica of the older version would admit runs without them, and answers `501` to a workflow that writes.
+- **`automation`: the sentence of `deadline-exceeded` and `DEADLINE_EXCEEDED` is now "no answer came in time"**, for a step of a
+  workflow and for `POST /automation/query` alike.
 - **`automation`: a recipe can be asked for by itself.** `POST /automation/requests` takes `recipe` in place of `workflow`, for a
   recipe with a deployment of its own and a grant on `recipe:`. The key has all of the recipe's key columns, or is empty for
   every candidate. The result has `recipe` in place of `workflow` and no `returned`. More in the

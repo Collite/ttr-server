@@ -51,6 +51,10 @@ class CallScope(
     val run: UUID,
     val world: String,
     val identity: RunIdentity,
+    /** The user whose policy is asked before each write; null when nobody else's than [identity]'s is. */
+    val gate: RunIdentity? = null,
+    /** True when [identity] is the user on whose behalf the run is. */
+    val forUser: Boolean = false,
 )
 
 /** Sends a call whose operation is a `def query`: a read, through the door, of a set that is staged whole or not at all. */

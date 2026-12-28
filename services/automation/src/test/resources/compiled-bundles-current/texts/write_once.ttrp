@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// One write with a key that may be sent once.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow write_once {
+    request: block_asked
+    result:  block_written
+
+    release := call release_block_once(block_id: request.block)
+    return { effect: release.effect, reason: release.reason }
+}

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// One write without a key.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow write_note {
+    request: block_asked
+    result:  block_written
+
+    release := call note_block(block_id: request.block)
+    return { effect: release.effect, reason: release.reason }
+}

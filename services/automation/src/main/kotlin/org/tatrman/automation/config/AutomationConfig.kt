@@ -4,6 +4,7 @@ package org.tatrman.automation.config
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigValueFactory
 import org.tatrman.automation.identity.ClientCredential
+import org.tatrman.automation.runner.ProcedureRoute
 import java.net.URI
 import java.time.Duration
 
@@ -18,6 +19,11 @@ data class DoorConfig(
      * `row_writes` go to. Never falls back to [routes] or a default: an unrouted storage fails `storage-unmapped`.
      */
     val writeRoutes: Map<String, String> = emptyMap(),
+    /**
+     * AUTOMATION_DOOR_PROCEDURE_ROUTES: `world/connection` of the model → where its procedures are called. Never falls
+     * back to [routes] or [writeRoutes]: a call without an entry is not made.
+     */
+    val procedureRoutes: Map<String, ProcedureRoute> = emptyMap(),
     /** S3.1 (D-169): iris-bff, for `POST /automation/query`'s Golem lane; unset = that lane answers `502 golem-unavailable`. */
     val irisUrl: String? = null,
 )
@@ -490,6 +496,12 @@ data class AutomationConfig(
                                     "door.writeRoutes",
                                 ),
                             ),
+                        procedureRoutes =
+                            procedureRoutes(
+                                env["AUTOMATION_DOOR_PROCEDURE_ROUTES"]?.ifBlank { null } ?: c.optString(
+                                    "door.procedureRoutes",
+                                ),
+                            ),
                         irisUrl = env["AUTOMATION_DOOR_IRIS_URL"]?.ifBlank { null } ?: c.optString("door.irisUrl"),
                     ),
                 auth =
@@ -626,6 +638,26 @@ data class AutomationConfig(
                 }
                 require(key !in routes) { "automation.door.routes repeats $key" }
                 routes[key] = alias
+            }
+            return routes
+        }
+
+        internal fun procedureRoutes(raw: String?): Map<String, ProcedureRoute> {
+            val routes = linkedMapOf<String, ProcedureRoute>()
+            val name = "[A-Za-z_0-9][A-Za-z_0-9.-]*"
+            val shape = Regex("($name/$name)\\s*=\\s*($name)/($name)")
+            for (entry in raw
+                .orEmpty()
+                .split(',')
+                .map(String::trim)
+                .filter(String::isNotEmpty)) {
+                val (key, world, connection) =
+                    requireNotNull(shape.matchEntire(entry)) {
+                        "automation.door.procedureRoutes requires world/connection=query-world/connection-id entries"
+                    }.destructured
+                require(routes.put(key, ProcedureRoute(world, connection)) == null) {
+                    "automation.door.procedureRoutes repeats $key"
+                }
             }
             return routes
         }

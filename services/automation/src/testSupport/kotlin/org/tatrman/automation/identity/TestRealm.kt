@@ -46,6 +46,7 @@ class TestRealm(
         signWith: KeyPair = pair,
         kid: String = this.kid,
         subject: String = "sub-$username",
+        groups: List<String> = emptyList(),
     ): String =
         JWT
             .create()
@@ -54,6 +55,7 @@ class TestRealm(
             .withSubject(subject)
             .withClaim("preferred_username", username)
             .withClaim("realm_access", mapOf("roles" to roles))
+            .apply { if (groups.isNotEmpty()) withClaim("groups", groups) }
             .apply { audience?.let { withAudience(it) } }
             .apply { expiresAt?.let { withExpiresAt(Date.from(it)) } }
             .sign(Algorithm.RSA256(signWith.public as RSAPublicKey, signWith.private as RSAPrivateKey))

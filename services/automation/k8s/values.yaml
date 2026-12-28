@@ -86,6 +86,8 @@ door:
   queryUrl: "query:7306"
   metadataUrl: "metadata:7261"
   sidecarUrl: ""
+  # Where a workflow's procedure calls go: `<model world>/<connection>=<Query world>/<connection id>`, comma-separated.
+  procedureRoutes: ""
 
 # Bearer verification (§7, LR-14): RS256 against the realm's JWKS; `iss` must equal `issuer`; `aud`
 # must contain `audience` when one is set. ⚑ Without an audience a token the realm issued to ANY

@@ -21,6 +21,8 @@ automation:
     issuer: https://idp.example.com/realms/tatrman
     audience: automation
     authorMap: "ops@example.com=svc-automation"
+  door:
+    procedureRoutes: "hartland/hartland_erp=erp-write/erp-main"
   credentials:
     - { name: AUTOMATION, secretName: automation-identities, secretKey: automation }
   bundle:

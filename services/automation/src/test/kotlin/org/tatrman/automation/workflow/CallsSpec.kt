@@ -94,6 +94,43 @@ class CallsSpec :
                 "it reads the set request.order, and no step reads a set yet"
         }
 
+        "a call of a procedure that writes can be made; each other call says what is missing" {
+            fun lacks(
+                workflow: String = "write_release",
+                file: String = "operations.ttrm",
+                change: (String) -> String = { it },
+            ): String? {
+                val dir = WorkflowBundles.compiledNow()
+                dir.resolve("automation/$file").let { it.writeText(change(it.readText())) }
+                val changed = WorkflowBundles.load(dir)
+                val piece = changed.pieces.getValue(workflow)
+                val performers =
+                    ServicePerformers(
+                        QueryCall(NoDoor, emptySet(), NO_STAGING, 1),
+                        CallDefaults(),
+                        procedures = ProcedureCall(NoDoor, emptyMap()),
+                    )
+                return WorkflowPieces.unsupported(changed, piece, performers)?.message?.substringAfter(": ")
+            }
+            val manifest = "write_release/write_release.bundle/manifest.json"
+            for (workflow in listOf("write_release", "write_note", "write_once", "write_settle")) {
+                lacks(workflow) shouldBe null
+            }
+            lacks(file = manifest) { it.replace("\"write\": true", "\"write\": false") } shouldBe
+                "a procedure that writes nothing cannot be called yet"
+            lacks(file = manifest) { it.replace("\"approval\": \"none\"", "\"approval\": \"required\"") } shouldBe
+                "nobody can be asked for an approval yet"
+            lacks("write_note", "write_schemas.ttrm") {
+                it.replace(
+                    Regex("(?s)(def operation note_block \\{).*?returns: \\{ 0: done \\},"),
+                    "$1 kind: http, method: post, url: \"https://erp.example/notes\", body: note_in, write: true, " +
+                        "request: note_in, response: note_out, idempotency: none, returns: { 201: done }, ",
+                )
+            } shouldBe
+                "the operation note_block calls a web service, and none can be called yet"
+            lacks("ask_agent") shouldBe "the operation ask_words asks an agent, and none can be asked yet"
+        }
+
         "a name that two operations have is not one of them: the step is refused, and the load warns" {
             val dir = WorkflowBundles.compiled()
             val first = dir.resolve("automation/blocks_of_order.ttrm").readText()
