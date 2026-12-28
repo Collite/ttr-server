@@ -627,6 +627,10 @@ changes its type. Drop or rename the table then.
 - **How many rows.** A step can keep fewer than `query.maxLimit` (10,000) verdict rows: with more they could not be read back whole and
   replaced. A `decide` that gives that many or more fails before anything is sent. The candidates have the same limit; in a table
   with `mode: all` one candidate can have several rows.
+- **How long it takes.** With `dispatch` and `worker-postgres` on one machine, a request with 1,000 new rows took 1.8 s, and one that
+  replaced 1,000 rows 1.8 s; with 3,000 rows it was 3.4 s and 4.5 s. In that measurement `translate` ran inside the test's process, `query`
+  and `validate` took no part, the services logged at DEBUG, and the machine's load was about 3. A deployment takes longer. The step's
+  time has to hold it, beside the evaluation.
 - **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
   is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
   refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
