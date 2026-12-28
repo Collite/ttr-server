@@ -756,9 +756,12 @@ each with these attributes and no other; `<step>` is a name of the manifest:
 
 Every replica gives the engine the process files of a bundle before it serves the bundle; the same file is deployed once.
 
-The engine asks the same two checks of every definition it reads, also of one that is stored in its tables. A run whose stored
-definition is refused goes no further, and its deadline does not end it. The service cannot end it either; an operator does, with the
-tools of the engine's vendor.
+A bundle that is already stored is checked too, whenever it is loaded. If it is refused, the service starts and does not serve it,
+and a run that was started with it tries its step until its deadline and ends as failed.
+
+The engine asks the same two checks of every definition it reads, also of one that is stored in its tables. If it refuses the
+definition of a run, that run goes no further, and its deadline does not end it. The service cannot end it either; an operator does,
+with the tools of the engine's vendor.
 
 **A lower `engine.longestStepSeconds`** judges the commits that are loaded for the first time from then on. A bundle that is
 stored is served as before, and the runs started with it go on. On a stop, a step of it that takes longer than the new value

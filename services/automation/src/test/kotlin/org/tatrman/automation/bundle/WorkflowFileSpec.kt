@@ -137,6 +137,7 @@ class WorkflowFileSpec :
         val done = "<camunda:executionListener event=\"start\" expression=\"${'$'}{ttrRuns.done(execution)}\" />"
         val gate = "<exclusiveGateway default=\"blocks__gate_ok\" id=\"blocks__gate\" />"
         val gateIn = "<sequenceFlow id=\"blocks__gate_in\" sourceRef=\"blocks\" targetRef=\"blocks__gate\""
+        val failed = "${'$'}{ttr_blocks_outcome == 'failed'"
         val rounds =
             "<multiInstanceLoopCharacteristics camunda:collection=\"${'$'}{ttrSets.of(execution)}\" " +
                 "camunda:elementVariable=\"ttr_item\" isSequential=\"true\" />"
@@ -280,6 +281,10 @@ class WorkflowFileSpec :
                     (4 to { it.with(begin, "<startEvent id=\"ttr_begin\">zzz</startEvent>") }),
                 "a condition of another form" to (13 to { it.with("== 'failed'", "== 'zzz'") }),
                 "a condition with more around it" to (13 to { it.with("== 'failed'}", "== 'failed'}${'$'}{zzz}") }),
+                "a condition with a blank before it" to (13 to { it.with(">$failed", "> $failed") }),
+                "a condition with a blank after it" to (13 to { it.with("$failed}", "$failed} ") }),
+                "a condition with a line end before it" to (13 to { it.with(">$failed", ">\n$failed") }),
+                "a condition with a line end after it" to (13 to { it.with("$failed}", "$failed}\n") }),
                 "a condition with more in it" to (13 to { it.with("== 'failed'}", "== 'failed' || zzz}") }),
                 "the condition of a call that is answered later" to (13 to { it.with("== 'failed'", "== 'wait'") }),
                 "a condition of another step" to (13 to { it.with("ttr_blocks_outcome", "ttr_count__outcome") }),
@@ -474,12 +479,14 @@ class WorkflowFileSpec :
             WorkflowFileCheck.problem(file.keyed(), "file") shouldBe "a step has a name that no step can have"
         }
 
-        "refused without its manifest: a process that belongs to no loop" {
+        "refused without its manifest: a second whole process, with steps of its own" {
             val file = written("answer_only")
-            val main = file.substring(file.indexOf("  <process "), file.indexOf("</definitions>"))
-            val own = Regex("wf_answer_only_[0-9a-f]{12}").find(main)!!.value
-            val other = file.with("</definitions>", main.replace(own, "wf_other_000000000000") + "</definitions>")
+            val own = Regex("wf_answer_only_[0-9a-f]{12}").find(file)!!.value
+            val more = written("format_release")
+            val second = more.substring(more.indexOf("  <process "), more.indexOf("</definitions>"))
+            val other = file.with("</definitions>", "$second</definitions>")
             WorkflowFileCheck.problem(file, "file") shouldBe null
+            WorkflowFileCheck.problem(more, "file") shouldBe null
             WorkflowFileCheck.problem(other.keyed(own), "file").orEmpty() shouldStartWith
                 "file, line ${file.lines().indexOf("</definitions>") + 1}: "
         }
