@@ -223,19 +223,21 @@ class HeldFileSpec :
             }
         }
 
-        "a process of the service's own can have other content in the next version" {
-            replica().use {
-                it.refresh()
-                it.rig.engine.start()
-                it.rig.execute(
-                    "UPDATE engine.act_ge_bytearray SET bytes_ = bytes_ || convert_to(E'\\n', 'UTF8') WHERE name_ = ?",
-                    "ttr_recipe.bpmn",
-                ) shouldBe 1
-            }
-            replica("r1").use {
-                it.bundles.follow()
-                it.rig.engine.start()
-                it.rig.versions("ttr_recipe") shouldContainExactly listOf(1, 2)
+        for (own in listOf("ttr_recipe", "ttr_direct")) {
+            "a process of the service's own can have other content in the next version: $own" {
+                replica().use {
+                    it.refresh()
+                    it.rig.engine.start()
+                    it.rig.execute(
+                        "UPDATE engine.act_ge_bytearray SET bytes_ = bytes_ || convert_to(E'\\n', 'UTF8') WHERE name_ = ?",
+                        "$own.bpmn",
+                    ) shouldBe 1
+                }
+                replica("r1").use {
+                    it.bundles.follow()
+                    it.rig.engine.start()
+                    it.rig.versions(own) shouldContainExactly listOf(1, 2)
+                }
             }
         }
     })
