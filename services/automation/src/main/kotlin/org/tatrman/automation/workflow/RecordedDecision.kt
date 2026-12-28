@@ -46,14 +46,12 @@ internal class RecordedDecision(
 
     /**
      * Whether it is the decision of the candidate [asked] for. A key is read as a request's is, in the types of its columns,
-     * and compared by value: the record has a time in UTC, however the request wrote it.
+     * and compared as the decision itself finds its candidate ([CandidateKeys]): a time is the same with another offset,
+     * and a text with the blanks that a column of a fixed width adds.
      */
     fun isOf(asked: JsonObject): Boolean {
         val kept = record.getValue("key") as JsonObject
-        if (RunRequest.canonical(kept) == RunRequest.canonical(asked)) return true
         val request = SingleRecipe.request(recipe.keyTypes)
-        // The digits a request of the recipe may have are no matter here: a workflow's own may have more.
-        if (RequestKey.resultProblems(request, asked).isNotEmpty()) return false
         return try {
             read(request, kept) == read(request, asked)
         } catch (_: ValueException) {
@@ -67,9 +65,22 @@ internal class RecordedDecision(
     ): Map<String, Any?> {
         val declared = request.getValue("properties") as JsonObject
         return key.mapValues { (column, value) ->
-            CandidateKeys.comparable(ValueType.of(declared[column], floats = true)?.bound(value))
+            val type = ValueType.of(declared[column], floats = true)
+            // No number for a text, nor the other way: the types below would read the one as the other.
+            val text = (value as? JsonPrimitive)?.isString == true
+            val texts = type in setOf(ValueType.TEXT, ValueType.DATE, ValueType.TIME)
+            if (type != null && text != texts) throw ValueException("$column is of another type", FailureCode.OWN)
+            CandidateKeys.comparable((type ?: unknown(value)).bound(value))
         }
     }
+
+    /** Of a column whose type is not known: as the value is written. */
+    private fun unknown(value: JsonElement): ValueType =
+        when {
+            value !is JsonPrimitive || value.isString -> ValueType.TEXT
+            value.booleanOrNull != null -> ValueType.BOOLEAN
+            else -> ValueType.NUMBER
+        }
 
     private fun text(field: String): String = (record.getValue(field) as JsonPrimitive).content
 

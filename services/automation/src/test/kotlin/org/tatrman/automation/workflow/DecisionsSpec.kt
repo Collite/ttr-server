@@ -475,6 +475,76 @@ class DecisionsSpec :
             }
         }
 
+        "a decision made again is as of the start of its run, and not of today" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            val piece = bundle.pieces.getValue("still_blocked").recipe!!
+            val text = piece.statement(piece.decision!!.combine.file).trim().removeSuffix(";")
+            val timed = "SELECT * REPLACE ('at ' || CAST(epoch_ms(:as_of) AS VARCHAR) AS because) FROM ($text)"
+            val first = decide(door, "still_blocked", mapOf("block_id" to 1L), statement = timed)
+            first.said() shouldBe listOf("1 active: at ${start.toEpochMilli()}")
+            val again =
+                Decisions(door, 1000, 1_000_000)
+                    .again("still_blocked", piece.with(piece.body, timed), first.kept(), TIME)!!
+            again.verdicts shouldBe first.verdicts
+            again.record.getValue("asOf") shouldBe first.record.getValue("asOf")
+        }
+
+        "the candidate as the result has it is the one that was decided, for a key of every type" {
+            val piece = bundle.pieces.getValue("still_blocked").recipe!!
+
+            fun List<ManifestColumn>.keyed(type: String) =
+                map { if (it.name == "block_id") it.copy(type = type) else it }
+
+            /** The type, the key as it is bound, and what the row of the candidate has. */
+            val keys =
+                listOf(
+                    Triple("int", 1L, 1L),
+                    Triple("varchar", "A", "A  "),
+                    Triple("varchar", "A  ", "A"),
+                    // Of a type with a length, which no list of types has.
+                    Triple("char(3)", "A", "A  "),
+                    Triple("decimal", "1.5".toBigDecimal(), "1.50".toBigDecimal()),
+                    Triple("float", 0.1, 0.1),
+                    Triple("bool", true, true),
+                    Triple("date", LocalDate.parse("2026-02-28"), LocalDate.parse("2026-02-28")),
+                    Triple(
+                        "timestamp",
+                        LocalDateTime.parse("2026-02-28T22:30"),
+                        LocalDateTime.parse("2026-02-28T22:30"),
+                    ),
+                    Triple(
+                        "timestamptz",
+                        LocalDateTime.parse("2026-02-28T22:30"),
+                        OffsetDateTime.parse("2026-03-01T00:30+02:00"),
+                    ),
+                )
+            for ((type, asked, row) in keys) {
+                withClue("$type $asked") {
+                    // Read whole: the door of the specs does not pass over the blanks, as a database does.
+                    val recipe =
+                        piece.recipe.copy(
+                            parts = piece.recipe.parts.map { it.copy(columns = it.columns.keyed(type), keyed = false) },
+                        )
+                    val islands =
+                        piece.body.islands.map { island ->
+                            island.copy(outputs = island.outputs.map { it.copy(columns = it.columns.keyed(type)) })
+                        }
+                    val typed = piece.with(piece.body.copy(islands = islands, recipe = recipe), null)
+                    val door = PartsDoor(BLOCKS to listOf(listOf(row, 10L, "active")))
+                    val first = decide(door, "still_blocked", mapOf("block_id" to asked), performed = typed)
+                    val kept = RecordedDecision("still_blocked", typed, first.kept())
+                    kept.isOf(
+                        first.verdicts.rows
+                            .single()
+                            .candidate,
+                    ) shouldBe true
+                    kept.isOf(first.kept().getValue("key").jsonObject) shouldBe true
+                    val again = Decisions(door, 1000, 1_000_000).again("still_blocked", typed, first.kept(), TIME)!!
+                    again.verdicts shouldBe first.verdicts
+                }
+            }
+        }
+
         "two candidates with one key, or one without a key, fail the decision, in every mode" {
             val twice = listOf(listOf(1L, 10L, "active"), listOf(1L, 11L, "active"), listOf(2L, 20L, "active"))
             val none = listOf(listOf(null, 10L, "active"), listOf(2L, 20L, "active"))
