@@ -16,6 +16,16 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a write without a workflow.** `POST /automation/operations/{operation}/call` performs one operation of the model, and
+  `POST /automation/raw/procedure` a procedure that no model names. They need the client roles `guarded-write` and `raw-write` of the
+  client that `auth.audience` names; without `auth.audience` every such call is `403`. The answer has what became of the write and what the
+  procedure put out. **The raw route is on by default**: set
+  `AUTOMATION_RAW_ENABLED=false` (in the chart `raw.enabled`) to take it away. More in the
+  [reference](docs/reference/units/automation.md#a-direct-call). **Update with all replicas stopped (`Recreate`)**: the migration V28 adds two
+  kinds of runs, which a replica of an older version cannot perform and would end as abandoned.
+- **`automation`: the protocol has what a confirmed write put out.** The step's entry of a procedure call has `returned`, the outputs the
+  procedure gave, for every code; until now it was left out for a code that is a success. This holds for a workflow's run too. A
+  workflow's result does not change: what its `return` names.
 - **`automation`: the loader checks a workflow's file against the forms the compiler writes, and its key against its content.** A
   commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
   [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).

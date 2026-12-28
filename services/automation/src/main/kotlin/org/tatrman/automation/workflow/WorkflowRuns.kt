@@ -22,6 +22,7 @@ import org.tatrman.automation.journal.lockRun
 import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.ledger.ENGINE_RUN_KINDS_SQL
 import org.tatrman.ttr.metadata.model.WorkflowDeployment
 import java.sql.Connection
 import java.sql.ResultSet
@@ -99,12 +100,12 @@ class WorkflowRuns(
         val user = client.user(onBehalfOf)
         val hash = request.contentHash(user?.principal)
         // A repetition starts nothing, so nothing is checked again for it.
-        known(client.client, request.requestId, hash)?.let { return it }
+        known(db, client.client, request.requestId, hash)?.let { return it }
         val admitted = client.admit(request, user)
         val run = NewRun(UUID.randomUUID(), client.client, caller, request, hash, admitted)
         val started = engine.start(admitted.workflow, run.id, run.deadline) { c -> insert(c, run) }
         if (started) return RunView(run.id, null)
-        return checkNotNull(known(client.client, request.requestId, hash)) { "the request id is taken by no run" }
+        return checkNotNull(known(db, client.client, request.requestId, hash)) { "the request id is taken by no run" }
     }
 
     private inner class NewRun(
@@ -209,7 +210,7 @@ class WorkflowRuns(
         return id?.let {
             c
                 .query(
-                    "SELECT id FROM automation.runs WHERE $column = ? AND client = ? AND kind = 'workflow'",
+                    "SELECT id FROM automation.runs WHERE $column = ? AND client = ? AND kind IN $ENGINE_RUN_KINDS_SQL",
                     it,
                     client,
                 ) { row -> row.getObject(1, UUID::class.java) }
@@ -225,39 +226,8 @@ class WorkflowRuns(
             .query(
                 "SELECT id, result::text, cancel_requested_at IS NOT NULL FROM automation.runs WHERE id = ?",
                 run,
-                read = ::view,
+                read = { view(it) },
             ).single()
-
-    /** The run this client made with this id; null when there is none. */
-    private fun known(
-        client: String,
-        requestId: String,
-        hash: String,
-    ): RunView? =
-        db.readCommitted { c ->
-            c
-                .query(
-                    // Asked again it is answered as it was at first; that it was cancelled is what the reads say.
-                    "SELECT id, result::text, false, content_hash FROM automation.runs " +
-                        "WHERE client = ? AND request_id = ?",
-                    client,
-                    requestId,
-                ) {
-                    if (it.getString(4) != hash) {
-                        throw RequestRefused(
-                            RequestErrorCode.REQUEST_ID_CONFLICT,
-                            "this request id was used with another content",
-                        )
-                    }
-                    view(it)
-                }.singleOrNull()
-        }
-
-    /** A row of the run's id, its result, and whether it was cancelled. */
-    private fun view(row: ResultSet): RunView {
-        val result = row.getString(2)?.let { Json.parseToJsonElement(it).jsonObject }
-        return RunView(row.getObject(1, UUID::class.java), result, cancelled = result == null && row.getBoolean(3))
-    }
 
     /**
      * On the engine's connection. False when the client's id is taken; a claim racing this one waits here until the
@@ -312,28 +282,6 @@ class WorkflowRuns(
             protocol(c, run.id, "pins", pins(admitted))
         }
         return inserted
-    }
-
-    /**
-     * The files the run will be performed from are there, and nobody deletes them before the run's row is: whoever does
-     * takes the bundle's row for himself first.
-     */
-    private fun holdFiles(
-        c: Connection,
-        bundle: String,
-    ) {
-        c.query("SELECT id FROM automation.bundles WHERE id = ? FOR KEY SHARE", bundle) { it.getString(1) }
-        val there =
-            c
-                .query("SELECT EXISTS (SELECT 1 FROM automation.bundle_files WHERE bundle_id = ?)", bundle) {
-                    it.getBoolean(1)
-                }.single()
-        if (!there) {
-            throw RequestRefused(
-                RequestErrorCode.BUNDLE_NOT_LOADED,
-                "the files of the bundle this replica serves are not there; send the request again",
-            )
-        }
     }
 
     private fun roles(person: Caller) = names(person.roles)
@@ -401,4 +349,58 @@ class WorkflowRuns(
             request.origin?.let { put("origin", it) }
             request.callback?.let { put("callback", Json.encodeToJsonElement(RunRequest.Callback.serializer(), it)) }
         }
+}
+
+/** The run this client made with this id; null when there is none. */
+internal fun known(
+    db: DataSource,
+    client: String,
+    requestId: String,
+    hash: String,
+): RunView? =
+    db.readCommitted { c ->
+        c
+            .query(
+                // Asked again it is answered as it was at first; that it was cancelled is what the reads say.
+                "SELECT id, result::text, false, content_hash FROM automation.runs " +
+                    "WHERE client = ? AND request_id = ?",
+                client,
+                requestId,
+            ) {
+                if (it.getString(4) != hash) {
+                    throw RequestRefused(
+                        RequestErrorCode.REQUEST_ID_CONFLICT,
+                        "this request id was used with another content",
+                    )
+                }
+                view(it)
+            }.singleOrNull()
+    }
+
+/** A row of the run's id, its result, and whether it was cancelled. */
+private fun view(row: ResultSet): RunView {
+    val result = row.getString(2)?.let { Json.parseToJsonElement(it).jsonObject }
+    return RunView(row.getObject(1, UUID::class.java), result, cancelled = result == null && row.getBoolean(3))
+}
+
+/**
+ * The files the run will be performed from are there, and nobody deletes them before the run's row is: whoever does
+ * takes the bundle's row for himself first.
+ */
+internal fun holdFiles(
+    c: Connection,
+    bundle: String,
+) {
+    c.query("SELECT id FROM automation.bundles WHERE id = ? FOR KEY SHARE", bundle) { it.getString(1) }
+    val there =
+        c
+            .query("SELECT EXISTS (SELECT 1 FROM automation.bundle_files WHERE bundle_id = ?)", bundle) {
+                it.getBoolean(1)
+            }.single()
+    if (!there) {
+        throw RequestRefused(
+            RequestErrorCode.BUNDLE_NOT_LOADED,
+            "the files of the bundle this replica serves are not there; send the request again",
+        )
+    }
 }

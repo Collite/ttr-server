@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.LoadedPiece
@@ -37,6 +40,12 @@ interface Performers {
         piece: LoadedPiece,
         step: WorkflowStep,
     ): String?
+
+    /** Calls a procedure that no model names, as [asked] of the raw route. */
+    fun raw(
+        asked: JsonObject,
+        call: StepCall,
+    ): StepAnswer = StepAnswer.Failed("a raw call cannot be made here", FailureCode.OWN)
 }
 
 /** For the kinds that nothing carries out yet. */
@@ -56,8 +65,9 @@ class ServedWorkflows(
     private val bundles: Bundles,
     private val performers: Performers,
 ) : Workflows {
-    /** With the process of a single recipe, which is there before any bundle is. */
-    override fun all(): List<Workflow> = listOf(SingleRecipe.workflow(null)) + bundles.served?.workflows().orEmpty()
+    /** With the service's own processes, which are there before any bundle is. */
+    override fun all(): List<Workflow> =
+        listOf(SingleRecipe.workflow(null), DirectProcess.workflow(null)) + bundles.served?.workflows().orEmpty()
 
     /** Nobody asks for it by its name: a recipe is asked for by its own. */
     override fun named(name: String): Workflow? = bundles.served?.workflows()?.firstOrNull { it.name == name }
@@ -67,18 +77,16 @@ class ServedWorkflows(
         processKey: String,
         activity: String,
     ): Step? {
+        val direct = if (processKey == DirectProcess.PROCESS) direct(run) else null
+        // It is of no bundle, and is pinned to none.
+        direct?.raw?.let { return if (activity == DirectProcess.STEP) raw(it) else null }
         val bundle = pinned(run)
         val (piece, step) =
-            (
-                if (processKey ==
-                    SingleRecipe.PROCESS
-                ) {
-                    recipe(run, bundle, activity)
-                } else {
-                    bundle.stepAt(processKey, activity)
-                }
-            )
-                ?: return null
+            when {
+                direct != null -> call(bundle, direct, activity)
+                processKey == SingleRecipe.PROCESS -> recipe(run, bundle, activity)
+                else -> bundle.stepAt(processKey, activity)
+            } ?: return null
         val bound = performers.within(bundle)
         val performer = bound.of(step.kind)
         // The load refuses a call that does not say it; should one come here, it is not repeated.
@@ -97,6 +105,8 @@ class ServedWorkflows(
         processKey: String,
         event: String,
     ): WorkflowEnd? {
+        // A direct call returns nothing.
+        if (processKey == DirectProcess.PROCESS) return null
         val pieces = pinned(run).pieces.values
         val (piece, end) =
             pieces.firstNotNullOfOrNull { piece -> piece.endAt(processKey, event)?.let { piece to it } } ?: return null
@@ -114,6 +124,41 @@ class ServedWorkflows(
             ?.second
             ?.workflow
             ?.processKey
+
+    /** What the row of a direct call says of it. */
+    private class Direct(
+        val name: String,
+        val args: JsonObject,
+        /** The body of a raw call; null for one of a modeled operation. */
+        val raw: JsonObject?,
+    )
+
+    private fun direct(run: UUID): Direct =
+        EngineInternals
+            .connection()
+            .query("SELECT recipe, key::text, raw_call::text FROM automation.runs WHERE id = ?", run) { row ->
+                Direct(row.getString(1), json(row.getString(2)), row.getString(3)?.let(::json))
+            }.single()
+
+    private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
+
+    private fun raw(asked: JsonObject) =
+        Step(
+            kind = WorkflowStep.CALL,
+            write = true,
+            retryable = RawRequest.stored(asked).idempotency != null,
+            counted = true,
+        ) { performers.raw(asked, it) }
+
+    private fun call(
+        bundle: Bundle,
+        direct: Direct,
+        activity: String,
+    ): Pair<LoadedPiece, WorkflowStep>? {
+        val operation = checkNotNull(bundle.operation(direct.name)) { "the bundle has no operation ${direct.name}" }
+        val piece = DirectProcess.of(bundle, direct.name, operation, direct.args)
+        return piece.stepAt(DirectProcess.PROCESS, activity)?.let { piece to it }
+    }
 
     /** The one step of a run of a single recipe; the run's row says which recipe, and whether it has a key. */
     private fun recipe(
