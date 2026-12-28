@@ -558,7 +558,8 @@ database is reached.
   again within `retry`. **When the process ends during the check of a write that has no send left, which is every write without a key,
   the effect is `done_not_confirmed`**, although this send never left. **A run without a user is not gated**: it writes by the rule of its identity alone.
 - **Time.** The database is told to give up one second before the time of the send is over, so that its own answer still arrives.
-- **In the protocol** the step has its `inputs` and the `route` its call went to.
+- **In the protocol** the step has its `inputs`, the `route` its call went to and, when the procedure answered, `returned`: every output it gave,
+  whatever the code.
 
 #### A direct call
 

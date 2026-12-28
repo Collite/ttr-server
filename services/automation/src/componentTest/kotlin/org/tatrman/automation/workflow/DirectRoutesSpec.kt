@@ -332,6 +332,7 @@ class DirectRoutesSpec :
                     withClue("the protocol") {
                         val kept = replica.rig.protocol(run, "result").single()
                         kept.getValue("effects").jsonArray.single() shouldBe effect
+                        replica.rig.protocol(run).last()["returned"] shouldBe json(outputs)
                     }
                 }
             }
