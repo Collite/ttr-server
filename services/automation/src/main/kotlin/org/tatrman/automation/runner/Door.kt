@@ -383,7 +383,7 @@ class QueryDoor(
                     .compile(request)
                     .messagesList
                     .firstOrNull { it.severity == Severity.ERROR }
-                    ?.let { statement(it.code, it.humanMessage) }
+                    ?.let { statement(it) }
                 this@QueryDoor.query.run(request).collect { batch ->
                     batch.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
                         refuse(it.code, it.humanMessage)
@@ -417,14 +417,18 @@ class QueryDoor(
         }
     }
 
-    private fun statement(
-        code: String,
-        message: String,
-    ): Nothing =
+    /** With the place in the statement, when the refusal has one; a place in a file is none. */
+    private fun statement(refusal: org.tatrman.common.v1.ResponseMessage): Nothing =
         throw AutomationException(
             ErrorCode.STATEMENT,
-            message,
-            buildJsonObject { put("code", code) },
+            refusal.humanMessage,
+            buildJsonObject {
+                put("code", refusal.code)
+                if (refusal.sourceFile.isEmpty()) {
+                    put("line", refusal.line)
+                    put("column", refusal.column)
+                }
+            },
         )
 
     /**

@@ -35,6 +35,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.Logged
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.queryRoutes
 import org.tatrman.automation.bundle.BundleKind
@@ -48,8 +50,13 @@ import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.ledger.Claim
 import org.tatrman.automation.ledger.Ledger
+import org.tatrman.automation.runner.Door
+import org.tatrman.automation.runner.DoorQuery
+import org.tatrman.automation.runner.DoorRead
+import org.tatrman.automation.runner.QueryAnswer
 import org.tatrman.automation.runner.QueryDoor
 import org.tatrman.automation.runner.QueryRun
+import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.common.v1.ResponseMessage
 import org.tatrman.common.v1.Severity
@@ -86,12 +93,17 @@ class QueryRouteTextsSpec :
         fun refusal(
             code: String,
             text: String = outside,
+            place: Pair<Int, Int> = 0 to 0,
+            file: String = "",
         ): ResponseMessage =
             ResponseMessage
                 .newBuilder()
                 .setSeverity(Severity.ERROR)
                 .setCode(code)
                 .setHumanMessage(text)
+                .setLine(place.first)
+                .setColumn(place.second)
+                .setSourceFile(file)
                 .build()
 
         class Service(
@@ -127,6 +139,7 @@ class QueryRouteTextsSpec :
             service: QueryRun = Service(),
             routes: Map<String, String> = mapOf("demo/erp_db" to "us-erp"),
             budget: Duration = Duration.ofSeconds(20),
+            door: Door? = null,
         ): Reply {
             val kept = mutableListOf<JsonElement?>()
             val ledger = mockk<Ledger>()
@@ -136,7 +149,7 @@ class QueryRouteTextsSpec :
             val step =
                 QueryStep(
                     { bundle },
-                    QueryDoor(service, routes, tokens),
+                    door ?: QueryDoor(service, routes, tokens),
                     NoGolem,
                     ledger,
                     tokens,
@@ -239,6 +252,78 @@ class QueryRouteTextsSpec :
             line shouldContain """Encountered "FORM" at line 1. Was expecting: "FROM" 12:00:00 WARN made up"""
         }
 
+        "no character in the text can break its line or change how it reads" {
+            // Escape, two of the second control block, the two separators, and one that turns the direction of the text.
+            for (sign in listOf(0x1B, 0x85, 0x9B, 0x2028, 0x2029, 0x202E)) {
+                withClue(sign.toString(16)) {
+                    val text = "near ${Char(sign)}made up"
+                    val line = ask(statement, Service(compiled = { refusal("parse_failed", text) })).logged.single()
+                    line shouldContain "parse_failed: near made up"
+                }
+            }
+        }
+
+        "the place of a mistake in the statement is given as two numbers" {
+            for (code in listOf("validation_failed", "parse_failed", "code_nobody_knows")) {
+                val reply = ask(statement, Service(compiled = { refusal(code, place = 1 to 8) }))
+                reply.status shouldBe 400
+                reply.message shouldBe FailureTexts.of(code)
+                reply.detail.toString() shouldBe """{"code":"$code","line":1,"column":8}"""
+                silent(reply)
+            }
+        }
+
+        "a place that nobody gave is left out" {
+            val places =
+                mapOf((0 to 0) to "", (3 to 0) to ""","line":3""", (0 to 7) to "", (-1 to -1) to "")
+            for ((place, shown) in places) {
+                withClue("$place") {
+                    val reply = ask(statement, Service(compiled = { refusal("parse_failed", place = place) }))
+                    reply.detail.toString() shouldBe """{"code":"parse_failed"$shown}"""
+                }
+            }
+        }
+
+        "a place in a file is none in the statement" {
+            val reply =
+                ask(statement, Service(compiled = { refusal("parse_failed", place = 1 to 8, file = "erp/hr.ttrm") }))
+            reply.detail.toString() shouldBe """{"code":"parse_failed"}"""
+        }
+
+        "a failure that does not refuse the statement has no place" {
+            val reply = ask(statement, Service(ran = { refusal("worker_execution_failed", place = 1 to 8) }))
+            reply.status shouldBe 502
+            reply.detail.toString() shouldBe """{"code":"worker_execution_failed"}"""
+        }
+
+        "a column behind a parameter is not the caller's, and is left out" {
+            fun place(
+                line: Int,
+                column: Int,
+            ) = ask(
+                """{"statement":"SELECT a\nFROM t WHERE x = {name} AND y = 1","parameters":{"name":"N"}}""",
+                Service(compiled = { refusal("validation_failed", place = line to column) }),
+            ).detail.toString()
+            // The translator puts one character in the place of a parameter, so what follows it moves.
+            place(1, 8) shouldBe """{"code":"validation_failed","line":1,"column":8}"""
+            place(2, 18) shouldBe """{"code":"validation_failed","line":2,"column":18}"""
+            place(2, 24) shouldBe """{"code":"validation_failed","line":2}"""
+        }
+
+        "only two numbers can come with the code, whatever the door says" {
+            fun door(detail: String) =
+                object : Door {
+                    override suspend fun read(read: DoorRead): ReadResult = error("not asked")
+
+                    override suspend fun query(query: DoorQuery): QueryAnswer =
+                        throw AutomationException(ErrorCode.STATEMENT, outside, Json.parseToJsonElement(detail))
+                }
+            val texts = """{"code":"parse_failed","line":"db1.internal","column":"8","hint":"secret_schema"}"""
+            val reply = ask(statement, door = door(texts))
+            reply.detail.toString() shouldBe """{"code":"parse_failed"}"""
+            silent(reply)
+        }
+
         "a request without a storage does not hear which ones there are" {
             val service = Service()
             val two = mapOf("demo/erp_db" to "us-erp", "demo/hr_db" to "us-hr", "demo/automation_db" to "us-automation")
@@ -290,7 +375,8 @@ class QueryRouteTextsSpec :
             val sentences =
                 mapOf(
                     "parse_failed" to "the statement could not be read as SQL",
-                    "validation_failed" to "the statement does not fit the model or the database",
+                    "validation_failed" to
+                        "the statement does not fit the model: a name in it is unknown there, or a type does not fit",
                     "parameter_unknown" to "the statement has a parameter that was not given",
                     "parameter_in_string_literal" to "a parameter stands inside a quoted text of the statement",
                     "parameter_unbound" to "a parameter of the statement has no value",

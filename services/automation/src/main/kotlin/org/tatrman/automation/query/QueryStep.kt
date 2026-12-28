@@ -15,6 +15,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -428,7 +429,7 @@ class QueryStep(
                     try {
                         door.query(asked)
                     } catch (e: AutomationException) {
-                        throw told(run, e)
+                        throw told(asked, e)
                     }
                 Answer(result.table, result.truncated, QueryVerdict.ANSWERED, result.warnings, lane.sql, result.world)
             }
@@ -436,23 +437,51 @@ class QueryStep(
 
     /**
      * The door's [failure] as the caller reads it. Its text can come from the query service or a database and name a host or
-     * a schema, so it goes to the log, and the caller has the code and this service's sentence for it.
+     * a schema, so it goes to the log. The caller has the code, this service's sentence for it, and where in the statement
+     * the mistake is, as two numbers; nothing else of the detail is passed on.
      */
     private fun told(
-        run: UUID,
+        asked: DoorQuery,
         failure: AutomationException,
     ): AutomationException {
         val detail = failure.detail as? JsonObject
         val code = FailureCode.of(detail?.text("code")).value
         // One line, whatever came: a parser's text has several and repeats the statement.
         val text = failure.message.orEmpty().replace(BREAKS, " ")
-        log.warn("query refused runId={} code={}: {}", run, code, text)
+        log.warn("query refused runId={} code={}: {}", asked.run, code, text)
+        val line = detail?.place("line")
+        val column = detail?.place("column")
         return AutomationException(
             failure.code,
             FailureTexts.of(code),
-            JsonObject(detail.orEmpty() + ("code" to JsonPrimitive(code))),
+            buildJsonObject {
+                put("code", code)
+                if (line != null) {
+                    put("line", line)
+                    if (column != null && !moved(asked, line, column)) put("column", column)
+                }
+            },
         )
     }
+
+    /** 1-based, and 0 is no place. A number whatever the door gave, so that no text can come with it. */
+    private fun JsonObject.place(name: String): Int? = (this[name] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+
+    /**
+     * Whether a parameter stands before [column] in its [line]. The translator counts in a text that has one character in the
+     * place of each `{name}`, so behind one its column is not the column of the statement as it was sent.
+     */
+    private fun moved(
+        asked: DoorQuery,
+        line: Int,
+        column: Int,
+    ): Boolean =
+        asked.bindings.isNotEmpty() &&
+            '{' in
+            asked.sql
+                .lines()
+                .getOrElse(line - 1) { "" }
+                .take(column - 1)
 
     private sealed interface Lane {
         val observation: AdHocLane
@@ -658,6 +687,6 @@ class QueryStep(
 
     private companion object {
         val SLOT = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)}")
-        val BREAKS = Regex("[\\s\\p{Cntrl}\\p{Zl}\\p{Zp}]+")
+        val BREAKS = Regex("[\\s\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+")
     }
 }

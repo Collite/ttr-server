@@ -99,10 +99,15 @@ A run starts when every step of its workflow is of a kind this version carries o
 ### What a failed query says
 
 When the read of a `query` or a `statement` fails, the `message` of the error is the code and the service's own sentence for it,
-from the same [table](#workflow-runs) as for a run: `validation_failed: the statement does not fit the model or the database`.
+from the same [table](#workflow-runs) as for a run: `parse_failed: the statement could not be read as SQL`.
 `detail.code` has the code alone, or `step-broken` when what came is no plain word. The text that came with it can name a host or a
-schema, so it is only in the service's log, on a line with the run's id; for a mistake in a statement that line also says what is
-wrong and where. What the service itself says of the request, of a parameter or of a variable, is answered whole.
+schema, so it is only in the service's log, on a line with the run's id. What the service itself says of the request, of a
+parameter or of a variable, is answered whole.
+
+When the statement is refused (`400 statement`) and the refusal says where, `detail.line` and `detail.column` are that place in the
+statement, or in the text of the named `query`: two numbers, counted from 1. `column` is missing when a `{name}` parameter stands
+before the place in the same line, since the place is then counted in another text. The rewriting of `TOP` and of table hints can
+move a column as well. A refusal that says no place has neither.
 
 A request that has to name a `storage` and does not is told so, but not which storages there are. A storage that is not set up is
 answered with `storage-unmapped`.
@@ -340,7 +345,7 @@ service is updated to it is told as `step-broken`.
 | `translator_unavailable` | the translator could not be reached |
 | `unknown_table` | the statement does not fit the model or the database |
 | `unknown_world` | the query service does not serve the world this call goes to |
-| `validation_failed` | the statement does not fit the model or the database |
+| `validation_failed` | the statement does not fit the model: a name in it is unknown there, or a type does not fit |
 | `validator_unavailable` | the policy could not be asked |
 | `worker_execution_failed` | the database raised an error |
 | `worker_stream_failed` | the connection to the worker was lost |

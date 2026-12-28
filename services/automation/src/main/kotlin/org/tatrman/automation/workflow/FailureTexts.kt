@@ -80,7 +80,8 @@ object FailureTexts {
             "translator_rejected" to "the statement could not be translated",
             // The translator's own codes for a mistake in the statement.
             "parse_failed" to "the statement could not be read as SQL",
-            "validation_failed" to MODEL,
+            "validation_failed" to
+                "the statement does not fit the model: a name in it is unknown there, or a type does not fit",
             "parameter_unknown" to "the statement has a parameter that was not given",
             "parameter_in_string_literal" to "a parameter stands inside a quoted text of the statement",
             "parameter_unbound" to "a parameter of the statement has no value",

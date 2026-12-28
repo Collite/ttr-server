@@ -18,9 +18,9 @@ class FailureTextsSpec :
         }
 
         "a sentence is short, and names no place" {
-            val place = Regex("[0-9:/{}.]")
+            val place = Regex("[0-9/{}.]|:\\S")
             FailureTexts.sentences
-                .filterValues { it.length > 90 || place.containsMatchIn(it) }
+                .filterValues { it.length > 100 || place.containsMatchIn(it) }
                 .keys
                 .shouldBeEmpty()
         }
