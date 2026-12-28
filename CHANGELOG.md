@@ -97,6 +97,13 @@ outside this repo could notice is in.
   with no older replica running (`Recreate`).** Under `RollingUpdate` the migration can wait behind a workflow step in flight on an
   older replica, and a write that was done can then read `done_not_confirmed`; an older replica also does not know the pause and holds
   no write. **Stay on `Recreate` for later updates too**, until the changelog says that a rolling update is supported.
+- **`automation`: a client can cancel its workflow run and read it by its own request id.** `POST
+  /automation/requests/{runId}/cancel` or `POST /automation/requests/cancel?requestId=<id>`: once it is answered no write of the run
+  starts, and the run ends `failed` with the new kind `cancelled`. A write already sent is not recalled; the result says what became
+  of it. `GET /automation/requests?requestId=<id>` answers as the read by run id. More in the
+  [reference](docs/reference/units/automation.md#the-cancel). An older replica does not know the cancel and goes on writing.
+- **`automation`: the protocol of a workflow run says who was admitted**, by which grant and under which settings, in the new section
+  `admission`. The update brings one migration, `V24`.
 - **`resolver`: `/ready` waits for the lexicon archive.** With an archive configured it answers 503 with the reason until the
   first archive has loaded once. Before, it always answered 200, also with an empty vocabulary. The service tries again by
   itself, a mounted archive too. **A pod whose archive does not exist now stays unready.** Without an archive configured, and

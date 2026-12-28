@@ -77,6 +77,11 @@ require the bearer. `{id}` is a run UUID.
 |---|---|---|
 | POST | `/automation/requests` | Ask for one run of a workflow: `{workflow, key, requestId, callback?, origin?, deployment?, dryRun?}`. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
+| GET | `/automation/requests?requestId=<id>` | The same, for the run this client made with that id. It starts nothing. `400` when the query does not name exactly one id. |
+| POST | `/automation/requests/{runId}/cancel` | Ask for the run's end: `{runId, status: "running", cancelled: true}`, or the result when the run has ended. See [The cancel](#the-cancel). |
+| POST | `/automation/requests/cancel?requestId=<id>` | The same, for the run this client made with that id. |
+
+A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used.
 
 A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query`, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
 
@@ -258,13 +263,13 @@ the replica that sent last ends the step, and the protocol has what the other on
 A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
 deadline, and the first end wins. The result says `done`, `partial` or `failed`. `partial` is a run that came to
 its end and has [candidates without a route](#decisions). A failed run names the `step`, the `kind` (`step`, `fail`, `deadline`,
-`paused`, `refused_candidate` or `no_candidate`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
+`cancelled`, `paused`, `refused_candidate` or `no_candidate`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
 with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
 in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise), and those that were `refused` or, in a
 dry run, `skipped`.
 
 **Before a write leaves.** The service asks the ledger before a write starts and again before each of its sends: has the run
-passed its deadline, and is the service paused? If so, nothing leaves, the step fails and the run ends `failed` with that
+passed its deadline, was it cancelled, and is the service paused? If so, nothing leaves, the step fails and the run ends `failed` with that
 `kind`. What the result says of the write:
 
 | The write | Its row | In `effects` |
@@ -290,6 +295,32 @@ with a message. Behind a connection pooler, use one that keeps a session per cli
 A connection that dies without a word, as after a network cut, ends by itself: a statement that waits longer than
 `engine.longestStepSeconds` and 30 seconds fails, the renewal of locks after `engine.lockRenewSeconds`, and the database
 ends a transaction of the service's own pool that is idle as long. A step's call is not affected, however long it takes.
+
+### The cancel
+
+The client that asked for a run can cancel it, by its run id or by its own request id. **Once the cancel is answered, no write of
+that run starts**, on any replica. The answer comes at once and the run ends a little later:
+
+- A write that was already sent is not recalled. Its step runs to its end, and `effects` says what became of the write.
+- No later step is entered. The run ends `failed` with the kind `cancelled`, also when no step was left to run: a cancelled run
+  never ends `done`. So a failed run can have a write that is `done_confirmed`.
+- Until then both reads answer as the cancel did, with `"cancelled": true`.
+
+The same cancel again answers the same and changes nothing. A run that has ended answers with its result, which stays as it is; the
+protocol notes each such call in the section `addendum`. For an id this client has not used nothing is recorded, and a request
+sent later with that id runs.
+
+**A `404` by request id, of the cancel or of the read, says that no run with that id was stored at that moment.** A request that is
+still being admitted is not stored yet, and its run starts afterwards. If the answer to a request was lost, send the request again,
+which starts nothing twice, and then read or cancel.
+
+The cancel is answered under the pause. A replica that is stopping refuses it with `503 draining`:
+send it again.
+
+**In the protocol.** The section `cancel` has when the cancel came and the principal that asked. The section `admission` of every run
+says who was let in: the principals and roles of the caller and of the user who takes part, the mode, the first
+grant in the model's order that matched (`"workflow": "*"` for a grant on every workflow), the deployment as the model declares it,
+and the run's deadline and whether it is dry. Neither has a token.
 
 ### The pause
 
