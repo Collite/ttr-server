@@ -11,8 +11,10 @@ import org.cibseven.bpm.engine.OptimisticLockingException
 import org.tatrman.automation.Logged
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.sql.SQLException
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 
 /** The renewal of the locks of the steps in flight, on a database that only counts. */
@@ -20,11 +22,14 @@ class LockRenewalSpec :
     StringSpec({
         val renewals = AtomicInteger()
         var ours = 1
+        // What the next renewal throws, once.
+        val broken = AtomicReference<Throwable?>()
 
         fun internals(block: (EngineInternals) -> Unit) {
             val statement = mockk<PreparedStatement>(relaxed = true)
             every { statement.executeUpdate() } answers {
                 renewals.incrementAndGet()
+                broken.getAndSet(null)?.let { throw it }
                 ours
             }
             val connection = mockk<Connection>(relaxed = true) { every { prepareStatement(any()) } returns statement }
@@ -58,6 +63,27 @@ class LockRenewalSpec :
                 var begun = false
                 shouldThrow<OptimisticLockingException> { it.hold("job") { begun = true } }
                 begun shouldBe false
+            }
+        }
+
+        for (error in listOf(SQLException("away"), OutOfMemoryError("Java heap space"), StackOverflowError())) {
+            "a renewal that ends with ${error.javaClass.simpleName} is reported, and the next ones happen" {
+                ours = 1
+                val lines =
+                    Logged().use { logged ->
+                        internals {
+                            it.hold("job") {
+                                broken.set(error)
+                                Thread.sleep(100)
+                                broken.get() shouldBe null
+                                val before = renewals.get()
+                                Thread.sleep(300)
+                                renewals.get() shouldBeGreaterThan before + 3
+                            }
+                        }
+                        logged.of(EngineInternals::class.java)
+                    }
+                lines.count { "could not be renewed: ${error.javaClass.simpleName}" in it } shouldBe 1
             }
         }
 

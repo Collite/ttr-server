@@ -59,7 +59,16 @@ internal class EngineInternals(
 
     fun start() {
         val every = renewEvery.toMillis()
-        timer.scheduleAtFixedRate({ inFlight.keys.forEach(::renewQuietly) }, every, every, TimeUnit.MILLISECONDS)
+        timer.scheduleAtFixedRate(::renewAll, every, every, TimeUnit.MILLISECONDS)
+    }
+
+    /** Lets nothing through: a task that throws is not run again. */
+    private fun renewAll() {
+        try {
+            inFlight.keys.forEach(::renewQuietly)
+        } catch (_: Throwable) {
+            // Only the report of a failed renewal can end here, when there is no memory for it. The next pass renews.
+        }
     }
 
     /** A dead predecessor's locks are ours by name: no other live process can be running those jobs. */
@@ -115,7 +124,8 @@ internal class EngineInternals(
             } else if (inFlight.containsKey(job) && lost.add(job)) {
                 log.warn("the lock of job {} is no longer ours", job)
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // An Error too: the locks of the other steps are renewed all the same.
             log.warn("the lock of job {} could not be renewed: {}", job, e.javaClass.simpleName)
         }
     }
