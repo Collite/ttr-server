@@ -18,10 +18,14 @@ outside this repo could notice is in.
 
 - **`automation`: a write without a workflow.** `POST /automation/operations/{operation}/call` performs one operation of the model, and
   `POST /automation/raw/procedure` a procedure that no model names. They need the client roles `guarded-write` and `raw-write` of the
-  client that `auth.audience` names; without `auth.audience` every such call is `403`. **The raw route is on by default**: set
+  client that `auth.audience` names; without `auth.audience` every such call is `403`. The answer has what became of the write and what the
+  procedure put out. **The raw route is on by default**: set
   `AUTOMATION_RAW_ENABLED=false` (in the chart `raw.enabled`) to take it away. More in the
   [reference](docs/reference/units/automation.md#a-direct-call). **Update with all replicas stopped (`Recreate`)**: the migration V28 adds two
   kinds of runs, which a replica of an older version cannot perform and would end as abandoned.
+- **`automation`: the protocol has what a confirmed write put out.** The step's entry of a procedure call has `returned`, the outputs the
+  procedure gave, for every code; until now it was left out for a code that is a success. This holds for a workflow's run too. A
+  workflow's result does not change: what its `return` names.
 - **`automation`: a preview's refresh can have roles of its own, and a service can refresh a preview for the person who made
   the change.** The new `previews.refreshRoles` (`AUTOMATION_PREVIEWS_REFRESH_ROLES`, in the chart
   `automation.previews.refreshRoles`) says who may call `POST /automation/refresh?branch=…`; `auth.refreshRoles` then gates the served
