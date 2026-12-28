@@ -235,6 +235,7 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | `automation.auth.authorMap` | string | `""` | `author=principal` pairs, comma-separated: a commit author (e-mail, else name) → the deployment's `author` principal. |
 | `automation.credentials` | list | `[]` | Credentials by **Secret ref**, each rendered as `TTR_CONN_<name>` — e.g. `{ name: AUTOMATION, secretName: automation-identities, secretKey: automation }`. A named identity's value is `<client id>:<client secret>`. |
 | `automation.door.{queryUrl,metadataUrl}` | string | `query:7306` / `metadata:7261` | The door and the model, in-namespace gRPC. |
+| `automation.door.procedureRoutes` | string | `""` | `<model world>/<connection>=<Query world>/<connection id>` entries, comma-separated: where a workflow's procedure calls go. A call without an entry is not made. |
 | `automation.bundle.git.{url,branch,path}` · `.tokenSecret.{name,key}` | | `""` / `master` / `""` | The repository the bundles are read from; its token by Secret ref. |
 | `automation.policies.fragment` | string | `""` | The `automation.ops` policy fragment, rendered as ConfigMap `<fullname>-policies` for validate to include. Empty → none. |
 | `automation.configFragment.content` | string | `""` | A HOCON delta over the service's `application.conf` (the library's config fragment). |

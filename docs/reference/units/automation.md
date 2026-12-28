@@ -302,7 +302,7 @@ service is updated to it is told as `step-broken`.
 |---|---|
 | `ABORTED` | the call was broken off |
 | `CANCELLED` | the call was broken off |
-| `DEADLINE_EXCEEDED` | no answer came in the step's time |
+| `DEADLINE_EXCEEDED` | no answer came in time |
 | `INTERNAL` | the query service failed |
 | `PERMISSION_DENIED` | the policy does not allow it |
 | `RESOURCE_EXHAUSTED` | the query service has no capacity left, or the answer is too large |
@@ -311,8 +311,9 @@ service is updated to it is told as `step-broken`.
 | `UNKNOWN` | the query service failed |
 | `access_denied` | the policy does not allow it |
 | `column_denied` | the policy does not allow a column of it |
+| `connection-unmapped` | it is not set up which database this call goes to |
 | `connection_not_supported` | the worker does not serve this connection |
-| `deadline-exceeded` | no answer came in the step's time |
+| `deadline-exceeded` | no answer came in time |
 | `identity` | the call named no identity |
 | `identity-mismatch` | the identity provider answered with another identity |
 | `identity-refused` | the identity provider gave no token |
@@ -634,6 +635,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DOOR_METADATA_URL` (`door.metadataUrl`) | required | `metadata` gRPC address. |
 | `AUTOMATION_DOOR_ROUTES` (`door.routes`) | empty | `world/storage=alias` pairs, comma-separated: the `query` world each logical storage reads through (each alias must exist in query's `QUERY_WORLDS`). An unmapped storage refuses before any read. |
 | `AUTOMATION_DOOR_WRITE_ROUTES` (`door.writeRoutes`) | empty | The same shape for row writes; never falls back to `door.routes`. Each alias needs a writable world in `query`. |
+| `AUTOMATION_DOOR_PROCEDURE_ROUTES` (`door.procedureRoutes`) | empty | `world/connection=query-world/connection-id` entries, comma-separated: where a workflow's procedure calls go. The left side is the model's, the right side is `query`'s world and the id of its database there. Never falls back to the other routes: a call without an entry is not made. |
 | `AUTOMATION_DOOR_SIDECAR_URL` (`door.sidecarUrl`) | unset | Loaded, not used by the current code. |
 | `AUTOMATION_DOOR_IRIS_URL` (`door.irisUrl`) | unset | Base URL of the agent front for the `golem` lane of `POST /automation/query`; unset disables that lane. |
 | `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read; a read of a `decide` must stay under it. |

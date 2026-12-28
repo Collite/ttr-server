@@ -24,6 +24,7 @@ class DoorCallSpec :
             checkOnly: Boolean = false,
         ) = DoorCall(
             identity = RunIdentity(CALLER, RunAsRef.Caller, CALLER.principal, credential = null),
+            world = "demo",
             connection = "erp",
             procedure = "erp.release_order",
             args = listOf(NamedValue("order_id", "int", 7L), NamedValue("action_id", "text", key)),

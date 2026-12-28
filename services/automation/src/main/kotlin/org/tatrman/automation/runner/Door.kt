@@ -2,16 +2,23 @@
 package org.tatrman.automation.runner
 
 import com.auth0.jwt.JWT
+import io.grpc.ConnectivityState
 import io.grpc.ManagedChannelBuilder
 import io.grpc.StatusException
 import io.grpc.StatusRuntimeException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
@@ -37,6 +44,7 @@ import org.tatrman.keycloak.auth.KeycloakTokenProvider
 import java.io.IOException
 import java.time.Duration
 import java.util.UUID
+import kotlin.coroutines.resume
 
 /** Storage is a logical name, never a connection URL or a secret. */
 data class DoorRead(
@@ -148,7 +156,9 @@ data class NamedType(
 /** One call of a procedure. The arguments are bound, never spliced into a statement. */
 data class DoorCall(
     val identity: RunIdentity,
-    /** The route to the database, a logical name. */
+    /** With [connection] it finds the route of the call. */
+    val world: String,
+    /** The database, by the model's own name for it. */
     val connection: String,
     val procedure: String,
     val args: List<NamedValue>,
@@ -160,6 +170,12 @@ data class DoorCall(
     val timeout: Duration,
     /** The output parameter that holds the code; null = the procedure's return value. */
     val codeOut: String? = null,
+)
+
+/** Where a [DoorCall] goes: a world of `query`, and the id that the database has there. */
+data class ProcedureRoute(
+    val world: String,
+    val connection: String,
 )
 
 /** Everything that is not provably one of the others is a [NoAnswer]. */
@@ -219,10 +235,16 @@ fun interface QueryRun {
 
     suspend fun compile(request: RunRequest): CompileResponse =
         error("Query Compile is required for ER scope preflight")
+
+    /** Whether a request can leave now, or can [within] this time. */
+    suspend fun ready(within: Duration): Boolean = true
 }
 
 /** The code of a call that was not made because the named identity's token could not be fetched. */
 internal const val IDENTITY_UNAVAILABLE = "identity-unavailable"
+
+/** The code of a call whose connection the installation maps to no database. */
+internal const val CONNECTION_UNMAPPED = "connection-unmapped"
 
 /**
  * The governed door. Each `world/storage` must map to an explicit Query world alias (QUERY_WORLDS).
@@ -234,6 +256,8 @@ class QueryDoor(
     private val tokens: ServiceTokens,
     /** AUTOMATION_DOOR_WRITE_ROUTES: never [routes], never a default (amendment 2026-11-03). */
     private val writeRoutes: Map<String, String> = emptyMap(),
+    /** By `<world>/<connection>`. A call without its entry is not made: it takes no other route. */
+    private val procedureRoutes: Map<String, ProcedureRoute> = emptyMap(),
 ) : Door {
     /** Claims of a token obtained from the configured IdP, never the initiating caller's roles. */
     private suspend fun roles(identity: RunIdentity): List<String> {
@@ -519,6 +543,42 @@ class QueryDoor(
         )
     }
 
+    override suspend fun call(call: DoorCall): CallOutcome {
+        val route =
+            procedureRoutes["${call.world}/${call.connection}"]
+                ?: return CallOutcome.NotSent(
+                    "no procedure route for ${call.world}/${call.connection}",
+                    again = false,
+                    CONNECTION_UNMAPPED,
+                )
+        val end = System.nanoTime() + call.timeout.toNanos()
+
+        fun rest() = Duration.ofNanos(end - System.nanoTime())
+        val roles =
+            try {
+                kotlinx.coroutines.withTimeoutOrNull(call.timeout.toMillis()) { reached { roles(call.identity) } }
+                    ?: return CallOutcome.NotSent(
+                        "the identity provider did not answer in time",
+                        again = true,
+                        IDENTITY_UNAVAILABLE,
+                    )
+            } catch (e: AutomationException) {
+                val code = ((e.detail as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull
+                return CallOutcome.NotSent(checkNotNull(e.message), code == IDENTITY_UNAVAILABLE, code)
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                return CallOutcome.NotSent("the run identity has no token", again = false, "identity-refused")
+            }
+        if (!query.ready(rest())) {
+            return CallOutcome.NotSent("the query service could not be reached", again = true, "UNAVAILABLE")
+        }
+        val left = rest()
+        if (left.toMillis() < 1) return ProcedureCalls.late()
+        val request = ProcedureCalls.request(call, route, roles, left)
+        val calls = ProcedureCalls(query)
+        return if (call.checkOnly) calls.check(request, left) else calls.run(request, call.outs, left)
+    }
+
     private fun failure(message: org.tatrman.common.v1.ResponseMessage): DoorWriteFailure {
         val text = message.humanMessage
         ROW_FAILURE.find(text)?.let {
@@ -598,6 +658,18 @@ class GrpcQueryRun(
     override fun run(request: RunRequest): Flow<ResultBatch> = stub.run(request)
 
     override suspend fun compile(request: RunRequest): CompileResponse = stub.compile(request)
+
+    override suspend fun ready(within: Duration): Boolean =
+        withTimeoutOrNull(within.toMillis()) {
+            while (true) {
+                val state = channel.getState(true)
+                if (state == ConnectivityState.READY) return@withTimeoutOrNull true
+                if (state == ConnectivityState.SHUTDOWN) return@withTimeoutOrNull false
+                suspendCancellableCoroutine { next -> channel.notifyWhenStateChanged(state) { next.resume(Unit) } }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            false
+        } ?: false
 
     override fun close() {
         channel.shutdownNow()

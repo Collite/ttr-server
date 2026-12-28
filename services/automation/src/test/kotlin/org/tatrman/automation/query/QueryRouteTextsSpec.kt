@@ -238,7 +238,7 @@ class QueryRouteTextsSpec :
             val reply = ask(statement, Service(ran = { awaitCancellation() }), budget = Duration.ofMillis(300))
             reply.status shouldBe 502
             reply.code shouldBe "door-refused"
-            reply.message shouldBe "deadline-exceeded: no answer came in the step's time"
+            reply.message shouldBe "deadline-exceeded: no answer came in time"
             reply.detail.toString() shouldBe """{"code":"deadline-exceeded"}"""
         }
 
