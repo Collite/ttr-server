@@ -77,7 +77,9 @@ class ServicePerformers(
             var inputs: Map<String, JsonElement> = emptyMap()
             val answer =
                 try {
-                    if ('/' in call.path) throw ValueException("a step of a called workflow cannot read values yet")
+                    if ('/' in call.path) {
+                        throw ValueException("a step of a called workflow cannot read values yet", FailureCode.OWN)
+                    }
                     val c = EngineInternals.connection()
                     val references = step.input.orEmpty().mapValues { (_, input) -> Reference(piece, input.ref) }
                     val values = RunValues.read(c, call.run, references.values)
@@ -91,7 +93,7 @@ class ServicePerformers(
                             queries.send(bundle, operation, step, scope, arguments, attempt, rest)
                         }
                 } catch (e: ValueException) {
-                    StepAnswer.Failed(checkNotNull(e.message))
+                    StepAnswer.Failed(checkNotNull(e.message), e.code)
                 }
             return answer.saying("inputs", JsonObject(inputs))
         }
@@ -176,22 +178,30 @@ internal object RunScopes {
         val world =
             bundle.worlds.values.singleOrNull { w ->
                 w.workflowDeployments.any { it.qname.name == stored.deployment }
-            } ?: throw ValueException("no world of the run's bundle declares its deployment ${stored.deployment}")
+            } ?: throw ValueException(
+                "no world of the run's bundle declares its deployment ${stored.deployment}",
+                FailureCode.OWN,
+            )
         val identity =
             when (stored.mode) {
                 "identity", "author" -> {
                     val named =
                         world.identities.firstOrNull { it.name == stored.identity }
-                            ?: throw ValueException("the world ${world.name} has no identity ${stored.identity}")
+                            ?: throw ValueException(
+                                "the world ${world.name} has no identity ${stored.identity}",
+                                FailureCode.OWN,
+                            )
                     val runAs = if (stored.mode == "author") RunAsRef.Author else RunAsRef.Named(named.name)
                     RunIdentity(stored.caller, runAs, named.principal, named.credential)
                 }
                 "on_behalf_of" -> {
-                    val user = stored.user ?: throw ValueException("the run is on behalf of a user and has none")
+                    val user =
+                        stored.user
+                            ?: throw ValueException("the run is on behalf of a user and has none", FailureCode.OWN)
                     RunIdentity(user, RunAsRef.Caller, user.principal, credential = null)
                 }
                 "caller" -> RunIdentity(stored.caller, RunAsRef.Caller, stored.caller.principal, credential = null)
-                else -> throw ValueException("the run does not say whom it runs as")
+                else -> throw ValueException("the run does not say whom it runs as", FailureCode.OWN)
             }
         return CallScope(run, world.name, identity)
     }

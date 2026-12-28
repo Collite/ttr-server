@@ -36,8 +36,10 @@ sealed interface StepAnswer {
         override val evaluation: JsonObject? = null,
     ) : StepAnswer
 
+    /** The caller reads the message only when its [code] says that it is this service's own ([FailureTexts]). */
     data class Failed(
         val message: String,
+        val code: FailureCode,
         override val evaluation: JsonObject? = null,
     ) : StepAnswer
 
@@ -50,14 +52,15 @@ sealed interface StepAnswer {
         val effect: String,
         val detail: JsonObject = JsonObject(emptyMap()),
         val output: JsonObject? = null,
-        val failure: String? = null,
+        val failure: Failed? = null,
         override val evaluation: JsonObject? = null,
         val own: Int? = null,
     ) : StepAnswer
 
-    /** Nothing of a write was started: the step fails, and there is no effect. [own] as at [Wrote]. */
+    /** Nothing of a write was started: the step fails, and there is no effect. [own] as at [Wrote], [code] as at [Failed]. */
     data class NotSent(
         val message: String,
+        val code: FailureCode,
         override val evaluation: JsonObject? = null,
         val own: Int? = null,
     ) : StepAnswer

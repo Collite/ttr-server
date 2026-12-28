@@ -6,10 +6,11 @@ import io.lettuce.core.RedisLoadingException
 import software.amazon.awssdk.services.s3.model.S3Exception
 import java.io.IOException
 
-/** An output that cannot be staged, now or the next time: its step fails. */
+/** An output that cannot be staged, now or the next time: its step fails. [tooLarge]: by this service's own bound. */
 class StagingRefused(
     message: String,
     cause: Throwable? = null,
+    val tooLarge: Boolean = false,
 ) : Exception(message, cause)
 
 /**
@@ -25,7 +26,10 @@ class BoundedStagingStore(
         bytes: ByteArray,
     ): Boolean {
         if (bytes.size > maxOutputBytes) {
-            throw StagingRefused("it has ${bytes.size} bytes, and at most $maxOutputBytes are allowed")
+            throw StagingRefused(
+                "it has ${bytes.size} bytes, and at most $maxOutputBytes are allowed",
+                tooLarge = true,
+            )
         }
         return try {
             store.putIfAbsent(path, bytes)

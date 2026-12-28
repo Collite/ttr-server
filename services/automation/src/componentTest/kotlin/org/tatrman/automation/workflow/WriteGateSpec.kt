@@ -33,6 +33,7 @@ import java.sql.Connection
 import java.sql.SQLException
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The one check before a step and before each send of a write. The door shows that nothing left. */
 class WriteGateSpec :
@@ -40,6 +41,7 @@ class WriteGateSpec :
         val done = CallOutcome.Returned(0, emptyMap())
         val lost = Meets.LostAnswer(done)
         val noWorker = Meets.Answer(CallOutcome.NotSent("no worker", again = true))
+        val broken = AtomicBoolean()
 
         fun release(
             door: StandInDoor,
@@ -288,7 +290,8 @@ class WriteGateSpec :
                         ).perform(call.sends(null)) { n, _ ->
                             sent++
                             hold(call.run)
-                            if (n == 1) Sent.Again(StepAnswer.Failed("no worker")) else Sent.Final(StepAnswer.Done())
+                            val noWorker = StepAnswer.Failed("no worker", FailureCode.of("UNAVAILABLE"))
+                            if (n == 1) Sent.Again(noWorker) else Sent.Final(StepAnswer.Done())
                         }
                     }
                 WorkflowRig.rig(StandIns(mapOf("lines" to step))) { rig ->
@@ -318,6 +321,127 @@ class WriteGateSpec :
             }
         }
 
+        val never = StepAnswer.NotSent("no worker at db1.internal", FailureCode.of("no_procedure_worker"))
+
+        /** What a process leaves behind that dies in the wait after so many [sends], none of which left. */
+        fun Journal.died(
+            run: UUID,
+            step: Step,
+            sends: Int,
+        ) {
+            enter(run, "release", step, "i")
+            for (n in 1..sends) {
+                leave(run, "release", step, "k", 3, SoFar(n - 1))
+                met(run, "release", step, n, never)
+            }
+        }
+
+        "after a restart a write whose every send never left goes on, and is confirmed when the target answers" {
+            val door = door(Meets.Answer(done))
+            val step = release(door)
+            byHand(step) { rig, journal, run ->
+                journal.died(run, step, sends = 1)
+                rig.engine.start()
+                val result = rig.sealed(run)
+                result.text("status") shouldBe "done"
+                result.effects() shouldBe
+                    listOf(mapOf("effect" to JsonPrimitive("done_confirmed"), "code" to JsonPrimitive("0")))
+                door.sends.size shouldBe 1
+                rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 2")
+            }
+        }
+
+        "after a restart such a write fails its step when the next send does not leave either" {
+            val door = door(Meets.Answer(CallOutcome.NotSent("wrong model", again = false, "procedure_plan_changed")))
+            val step = release(door)
+            byHand(step) { rig, journal, run ->
+                journal.died(run, step, sends = 1)
+                rig.engine.start()
+                val result = rig.sealed(run)
+                result.failure() shouldBe failure("release", "step")
+                result.getValue("failure").jsonObject.text("message") shouldBe
+                    "procedure_plan_changed: the call was changed on its way, and was not made"
+                result.effects() shouldBe emptyList()
+                door.sends.size shouldBe 1
+                rig.journal(run) shouldContainExactly listOf("release not_sent failed - 2")
+            }
+        }
+
+        "after a restart such a write with no send left fails its step, and nothing leaves" {
+            for ((keyed, sends) in listOf(true to 3, false to 1)) {
+                val door = door(Meets.Answer(done))
+                val step = release(door, keyed)
+                byHand(step) { rig, journal, run ->
+                    journal.died(run, step, sends)
+                    rig.engine.start()
+                    val result = rig.sealed(run)
+                    result.failure() shouldBe failure("release", "step")
+                    result.getValue("failure").jsonObject.text("message") shouldBe
+                        "no_procedure_worker: no worker that can do this is ready"
+                    result.effects() shouldBe emptyList()
+                    door.sends.size shouldBe 0
+                    rig.journal(run) shouldContainExactly listOf("release not_sent failed - $sends")
+                    rig.protocol(run).last().text("error") shouldBe "no worker at db1.internal"
+                }
+            }
+        }
+
+        "after a restart past the deadline such a write is held" {
+            for (keyed in listOf(true, false)) {
+                val door = door(Meets.Answer(done))
+                val step = release(door, keyed)
+                byHand(step) { rig, journal, run ->
+                    journal.died(run, step, sends = 1)
+                    rig.expire(run)
+                    rig.engine.start()
+                    val result = rig.sealed(run)
+                    result.failure() shouldBe failure("release", "deadline")
+                    result.effects() shouldBe emptyList()
+                    door.sends.size shouldBe 0
+                    rig.journal(run) shouldContainExactly listOf("release held failed - 1")
+                }
+            }
+        }
+
+        "a send in flight at the restart, or a row of an older version, leaves the write not confirmed" {
+            for (older in listOf(false, true)) {
+                val door = door(Meets.Answer(CallOutcome.NotSent("wrong model", again = false)))
+                val step = release(door)
+                byHand(step) { rig, journal, run ->
+                    journal.died(run, step, sends = 1)
+                    if (older) {
+                        rig.execute("UPDATE automation.effects SET sends = NULL")
+                    } else {
+                        journal.leave(run, "release", step, "k", 3, SoFar(1))
+                    }
+                    rig.engine.start()
+                    val result = rig.sealed(run)
+                    result.text("status") shouldBe "done"
+                    result.effects() shouldBe notConfirmed("restart")
+                    door.sends.size shouldBe 1
+                }
+            }
+        }
+
+        "a read with two live entries at the deadline ends the run by the deadline" {
+            val step = Step("call", write = false, counted = true) { StepAnswer.Done() }
+            byHand(step) { rig, journal, run ->
+                journal.enter(run, "release", step, "i")
+                repeat(2) { journal.leave(run, "release", step, null, null, SoFar()) }
+                rig.expire(run)
+                journal.leave(run, "release", step, null, 3, SoFar(1)).shouldBeInstanceOf<Leave.NoneLeft>()
+                journal.finish(run, "release", step, 1, StepAnswer.Failed("no worker", FailureCode.of("UNAVAILABLE")))
+                Sealing(rig.db).seal(run, "step", "release")
+                rig
+                    .result(run)!!
+                    .getValue("failure")
+                    .jsonObject
+                    .text("message") shouldBe
+                    "the run's deadline passed; step release kept failing: UNAVAILABLE"
+                rig.result(run)!!.failure() shouldBe failure("release", "deadline")
+            }
+        }
+
         "a cancelled run ends cancelled, whatever ends it" {
             val step = read()
             for ((kind, at) in listOf("fail" to "refuse", "deadline" to null, "step" to "release", null to null)) {
@@ -325,7 +449,7 @@ class WriteGateSpec :
                     journal.enter(run, "release", step, "i")
                     rig.cancel(run)
                     // The step in flight ends by itself, and its own error stays in the protocol.
-                    journal.finish(run, "release", step, 1, StepAnswer.Failed("no such table"))
+                    journal.finish(run, "release", step, 1, StepAnswer.Failed("no such table", FailureCode.OWN))
                     if (kind == "deadline") rig.expire(run)
                     Sealing(rig.db).seal(run, kind, at, message = "the order is closed")
                     withClue("$kind") { rig.result(run)!!.failure() shouldBe failure(null, "cancelled") }
@@ -352,7 +476,13 @@ class WriteGateSpec :
             byHand(step) { rig, journal, run ->
                 journal.enter(run, "release", step, "i")
                 journal.leave(run, "release", step, "k", 3, SoFar())
-                journal.met(run, "release", step, 1, StepAnswer.NotSent("no worker"))
+                journal.met(
+                    run,
+                    "release",
+                    step,
+                    1,
+                    StepAnswer.NotSent("no worker", FailureCode.of("no_procedure_worker")),
+                )
                 rig.cancel(run)
                 rig.expire(run)
                 Sealing(rig.db).seal(run, "deadline", null)
@@ -406,7 +536,7 @@ class WriteGateSpec :
         }
 
         "the seal says of each write what is known of its sends" {
-            val never = StepAnswer.NotSent("no worker")
+            val never = StepAnswer.NotSent("no worker", FailureCode.of("no_procedure_worker"))
             val gone = StepAnswer.Wrote("done_not_confirmed", JsonObject(mapOf("why" to JsonPrimitive("no_answer"))))
             val step = release(door())
             for ((met, why) in listOf(
@@ -415,6 +545,7 @@ class WriteGateSpec :
                 listOf(gone, never) to "no_answer",
                 listOf(never, gone) to "no_answer",
                 // Nobody has said what the first send met: its process ended.
+                listOf(null, gone) to "restart",
                 listOf(null, never) to "restart",
                 listOf(null, null) to "restart",
                 listOf(never, never) to null,
@@ -438,10 +569,140 @@ class WriteGateSpec :
             byHand(step) { rig, journal, run ->
                 journal.enter(run, "release", step, "i")
                 journal.leave(run, "release", step, "k", 3, SoFar())
-                journal.broke(run, "release", IllegalStateException("the answer could not be read"))
+                journal.broke(run, "release", IllegalStateException("the answer could not be read"), lost = 1)
                 rig.expire(run)
                 Sealing(rig.db).seal(run, "deadline", null)
                 rig.result(run)!!.effects() shouldBe notConfirmed("no_answer")
+            }
+        }
+
+        "an exception before a send lost no answer: the send in flight at the deadline is told as that" {
+            val step = release(door())
+            for (sends in listOf(0, 1)) {
+                byHand(step) { rig, journal, run ->
+                    journal.died(run, step, sends)
+                    journal.broke(run, "release", IllegalStateException("no connection"))
+                    journal.enter(run, "release", step, "i")
+                    journal.leave(run, "release", step, "k", 3, SoFar())
+                    rig.expire(run)
+                    Sealing(rig.db).seal(run, "deadline", null)
+                    withClue("$sends") { rig.result(run)!!.effects() shouldBe notConfirmed("deadline") }
+                }
+            }
+        }
+
+        "an exception before the first send, in the engine: the send after it is in flight at the deadline" {
+            val door = door(Meets.Answer(done))
+            val sending = release(door)
+            val step =
+                Step(
+                    "call",
+                    write = true,
+                    retryable = true,
+                    operation = "demo.orders.release",
+                    counted = true,
+                ) { call ->
+                    if (broken.compareAndSet(false, true)) error("no connection")
+                    sending.perform(call)
+                }
+            broken.set(false)
+            WorkflowRig.rig(StandIns(mapOf("release" to step))) { rig ->
+                door.onSend = {
+                    val run = UUID.fromString(it.key!!.substringBefore('/'))
+                    rig.due(run)
+                    rig.sealed(run)
+                }
+                rig.sealed(rig.request("r"), Duration.ofSeconds(60)).effects() shouldBe notConfirmed("deadline")
+            }
+        }
+
+        "an exception that takes the answer of a send with it, in the engine: the write has lost an answer" {
+            val door = door(Meets.Answer(done))
+            val sending = release(door)
+            val lost = AtomicBoolean()
+            val step =
+                Step(
+                    "call",
+                    write = true,
+                    retryable = true,
+                    operation = "demo.orders.release",
+                    counted = true,
+                ) { call ->
+                    sending
+                        .perform(
+                            call,
+                        ).also { if (lost.compareAndSet(false, true)) error("the answer could not be read") }
+                }
+            WorkflowRig.rig(StandIns(mapOf("release" to step))) { rig ->
+                door.onSend = {
+                    if (door.sends.size == 2) {
+                        val run = UUID.fromString(it.key!!.substringBefore('/'))
+                        rig.due(run)
+                        rig.sealed(run)
+                    }
+                }
+                rig.sealed(rig.request("r"), Duration.ofSeconds(60)).effects() shouldBe notConfirmed("no_answer")
+                door.sends.size shouldBe 2
+            }
+        }
+
+        "a read that breaks keeps nothing of its sends; an error whose origin nobody knows is not repeated" {
+            val step = Step("call", write = false, counted = true) { StepAnswer.Done() }
+            byHand(step) { rig, journal, run ->
+                journal.enter(run, "release", step, "i")
+                journal.leave(run, "release", step, null, 3, SoFar())
+                journal.broke(run, "release", IllegalStateException("cut"), lost = 1)
+                rig.rows("SELECT sends::text FROM automation.effects") { it.getString(1) } shouldBe listOf(null)
+                rig.execute(
+                    "UPDATE automation.effects SET state = 'failed', outcome = 'failed', " +
+                        "error = 'db1.internal is away', failure_code = NULL",
+                )
+                Sealing(rig.db).seal(run, "step", "release")
+                rig
+                    .result(run)!!
+                    .getValue("failure")
+                    .jsonObject
+                    .text("message") shouldBe
+                    "step-broken: an unexpected error ended the step"
+            }
+        }
+
+        "a late report of a living entry corrects the row while it is not finished" {
+            val step = release(door())
+            for (final in listOf(false, true)) {
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i")
+                    repeat(2) { journal.leave(run, "release", step, "k", 3, SoFar()) }
+                    journal.met(run, "release", step, 2, never)
+                    if (final) {
+                        journal.finish(run, "release", step, 0, never.copy(own = 1)) shouldBe null
+                    } else {
+                        journal.met(run, "release", step, 1, never)
+                    }
+                    rig.expire(run)
+                    Sealing(rig.db).seal(run, "deadline", null)
+                    withClue("$final") { rig.result(run)!!.effects() shouldBe emptyList() }
+                }
+            }
+        }
+
+        "a row that the version before this one wrote is read as it was meant" {
+            val step = release(door())
+            for ((sends, why) in listOf(
+                """{"neverLeft": 2}""" to null,
+                """{"neverLeft": 1}""" to "deadline",
+                """{"neverLeft": 0}""" to "restart",
+                """{"neverLeft": 0, "why": "no_answer"}""" to "no_answer",
+            )) {
+                byHand(step) { rig, journal, run ->
+                    journal.enter(run, "release", step, "i")
+                    rig.execute("UPDATE automation.effects SET attempt = 2, sends = ?::jsonb", sends)
+                    rig.expire(run)
+                    Sealing(rig.db).seal(run, "deadline", null)
+                    withClue(sends) {
+                        rig.result(run)!!.effects() shouldBe (why?.let(::notConfirmed) ?: emptyList())
+                    }
+                }
             }
         }
 
@@ -475,7 +736,13 @@ class WriteGateSpec :
                 rig.expire(run)
                 Sealing(rig.db).seal(run, "deadline", null)
                 val result = rig.result(run)!!
-                journal.met(run, "release", step, 1, StepAnswer.NotSent("no worker"))
+                journal.met(
+                    run,
+                    "release",
+                    step,
+                    1,
+                    StepAnswer.NotSent("no worker", FailureCode.of("no_procedure_worker")),
+                )
                 rig.result(run) shouldBe result
                 result.effects() shouldBe notConfirmed("deadline")
                 val late = rig.protocol(run, "addendum").single()

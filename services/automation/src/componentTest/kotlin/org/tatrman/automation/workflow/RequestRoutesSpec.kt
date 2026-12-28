@@ -164,7 +164,7 @@ class RequestRoutesSpec :
         }
 
         "another content under a known id is refused, also after the run has failed" {
-            api(StandIns(mapOf("read_type" to read { StepAnswer.Failed("no such order") }))) { rig ->
+            api(StandIns(mapOf("read_type" to read { StepAnswer.Failed("no such order", FailureCode.OWN) }))) { rig ->
                 val run = request(body("r-1")).json().text("runId")
                 rig.sealed(UUID.fromString(run)).text("status") shouldBe "failed"
                 val conflict = request(body("r-1", """{"order": 44443, "block": "b-1"}"""))
