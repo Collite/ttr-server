@@ -26,6 +26,7 @@ import org.slf4j.LoggerFactory
 import org.tatrman.dispatch.client.GrpcWorkerClient
 import org.tatrman.dispatch.client.WorkerClient
 import org.tatrman.dispatch.config.WorkerConfigLoader
+import org.tatrman.dispatch.config.WorkerSlot
 import org.tatrman.dispatch.grpc.DispatchServiceImpl
 import org.tatrman.dispatch.registry.CapabilityPoller
 import org.tatrman.dispatch.registry.WorkerEntry
@@ -99,8 +100,7 @@ fun Application.module(config: Config) {
         } else {
             null
         }
-    val workerClients: Map<String, WorkerClient> =
-        slots.associate { slot -> slot.endpoint to (GrpcWorkerClient(endpoint = slot.endpoint) as WorkerClient) }
+    val workerClients = openWorkerClients(config, slots)
     val seed =
         slots.map { slot ->
             WorkerEntry(
@@ -150,7 +150,7 @@ fun Application.module(config: Config) {
             protectedConnection = protectedConnection,
         )
 
-    val maxMessageSize = config.getInt("grpc.max-message-size-bytes")
+    val maxMessageSize = config.getInt(MAX_MESSAGE_SIZE)
     val grpcBuilder =
         if (bindAddress.isBlank()) {
             NettyServerBuilder.forPort(grpcPort)
@@ -222,3 +222,12 @@ fun Application.module(config: Config) {
 private fun CoroutineScope.cancel() {
     coroutineContext[kotlinx.coroutines.Job]?.cancel()
 }
+
+/** The server's limit on a request, and the limit of every worker's client on an answer. */
+private const val MAX_MESSAGE_SIZE = "grpc.max-message-size-bytes"
+
+internal fun openWorkerClients(
+    config: Config,
+    slots: List<WorkerSlot>,
+): Map<String, WorkerClient> =
+    slots.associate { it.endpoint to GrpcWorkerClient(it.endpoint, config.getInt(MAX_MESSAGE_SIZE)) }

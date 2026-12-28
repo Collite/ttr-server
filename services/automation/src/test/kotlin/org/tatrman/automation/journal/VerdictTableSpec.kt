@@ -154,7 +154,7 @@ class VerdictTableSpec :
             val read = rig.door.reads.single()
             read.sql shouldBe
                 "SELECT \"block_id\", \"ordinal\", CAST(\"written_at\" AS VARCHAR) AS \"written_at\" " +
-                "FROM \"${NAME}_verdict\" WHERE \"run\" = :run AND \"step\" = :step"
+                "FROM \"${NAME}_verdict\" WHERE \"run\" >= :run AND \"run\" <= :run AND \"step\" >= :step AND \"step\" <= :step"
             read.bindings.mapValues { it.value.value } shouldBe
                 mapOf("run" to scope.run.toString(), "step" to "each/verdict")
             read.storage shouldBe "automation_db"

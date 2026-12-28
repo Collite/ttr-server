@@ -243,6 +243,20 @@ class QueryCallSpec :
             }
         }
 
+        "an answer that was refused for its size ends the call at once, and the size is said" {
+            val said = "a message of 4194305 bytes is over the limit of 4194304 bytes (grpc.max-message-size-bytes)"
+            val door =
+                Asked {
+                    throw AutomationException(
+                        ErrorCode.DOOR_REFUSED,
+                        said,
+                        buildJsonObject { put("code", "message-too-large") },
+                    )
+                }
+            send(door) shouldBe
+                Sent.Final(StepAnswer.Failed("the step blocks was not answered: $said", FailureCode.OWN))
+        }
+
         "an identity provider that cannot be reached is worth another send; one that refuses is not" {
             val query =
                 object : QueryRun {

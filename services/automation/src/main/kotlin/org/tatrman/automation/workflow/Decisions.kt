@@ -41,6 +41,7 @@ import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.DuckDbCombiner
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
+import org.tatrman.automation.runner.MESSAGE_TOO_LARGE
 import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.RecipeBindings
 import org.tatrman.automation.runner.Table
@@ -293,6 +294,10 @@ class Decisions(
                             continue
                         }
                         cause = e.message
+                        // This text names the size, and is the service's own.
+                        if (code == MESSAGE_TOO_LARGE) {
+                            throw own("a read of the recipe ${ask.name} was refused: ${e.message}")
+                        }
                         throw ValueException(
                             "a read of the recipe ${ask.name} was refused: $code",
                             FailureCode.of(code),
