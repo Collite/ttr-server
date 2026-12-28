@@ -298,7 +298,7 @@ class WorkflowJournalSpec :
                     "SELECT concat_ws(' ', section, seq, payload ->> 'step') FROM automation.run_protocol " +
                         "ORDER BY at, seq, section",
                 ) { r -> r.getString(1) } shouldContainExactly
-                    listOf("admission 1", "request 1", "step 1 a", "step 2 b", "result 1")
+                    listOf("admission 1", "pins 1", "request 1", "step 1 a", "step 2 b", "result 1")
             }
         }
 
@@ -362,7 +362,7 @@ class WorkflowJournalSpec :
                     it.engineIsEmpty()
                     it.result(run) shouldBe result
                     it.journal(run) shouldContainExactly listOf("a started - 1")
-                    it.sections(run) shouldContainExactly listOf("admission", "request", "result")
+                    it.sections(run) shouldContainExactly listOf("admission", "pins", "request", "result")
                 } finally {
                     go.countDown()
                 }
@@ -381,7 +381,7 @@ class WorkflowJournalSpec :
                 journal.finish(run, "a", step, 1, StepAnswer.Failed("no such order"))
                 it.journal(run) shouldContainExactly listOf("a finished ok - 2")
                 it.rows("SELECT output ->> 'rows' FROM automation.effects") { r -> r.getString(1) } shouldBe listOf("3")
-                it.sections(run) shouldContainExactly listOf("admission", "request", "step")
+                it.sections(run) shouldContainExactly listOf("admission", "pins", "request", "step")
             }
         }
 
