@@ -23,6 +23,7 @@ import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.journal.storable
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
+import org.tatrman.automation.workflow.SingleRecipe
 import org.tatrman.automation.workflow.ValueException
 import org.tatrman.automation.workflow.Verdicts
 import java.sql.Connection
@@ -238,21 +239,23 @@ class Sealing(
             }
         return c
             .query(
-                "SELECT request_id, workflow, key::text, dry_run, started_at, clock_timestamp() " +
+                "SELECT request_id, workflow, key::text, dry_run, started_at, clock_timestamp(), recipe " +
                     "FROM automation.runs WHERE id = ?",
                 run,
             ) { row ->
+                val ofRecipe = row.getString(2) == SingleRecipe.WORKFLOW
                 buildJsonObject {
                     put("schema", "result/v1")
                     put("runId", run.toString())
                     put("requestId", row.getString(1))
-                    put("workflow", row.getString(2))
+                    if (ofRecipe) put("recipe", row.getString(7)) else put("workflow", row.getString(2))
                     put("key", Json.parseToJsonElement(row.getString(3)))
                     put("status", status)
                     put("dryRun", row.getBoolean(4))
                     put("startedAt", instant(row.getObject(5, OffsetDateTime::class.java)))
                     put("sealedAt", instant(row.getObject(6, OffsetDateTime::class.java)))
-                    if (failure == null) put("returned", returned)
+                    // A recipe has no `return`.
+                    if (failure == null && !ofRecipe) put("returned", returned)
                     put("decisions", JsonArray(verdicts(c, run, Verdicts.DECISIONS)))
                     put("refused", JsonArray(refused))
                     put("effects", JsonArray(effects))
