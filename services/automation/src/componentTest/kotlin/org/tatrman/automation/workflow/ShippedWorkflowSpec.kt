@@ -48,7 +48,7 @@ class ShippedWorkflowSpec :
             val served =
                 Served(
                     StandIns(steps(long), Duration.ofMinutes(5)),
-                    StandIns(steps(long), Duration.ofSeconds(60), HURRIED, "wf_demo_orders_hurried_0a1b2c3d4e5f"),
+                    StandIns(steps(long), Duration.ofSeconds(60), HURRIED, "wf_demo_orders_hurried_000000000000"),
                 )
             replicas(served) { a, b ->
                 val patient = a.request("patient")
@@ -58,7 +58,6 @@ class ShippedWorkflowSpec :
                 val newer =
                     StandIns(
                         linkedMapOf("read_type" to read(), "read_extra" to read(), "read_tail" to read()),
-                        key = "wf_demo_orders_release_order_ffffffffffff",
                     )
                 served.serve(newer)
                 listOf(a, b).forEach { it.engine.deploy(newer.workflow) }

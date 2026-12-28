@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" targetNamespace="http://tatrman.org/ttr-w">
-  <process id="wf_release_all_2a1b2c3d4e5f" isExecutable="true" camunda:historyTimeToLive="P30D">
+  <process id="wf_release_all_07a2966cd141" isExecutable="true" camunda:historyTimeToLive="P30D">
     <startEvent id="ttr_begin"/>
     <sequenceFlow id="ttr_f_begin" sourceRef="ttr_begin" targetRef="ttr_steps"/>
     <subProcess id="ttr_steps">
@@ -21,7 +21,7 @@
           <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'orders')}"/>
         </extensionElements>
       </endEvent>
-      <callActivity id="per_order" calledElement="wf_release_all_2a1b2c3d4e5f__per_order" camunda:variableMappingDelegateExpression="${ttrRound}">
+      <callActivity id="per_order" calledElement="wf_release_all_07a2966cd141__per_order" camunda:variableMappingDelegateExpression="${ttrRound}">
         <extensionElements>
           <camunda:in businessKey="${execution.processBusinessKey}"/>
         </extensionElements>
@@ -68,7 +68,7 @@
         </extensionElements>
       </endEvent>
   </process>
-  <process id="wf_release_all_2a1b2c3d4e5f__per_order" isExecutable="true" camunda:historyTimeToLive="P30D">
+  <process id="wf_release_all_07a2966cd141__per_order" isExecutable="true" camunda:historyTimeToLive="P30D">
       <startEvent id="per_order__start"/>
       <sequenceFlow id="per_order__f_start" sourceRef="per_order__start" targetRef="released"/>
       <callActivity id="released" calledElement="${ttrRuns.called(execution)}" camunda:variableMappingDelegateExpression="${ttrRound}">
