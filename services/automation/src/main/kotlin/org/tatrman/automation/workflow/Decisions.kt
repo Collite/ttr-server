@@ -94,6 +94,8 @@ class Decisions(
     private val readCeiling: Int,
     /** The size up to which the rows a decision was given are kept with it. */
     private val maxRecordBytes: Long,
+    /** The clock that a decision's time is measured by, in nanoseconds. */
+    private val now: () -> Long = System::nanoTime,
 ) {
     fun decide(ask: DecisionAsk): Decided {
         val evaluation = Evaluation(ask)
@@ -117,7 +119,7 @@ class Decisions(
     ) {
         private val recipe = ask.recipe.recipe
         private val island: DecisionIsland = checkNotNull(ask.recipe.decision) { "the recipe has no rule set" }
-        private val end = System.nanoTime() + ask.timeout.toNanos()
+        private val end = now() + ask.timeout.toNanos()
         private val reads = ConcurrentHashMap<String, JsonObject>()
 
         /** The parameters, and what the run gives a statement; none until they are read. */
@@ -204,7 +206,7 @@ class Decisions(
             }
         }
 
-        private fun over() = System.nanoTime() - end >= 0
+        private fun over() = now() - end >= 0
 
         fun late() = ValueException("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
 
@@ -216,7 +218,7 @@ class Decisions(
             runBlocking {
                 val stop =
                     launch(Dispatchers.IO) {
-                        delay(Duration.ofNanos((end - System.nanoTime()).coerceAtLeast(0)).toMillis())
+                        delay(Duration.ofNanos((end - now()).coerceAtLeast(0)).toMillis())
                         // Again and again: between two statements there is nothing to stop.
                         while (true) {
                             db.cancel()
@@ -248,12 +250,12 @@ class Decisions(
                     try {
                         door.read(
                             statement.copy(
-                                timeout = Duration.ofNanos((end - System.nanoTime()).coerceAtLeast(1_000_000)),
+                                timeout = Duration.ofNanos((end - now()).coerceAtLeast(1_000_000)),
                             ),
                         )
                     } catch (e: AutomationException) {
                         val code = codeOf(e)
-                        if (code == IDENTITY_UNAVAILABLE && end - System.nanoTime() > pause.toNanos()) {
+                        if (code == IDENTITY_UNAVAILABLE && end - now() > pause.toNanos()) {
                             delay(pause.toMillis())
                             pause = pause.multipliedBy(2)
                             continue

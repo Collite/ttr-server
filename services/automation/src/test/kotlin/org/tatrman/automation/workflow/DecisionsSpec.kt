@@ -70,6 +70,7 @@ class DecisionsSpec :
             identified: RunIdentity = identity,
             statement: String? = null,
             performed: RecipePiece? = null,
+            now: () -> Long = System::nanoTime,
             change: (RecipeBlock) -> RecipeBlock = { it },
         ): Decided {
             val piece = bundle.pieces.getValue(recipe).recipe!!
@@ -78,7 +79,7 @@ class DecisionsSpec :
             val by = key?.mapValues { BoundValue("INTEGER", it.value) }
             val ask =
                 DecisionAsk(recipe, "sha256:f", asked, run, "verdict", bundle.modelFp, by, start, timeout)
-            return Decisions(door, ceiling, keep).decide(ask)
+            return Decisions(door, ceiling, keep, now).decide(ask)
         }
 
         fun Decided.said() = verdicts.rows.map { "${it.candidate.values.single()} ${it.route}: ${it.because}" }
@@ -307,6 +308,26 @@ class DecisionsSpec :
                     }.message shouldBe "the recipe still_blocked was not decided within 500 ms"
                 }
             took shouldBeLessThan 5_000
+        }
+
+        "a decision that ends after its time does not count, also when nothing had to be stopped" {
+            // The caller's thread asks the clock twice: when the time begins and when all is decided. The read, the
+            // load and what stops them ask on threads of their own, and never see the time end here.
+            val asked = AtomicInteger()
+
+            fun clock(late: Boolean): () -> Long {
+                val caller = Thread.currentThread()
+                return {
+                    val last = Thread.currentThread() === caller && asked.incrementAndGet() == 2
+                    if (last && late) Long.MAX_VALUE / 2 else 0L
+                }
+            }
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            decide(door, "still_blocked", now = clock(late = false)).said() shouldBe
+                listOf("1 active: the block is active")
+            asked.getAndSet(0) shouldBe 2
+            failure { decide(door, "still_blocked", now = clock(late = true)) }.message shouldBe
+                "the recipe still_blocked was not decided within 20000 ms"
         }
 
         "a decision reads nothing but its parts" {
