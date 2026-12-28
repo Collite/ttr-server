@@ -2,6 +2,8 @@
 package org.tatrman.charon.endpoints
 
 import org.tatrman.charon.core.ArrowPipe
+import org.tatrman.charon.core.ConnectionHandle
+import org.tatrman.charon.core.DbConnectionProvider
 import org.tatrman.charon.core.DbWritePreconditionException
 import org.tatrman.charon.core.Either
 import org.tatrman.charon.core.HikariConnectionProvider
@@ -30,6 +32,45 @@ import org.tatrman.transfer.v1.Location
 import org.tatrman.transfer.v1.MoveResult
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
+import java.sql.Connection
+import java.sql.PreparedStatement
+
+/** A connection whose prepared statements note how many rows each sending has. */
+private fun countingInserts(
+    connection: Connection,
+    sent: MutableList<Int>,
+): Connection {
+    fun <T : Any> watch(
+        type: Class<T>,
+        real: T,
+        after: (String, Any?) -> Any?,
+    ): T =
+        type.cast(
+            Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
+                val answer =
+                    try {
+                        method.invoke(real, *(args ?: emptyArray()))
+                    } catch (e: InvocationTargetException) {
+                        throw e.targetException
+                    }
+                after(method.name, answer)
+            },
+        )
+    return watch(Connection::class.java, connection) { name, answer ->
+        if (name != "prepareStatement") return@watch answer
+        var waiting = 0
+        watch(PreparedStatement::class.java, answer as PreparedStatement) { step, result ->
+            if (step == "addBatch") waiting++
+            if (step == "executeBatch") {
+                sent += waiting
+                waiting = 0
+            }
+            result
+        }
+    }
+}
 
 /**
  * The Arrow → DB ingest path (charon/plan.md §4 Stage 2.2) — driven through the
@@ -95,6 +136,35 @@ class DbIngestSpec :
             r.shouldBeInstanceOf<Either.Right<MoveResult>>()
             (r as Either.Right).value.rowCount shouldBe 3L
             rowCount(h, "made") shouldBe 3
+        }
+
+        "wide rows are sent before many of them wait" {
+            val h = H2TestSupport.handle("ingest-wide")
+            val sent = mutableListOf<Int>()
+            val watched =
+                object : DbConnectionProvider by provider {
+                    override fun open(handle: ConnectionHandle): Connection =
+                        countingInserts(provider.open(handle), sent)
+                }
+
+            fun write(
+                table: String,
+                rows: Int,
+                name: String,
+            ) = RootAllocator().use { alloc ->
+                val source = inMemoryArrowSource(schema, List(rows) { it.toLong() to name }, alloc)
+                val target = JdbcAdbcWriter(watched).target(h, "public", table, DbWriteMode.CREATE)
+                val here = Location.getDefaultInstance()
+                ArrowPipe.pipe(MoveRpc.MATERIALIZE, source, target, here, here, PipeOptions())
+            }
+            write("wide", 250, "x".repeat(100_000))
+            // 4 MiB hold 41 rows, the 42nd is over it.
+            sent shouldBe List(5) { 42 } + 40
+            rowCount(h, "wide") shouldBe 250
+            sent.clear()
+            write("narrow", 2_500, "a")
+            sent shouldBe listOf(1_000, 1_000, 500)
+            rowCount(h, "narrow") shouldBe 2_500
         }
 
         "CREATE on an existing table → DbWritePreconditionException (FAILED_PRECONDITION)" {

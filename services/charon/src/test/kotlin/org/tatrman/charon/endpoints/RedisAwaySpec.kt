@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.charon.endpoints
 
+import io.netty.buffer.UnpooledHeapByteBuf
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
@@ -14,7 +15,9 @@ import io.lettuce.core.RedisException
 import io.lettuce.core.RedisURI
 import io.lettuce.core.codec.ByteArrayCodec
 import io.lettuce.core.codec.RedisCodec
+import io.netty.buffer.ByteBuf
 import io.netty.buffer.Unpooled
+import io.netty.buffer.UnpooledByteBufAllocator
 import io.netty.util.internal.PlatformDependent
 import java.io.FilterInputStream
 import java.lang.ref.WeakReference
@@ -49,8 +52,19 @@ private class SmallRedis(
 
     /** Takes nothing from its lines. */
     @Volatile var deaf = false
+
+    /** Whole commands that have come. */
+    @Volatile var commands = 0
+        private set
     private val late = CopyOnWriteArrayList<String>()
     val waitingForAnswers: Int get() = late.size
+
+    /** As Redis does when it goes on by itself. */
+    fun goOn() {
+        mute = false
+        lines.last().getOutputStream().write(late.joinToString("").toByteArray())
+        late.clear()
+    }
 
     init {
         thread(isDaemon = true) {
@@ -87,6 +101,7 @@ private class SmallRedis(
         }
         while (true) {
             val words = List(number()) { from.readNBytes(number()).also { from.readNBytes(2) } }
+            commands++
             val answer =
                 when (String(words[0])) {
                     "HELLO" -> "-ERR unknown command\r\n"
@@ -216,6 +231,91 @@ class RedisAwaySpec :
                     letGo(writes.map { it.first })
                     redis.deaf = false
                     eventually(20.seconds) { ops.get("one".toByteArray())?.let(::String) shouldBe "value of one" }
+                }
+            }
+        }
+
+        "a write that breaks on one line is not called unsent while another line writes it" {
+            val write = LentWrite("script".toByteArray(), listOf("k".toByteArray()), listOf("value".toByteArray()))
+            var askedInBetween: Boolean? = null
+            val buffer =
+                object : UnpooledHeapByteBuf(UnpooledByteBufAllocator.DEFAULT, 16, 1_000) {
+                    override fun ensureWritable(bytes: Int): ByteBuf {
+                        if (askedInBetween == null) {
+                            // The other line has room for nothing.
+                            runCatching { write.encode(Unpooled.buffer(1, 1)) }.isFailure shouldBe true
+                            askedInBetween = write.neverSent
+                        }
+                        return super.ensureWritable(bytes)
+                    }
+                }
+            write.encode(buffer)
+            askedInBetween shouldBe false
+            write.neverSent shouldBe false
+        }
+
+        "after a silence Redis is asked first, and nothing is sent until it answers again" {
+            SmallRedis().use { redis ->
+                withClient(redis, "2s") { ops ->
+                    ops.get("one".toByteArray())
+                    redis.mute = true
+                    shouldThrow<RedisCommandTimeoutException> { ops.get("one".toByteArray()) }
+                    val waiting = redis.waitingForAnswers
+                    val started = System.nanoTime()
+                    shouldThrow<RedisSilentException> { ops.checkAnswers() }
+                    shouldThrow<RedisSilentException> {
+                        ops.setBoth("k".toByteArray(), ByteArray(1_000_000), "f".toByteArray(), ByteArray(1), null)
+                    }
+                    // A second each, and not the time limit. One question went out, no value.
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 3_500
+                    redis.waitingForAnswers shouldBe waiting + 1
+                    redis.goOn()
+                    eventually(10.seconds) { ops.get("two".toByteArray())?.let(::String) shouldBe "value of two" }
+                    ops.checkAnswers()
+                }
+            }
+        }
+
+        "a write whose command never became whole is known as not sent, any other is not" {
+            fun write() = LentWrite("script".toByteArray(), listOf("k".toByteArray()), listOf("value".toByteArray()))
+            write().apply { takeBack() }.neverSent shouldBe true
+            // The buffer cannot grow to the size of the command.
+            val broken = write()
+            shouldThrow<IndexOutOfBoundsException> { broken.encode(Unpooled.buffer(8, 16)) }
+            broken.takeBack()
+            broken.neverSent shouldBe true
+            // Sent, and then broken when it was sent again.
+            val repeated = write()
+            repeated.encode(Unpooled.buffer())
+            shouldThrow<IndexOutOfBoundsException> { repeated.encode(Unpooled.buffer(8, 16)) }
+            repeated.takeBack()
+            repeated.neverSent shouldBe false
+        }
+
+        "memory that runs out while a large value is written to the line sends nothing, and the line goes on" {
+            SmallRedis().use { redis ->
+                withClient(redis, "5s") { ops ->
+                    ops.get("one".toByteArray())
+                    // All but a little of what Java allows is taken, as by the pool of the batches.
+                    val free = PlatformDependent.maxDirectMemory() - PlatformDependent.usedDirectMemory()
+                    val taken = mutableListOf<ByteBuf>()
+                    try {
+                        var left = free - 8_000_000
+                        while (left > 0) {
+                            val size = minOf(left, 256_000_000L).toInt()
+                            taken += UnpooledByteBufAllocator.DEFAULT.directBuffer(size)
+                            left -= size
+                        }
+                        val before = redis.commands
+                        shouldThrow<NotSentException> {
+                            ops.setBoth("k".toByteArray(), ByteArray(32_000_000), "f".toByteArray(), ByteArray(1), null)
+                        }
+                        redis.commands shouldBe before
+                    } finally {
+                        taken.forEach { it.release() }
+                    }
+                    ops.setBoth("k".toByteArray(), ByteArray(32_000_000), "f".toByteArray(), ByteArray(1), null)
+                    ops.get("one".toByteArray())?.let(::String) shouldBe "value of one"
                 }
             }
         }

@@ -26,6 +26,26 @@ outside this repo could notice is in.
   tables beside other large moves, the container came to its limit of 1 GiB without the line and to 747 MiB with it. That is
   no upper bound: single runs under other conditions went higher. It does not change what is refused. A deployment that sets
   this variable itself should drop it.
+- **`charon`: large tables no longer take the memory from each other.** A table read that turns out to be large takes
+  room for all it may still need. If other moves hold that room, it gives back its rows and its connection, waits, and
+  **reads the table once more from the start**; the target gets what the second read saw. Small tables and tables that go
+  into another table are read at once, as before. The connection goes back to its pool after the last row. More in the
+  [reference](docs/reference/units/charon.md).
+- **`charon`: large moves that come at once now wait for each other** instead of being refused, so more of them work and a
+  single one takes longer: with several at a time it can take several times as long. **A caller's deadline has to allow for
+  the wait**: up to `charon.move.wait-ms` (30 seconds), twice that for a large table that is read again, and with Redis up to
+  20 seconds more. At the default limits large moves pass practically one at a time. **With more of them at once than can pass
+  in that time, or on a slow machine, a move is refused with `memory_exhausted` after the wait**, and nothing is written: send
+  it again, or raise `charon.move.wait-ms`.
+- **`charon`: tables of wide rows or of many columns are read in smaller batches**, of at most 16 MiB. A target can so get
+  more and smaller batches than `chunk_rows` asks for. One fetch from PostgreSQL is limited to 64 MiB. **Rows wider than that
+  together are now refused with `memory_exhausted`**; `maxResultBuffer` in a connection's `jdbc_url` changes the limit.
+- **`charon`: a stored value takes little more memory than its size when it is read.** One with a few numbers a row took
+  twice its size and was refused from about 93 MiB on.
+- **`charon`: a move into Redis for which memory runs out answers `memory_exhausted`** when the value was not sent, and no
+  longer `commit_outcome_unknown`.
+- **`charon`: when Redis has let a command wait for its whole time limit, later moves with Redis are refused after about a
+  second** with `endpoint_unavailable`, until it answers again. Before, each waited for the whole limit.
 - **`automation`, `metadata`, `resolver`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.1.** A model may now
   have a deployment of a recipe (`recipe:`), a grant whose `as` is `caller` or `on_behalf_of`, and a `golem` operation without
   `response`; an older `automation` refuses a commit with any of them. **Update the services before such a model.** A recipe's

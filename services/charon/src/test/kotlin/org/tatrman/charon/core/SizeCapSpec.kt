@@ -65,6 +65,7 @@ class SizeCapSpec :
         every { s3.deleteObject(any<DeleteObjectRequest>()) } returns DeleteObjectResponse.builder().build()
 
         val redis = mockk<RedisOps>()
+        every { redis.checkAnswers() } returns Unit
         every { redis.setBoth(any(), any(), any(), any(), any()) } answers {
             sentBytes = secondArg<ByteArray>().size.toLong()
             stored += "redis"
