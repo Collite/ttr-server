@@ -83,7 +83,10 @@ verify who the caller is: the user and the roles are what the calling service st
 
 **Receipts.** The first batch carries the plan half of the execution receipt (dispatched plan, security rules applied,
 dispatch target, cache hit, compile time); the last batch carries the full receipt, the worker's statement half
-included.
+included. A plan left out of the receipt has a reason in `plan_omitted_reason`: `over_cap` when it is larger than 256 KiB,
+`values_in_plan` when it writes rows which stand in the plan itself: a row write, a procedure call's arguments, a store over
+literal rows. A store whose rows come from a read is kept. To the answer of a row write or a procedure call `query` adds
+no plan half today.
 
 ## Flight SQL edge
 

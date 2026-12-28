@@ -522,6 +522,7 @@ class ExecutePipeline(
             val batch =
                 try {
                     require(request.plan.rowWrites.rowsCount > 0) { "row_writes must not be empty" }
+                    val contexts = RowWriteContexts(request.context)
                     val unparsed =
                         request.plan.rowWrites.rowsList.mapIndexed { index, row ->
                             seq = index
@@ -535,7 +536,7 @@ class ExecutePipeline(
                                         ).setTargetLanguage(Language.SQL)
                                         .setTargetDialect(SqlDialect.POSTGRESQL)
                                         .setOptimize(false)
-                                        .setContext(request.context)
+                                        .setContext(contexts.of(row))
                                         .build(),
                                 )
                             unparse.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
