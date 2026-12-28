@@ -21,10 +21,11 @@ outside this repo could notice is in.
   somebody else opened it. Without it nobody does, not even who opened the run: the answer is the same `403 identity` as for a
   run that does not exist. The protocol holds what was read under the deployment's identity, which its caller may not have
   been allowed to see. `ops.roles` is empty by default, and then nobody reads a protocol by the route. **Set it before the
-  update**, in the chart's `configFragment.content`: `automation.ops.roles = ["ops"]`. It needs `automation.auth.audience`, or
-  the service does not start. The same roles also open the ops package and the policies (`/automation/ops/…`). The protocol of
-  a workflow run is not served yet: a caller with the role gets `501 protocol-not-served`. The status, the batch, the route
-  rows and the result of a run are read as before.
+  update** to the operator role of the installation's own realm, in the chart's `configFragment.content`:
+  `automation.ops.roles = ["<operator role>"]`. It needs `automation.auth.audience`, or the service does not start. The same
+  roles also open the ops package and the policies (`/automation/ops/…`). The protocol of a workflow run is not served yet:
+  a caller with the role gets `501 protocol-not-served`. The status, the batch, the route rows and the result of a run are
+  read as before.
 - **`charon`: the image gives back more of the memory that large moves have used.** It now also sets
   `MALLOC_MMAP_THRESHOLD_=131072`. In two runs of ten minutes on amd64 that differ in nothing else, with reads of large
   tables beside other large moves, the container came to its limit of 1 GiB without the line and to 747 MiB with it. That is
