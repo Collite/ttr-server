@@ -113,8 +113,9 @@ the name in a `{name}` holds a line end. For a named `query` there is no line, s
 A request that has to name a `storage` and does not is told so, but not which storages there are. A storage that is not set up is
 answered with `storage-unmapped`.
 
-**A `TOP` can be lost.** When the text of `statement` ends with a `--` comment, a `TOP` in it has no effect: all rows are read, and
-no message says so ([ttr-core#490](https://github.com/Collite/ttr-core/issues/490)). Leave the comment out, or write it as `/* … */`.
+**A `TOP` can be lost.** When the text of a `statement` or of a named `query` ends with a `--` comment, the `TOP` of its outermost
+query has no effect: the answer has rows up to the request's `limit`, and no message says so
+([ttr-core#490](https://github.com/Collite/ttr-core/issues/490)). Leave the comment out, or write it as `/* … */`.
 
 ### Ad hoc attempt observations
 
@@ -558,17 +559,18 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
 
 | Section | What it has |
 |---|---|
-| `request` | the request as it was received |
+| `request` | what was asked: the client, the request id, the workflow and the key; the deployment, the origin and the callback where the request has them; the user who takes part in the run. `dryRun` is in `admission` |
 | `admission` | who was let in, by which grant, and to which settings |
 | `cancel` | who asked for the cancel of the running run, and when |
 | `pins` | what the run is performed from |
-| `step` | each step's end; for a call or a decision also what it read and met. An `other_entry` is what another replica's send met |
+| `step` | each step's end; for a `let`, an `if`, a `switch`, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
 | `result` | the result, as the client reads it |
 | `addendum` | what came after the end: a `late_answer`, a cancel |
 
 - **Who reads it.** A caller with a role in `ops.roles`, whoever started the run. Everybody else gets the same `403 identity` as for
   a run that does not exist, also the client that asked for the run. **The entries are answered as they are stored: texts of
-  databases and services can name a host or a schema.**
+  databases and services can name a host or a schema.** The address of a callback is kept and shown whole in `request`, its query
+  string included.
 - **The link in the result.** `protocol` in every result is the path of this document. It is for an operator: a client without
   the role that follows it gets the `403`.
 - **The times.** `at` is when the entry was written, with the run locked, so the times tell what came first across the sections, and
