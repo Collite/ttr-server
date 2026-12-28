@@ -23,11 +23,13 @@ import org.tatrman.automation.bundle.WorkflowBundles.editBpmn
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.ledger.LedgerBundles
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /** One file per process key: what the ledger and the engine hold, and what is taken beside it. */
 class HeldFileSpec :
@@ -129,6 +131,18 @@ class HeldFileSpec :
                 it.commit = "1".repeat(40)
                 it.refresh().commit shouldBe "1".repeat(40)
                 it.rig.versions() shouldContainExactly listOf(1, 2)
+            }
+        }
+
+        "a file is held in the ledger whatever its name is" {
+            dir.resolve(bpmn(name)).let { Files.move(it, it.resolveSibling("manifest.json")) }
+            dir.resolve(WorkflowBundles.manifest(name)).let {
+                it.writeText(it.readText().replace("bpmn/$name.bpmn", "bpmn/manifest.json"))
+            }
+            val file = dir.resolve(bpmn(name)).resolveSibling("manifest.json").readText()
+            replica().use {
+                it.refresh()
+                LedgerBundles().under(name, key)?.decodeToString() shouldBe file
             }
         }
 

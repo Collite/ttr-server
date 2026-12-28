@@ -11,14 +11,17 @@ import kotlinx.coroutines.runBlocking
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.WorkflowBundles.bpmn
+import org.tatrman.automation.bundle.WorkflowBundles.manifest
 import org.tatrman.automation.bundle.WorkflowBundles.rewrite
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.workflow.workflows
+import java.nio.file.Files
 import java.time.Instant
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /** The loader takes one file per process key. */
 class HeldFilesSpec :
@@ -125,6 +128,17 @@ class HeldFilesSpec :
             runBlocking { first.refresh() }
             runBlocking { registry(book, book).refresh("model/maya/1", maya) }.changed shouldBe true
             registry(book, book).also { it.follow() }.served?.id shouldBe first.served?.id
+        }
+
+        "a file is held whatever its name is" {
+            val name = "bpmn/manifest.json"
+            val dir = WorkflowBundles.compiled()
+            dir.resolve(bpmn(loop)).let { Files.move(it, it.resolveSibling("manifest.json")) }
+            dir.resolve(manifest(loop)).let { it.writeText(it.readText().replace("bpmn/$loop.bpmn", name)) }
+            val book = MemoryBook()
+            val bundle = WorkflowBundles.load(dir)
+            book.publish(bundle, BundleFiles.read(dir), null)
+            book.under(loop, key) shouldBe file
         }
 
         "what another replica stored in the meantime refuses the bundle too" {

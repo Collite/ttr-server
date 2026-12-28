@@ -136,7 +136,7 @@ class LedgerBundles :
                 SELECT content FROM (
                     SELECT DISTINCT ON (f.sha256) f.content, b.loaded_at, b.id
                     FROM automation.bundle_files f JOIN automation.bundles b ON b.id = f.bundle_id
-                    WHERE starts_with(f.path, ?) AND f.path NOT LIKE '%/manifest.json'
+                    WHERE starts_with(f.path, ?)
                     ORDER BY f.sha256, b.loaded_at, b.id
                 ) held
                 ORDER BY loaded_at, id

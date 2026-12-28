@@ -71,7 +71,7 @@ class MemoryBook : BundleBook {
             files.values
                 .asSequence()
                 .flatten()
-                .filter { it.path.startsWith("automation/$workflow/") && !it.path.endsWith("/manifest.json") }
+                .filter { it.path.startsWith("automation/$workflow/") }
                 .map { it.content },
         )
 
