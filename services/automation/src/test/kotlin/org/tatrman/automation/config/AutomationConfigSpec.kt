@@ -306,6 +306,17 @@ class AutomationConfigSpec :
             shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
         }
 
+        "who may refresh a preview: whoever may refresh the served bundle, unless it is given" {
+            load(required).previews.refreshRoles shouldBe setOf("ops")
+            val served = "$required\nautomation.auth.refreshRoles = \"operators, release-ci\""
+            load(served).previews.refreshRoles shouldBe setOf("operators", "release-ci")
+            load("$served\nautomation.previews.refreshRoles = \" \"").previews.refreshRoles shouldBe
+                setOf("operators", "release-ci")
+            val both = load("$served\nautomation.previews.refreshRoles = \"analysts, studio\"")
+            both.previews.refreshRoles shouldBe setOf("analysts", "studio")
+            both.auth.refreshRoles shouldBe setOf("operators", "release-ci")
+        }
+
         "connections: HOCON first, the TTR_CONN_<NAME> env over it; other env ignored" {
             val c =
                 load(

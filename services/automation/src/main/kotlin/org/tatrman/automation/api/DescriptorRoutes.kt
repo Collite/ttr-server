@@ -208,6 +208,7 @@ class DescriptorSources(
     val paused: () -> Boolean,
     val refreshRoles: Set<String>,
     val deploymentDefinitions: DeploymentDefinitions? = null,
+    val previewRefreshRoles: Set<String> = refreshRoles,
 )
 
 /** Brings this replica to the bundle all replicas serve, before any route of this one runs; for a verified caller only. */

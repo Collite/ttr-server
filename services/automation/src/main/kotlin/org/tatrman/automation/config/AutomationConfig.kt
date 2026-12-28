@@ -94,6 +94,7 @@ data class PreviewsConfig(
     val idleEvictHours: Long,
     val authority: ChangePreviewAuthorityConfig? = null,
     val max: Int = 16,
+    val refreshRoles: Set<String> = setOf(AuthConfig.DEFAULT_REFRESH_ROLE),
 ) {
     init {
         require(max > 0) { "automation.bundle.previews.max must be positive" }
