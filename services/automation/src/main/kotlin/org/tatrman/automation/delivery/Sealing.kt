@@ -216,7 +216,10 @@ class Sealing(
     ): JsonObject {
         val effects =
             c.query(
-                "SELECT step_path, operation, effect, effect_detail::text FROM automation.effects " +
+                "SELECT step_path, operation, effect, effect_detail::text, " +
+                    // The author of a workflow says with its `return` what a caller sees; a direct call has no author.
+                    "CASE WHEN (SELECT kind FROM automation.runs WHERE id = run_id) <> '$RUN_KIND_WORKFLOW' " +
+                    "THEN output::text END FROM automation.effects " +
                     "WHERE run_id = ? AND write AND effect IS NOT NULL ORDER BY started_at, step_path",
                 run,
             ) { row ->
@@ -227,6 +230,11 @@ class Sealing(
                     row.getString(4)?.let { detail ->
                         Json.parseToJsonElement(detail).jsonObject.forEach { (name, value) -> put(name, value) }
                     }
+                    row
+                        .getString(5)
+                        ?.let { Json.parseToJsonElement(it).jsonObject }
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { put("outputs", it) }
                 }
             }
         val refused = verdicts(c, run, Verdicts.REFUSED)

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.bundle.ApprovalFps
@@ -192,7 +193,10 @@ fun BundleReplica.sealed(run: UUID): JsonObject {
 
 fun JsonObject.effects(): List<Map<String, Any?>> =
     getValue("effects").jsonArray.map { effect ->
-        (effect.jsonObject - "step" - "operation").mapValues { (name, _) -> effect.jsonObject.text(name) }
+        (effect.jsonObject - "step" - "operation").mapValues { (_, value) ->
+            (value as? JsonPrimitive)?.content
+                ?: "$value"
+        }
     }
 
 /** Stands for `query` and the database behind it. Each request is kept; the answers are by script, the last one stays. */

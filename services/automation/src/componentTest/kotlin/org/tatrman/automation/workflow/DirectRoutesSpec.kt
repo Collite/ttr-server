@@ -52,6 +52,7 @@ import org.tatrman.automation.workflow.ProcedureStandIn.Companion.row
 import org.tatrman.automation.workflow.ProcedureStandIn.Companion.status
 import org.tatrman.worker.v1.ResultBatch
 import java.time.Duration
+import java.time.OffsetDateTime
 import java.util.UUID
 
 /** The two direct routes over HTTP with verified tokens, on the product's own door over a stand-in `query`. */
@@ -151,7 +152,7 @@ class DirectRoutesSpec :
         fun JsonObject.run(): UUID = UUID.fromString(text("runId"))
 
         fun JsonObject.effect(): Map<String, String>? =
-            (get("effect") as? JsonObject)?.let { effect -> effect.keys.associateWith(effect::text) }
+            (get("effect") as? JsonObject)?.mapValues { (_, value) -> (value as? JsonPrimitive)?.content ?: "$value" }
 
         fun ask(
             args: String = """{"block_id": 7}""",
@@ -295,6 +296,55 @@ class DirectRoutesSpec :
                             .map { it.args["action_id"] }
                             .toSet() shouldBe setOf("$run/call")
                     }
+                }
+            }
+        }
+
+        val settled =
+            arrayOf(
+                "balance" to "12.50",
+                "due" to "2027-01-31",
+                "booked_at" to OffsetDateTime.parse("2026-12-28T10:00:00.5Z"),
+                "share" to 0.25,
+                "closed" to true,
+                "entries" to 3L,
+                "said" to "thanks",
+            )
+        val read =
+            """"balance": 12.50, "due": "2027-01-31", "booked_at": "2026-12-28T10:00:00.500Z", "share": 0.25,
+                "closed": true, "entries": 3, "said": "thanks""""
+        val tags =
+            """{"balance": "decimal", "due": "date", "booked_at": "timestamp", "share": "float", "closed": "bool",
+                "entries": "int", "said": "text"}"""
+        for ((path, body, outputs) in listOf(
+            Triple(call("settle_invoice"), ask(INVOICE), """{"result_code": 0, $read}"""),
+            Triple(RAW, raw("outs" to json(tags)), "{$read}"),
+        )) {
+            "what the procedure put out is in the answer, the result and the protocol: $path" {
+                runs.query.answers(row(0, *settled))
+                api {
+                    val answer = post(path, body).answered()
+                    withClue("the answer") { answer.getValue("effect").jsonObject["outputs"] shouldBe json(outputs) }
+                    val run = answer.run()
+                    val result = get("/automation/requests/$run").answered()
+                    val effect = result.getValue("effects").jsonArray.single()
+                    withClue("the result") { effect.jsonObject["outputs"] shouldBe json(outputs) }
+                    withClue("the protocol") {
+                        val kept = replica.rig.protocol(run, "result").single()
+                        kept.getValue("effects").jsonArray.single() shouldBe effect
+                    }
+                }
+            }
+
+            "what came with a code that is no success is in the protocol only: $path" {
+                runs.query.answers(row(9, *settled))
+                api {
+                    val answer = post(path, body).answered()
+                    val effect = answer.getValue("effect").jsonObject
+                    effect.text("effect") shouldBe "done_not_confirmed"
+                    effect.keys shouldNotContain "outputs"
+                    val kept = replica.rig.protocol(answer.run()).last()
+                    kept.getValue("returned").jsonObject["said"] shouldBe JsonPrimitive("thanks")
                 }
             }
         }
@@ -651,6 +701,10 @@ private const val RAW = "/automation/raw/procedure"
 
 /** Stands for what the installation has set up, and no caller may read. */
 private const val HOST = "db1.internal"
+
+private const val INVOICE =
+    """{"invoice": 11, "amount": 1200.10, "paid_on": "2026-12-24", "paid_at": "2026-12-24T09:30:00+01:00",
+        "rate": 0.1, "partial": false}"""
 
 private fun call(operation: String) = "/automation/operations/$operation/call"
 

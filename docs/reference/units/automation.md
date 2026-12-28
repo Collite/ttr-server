@@ -70,7 +70,7 @@ require the bearer. `{id}` is a run UUID.
 |---|---|---|
 | GET | `/automation/runs/{id}/routes/{route}` | Rows of one route of a closed run, from its stored history: the key columns, the columns an action's wiring names, and `verdict_reason`; `detail` is empty. `offset` (≥ 0) and `limit` (1 to `displayRows`); `rowCount` and `truncated` count the whole route. A run captured before this shape reads back with only the key and `verdict_reason`. `409 run-closed` when the run keeps no rows of the route. |
 | GET | `/automation/runs/{id}` | Durable status from the ledger: status, verdict, guards, pinned recipe/program/deployment, batch summary, actions, error. `Retry-After: 15` while open or running. |
-| GET | `/automation/runs/{id}/protocol` | The protocol document (`protocol/v1`, nine sections) of a past run, whoever opened it, or of a query or an import, for a caller with a role in `ops.roles`. A workflow run is answered with [`protocol/v2`](#the-protocol-of-a-workflow-run) and its seven sections. Everybody else gets one `403 identity`, whether they opened the run, another subject did or it does not exist, and also with a subject in `ops.readerSubjects`. The default and `?render=raw` return `410 protocol-expired` once a terminal run's stored end reaches the configured age limit. `?render=pt` answers `501 protocol-renderer-unavailable`. The last `writes` entry is the run's final count: `rows`, `applied`, `failed`, `skipped`, `unknown`, `staleState`, `settled`, `reconciled`, `history` and the same per entity, plus `held` and `groups` when rows wait for a decision. `state` is `committed`, `held`, or `deadline-exceeded` for a run abandoned after it had sent rows. That last state also counts `unsent` rows, and its `unknown` history includes requests that were never answered. |
+| GET | `/automation/runs/{id}/protocol` | The protocol document (`protocol/v1`, nine sections) of a past run, whoever opened it, or of a query or an import, for a caller with a role in `ops.roles`. A workflow run, and the run of a [direct call](#a-direct-call), is answered with [`protocol/v2`](#the-protocol-of-a-workflow-run) and its seven sections. Everybody else gets one `403 identity`, whether they opened the run, another subject did or it does not exist, and also with a subject in `ops.readerSubjects`. The default and `?render=raw` return `410 protocol-expired` once a terminal run's stored end reaches the configured age limit. `?render=pt` answers `501 protocol-renderer-unavailable`. The last `writes` entry is the run's final count: `rows`, `applied`, `failed`, `skipped`, `unknown`, `staleState`, `settled`, `reconciled`, `history` and the same per entity, plus `held` and `groups` when rows wait for a decision. `state` is `committed`, `held`, or `deadline-exceeded` for a run abandoned after it had sent rows. That last state also counts `unsent` rows, and its `unknown` history includes requests that were never answered. |
 | GET | `/automation/runs/{id}/batch` | The run's ordered apply batch (`mode: "preview"` rows). `409 batch-not-ready` before evaluation completes. |
 
 **Workflow runs**
@@ -600,28 +600,36 @@ Only an operation of the kind `procedure` that writes can be called so. Any othe
 
 - **`args`**: a text, a whole number, a number with a fraction (a decimal, exact), a boolean or null. Every other type is written with its
   name: `{"type": "date", "value": "2026-12-24"}`. The types are `int`, `decimal`, `float`, `bool`, `text`, `date` and `timestamp`.
+  A `timestamp` needs its offset, as `2026-12-24T10:00:00Z` or `…+01:00`; without one it is `422`. Two arguments whose names differ only in
+  upper and lower case are `422`: a database could take them for one.
 - **`outs`**: the output parameters to read, each with one of these types.
 - **`code`**: the output parameter with the code; without it, the procedure's return value. PostgreSQL has none, so there it is needed.
-- **`returns`**: what each code means. A code that is not there, or a body without `returns`, ends as `done_not_confirmed` with `undeclared_code`.
+- **`returns`**: what each code means. A code is written as the plain number, `"0"` and not `"00"`, which is `422`. A code that is not there, or a body without `returns`, ends as `done_not_confirmed` with `undeclared_code`.
 - **`onError`**: `not_confirmed` (as without it) or `refused`, for an error that the database raises.
-- **`idempotency`**: the argument that takes the key, `<run id>/call`. **Without it the call is sent once**, and a lost answer is not
+- **`idempotency`**: the argument that takes the key, `<run id>/call`. It must stand among `args` too, as null, or the answer is `422`. **Without it the call is sent once**, and a lost answer is not
   asked for again.
 
 On both routes the service gives the key itself: a value for that argument is `422 args_invalid`. So is a field that is not known here,
 and `dryRun` or `callback` with any value: there is no trial of a direct call.
 
-**The answer** is `200 {"runId", "status", "effect"}` when the run ends within 30 seconds; `effect` is not there when nothing could be sent.
-After that, and at once with `Prefer: respond-async`, it is `202 {"runId"}` with a `Location`. The run is read and cancelled at
-`/automation/requests/{runId}`, and its result has `call` or `raw` in place of `workflow` and no `returned`.
+**The answer** is `200 {"runId", "status", "effect"}` when the run ends within 30 seconds. When it takes longer, it is
+`202 {"runId"}` with a `Location`; so it is at once with `Prefer: respond-async`, also for a repeated request whose run has ended. The run
+is read and cancelled at `/automation/requests/{runId}`, and its result has `call` or `raw` in place of `workflow` and no `returned`.
+
+- **The outputs.** What the procedure put out stands in the effect as `outputs`, by name, when the effect is `done_confirmed` and there are any:
+  the operation's declared response, or the `outs` of a raw call. After any other effect they are in the protocol only.
+- **Without an effect.** `effect` is not there when nothing could be sent. The `200` does not say why: the reason is in `failure` of the
+  result at `/automation/requests/{runId}`.
 
 **The request id** is one per client over these routes and `/automation/requests`. The same id with the same content is the same run, and
 nothing is sent again. Another content, another route or another person is `409 request_id_conflict`. The content of a raw call is
-its body as it was sent.
+its body as it was sent, with its numbers compared by value: `1` and `1.0` are the same content, though one is sent as an `int` and
+the other as a `decimal`.
 
 **The times** are the service's own, also where the operation names others: `engine.longestStepSeconds` for the step, `calls.defaultRetry`
 sends for a call with a key, and `requests.defaultDeadline` for the run. An operation with `retry: none` is sent once.
 
-**What is recorded.** Every refusal of a direct call, also the `403` for a missing role, is a row of the ledger's
+**What is recorded.** Every refusal of a caller whose token verified, also the `403` for a missing role, is a row of the ledger's
 `automation.admission_refusals`: when, the client, the principal and the code. For a missing role its `workflow` is the path that was called,
 else the operation or the procedure. While the service is paused nothing is recorded.
 
@@ -714,7 +722,7 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
 
 | Section | What it has |
 |---|---|
-| `request` | what was asked: the client, the request id, the workflow and the key; the deployment, the origin and the callback where the request has them; the user who takes part in the run. `dryRun` is in `admission` |
+| `request` | what was asked: the client, the request id, the workflow and the key (of a direct call `call` with its `args`, or `raw` with the body, in their place); the deployment, the origin and the callback where the request has them; the user who takes part in the run. `dryRun` is in `admission` |
 | `admission` | who was let in, by which grant, and to which settings |
 | `cancel` | who asked for the cancel of the running run, and when |
 | `pins` | what the run is performed from |
