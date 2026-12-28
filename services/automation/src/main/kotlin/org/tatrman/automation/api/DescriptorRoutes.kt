@@ -197,7 +197,8 @@ const val RUN_API_VERSION = "v1"
 
 /**
  * What the descriptor routes read: the registry of bundles and the rules that judge a deployment for a caller.
- * [refreshRoles] are the realm roles that may call `POST /refresh` (`automation.auth.refreshRoles`).
+ * [refreshRoles] are the realm roles that may refresh the served bundle with `POST /refresh`
+ * (`automation.auth.refreshRoles`), [previewRefreshRoles] those that may refresh a preview.
  */
 class DescriptorSources(
     val bundles: Bundles,
@@ -280,16 +281,18 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
         // A refresh swaps what every deployment runs, and a preview clones a branch: an operator's or the CI's call,
         // not any verified caller's.
         val caller = call.caller()
-        if (caller.roles.none { it in sources.refreshRoles }) {
-            throw AutomationException(
-                ErrorCode.REFRESH_FORBIDDEN,
-                "${caller.principal} may not refresh: it needs one of the roles ${sources.refreshRoles.sorted()}",
-            )
-        }
         val branches =
             call.request.queryParameters
                 .getAll("branch")
                 .orEmpty()
+        // The served branch may be named, and is then no preview.
+        val roles = if (branches.all(sources.bundles::serves)) sources.refreshRoles else sources.previewRefreshRoles
+        if (caller.roles.none { it in roles }) {
+            throw AutomationException(
+                ErrorCode.REFRESH_FORBIDDEN,
+                "${caller.principal} may not refresh: it needs one of the roles ${roles.sorted()}",
+            )
+        }
         if (branches.size > 1) throw AutomationException(ErrorCode.BRANCH_NOT_ALLOWED, "supply one Change branch")
         val outcome = sources.bundles.refresh(branches.singleOrNull(), caller)
         call.respond(

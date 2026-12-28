@@ -233,7 +233,7 @@ fun Application.module(
             prepare = writerDdl::refresh,
             deploy = { bundle -> bundle.workflows().forEach(workflowEngine::deploy) },
             previewAuthority = previewAuthority,
-            refreshRoles = automation.auth.refreshRoles,
+            refreshRoles = automation.previews.refreshRoles,
         )
     val pause = Pause(db.getDataSource(), automation.paused)
     val sources = LedgerHealthSources(ledger, pause, bundles)
@@ -390,6 +390,7 @@ fun Application.module(
                                 automation.engine.timeout,
                             )
                         },
+                    previewRefreshRoles = automation.previews.refreshRoles,
                 ),
             )
         }

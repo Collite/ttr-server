@@ -18,6 +18,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.TokenKind
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -124,6 +125,7 @@ class Bundles(
     private val deploy: (Bundle) -> Unit = {},
     private val previewAuthority: ChangePreviewAuthority? = null,
     private val previewSource: PreviewBundleSource? = source as? PreviewBundleSource,
+    /** Who may refresh a preview, and see their own. The route asks the role for the served branch. */
     private val refreshRoles: Set<String> = emptySet(),
 ) {
     @Volatile
@@ -192,6 +194,9 @@ class Bundles(
     /** The shared slot when it is ahead of this replica. The slot of another branch is not this configuration's. */
     private fun servedSlot(): BundleSlot? =
         book.served()?.takeIf { it.branch == servedBranch && it.bundleId != served?.id }
+
+    /** Whether a refresh of [branch] is one of the served bundle. */
+    fun serves(branch: String): Boolean = branch == servedBranch
 
     /** The bundle a run was started with, served or not. It never comes from git. */
     fun bundle(id: String): Bundle? {
@@ -366,7 +371,7 @@ class Bundles(
         caller: Caller? = null,
     ): RefreshOutcome {
         val target = branch ?: servedBranch
-        val kind = if (target == servedBranch) BundleKind.SERVED else BundleKind.PREVIEW
+        val kind = if (serves(target)) BundleKind.SERVED else BundleKind.PREVIEW
         return try {
             refreshLocked(target, kind, caller).also { refreshed(if (it.changed) LOADED else UNCHANGED) }
         } catch (e: AutomationException) {
@@ -438,19 +443,22 @@ class Bundles(
         return RefreshOutcome(bundle, changed = true)
     }
 
+    /** The preview is the caller's own, or for a service's token that of the person who made the Change. */
     private fun swapPreview(
         branch: String,
         caller: Caller?,
     ): RefreshOutcome {
-        val person = caller?.previewPerson() ?: previewForbidden()
-        if (caller.roles.none { it in refreshRoles }) previewForbidden()
+        if (caller == null || caller.roles.none { it in refreshRoles }) previewForbidden()
+        val self = caller.previewPerson()
+        if (self == null && caller.kind != TokenKind.SERVICE) previewForbidden()
         if (!changeBranch.matches(branch) || !allowed(branch)) {
             throw AutomationException(ErrorCode.BRANCH_NOT_ALLOWED, "not an allowed Change branch")
         }
         val verify = previewAuthority ?: previewUnavailable()
         val source = previewSource ?: previewUnavailable()
         val ref = "refs/heads/$branch"
-        val proof = verify.authorize(person, ref, null)
+        val (person, proof) =
+            self?.let { SharedPreview(it, verify.authorize(it, ref, null)) } ?: verify.creatorOf(ref)
         if (proof.fullRef != ref || !fullCommit.matches(proof.head)) previewUnavailable()
         followPreviews(person)
         val prior =
