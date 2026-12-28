@@ -42,6 +42,7 @@ import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.journal.Pause
+import org.tatrman.automation.journal.VerdictTable
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.api.opsRoutes
 import org.tatrman.automation.api.runImportRoutes
@@ -282,11 +283,21 @@ fun Application.module(
                 automation.query.maxLimit,
             ),
             CallDefaults(automation.calls.defaultRetry, automation.workflow.longestStep),
-            if (automation.verdictSink == VerdictSink.DIRECT) {
-                DecideStep(decisions, staging, automation.workflow.longestStep)
-            } else {
-                null
-            },
+            DecideStep(
+                decisions,
+                staging,
+                automation.workflow.longestStep,
+                if (automation.verdictSink == VerdictSink.DIRECT) {
+                    null
+                } else {
+                    VerdictTable(
+                        door,
+                        db.getDataSource(),
+                        automation.door.writeRoutes.keys,
+                        automation.query.maxLimit,
+                    )
+                },
+            ),
             ProcedureCall(door, automation.door.procedureRoutes),
         )
     val workflows = workflowsOf(bundles, performers)

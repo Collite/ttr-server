@@ -325,6 +325,7 @@ service is updated to it is told as `step-broken`.
 | `column_denied` | the policy does not allow a column of it |
 | `connection-unmapped` | it is not set up which database this call goes to |
 | `connection_not_supported` | the worker does not serve this connection |
+| `connection_read_only` | the connection of this storage takes no rows |
 | `deadline-exceeded` | no answer came in time |
 | `identity` | the call named no identity |
 | `identity-mismatch` | the identity provider answered with another identity |
@@ -353,6 +354,7 @@ service is updated to it is told as `step-broken`.
 | `query_failed` | the query service failed and gave no reason |
 | `rel_conversion_failed` | the statement fits the model, but an expression or a value in it could not be converted |
 | `role_source_unavailable` | the roles of the identity could not be read |
+| `row_writes_principal` | the run's identity may not write rows |
 | `schema_ambiguous` | the statement does not fit the model or the database |
 | `schema_mixed` | the statement does not fit the model or the database |
 | `staging-failed` | the answer could not be kept in the staging store |
@@ -367,6 +369,7 @@ service is updated to it is told as `step-broken`.
 | `validator_unavailable` | the policy could not be asked |
 | `worker_execution_failed` | the database raised an error |
 | `worker_stream_failed` | the connection to the worker was lost |
+| `write_under_row_policy` | rows cannot be written where a row policy holds |
 <!-- end of failure codes -->
 
 **Before a write leaves.** The service asks the ledger before a write starts and again before each of its sends: has the run
@@ -641,8 +644,7 @@ A call that is let in leaves its run, as every other, and a [protocol](#the-prot
 
 A `decide` performs a recipe of the commit: for one candidate, named by its key, or for every candidate the recipe finds. This
 version performs recipes that decide by a rule set. A recipe with a `switch` of its own, with an LLM call or with a set that is
-handed to it is not admitted. **It needs `verdicts.sink: direct`**; with the default, `door`, every workflow with a `decide` is
-`501 workflow_not_supported`.
+handed to it is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
 
 - **What it reads, and as whom.** Each part of the decision is read once, through `query`, as the identity the run was admitted
   with, at most four at a time. With a key, a part is read for that candidate only where that cannot change the answer: not when a context
@@ -662,10 +664,76 @@ handed to it is not admitted. **It needs `verdicts.sink: direct`**; with the def
 - **What comes of it.** With a key the steps after it read `route`, `because` and the values. Without one the verdicts are a set, and
   no later step can read a set yet. `decisions` in the result names each verdict; for more than 500 candidates it has
   numbers per route, and `refused` numbers per reason.
-- **What is kept.** A row per verdict in `automation.verdict_rows`. The service never deletes them. The protocol has the reads, each
+- **What is kept.** A row per verdict: with `verdicts.sink: door`, the default, in the model's verdict table, and with `direct` in
+  `automation.verdict_rows`. The service never removes the rows of a run. The protocol has the reads, each
   with its statement's file and checksum and what it was given, the parameters, and why each row of the table fired. For a key it has also why the others did not, and the rows that
   were read. Rows larger than `staging.maxOutputBytes` are not kept; the protocol then has their size.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
+
+### The verdict table
+
+With `verdicts.sink: door` the verdicts of a recipe go to the table of its entity `<recipe>_verdict`, which the compiler generates. The
+rows are sent to the storage of the run's world whose `writable` names the entity. **The table is created in the service's own database**,
+in the schema that `AUTOMATION_PG_SCHEMAS` names for the world, when the service first serves the recipe. So the routes of that storage
+must lead to this database and this schema. For a storage that is routed to another database the service makes no table: whoever runs that
+database creates it there, in the shape of the entity.
+
+The service adds missing columns and removes nothing. It refuses a commit, under either sink, when a table of that name has another
+key, when it has a column that the entity no longer has, and when a column has another type: so also when a rule set loses a named value or
+changes its type. Drop or rename the table then.
+
+| Column | |
+|---|---|
+| `run`, `step` | the run's id and the step's path |
+| the recipe's key columns, `ordinal` | the candidate, and 0, 1, … among its rows; with `run` and `step` they are the key |
+| `route` | empty for a refused candidate |
+| `refused` | why it was refused, as `{"reason": …, "names": […]}` |
+| `verdict_reason` | the `because` |
+| the recipe's named values | |
+| `as_of`, `written_at` | the run's start, and when the row was sent. **Both are in UTC**, in a column without a time zone |
+| `parameters_fp`, `run_as` | the fingerprint of the recipe's parameters, and as whom it decided |
+
+- **What it needs.** Without any one of these a `decide` fails:
+  - a route for the storage in both `AUTOMATION_DOOR_ROUTES` and `AUTOMATION_DOOR_WRITE_ROUTES`, to the same database and not to a copy
+    that lags behind it. Without a write route, or when no storage of the world may be written to for the entity, the step fails with
+    `not-writable` and nothing is sent;
+  - the run's identity in `QUERY_ROW_WRITES_PRINCIPALS` of [`query`](query.md), which is asked as that identity, and a policy that lets it
+    read and write the table;
+  - the entity's package in `TRANSLATE_PLACED_PACKAGES` of [`translate`](translate.md): the recipe's own package with `.generated` behind
+    it, and `automation.generated` for a recipe that declares none;
+  - the rights of the database user behind the routes: when it is another one than the service's own, name it in `AUTOMATION_PG_DOOR_ROLE`,
+    and the service grants it the use of the tables it creates.
+- **A recipe of an older compiler** has a table without the columns `step` and `ordinal`. A workflow with it is
+  `501 workflow_not_supported` until it is built again; with `verdicts.sink: direct` it is performed.
+- **How a step's rows are replaced.** The service reads the rows that the step has, and one request deletes them and inserts the
+  new ones, in one transaction. So a step that is entered again leaves exactly the rows of its last evaluation. A row is deleted only
+  as it was read, by its key and its `written_at`.
+- **How many rows: a limit of this version.** The write of a step, and the answer to it, must stay under 4 MiB in each message
+  between the services; `translate` and `validate` send the whole write back to `query`. How many rows that is depends on the columns
+  and on the length of the texts. With the 13 columns of the sample recipe `release_stock_block` it is about 7,300 candidates when a
+  step is entered for the first time, and about 4,800 when it is entered again, because the request then deletes the earlier rows too.
+  - Over the limit nothing is written. The step sends again until its time is over and then fails with `translator_unavailable`, *the
+    translator could not be reached*, although the translator is well.
+  - Between the two numbers the verdicts are stored the first time, and a later entry of the step cannot replace them: it fails, and
+    the earlier rows stay.
+  - A `decide` that gives `query.maxLimit` rows (10,000) or more fails before anything is sent. In a table with `mode: all` one
+    candidate can have several rows.
+- **How long it takes.** With `dispatch` and `worker-postgres` on one machine, a request with 1,000 new rows took 1.8 s, and one that
+  replaced 1,000 rows 1.8 s; with 3,000 rows it was 3.4 s and 4.5 s. In that measurement `translate` ran inside the test's process, `query`
+  and `validate` took no part, the services logged at DEBUG, and the machine's load was about 3. A deployment takes longer. The step's
+  time has to hold it, beside the evaluation.
+- **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
+  is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
+  refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
+- **The table is a copy of the journal.** The run's result and `automation.ops` say whether a decision of a run stands. The rows are
+  written before the step ends, so a run that was sealed in between, or whose step failed after it, can have rows of a decision that its
+  result does not have. Nothing takes them back; when the step is entered again, its new rows replace them.
+- **When two processes perform one step**, the later one ends it, and the request of the earlier one fails as soon as one of its
+  keys is in the table. Only when none is can it still be written: then the table has, beside all the rows of the later one, rows for
+  candidates that the later one did not decide.
+- **Where the values travel.** The values of a verdict travel inside the plan of the row write, not as parameters beside it.
+- **A dry run writes no rows.** Its decisions are in its result and its protocol.
+- **Numbers.** A decimal with more than 15 significant digits fails the step: the table could not be given it exactly.
 
 ### A single recipe
 
@@ -926,7 +994,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
-| `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written: `direct`, the ledger, or `door`, the model's verdict tables, which is not built yet. Any other value stops the start. |
+| `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). Any other value stops the start. |
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |

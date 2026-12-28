@@ -6,6 +6,8 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.RecipeDecision
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.journal.VerdictTable
+import org.tatrman.automation.journal.VerdictWrite
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.staging.StagingRefused
@@ -23,8 +25,10 @@ import java.util.UUID
 class DecideStep(
     private val decisions: Decisions,
     private val staging: StagingStore,
-    /** The longest one evaluation may take. */
+    /** The longest one evaluation may take, with what it writes. */
     private val timeout: Duration,
+    /** Where the verdicts go; null when the ledger keeps them itself. */
+    private val table: VerdictTable? = null,
 ) {
     /** What is missing to carry out [step]; null when nothing is. */
     internal fun lacks(
@@ -49,6 +53,8 @@ class DecideStep(
                 ?.decision
                 ?.candidates == null ->
                 "the recipe $name does not say how its candidates are found in a way that can be performed"
+            table != null && !VerdictTable.fits(recipe) ->
+                "the recipe $name has a verdict table without a place for each step's rows: build it with a newer compiler"
             else -> ValuePerformers.unreadable(piece, step)
         }
     }
@@ -61,22 +67,68 @@ class DecideStep(
     ): StepAnswer {
         val named = checkNotNull(step.recipe) { "the step ${step.name} names no recipe" }
         val recipe = checkNotNull(bundle.pieces[named.name]?.recipe) { "no recipe ${named.name}" }
+        val begun = System.nanoTime()
         return try {
             val c = EngineInternals.connection()
+            val run = started(c, call.run)
+            val time = minOf(timeout, run.rest)
+            val scope = RunScopes.read(c, call.run, bundle)
+            val answer = decided(c, bundle, piece, step, call, run.at, time, scope)
+            if (table == null) return answer
+            // A dry run's decisions are in its result and its protocol; the model's table has what real runs decided.
+            if (run.dry) return answer.kept()
+            val rows = answer.verdicts()?.rows.orEmpty()
+            // Only an entry before this one can have left rows.
+            if (rows.isEmpty() && call.attempt == 1) return answer.kept()
+            val write =
+                VerdictWrite(
+                    bundle,
+                    named.name,
+                    recipe.recipe,
+                    bundle.pieces
+                        .getValue(named.name)
+                        .manifest.fingerprints.values,
+                    scope,
+                    call.path,
+                    call.attempt,
+                    run.at,
+                    rows,
+                )
+            val kept = table.replace(write, time.minusNanos(System.nanoTime() - begun))
+            val said = JsonObject(answer.evaluation.orEmpty() + (KEPT to kept.record))
+            // What failed the decision is what the caller is told; that its rows were not written stands beside it.
+            if (kept.failure == null || answer is StepAnswer.Failed) return answer.kept(said)
+            kept.failure.copy(evaluation = said)
+        } catch (e: ValueException) {
+            StepAnswer.Failed(checkNotNull(e.message), e.code)
+        }
+    }
+
+    private fun decided(
+        c: Connection,
+        bundle: Bundle,
+        piece: LoadedPiece,
+        step: WorkflowStep,
+        call: StepCall,
+        asOf: Instant,
+        time: Duration,
+        scope: CallScope,
+    ): StepAnswer {
+        val named = checkNotNull(step.recipe)
+        return try {
             val key = key(c, piece, step, call)
-            val (asOf, rest) = times(c, call.run)
             if (key?.values?.any { it.value == null } == true) return nobody(named.name, key, null)
             val ask =
                 DecisionAsk(
                     named.name,
                     named.fingerprint,
-                    recipe,
-                    RunScopes.read(c, call.run, bundle),
+                    checkNotNull(bundle.pieces.getValue(named.name).recipe),
+                    scope,
                     call.path,
                     bundle.modelFp,
                     key,
                     asOf,
-                    minOf(timeout, rest),
+                    time,
                 )
             answer(piece, step, call, ask, decisions.decide(ask))
         } catch (e: ValueException) {
@@ -85,6 +137,21 @@ class DecideStep(
             StepAnswer.Failed(checkNotNull(e.message), e.code, e.record)
         }
     }
+
+    private fun StepAnswer.verdicts(): Verdicts? =
+        when (this) {
+            is StepAnswer.Done -> verdicts
+            is StepAnswer.Failed -> verdicts
+            else -> null
+        }
+
+    /** The same answer, whose rows the ledger does not keep. */
+    private fun StepAnswer.kept(said: JsonObject? = evaluation): StepAnswer =
+        when (this) {
+            is StepAnswer.Done -> copy(evaluation = said, verdicts = verdicts?.copy(inLedger = false))
+            is StepAnswer.Failed -> copy(evaluation = said, verdicts = verdicts?.copy(inLedger = false))
+            else -> this
+        }
 
     private fun answer(
         piece: LoadedPiece,
@@ -153,22 +220,36 @@ class DecideStep(
         return references.mapValues { (_, reference) -> ValuePerformers.bound(reference, values.getValue(reference)) }
     }
 
-    /** When the run started, and what is left of its time. */
-    private fun times(
+    /** When the run started, what is left of its time, and whether it is a dry one. */
+    private class Started(
+        val at: Instant,
+        val rest: Duration,
+        val dry: Boolean,
+    )
+
+    private fun started(
         c: Connection,
         run: UUID,
-    ): Pair<Instant, Duration> =
+    ): Started =
         c
             .query(
-                "SELECT started_at, floor(extract(epoch FROM deadline - clock_timestamp()) * 1000)::bigint " +
+                "SELECT started_at, floor(extract(epoch FROM deadline - clock_timestamp()) * 1000)::bigint, dry_run " +
                     "FROM automation.runs WHERE id = ?",
                 run,
-            ) { it.getObject(1, OffsetDateTime::class.java).toInstant() to Duration.ofMillis(maxOf(1, it.getLong(2))) }
-            .single()
+            ) {
+                Started(
+                    it.getObject(1, OffsetDateTime::class.java).toInstant(),
+                    Duration.ofMillis(maxOf(1, it.getLong(2))),
+                    it.getBoolean(3),
+                )
+            }.single()
 
     companion object {
         /** The kinds of a run's failure that a decision gives. */
         const val REFUSED_CANDIDATE = "refused_candidate"
         const val NO_CANDIDATE = "no_candidate"
+
+        /** What the protocol says of the rows in the verdict table. */
+        private const val KEPT = "verdictTable"
     }
 }

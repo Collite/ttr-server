@@ -24,6 +24,8 @@ data class RecipeBlock(
     val llmCalls: List<JsonObject> = emptyList(),
     /** The sets that are handed to the recipe. */
     val given: List<JsonObject> = emptyList(),
+    /** The table that the recipe's verdicts are kept in, by the entity the build made for it. */
+    val verdictSchema: ManifestVerdictSchema? = null,
 ) {
     val keyColumns: List<String> get() = key.map { it.substringAfterLast('.') }
 }

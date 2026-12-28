@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// One recipe asked by two steps: the verdicts of each are its own.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow decide_twice {
+    request: block_asked
+    result:  block_seen
+
+    verdict := decide still_blocked(block_id: request.block)
+    again   := decide still_blocked(block_id: request.block)
+    return { block: request.block }
+}

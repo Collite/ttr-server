@@ -18,11 +18,19 @@ outside this repo could notice is in.
 
 - **`logging-config`: the call log masks the values of parameters and literals.** `GRPC_LOG_SHOW_VALUES=true` shows them. Masked
   with them are a `source` that is not SQL, what the translator wrote (its `output`, a receipt's `statement`, a stage of
-  `Explain`), a bytes field and a field the service does not know. The rendering of a request or an answer stops at the cut, and the end of the line gives the message's size in
-  bytes. What is masked and what is not is in the [reference](docs/reference/libraries.md#the-call-log).
+  `Explain`), a bytes field and a field the service does not know. The rendering of a request or an answer stops at the cut, and
+  the end of the line gives the message's size in bytes. What is masked and what is not is in the [reference](docs/reference/libraries.md#the-call-log).
 - **`LOG_LEVEL` defaults to INFO** in `automation`, `chrono`, `dispatch`, `geo`, `grounding-mcp`, `money`, `query`, `translate`,
-  `validate`, `worker-mssql` and `worker-postgres`. It is the level of a service's own log, of its call log
-  and of the libraries in it that have no level of their own. A word that is no level counts as INFO, in `resolver` too.
+  `validate`, `worker-mssql` and `worker-postgres`. It is the level of a service's own log, of its call log and of the libraries in it that
+  have no level of their own. A word that is no level counts as INFO, in `resolver` too.
+- **`automation`: the verdicts of a workflow go to the model's verdict table.** With `verdicts.sink: door`, the default, a workflow with a
+  `decide` is no longer answered `501`: its verdicts are written through `query`, as the run's identity, to the table of
+  `<recipe>_verdict`, which the service creates. It needs a read and a write route for that storage
+  (`AUTOMATION_DOOR_ROUTES`, `AUTOMATION_DOOR_WRITE_ROUTES`), the run's identity in `QUERY_ROW_WRITES_PRINCIPALS`, the entity's package
+  (`automation.generated`, or `<the recipe's package>.generated`) in `TRANSLATE_PLACED_PACKAGES`, and recipes built with compiler 0.23.2 or later. **A table of that
+  name from an earlier version has another key, and a commit is refused while it is there, with either sink**: drop or rename it before
+  the update. With `verdicts.sink: direct` the verdicts go to the service's ledger as before. More in the
+  [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`automation`: a write without a workflow.** `POST /automation/operations/{operation}/call` performs one operation of the model, and
   `POST /automation/raw/procedure` a procedure that no model names. They need the client roles `guarded-write` and `raw-write` of the
   client that `auth.audience` names; without `auth.audience` every such call is `403`. The answer has what became of the write and what the
