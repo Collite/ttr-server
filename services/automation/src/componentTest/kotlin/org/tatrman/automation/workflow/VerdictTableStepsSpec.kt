@@ -6,6 +6,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -23,6 +24,8 @@ import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.workflow.VerdictRuns.Answer
 import org.tatrman.automation.writer.Ddl
+import org.tatrman.plan.v1.PlanNode
+import org.tatrman.plan.v1.RowWriteOp
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -256,6 +259,33 @@ class VerdictTableStepsSpec :
                     }
                     WorkflowRig.reset()
                 }
+            }
+        }
+
+        "the rows of a step whose path differs in case only are neither read nor deleted" {
+            served(PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))) { b, door ->
+                door.onWrite = {
+                    if (door.requests.isEmpty()) {
+                        b.rig.execute(
+                            "INSERT INTO ${VerdictRuns.SCHEMA}.still_blocked_verdict " +
+                                "(run, step, block_id, ordinal, route, as_of, parameters_fp, run_as, written_at) " +
+                                "VALUES (?, 'VERDICT', 7, 0, 'other', now(), 'f', 'svc', now())",
+                            "${it.run}",
+                        )
+                    }
+                }
+                // The step reads again, and finds the one row of its own.
+                door.answers += Answer.LOST_AFTER_COMMIT
+                val run = b.ask("decide_state", """{"block": 1}""")
+                b.ended(run).text("status") shouldBe "done"
+                door.requests.map { request ->
+                    PlanNode
+                        .parseFrom(request.source.toByteArray(Charsets.ISO_8859_1))
+                        .rowWrites.rowsList
+                        .map { it.op }
+                } shouldBe listOf(listOf(RowWriteOp.INSERT), listOf(RowWriteOp.DELETE, RowWriteOp.INSERT))
+                rows(run, "still_blocked") shouldContainExactlyInAnyOrder
+                    listOf("VERDICT 7 0 other -", "verdict 1 0 active -")
             }
         }
 
