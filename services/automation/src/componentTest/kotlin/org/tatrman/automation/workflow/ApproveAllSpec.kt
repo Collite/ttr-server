@@ -200,14 +200,19 @@ class ApproveAllSpec :
 private const val HERO = "release_blocked_order"
 
 /** The deployments of workflows, each with a key it can be asked for with. */
-private val KEYS = mapOf(HERO to """{"order": 1, "block": 2}""", "format_plain" to "{}", "orders" to """{"order": 1}""")
+private val KEYS =
+    mapOf(
+        HERO to """{"order": 1, "block": 2}""",
+        "format_plain" to "{}",
+        "names_plain" to """{"order": 1}""",
+    )
 
 private val DEPLOYMENTS =
     """
     def grant { who: role.order_desk, workflow: format_release, as: identity.automation_decider }
-    def grant { who: role.order_desk, workflow: release_order, as: identity.automation_decider }
+    def grant { who: role.order_desk, workflow: trailing_names, as: identity.automation_decider }
     def deployment format_plain { workflow: format_release, run_as: identity.automation_decider }
-    def deployment orders { workflow: release_order, run_as: identity.automation_decider }
+    def deployment names_plain { workflow: trailing_names, run_as: identity.automation_decider }
     def deployment pick_payment { recipe: release_payment_block, run_as: identity.automation_decider }
     """.trimEnd()
 
