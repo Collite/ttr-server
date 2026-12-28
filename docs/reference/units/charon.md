@@ -159,8 +159,9 @@ size cap, and with it the room a large table takes: two with a low one can be re
 The wait for memory ends after `charon.move.wait-ms`, or earlier at the caller's deadline; until then the
 caller sees only a call that takes longer. A move that starts again has this time once more. **Large moves queue when
 several come at once**: each takes longer than if some of them were refused, and more of them work. A caller's deadline
-has to allow for both waits, 60 seconds by default, and for the move itself. Then, and when memory runs out
-all the same, the move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and the text says whether
+has to allow for both waits, and for the move itself. The waits are 60 seconds by default, and with Redis up to 5 more for a
+write and up to 15 for a read; a move from Redis to Redis can have both. Then, and when memory runs out all the same, the
+move answers `memory_exhausted` (`RESOURCE_EXHAUSTED`): nothing was written, and the text says whether
 the same move can work later or is too large for this charon. A move into a table keeps its memory while it waits for a
 connection, for up to 30 seconds.
 
@@ -170,7 +171,8 @@ with `memory_exhausted`, and trying again does not help. `maxResultBuffer` in th
 limit.
 
 **Steady load.** Measured on the default limits, with seven or eight large moves at once for several minutes. The figures
-are the most the container took, before the image had the second of the two variables below and with it:
+are the most the container took, before the image had the second of the two variables below and with it. They are from the
+time before large moves waited for each other:
 
 | Load | Machine | Without | With |
 |---|---|---|---|
@@ -182,6 +184,9 @@ With reads of large tables the container came within 21 MiB of its limit of 1 Gi
 reached it on amd64, though it was not killed. For amd64 one run of each kind is shown. Three more with tables are left
 out, because object storage was killed on the way and the load fell. **The figures are no upper bound:** single runs under
 other conditions went higher with the variable too, to 788 MiB on amd64 and to 998 on amd64 under emulation.
+
+Since large moves wait for each other, the container took at most 715 MiB in three runs of ten minutes on arm64, with reads
+of large tables beside other large moves. That is no upper bound either.
 
 **The variable changes the memory, not what is refused.** Under such a load a move can still answer `memory_exhausted`
 and work when it is tried again.
