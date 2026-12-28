@@ -386,6 +386,13 @@ class WorkflowFileSpec :
             }
         }
 
+        "refused: a file that has the key with zeros for its digits" {
+            val dir = renamed("wf_trailing_loop_000000000000")
+            val said = "has the workflow's key with zeros for its digits"
+            findings(dir) shouldBe listOf("bundle trailing_loop: bpmn/trailing_loop.bpmn $said")
+            WorkflowFileCheck.problem(dir.resolve(bpmn(loop)).readText(), "file") shouldBe "file $said"
+        }
+
         "a name may have letters beyond ASCII, as the language allows" {
             WorkflowBundles.load(renamed("žádost")).warnings.shouldBeEmpty()
         }

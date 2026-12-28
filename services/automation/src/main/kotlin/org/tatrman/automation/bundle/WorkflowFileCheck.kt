@@ -57,11 +57,13 @@ internal class WorkflowFileCheck private constructor(
     /** The digits of the key are those of the file with zeros in their place. */
     private fun digitsProblem(): String? {
         val bare = processKey.dropLast(KEY_DIGITS)
-        val sum = Fingerprints.sha256(text.replace(processKey, bare + "0".repeat(KEY_DIGITS))).substringAfter(':')
-        return if (processKey == bare + sum.take(KEY_DIGITS)) {
-            null
-        } else {
-            "the key of $file does not belong to what is in it"
+        val zeros = bare + "0".repeat(KEY_DIGITS)
+        val sum = Fingerprints.sha256(text.replace(processKey, zeros)).substringAfter(':')
+        return when {
+            // Two files could be one with the zeros in place.
+            zeros in text -> "$file has the workflow's key with zeros for its digits"
+            processKey != bare + sum.take(KEY_DIGITS) -> "the key of $file does not belong to what is in it"
+            else -> null
         }
     }
 
