@@ -10,6 +10,8 @@ import com.google.protobuf.Descriptors.FieldDescriptor
 import com.google.protobuf.Message
 import com.google.protobuf.TextFormat
 import com.google.protobuf.UnknownFieldSet
+import io.grpc.BindableService
+import io.grpc.Channel
 import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
 import io.kotest.core.spec.style.StringSpec
@@ -19,6 +21,9 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import org.slf4j.LoggerFactory
 import org.tatrman.plan.v1.ColumnRef
 import org.tatrman.plan.v1.ColumnValue
@@ -54,8 +59,10 @@ import org.tatrman.translate.v1.TranslateServiceGrpcKt
 import org.tatrman.translate.v1.UnparseRequest
 import org.tatrman.translate.v1.UnparseResponse
 import org.tatrman.worker.v1.BoundParameter
+import org.tatrman.worker.v1.ExecuteRequest
 import org.tatrman.worker.v1.ExecutionReceipt
 import org.tatrman.worker.v1.ResultBatch
+import org.tatrman.worker.v1.WorkerServiceGrpcKt
 import java.lang.management.ManagementFactory
 import java.util.concurrent.TimeUnit
 
@@ -387,6 +394,58 @@ class PayloadValuesTest :
                             .setContext(request.context)
                             .build()
                 }
+            val request =
+                UnparseRequest
+                    .newBuilder()
+                    .setPlan(FILTERED)
+                    .setContext(PARAMETERS)
+                    .build()
+
+            val lines =
+                linesOf(service) { channel ->
+                    val stub = TranslateServiceGrpcKt.TranslateServiceCoroutineStub(channel)
+                    stub.unparseFromRelNode(request).context shouldBe PARAMETERS
+                }
+
+            lines.filter { "<masked>" in it }.map { it.first() }.toSet() shouldBe setOf('→', '⇢', '⇠', '←')
+            lines.forEach { line -> VALUES.forEach { line shouldNotContain it } }
+        }
+
+        "the caller gets the receipt whole, and the call log masks its statement" {
+            val batch =
+                ResultBatch
+                    .newBuilder()
+                    .setReceipt(ExecutionReceipt.newBuilder().setStatement("VALUES ('Zanzibar')"))
+                    .build()
+            val service =
+                object : WorkerServiceGrpcKt.WorkerServiceCoroutineImplBase() {
+                    override fun execute(request: ExecuteRequest): Flow<ResultBatch> = flowOf(batch)
+                }
+
+            val lines =
+                linesOf(service) { channel ->
+                    WorkerServiceGrpcKt
+                        .WorkerServiceCoroutineStub(channel)
+                        .execute(ExecuteRequest.getDefaultInstance())
+                        .toList() shouldBe listOf(batch)
+                }
+
+            lines.count { "statement: <masked>" in it } shouldBe 2
+            lines.forEach { it shouldNotContain "Zanzibar" }
+        }
+
+        "only true turns the values on" {
+            showValuesFrom("true") shouldBe true
+            showValuesFrom(" true ") shouldBe true
+            listOf(null, "", "TRUE", "yes", "1", "false").forEach { showValuesFrom(it) shouldBe false }
+        }
+    }) {
+    private companion object {
+        /** The lines of the call log while [call] runs against [service], with an interceptor on either side. */
+        suspend fun linesOf(
+            service: BindableService,
+            call: suspend (Channel) -> Unit,
+        ): List<String> {
             val name = InProcessServerBuilder.generateName()
             val server =
                 InProcessServerBuilder
@@ -408,18 +467,8 @@ class PayloadValuesTest :
             logger.addAppender(appender)
             logger.level = Level.DEBUG
             try {
-                val request =
-                    UnparseRequest
-                        .newBuilder()
-                        .setPlan(FILTERED)
-                        .setContext(PARAMETERS)
-                        .build()
-                val answer = TranslateServiceGrpcKt.TranslateServiceCoroutineStub(channel).unparseFromRelNode(request)
-
-                answer.context shouldBe PARAMETERS
-                val payloads = appender.list.map { it.formattedMessage }.filter { "<masked>" in it }
-                payloads.map { it.first() }.toSet() shouldBe setOf('→', '⇢', '⇠', '←')
-                appender.list.forEach { line -> VALUES.forEach { line.formattedMessage shouldNotContain it } }
+                call(channel)
+                return appender.list.map { it.formattedMessage }
             } finally {
                 logger.detachAppender(appender)
                 logger.level = previous
@@ -428,13 +477,6 @@ class PayloadValuesTest :
             }
         }
 
-        "only true turns the values on" {
-            showValuesFrom("true") shouldBe true
-            showValuesFrom(" true ") shouldBe true
-            listOf(null, "", "TRUE", "yes", "1", "false").forEach { showValuesFrom(it) shouldBe false }
-        }
-    }) {
-    private companion object {
         val VALUES = listOf("Zanzibar", "4711", "0.875", "2031-05-17")
 
         val CITY: Literal =

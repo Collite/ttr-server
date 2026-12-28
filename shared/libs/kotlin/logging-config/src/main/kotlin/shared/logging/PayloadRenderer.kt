@@ -148,19 +148,19 @@ internal class PayloadRenderer(
     private fun isValue(
         message: MessageOrBuilder,
         field: FieldDescriptor,
-    ): Boolean =
-        when (message.descriptorForType.fullName) {
+    ): Boolean {
+        val name = field.name
+        return when (message.descriptorForType.fullName) {
             // by what is not a value, so that a kind of value added later is masked from the start
             "org.tatrman.plan.v1.Value", "org.tatrman.plan.v1.Literal" ->
-                field.name != "is_null" &&
-                    field.name != "type"
-            "org.tatrman.translate.v1.StageArtifact" -> field.name == "canonical_form"
+                name != "is_null" && name != "type"
+            "org.tatrman.translate.v1.StageArtifact" -> name == "canonical_form"
             "org.tatrman.translate.v1.UnparseResponse", "org.tatrman.translate.v1.TranslateResponse" ->
-                field.name ==
-                    "output"
-            "org.tatrman.worker.v1.ExecutionReceipt" -> field.name == "statement"
-            else -> field.name == "source" && isNoStatement(message)
+                name == "output"
+            "org.tatrman.worker.v1.ExecutionReceipt" -> name == "statement"
+            else -> name == "source" && isNoStatement(message)
         }
+    }
 
     private fun isNoStatement(message: MessageOrBuilder): Boolean {
         val language = message.descriptorForType.findFieldByName("source_language") ?: return false

@@ -331,6 +331,7 @@ installs).
 The services take the level of the call log from `LOG_LEVEL`: `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `OFF`.
 Where it is not set, or is none of these, it is INFO. `LOG_LEVEL` is also the level of the service's own log, so its
 DEBUG lines need `LOG_LEVEL=DEBUG` too; so do the DEBUG lines of the libraries in it.
+`LOG_LEVEL=WARN` quiets the INFO lines of both. In `resolver` the libraries stay at INFO whatever the variable says.
 
 At DEBUG a request and an answer are one line of protobuf text each. The rendering stops at the cut, and the end of a
 cut line says how many bytes the message has.
@@ -353,8 +354,12 @@ Masked unless values are shown:
 - a bytes field, such as the rows of an answer: its length is shown;
 - a field that the service's version of the message does not have: its number is shown.
 
-Not masked: a value that the caller wrote into a SQL `source` or a question; what a service read from a question or found for it in
-the data, such as the resolver's labels, which can be the names of members; and the text of an error. At INFO neither a request nor an answer is logged; the description of a failed call is, as a warning.
+At DEBUG the call log therefore shows no generated statement unless `GRPC_LOG_SHOW_VALUES=true`. Only the log is masked:
+the caller gets the answer and its receipt whole.
+
+Not masked: a value that the caller wrote into a SQL `source` or a question; what a service read from a question or
+found for it in the data, such as the resolver's labels, which can be the names of members; and the text of an error.
+At INFO neither a request nor an answer is logged; the description of a failed call is, as a warning.
 
 ## mcp-identity
 
