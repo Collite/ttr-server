@@ -125,7 +125,7 @@ class Bundles(
     private val deploy: (Bundle) -> Unit = {},
     private val previewAuthority: ChangePreviewAuthority? = null,
     private val previewSource: PreviewBundleSource? = source as? PreviewBundleSource,
-    /** Who may refresh a preview, and see their own. The route asks the role for the served branch. */
+    /** Who may refresh a preview; to see and use one's own asks no role. The route asks the role for the served branch. */
     private val refreshRoles: Set<String> = emptySet(),
 ) {
     @Volatile
@@ -258,7 +258,6 @@ class Bundles(
 
     fun visiblePreviews(caller: Caller): List<Preview> {
         val person = caller.previewPerson() ?: return emptyList()
-        if (caller.roles.none { it in refreshRoles }) return emptyList()
         followPreviews(person)
         val now = clock.instant()
         return previews().mapNotNull { entry ->
@@ -300,14 +299,13 @@ class Bundles(
     ): Preview {
         val person = caller.previewPerson() ?: unknown(id)
         val branch = id.substringBeforeLast('@', "").removePrefix("preview:")
-        if (caller.roles.any { it in refreshRoles }) followPreviews(person)
+        followPreviews(person)
         return previews[branch]
             ?.takeIf {
                 it.bundle.id == id &&
                     it.owner == person &&
                     !expired(it, clock.instant()) &&
-                    allowed(branch) &&
-                    caller.roles.any { role -> role in refreshRoles }
+                    allowed(branch)
             } ?: unknown(id)
     }
 

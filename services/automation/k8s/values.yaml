@@ -101,9 +101,8 @@ auth:
   authorMap: ""
   refreshRoles: []
 
-# `refreshRoles`: the realm roles that may refresh a preview with POST /automation/refresh?branch=…, and see the previews that
-# are their own; empty = those of `auth.refreshRoles`. When set, name the role of the people too, not only that of a service
-# that refreshes for them: without it they do not see their previews.
+# `refreshRoles`: the realm roles that may refresh a preview with POST /automation/refresh?branch=…; empty = those of
+# `auth.refreshRoles`.
 previews:
   refreshRoles: []
 

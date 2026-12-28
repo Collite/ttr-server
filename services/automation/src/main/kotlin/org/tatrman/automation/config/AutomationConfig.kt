@@ -90,7 +90,7 @@ data class BundleGitConfig(
     val metadataSource: String? = null,
 )
 
-/** [refreshRoles]: the realm roles that may refresh a preview and see their own; by default those of [AuthConfig]. */
+/** [refreshRoles]: the realm roles that may refresh a preview; by default those of [AuthConfig]. */
 data class PreviewsConfig(
     val allowedBranches: List<String>,
     val idleEvictHours: Long,

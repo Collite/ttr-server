@@ -22,7 +22,8 @@ outside this repo could notice is in.
   bundle alone. Unset, nothing changes for a person. With a service's token, until now always `403 refresh-forbidden`, the
   preview authority is asked whose the change is, and the preview is that person's; the service cannot read it. It needs a
   preview authority that answers a question without a `person`. A field of its answer that the service does not know no
-  longer fails the refresh. More in the [reference](docs/reference/units/automation.md#who-refreshes-what).
+  longer fails the refresh. **The person whose preview it is now sees and uses it without a refresh role**; until now that asked
+  one too. More in the [reference](docs/reference/units/automation.md#who-refreshes-what).
 - **`automation`: a run's protocol is read with an operator's role. Breaking for who reads their own.**
   `GET /automation/runs/{id}/protocol` now asks for a role in `ops.roles`. A caller with it reads the protocol of a run also when
   somebody else opened it. Without it nobody does, not even who opened the run: the answer is the same `403 identity` as for a
