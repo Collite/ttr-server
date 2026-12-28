@@ -226,7 +226,7 @@ class ApplicationReadersSpec :
                 client.get("$path?render=bad") { bearerAuth(operator) }.status shouldBe HttpStatusCode.BadRequest
                 client.get("$path?render=pt") { bearerAuth(token) }.status shouldBe HttpStatusCode.Forbidden
             }
-            // A sealed workflow run, whose sections this route does not know.
+            // A sealed workflow run: it is answered in the sections of its own kind.
             val workflow = completed()
             transaction {
                 exec(
@@ -236,9 +236,15 @@ class ApplicationReadersSpec :
                 )
             }
             api { _ ->
-                val refused = client.get("/automation/runs/$workflow/protocol") { bearerAuth(operator) }
-                refused.status shouldBe HttpStatusCode.NotImplemented
-                refused.bodyAsText().contains("\"protocol-not-served\"") shouldBe true
+                val served = client.get("/automation/runs/$workflow/protocol") { bearerAuth(operator) }
+                served.status shouldBe HttpStatusCode.OK
+                val document = Json.parseToJsonElement(served.bodyAsText()).jsonObject
+                document["schema"] shouldBe JsonPrimitive("protocol/v2")
+                document
+                    .getValue("sections")
+                    .jsonObject.keys
+                    .toList() shouldBe
+                    listOf("request", "admission", "cancel", "pins", "step", "result", "addendum")
                 val hidden =
                     listOf(workflow, id, UUID.randomUUID()).map { run ->
                         val response = client.get("/automation/runs/$run/protocol") { bearerAuth(token) }

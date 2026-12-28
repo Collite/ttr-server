@@ -262,7 +262,7 @@ class WorkflowRuns(
     /**
      * On the engine's connection. False when the client's id is taken; a claim racing this one waits here until the
      * first has committed. `caller_subject` stays empty: to the recipe-run routes, which look for the caller's own runs,
-     * this kind is no run at all. The protocol's route looks for no subject, and refuses the kind by name.
+     * this kind is no run at all. The protocol's route looks for no subject.
      */
     private fun insert(
         c: Connection,
