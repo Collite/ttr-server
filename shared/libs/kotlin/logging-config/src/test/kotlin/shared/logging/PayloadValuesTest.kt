@@ -14,6 +14,7 @@ import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.ints.shouldBeLessThan
+import io.kotest.matchers.longs.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -54,6 +55,7 @@ import org.tatrman.translate.v1.UnparseResponse
 import org.tatrman.worker.v1.BoundParameter
 import org.tatrman.worker.v1.ExecutionReceipt
 import org.tatrman.worker.v1.ResultBatch
+import java.lang.management.ManagementFactory
 import java.util.concurrent.TimeUnit
 
 /** What a payload's log line shows of the values a message carries, and where its rendering stops. */
@@ -241,6 +243,29 @@ class PayloadValuesTest :
 
             logged shouldStartWith "subquery { alias: \"xxx"
             logged.substringAfter("…") shouldBe "(cut at 100 characters; the message has ${long.serializedSize} bytes)"
+        }
+
+        "the largest cut there is leaves a line whole" {
+            formatPayload(FILTERED, cap = Int.MAX_VALUE) shouldBe formatPayload(FILTERED, cap = 100_000)
+        }
+
+        "a long text is shortened before it is escaped" {
+            val text = "é".repeat(2_000_000)
+            val bytes = ByteString.copyFrom(ByteArray(2_000_000))
+            val long = PlanNode.newBuilder().setSubquery(SubqueryNode.newBuilder().setAlias(text)).build()
+            val rows = ResultBatch.newBuilder().setArrowIpc(bytes).build()
+            val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+
+            fun allocated(message: Message): Long {
+                formatPayload(message, showValues = true)
+                val before = threads.currentThreadAllocatedBytes
+                formatPayload(message, showValues = true)
+                return threads.currentThreadAllocatedBytes - before
+            }
+
+            // escaped whole, either takes more than its two million characters
+            allocated(long) shouldBeLessThan 1_000_000L
+            allocated(rows) shouldBeLessThan 1_000_000L
         }
 
         "a line that just fits is not cut" {

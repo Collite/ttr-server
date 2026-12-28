@@ -41,7 +41,7 @@ internal class PayloadRenderer(
     }
 
     /** One more character than the cap is let through: without it a line that just fits would look cut. */
-    private fun full(): Boolean = cut || out.length > cap + 1
+    private fun full(): Boolean = cut || out.length - 1 > cap
 
     private fun fields(message: MessageOrBuilder) {
         for ((field, value) in message.allFields) {
@@ -112,7 +112,7 @@ internal class PayloadRenderer(
     }
 
     /** How many characters of a text can still be seen; escaping only makes it longer. */
-    private fun room(): Int = maxOf(0, cap + 1 - out.length)
+    private fun room(): Int = (cap.toLong() + 1 - out.length).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
 
     private fun quoted(
         field: FieldDescriptor,

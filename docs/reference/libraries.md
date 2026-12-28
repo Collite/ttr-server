@@ -348,8 +348,8 @@ Masked unless values are shown:
 - a bytes field, such as the rows of an answer: its length is shown;
 - a field that the service's version of the message does not have: its number is shown.
 
-Not masked: a value written into a statement or a question, the values a service read from a question, and the text of
-an error. At INFO neither a request nor an answer is logged; the description of a failed call is, as a warning.
+Not masked: a value written into a statement or a question; what a service read from a question or found for it in
+the data, such as the resolver's labels, which can be the names of members; and the text of an error. At INFO neither a request nor an answer is logged; the description of a failed call is, as a warning.
 
 ## mcp-identity
 
