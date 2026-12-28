@@ -655,6 +655,25 @@ class DirectRoutesSpec :
             }
         }
 
+        "the sweep of waiting runs passes over both kinds, and ends another" {
+            api(start = false) {
+                val async = arrayOf("Prefer" to "respond-async")
+                val direct =
+                    listOf(
+                        post(call("release_order_block"), ask(id = "a"), headers = async),
+                        post(RAW, raw("requestId" to JsonPrimitive("b")), headers = async),
+                    ).map { it.answered(HttpStatusCode.Accepted).run() }
+                val other = UUID.randomUUID()
+                replica.rig.execute(
+                    "INSERT INTO automation.runs (id, recipe, kind, status) VALUES (?, 'w', 'recipe', 'running')",
+                    other,
+                )
+                replica.rig.execute("UPDATE automation.runs SET status = 'waiting'")
+                Ledger(Duration.ofMinutes(30)).failWaitingRuns() shouldBe listOf(other)
+                for (run in direct) of(run, "status") { it.getString(1) } shouldBe "waiting"
+            }
+        }
+
         "a workflow run that is pinned to no bundle is performed no more than before" {
             api(start = false) {
                 val body = """{"workflow": "write_note", "requestId": "a", "key": {"block": 7}}"""
