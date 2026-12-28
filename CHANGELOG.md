@@ -17,7 +17,8 @@ outside this repo could notice is in.
 ## Unreleased
 
 - **`automation`: the loader takes one file per process key and refuses a second file under a key it already holds**, with
-  `422 bundle-invalid`. More in the [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
+  `422 bundle-invalid`. A process file is held whatever its name is. A workflow's key of a reserved form is refused.
+  More in the [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
 - **`automation`: the verdicts of a workflow go to the model's verdict table.** With `verdicts.sink: door`, the default, a workflow with a
   `decide` is no longer answered `501`: its verdicts are written through `query`, as the run's identity, to the table of
   `<recipe>_verdict`, which the service creates. It needs a read and a write route for that storage

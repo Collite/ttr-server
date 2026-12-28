@@ -125,23 +125,24 @@ class LedgerBundles :
             block()
         }
 
-    /** The key has the workflow's name, so that only the files of this workflow's bundles can have it. */
+    /** Asked for in the files of the workflow's own bundles, whose name the key has. */
     override fun under(
         workflow: String,
         key: String,
     ): ByteArray? =
         transaction {
+            val folder = "${BundleLoader.AUTOMATION_DIR}/$workflow/$workflow.bundle/"
             exec(
                 """
                 SELECT content FROM (
                     SELECT DISTINCT ON (f.sha256) f.content, b.loaded_at, b.id
                     FROM automation.bundle_files f JOIN automation.bundles b ON b.id = f.bundle_id
-                    WHERE starts_with(f.path, ?)
+                    WHERE starts_with(f.path, ?) AND f.path <> ?
                     ORDER BY f.sha256, b.loaded_at, b.id
                 ) held
                 ORDER BY loaded_at, id
                 """.trimIndent(),
-                listOf(TextColumnType() to "${BundleLoader.AUTOMATION_DIR}/$workflow/$workflow.bundle/"),
+                listOf(TextColumnType() to folder, TextColumnType() to "${folder}manifest.json"),
                 StatementType.SELECT,
             ) { rows -> HeldFiles.first(key, generateSequence { if (rows.next()) rows.getBytes(1) else null }) }
         }

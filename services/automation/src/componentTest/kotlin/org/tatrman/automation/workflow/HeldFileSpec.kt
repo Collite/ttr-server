@@ -151,7 +151,7 @@ class HeldFileSpec :
         val files by lazy { WorkflowBundles.copy().let { BundleFiles.read(it, emptySet()) } }
         val right by lazy { WorkflowBundles.load(WorkflowBundles.copy()) }
 
-        /** The bundle with other content in the workflow's file, past the loader. */
+        /** The bundle with other content in the workflow's file, as it is given to the ledger. */
         fun other(): Bundle {
             val piece = right.pieces.getValue(name)
             return right.copy(

@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.WorkflowBundles.bpmn
+import org.tatrman.automation.bundle.WorkflowBundles.editBpmn
 import org.tatrman.automation.bundle.WorkflowBundles.manifest
 import org.tatrman.automation.bundle.WorkflowBundles.rewrite
 import org.tatrman.automation.config.PreviewsConfig
@@ -55,6 +56,24 @@ class HeldFilesSpec :
                 shouldThrow<BundleInvalidException> { loading(*places.toTypedArray()) }.diagnostics shouldBe
                     listOf(finding)
             }
+        }
+
+        "what is held is looked at before the forms of the file" {
+            val dir = WorkflowBundles.compiled().apply { editBpmn(loop) { it.replace("== 'failed'", "== 'zzz'") } }
+            val e =
+                shouldThrow<BundleInvalidException> {
+                    WorkflowBundles.loader(held = listOf(holding(file))).load(
+                        WorkflowBundles.checkout(dir),
+                        BundleKind.SERVED,
+                    )
+                }
+            e.diagnostics.size shouldBe 2
+            e.diagnostics.first() shouldBe finding
+        }
+
+        "content of the same length is other content" {
+            val held = file.copyOf().also { it[it.lastIndex]++ }
+            shouldThrow<BundleInvalidException> { loading(holding(held)) }.diagnostics shouldBe listOf(finding)
         }
 
         "every place is asked for the workflow and its key" {

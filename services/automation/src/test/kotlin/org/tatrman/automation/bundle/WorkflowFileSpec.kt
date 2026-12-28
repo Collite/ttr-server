@@ -555,28 +555,63 @@ class WorkflowFileSpec :
             }
         }
 
-        "refused: a workflow whose name is none, though its key has it too" {
+        /** The bundles with the workflow answer_only as [name], under the key that belongs to its file; the file as well. */
+        fun answerAs(name: String): Pair<Path, String> {
             val dir = WorkflowBundles.compiled()
-            dir.resolve("automation/answer_only").moveTo(dir.resolve("automation/answer only"))
-            val bundle = dir.resolve("automation/answer only/answer only.bundle")
-            dir.resolve("automation/answer only/answer_only.bundle").moveTo(bundle)
+            dir.resolve("automation/answer_only").moveTo(dir.resolve("automation/$name"))
+            val bundle = dir.resolve("automation/$name/$name.bundle")
+            dir.resolve("automation/$name/answer_only.bundle").moveTo(bundle)
             val process = bundle.resolve("bpmn/answer_only.bpmn")
             val before = process.readText()
             val key = Regex("wf_answer_only_[0-9a-f]{12}").find(before)!!.value
-            val named = key.replace("answer_only", "answer only")
+            val named = "wf_${name}_${key.takeLast(12)}"
             val after = before.replace(key, named).let { it.replace(named, WorkflowBundles.keyOf(named, it)) }
             process.writeText(after)
             bundle.resolve("manifest.json").let {
                 it.writeText(
                     it
                         .readText()
-                        .with("\"name\": \"answer_only\"", "\"name\": \"answer only\"")
+                        .with("\"name\": \"answer_only\"", "\"name\": \"$name\"")
                         .replace(key, WorkflowBundles.keyOf(named, before.replace(key, named)))
                         .replace(Fingerprints.sha256(before), Fingerprints.sha256(after)),
                 )
             }
-            findings(dir).first() shouldBe
-                "bundle answer only: the key of its process is not one of the workflow answer only"
+            // It runs the workflow by its old name.
+            dir.resolve("automation/ask_first").toFile().deleteRecursively()
+            return dir to after
+        }
+
+        "refused: a workflow whose name is none, though its key has it too" {
+            findings(answerAs("answer only").first) shouldBe
+                listOf("bundle answer only: the key of its process is not one of the workflow answer only")
+        }
+
+        "refused, with the manifest and without it: a workflow's key of a reserved form" {
+            for (name in listOf("a_0123456789ab__b", "a_0123456789ab_", "a_0123456789ab___", "a__0123456789ab__b_c")) {
+                val (dir, text) = answerAs(name)
+                withClue(name) {
+                    WorkflowFileCheck.problem(text, "file") shouldBe "the key of file is not one of a workflow"
+                    findings(dir) shouldBe
+                        listOf("bundle $name: the key of its process is not one of the workflow $name")
+                }
+            }
+        }
+
+        "a workflow's key of no reserved form is taken" {
+            for (name in listOf(
+                "a__b",
+                "a_0123456789ab",
+                "a_0123456789ab_b",
+                "a_0123456789a__b",
+                "a_0123456789ag__b",
+                "a_",
+            )) {
+                val (dir, text) = answerAs(name)
+                withClue(name) {
+                    WorkflowFileCheck.problem(text, "file") shouldBe null
+                    WorkflowBundles.load(dir).pieces.containsKey(name) shouldBe true
+                }
+            }
         }
 
         // ---- every way a bundle is loaded ----
