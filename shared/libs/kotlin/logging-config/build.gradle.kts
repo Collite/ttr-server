@@ -59,6 +59,9 @@ dependencies {
     testImplementation(libs.grpc.inprocess)
     testImplementation(libs.grpc.netty.shaded)
     testImplementation(libs.protobuf.java)
+    // The wires whose values the call log masks: the library knows them by name only.
+    testImplementation(project(":shared:proto"))
+    testImplementation(libs.tatrman.ttr.plan.proto)
     testImplementation(libs.opentelemetry.extension.kotlin)
     testImplementation(libs.opentelemetry.sdk)
     testImplementation(libs.opentelemetry.sdk.testing)

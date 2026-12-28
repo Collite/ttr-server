@@ -1,4 +1,5 @@
 <configuration>
+    <define name="LOG_LEVEL" class="shared.logging.LogLevelDefiner"/>
     <!--
       LOG_LEVEL env var controls verbosity of OUR code + the gRPC call interceptors.
       Default INFO: every incoming RPC is logged by method (no payload). Set
