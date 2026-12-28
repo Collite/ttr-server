@@ -50,6 +50,8 @@ tasks.named<Test>("componentTest") {
     inputs.dir("src/test/resources/approval-evidence")
     inputs.dir("src/test/resources/calendar-preview")
     inputs.dir("src/test/resources/workflow-bundles")
+    // ApproveAllSpec runs it.
+    inputs.file(rootProject.file("scripts/approve-all.sh"))
 }
 
 val osArch = System.getProperty("os.arch").lowercase()

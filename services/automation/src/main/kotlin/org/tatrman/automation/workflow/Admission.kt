@@ -14,7 +14,6 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.GivenApproval
 import org.tatrman.automation.bundle.LoadedPiece
-import org.tatrman.automation.bundle.NeededApproval
 import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.PieceManifest
 import org.tatrman.automation.bundle.WorkflowStep
@@ -248,13 +247,7 @@ class ServedAdmission(
             piece: LoadedPiece,
             deployment: WorkflowDeployment,
         ): JsonArray {
-            val asked =
-                bundle.approvalsOf.getValue(piece.name) +
-                    NeededApproval(
-                        "deployment",
-                        deployment.qname.name,
-                        bundle.deploymentFps.getValue(deployment.qname.name),
-                    )
+            val asked = NeededApprovals.ofDeployment(deployment, bundle)
             val given = approvals.snapshot(asked.map { it.name }.distinct())
             val missing =
                 asked.firstOrNull { !it.served || !given.approved(it.kind, it.name, it.fingerprint) }

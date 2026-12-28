@@ -23,13 +23,19 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.bundle.ApprovalBook
 import org.tatrman.automation.bundle.Approver
+import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleFixture
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.bundle.WorkflowBundles.recipes
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
+import org.tatrman.automation.identity.RoleDecl
 import org.tatrman.automation.identity.TestRealm
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /** The approvals seed: 404 unless AUTOMATION_DEV_ROUTES=true, 403 without role.ops, and through the same approve(). */
 class DevRoutesSpec :
@@ -38,7 +44,8 @@ class DevRoutesSpec :
         afterSpec { realm.close() }
         val bundle = BundleFixture.load()
         val written = mutableListOf<org.tatrman.automation.bundle.ApprovalRecord>()
-        val approver = Approver({ bundle }, ApprovalBook { it.also(written::add) }, { BundleFixture.clock.instant() })
+        val book = ApprovalBook { it.also(written::add) }
+        val now = { BundleFixture.clock.instant() }
         val recipe = "release_order"
         val fps =
             bundle.recipes
@@ -54,8 +61,10 @@ class DevRoutesSpec :
             token: String,
             path: String,
             body: String? = null,
+            served: Bundle = bundle,
         ): Pair<HttpStatusCode, String> {
             var answer: Pair<HttpStatusCode, String>? = null
+            val approver = Approver({ served }, book, now)
             testApplication {
                 application {
                     install(ContentNegotiation) { json() }
@@ -72,7 +81,7 @@ class DevRoutesSpec :
                             ),
                         )
                     }
-                    routing { authenticate(AUTOMATION_AUTH) { devRoutes(enabled, approver, { bundle }) } }
+                    routing { authenticate(AUTOMATION_AUTH) { devRoutes(enabled, approver) { served } } }
                 }
                 val response =
                     client.post(path) {
@@ -123,6 +132,55 @@ class DevRoutesSpec :
                     .getValue(recipe)
                     .manifest.toolchain
                     .ifBlank { null }
+        }
+
+        "what only a recipe's deployment holds is approved by the ops role of that deployment's world" {
+            written.clear()
+            val dir = WorkflowBundles.compiled().also { it.recipes() }
+            dir.resolve("model/worlds/hero.ttrm").let { world ->
+                val pick = "def deployment pick { recipe: release_payment_block, run_as: identity.automation_decider }"
+                // The workflow's deployment holds the recipe too: here it goes.
+                world.writeText(
+                    world
+                        .readText()
+                        .replace(
+                            "workflow: release_blocked_order,\n        run_as",
+                            "workflow: format_release,\n        run_as",
+                        ).replaceFirst("    def grant {", "    $pick\n    def grant {"),
+                )
+            }
+            val loaded = WorkflowBundles.load(dir)
+            val hero = loaded.worlds.values.single()
+
+            fun ops(group: String) = listOf(RoleDecl("ops", setOf(group), "keycloak_group"))
+            val served =
+                loaded.copy(
+                    worlds =
+                        mapOf(
+                            hero.name to hero.copy(roles = ops("hero-ops")),
+                            "other" to
+                                hero.copy(name = "other", roles = ops("other-ops"), workflowDeployments = emptyList()),
+                        ),
+                )
+            val text =
+                loaded.pieces
+                    .getValue("release_payment_block")
+                    .manifest.fingerprints.text
+            val recipeBody =
+                """{"objectKind":"recipe","object":"release_payment_block","kind":"recipe","fps":{"text":"$text"}}"""
+
+            // What the recipe uses is of its world as well.
+            val ruleSet =
+                """{"objectKind":"rule_set","object":"who_may_release","kind":"rule_set","fps":{"fp":"sha256:r1"}}"""
+
+            suspend fun by(
+                group: String,
+                body: String,
+            ) = post(true, realm.person(roles = listOf(group)), "/automation/dev/approvals", body, served).first
+            for (body in listOf(recipeBody, ruleSet)) by("other-ops", body) shouldBe HttpStatusCode.Forbidden
+            written shouldBe emptyList()
+            for (body in listOf(recipeBody, ruleSet)) by("hero-ops", body) shouldBe HttpStatusCode.Created
+            written.map { it.obj } shouldBe listOf("release_payment_block", "who_may_release")
         }
 
         "a recipe approval of a recipe without a golden case is 409 golden-required (D-89, the same approve())" {
