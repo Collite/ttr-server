@@ -106,6 +106,7 @@ object BundleFixture {
         previewSource: PreviewBundleSource? = source as? PreviewBundleSource,
         clock: Clock = this.clock,
         maxPreviews: Int = 16,
+        previewRoles: Set<String> = setOf("ops"),
     ) = Bundles(
         "master",
         PreviewsConfig(allowed, 24, max = maxPreviews),
@@ -115,7 +116,7 @@ object BundleFixture {
         clock,
         previewAuthority = authority,
         previewSource = previewSource,
-        refreshRoles = setOf("ops"),
+        refreshRoles = previewRoles,
     )
 
     fun sources(
@@ -123,6 +124,8 @@ object BundleFixture {
         approvals: ApprovalReader = ApprovalReader { _, _, _ -> false },
         metadata: MetadataHandshake? = null,
         deploymentDefinitions: DeploymentDefinitions? = null,
+        refreshRoles: Set<String> = setOf("ops"),
+        previewRefreshRoles: Set<String> = refreshRoles,
     ) = DescriptorSources(
         bundles = bundles,
         registry = Registry(ExecutorType.builtin()),
@@ -130,7 +133,8 @@ object BundleFixture {
         tokens = ServiceTokens(emptyMap(), { error("no token exchange in a descriptor") }),
         metadata = metadata,
         paused = { false },
-        refreshRoles = setOf("ops"),
+        refreshRoles = refreshRoles,
         deploymentDefinitions = deploymentDefinitions,
+        previewRefreshRoles = previewRefreshRoles,
     )
 }

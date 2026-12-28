@@ -229,7 +229,8 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | `automation.db.passwordSecret.{name,key}` | | `""` / `password` | The password by **Secret ref**. |
 | `automation.auth.{jwksUrl,issuer}` | string | `""` | Every route but `/automation/health` and the probes verifies the bearer: RS256 against the realm's JWKS, `iss` = `issuer`. There is no unverified mode. |
 | `automation.auth.audience` | string | `""` | When set, `aud` must contain it. Unset, a token the realm issued to **any** client is accepted (the service warns at start). |
-| `automation.auth.refreshRoles` | list | `[]` | The realm roles that may call `POST /automation/refresh`; empty = the service's default, `ops`. Anyone else is `403 refresh-forbidden`. |
+| `automation.auth.refreshRoles` | list | `[]` | The realm roles that may refresh the served bundle with `POST /automation/refresh`; empty = the service's default, `ops`. Anyone else is `403 refresh-forbidden`. |
+| `automation.previews.refreshRoles` | list | `[]` | The realm roles that may refresh a preview with `POST /automation/refresh?branch=…`; empty = those of `automation.auth.refreshRoles`. |
 | `automation.ops.pauseRoles` | list | `[]` | The realm roles that may read and set the pause with `/automation/pause`; empty = nobody. It needs `automation.auth.audience`. |
 | `automation.auth.tokenUrl` | string | the JWKS URL's sibling | The realm's token endpoint, for the named identities' client credentials. |
 | `automation.auth.authorMap` | string | `""` | `author=principal` pairs, comma-separated: a commit author (e-mail, else name) → the deployment's `author` principal. |
