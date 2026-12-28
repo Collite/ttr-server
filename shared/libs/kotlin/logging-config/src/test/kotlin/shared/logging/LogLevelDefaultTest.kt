@@ -5,13 +5,12 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.LoggerContext
 import ch.qos.logback.classic.joran.JoranConfigurator
 import io.kotest.core.spec.style.StringSpec
-import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.shouldBe
 import java.io.File
 
 /**
- * `LOG_LEVEL` in the `logback.xml` a service ships: INFO where it is not set, and the call log follows it. A new
- * service is covered as soon as its file reads the variable.
+ * `LOG_LEVEL` in the `logback.xml` a service ships: it sets the service's own log and its call log, and is INFO where
+ * it is not set or is no level. A new service whose file reads the variable is added to [PACKAGES].
  */
 class LogLevelDefaultTest :
     StringSpec({
@@ -29,33 +28,40 @@ class LogLevelDefaultTest :
                 .filter { it.isFile && "\${LOG_LEVEL" in it.readText() }
                 .associateBy { it.relativeTo(root).invariantSeparatorsPath.substringBefore("/src/") }
 
-        "every service that logs its gRPC calls reads LOG_LEVEL" {
-            reading.keys shouldContainAll
-                listOf(
-                    "chrono",
-                    "dispatch",
-                    "geo",
-                    "grounding-mcp",
-                    "money",
-                    "query",
-                    "resolver",
-                    "translate",
-                    "validate",
-                ).map { "services/$it" } + listOf("workers/worker-mssql", "workers/worker-postgres")
+        "every service that reads LOG_LEVEL is known here by its package" {
+            reading.keys shouldBe PACKAGES.keys
         }
 
         reading.toSortedMap().forEach { (service, file) ->
-            "$service: LOG_LEVEL defaults to INFO, and sets the level of the call log" {
-                val named = NAMED.findAll(file.readText()).map { it.groupValues[1] }.toList()
-                named shouldContainAll listOf("grpc.in", "grpc.out")
+            "$service: LOG_LEVEL sets its own log and its call log, and is INFO where it is not set or is no level" {
+                val loggers = listOf(PACKAGES[service] ?: "no package", "grpc.in", "grpc.out")
 
-                levels(file, named, set = null) shouldBe named.associateWith { Level.INFO }
-                levels(file, named, set = "DEBUG") shouldBe named.associateWith { Level.DEBUG }
+                fun all(level: Level) = loggers.associateWith { level }
+
+                levels(file, loggers, set = null) shouldBe all(Level.INFO)
+                levels(file, loggers, set = "") shouldBe all(Level.INFO)
+                levels(file, loggers, set = "WARNING") shouldBe all(Level.INFO)
+                levels(file, loggers, set = "DEBUG") shouldBe all(Level.DEBUG)
+                levels(file, loggers, set = "warn") shouldBe all(Level.WARN)
             }
         }
     }) {
     private companion object {
-        val NAMED = Regex("<logger name=\"([^\"]+)\" level=\"\\\$\\{LOG_LEVEL")
+        val PACKAGES =
+            mapOf(
+                "services/automation" to "org.tatrman.automation",
+                "services/chrono" to "org.tatrman.chrono",
+                "services/dispatch" to "org.tatrman.dispatch",
+                "services/geo" to "org.tatrman.geo",
+                "services/grounding-mcp" to "org.tatrman.grounding.mcp",
+                "services/money" to "org.tatrman.money",
+                "services/query" to "org.tatrman.query",
+                "services/resolver" to "org.tatrman.resolver",
+                "services/translate" to "org.tatrman.translate",
+                "services/validate" to "org.tatrman.validate",
+                "workers/worker-mssql" to "org.tatrman.worker.mssql",
+                "workers/worker-postgres" to "org.tatrman.worker.postgres",
+            )
 
         fun levels(
             file: File,

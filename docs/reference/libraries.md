@@ -323,13 +323,17 @@ installs).
 - `OtelPropagatingClientInterceptor` / `OtelContextServerInterceptor`: carry the W3C trace context
   across a gRPC hop. Install both halves for one trace across services.
 - `HttpClient.installLoggingInterceptor(...)`: request and response logging for a Ktor client.
+- `LogLevelDefiner`: `LOG_LEVEL` for a `logback.xml`, INFO where it is not set or is no level.
 - `LoggingUtils`, `StackTraceUtil`: error logging helpers.
 
 ### The call log
 
-The services take the level of the call log from `LOG_LEVEL`, INFO where it is not set. At DEBUG a request and an
-answer are one line of protobuf text each. The rendering stops at the cut, and the end of a cut line says how many
-bytes the message has.
+The services take the level of the call log from `LOG_LEVEL`: `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `OFF`.
+Where it is not set, or is none of these, it is INFO. `LOG_LEVEL` is also the level of the service's own log, so its
+DEBUG lines need `LOG_LEVEL=DEBUG` too.
+
+At DEBUG a request and an answer are one line of protobuf text each. The rendering stops at the cut, and the end of a
+cut line says how many bytes the message has.
 
 | Env var | Default | Meaning |
 |---|---|---|

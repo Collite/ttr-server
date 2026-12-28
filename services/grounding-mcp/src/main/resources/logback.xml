@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
+    <define name="LOG_LEVEL" class="shared.logging.LogLevelDefiner"/>
     <appender name="JSON_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder class="net.logstash.logback.encoder.LogstashEncoder">
             <includeMdcKeyName>traceId</includeMdcKeyName>
@@ -22,7 +23,8 @@
         <appender-ref ref="OTEL"/>
     </root>
 
-    <!-- The log of the gRPC calls: LOG_LEVEL=DEBUG shows requests and answers. -->
+    <!-- LOG_LEVEL is the level of this service's own log and of its gRPC calls; at DEBUG with requests and answers. -->
+    <logger name="org.tatrman.grounding.mcp" level="${LOG_LEVEL:-INFO}"/>
     <logger name="grpc.in" level="${LOG_LEVEL:-INFO}"/>
     <logger name="grpc.out" level="${LOG_LEVEL:-INFO}"/>
 
