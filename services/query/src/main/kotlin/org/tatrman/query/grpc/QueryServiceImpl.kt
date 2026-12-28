@@ -294,17 +294,16 @@ class QueryServiceImpl(
                                         SchemaCode.DB,
                                         context,
                                         model,
-                                    )
-                                        ?: run {
-                                            emit(
-                                                errorBatch(
-                                                    TRANSLATOR_UNAVAILABLE,
-                                                    "Failed to parse DB path",
-                                                    context,
-                                                ),
-                                            )
-                                            return@flow
-                                        }
+                                    ).orElse {
+                                        emit(
+                                            errorBatch(
+                                                TRANSLATOR_UNAVAILABLE,
+                                                it.said("Failed to parse DB path"),
+                                                context,
+                                            ),
+                                        )
+                                        return@flow
+                                    }
                                 dbParsed.messagesList
                                     .firstOrNull { it.severity == Severity.ERROR }
                                     ?.let { first ->
@@ -541,7 +540,7 @@ class QueryServiceImpl(
             is RetryOutcome.Failure -> {
                 emit(
                     errorBatch(
-                        "validator_unavailable",
+                        VALIDATOR_UNAVAILABLE,
                         erValidatedResult.cause.message ?: "validator unreachable",
                         context,
                     ),
@@ -560,11 +559,11 @@ class QueryServiceImpl(
         context: PipelineContext,
         model: QuestionModel,
     ): ParseResponse? {
-        val dbParsed = translateToDbPlain(erPlan, context, model)
-        if (dbParsed == null) {
-            emit(errorBatch(TRANSLATOR_UNAVAILABLE, "Failed to translate to DB", context))
-            return null
-        }
+        val dbParsed =
+            translateToDbPlain(erPlan, context, model).orElse {
+                emit(errorBatch(TRANSLATOR_UNAVAILABLE, it.said("Failed to translate to DB"), context))
+                return null
+            }
         dbParsed.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let { first ->
             emit(translatorRefusal(first, context))
             return null
@@ -616,7 +615,7 @@ class QueryServiceImpl(
             is RetryOutcome.Failure -> {
                 emit(
                     errorBatch(
-                        "validator_unavailable",
+                        VALIDATOR_UNAVAILABLE,
                         dbValidatedResult.cause.message ?: "validator unreachable",
                         context,
                     ),
@@ -630,45 +629,33 @@ class QueryServiceImpl(
         erPlan: PlanNode,
         context: PipelineContext,
         window: RowWindow,
-    ): ValidateResponse? {
-        val erValidatedResult =
-            retry.execute("validator.validate.pass_1") {
-                validator.validate(
-                    ValidateRequest
-                        .newBuilder()
-                        .setPlan(erPlan)
-                        .setContext(context)
-                        .setOptions(validationOptions(window))
-                        .build(),
-                )
-            }
-        return when (erValidatedResult) {
-            is RetryOutcome.Success -> erValidatedResult.value
-            is RetryOutcome.Failure -> null
+    ): RetryOutcome<ValidateResponse> =
+        retry.execute("validator.validate.pass_1") {
+            validator.validate(
+                ValidateRequest
+                    .newBuilder()
+                    .setPlan(erPlan)
+                    .setContext(context)
+                    .setOptions(validationOptions(window))
+                    .build(),
+            )
         }
-    }
 
     private suspend fun validateDbPlanCompile(
         dbPlan: PlanNode,
         context: PipelineContext,
         window: RowWindow,
-    ): ValidateResponse? {
-        val dbValidatedResult =
-            retry.execute("validator.validate.pass_2") {
-                validator.validate(
-                    ValidateRequest
-                        .newBuilder()
-                        .setPlan(dbPlan)
-                        .setContext(context)
-                        .setOptions(validationOptions(window))
-                        .build(),
-                )
-            }
-        return when (dbValidatedResult) {
-            is RetryOutcome.Success -> dbValidatedResult.value
-            is RetryOutcome.Failure -> null
+    ): RetryOutcome<ValidateResponse> =
+        retry.execute("validator.validate.pass_2") {
+            validator.validate(
+                ValidateRequest
+                    .newBuilder()
+                    .setPlan(dbPlan)
+                    .setContext(context)
+                    .setOptions(validationOptions(window))
+                    .build(),
+            )
         }
-    }
 
     /**
      * One call to ParseToRelNode. Every one a question makes goes through here, so that [model] sees each answer
@@ -687,24 +674,19 @@ class QueryServiceImpl(
         erPlan: PlanNode,
         context: PipelineContext,
         model: QuestionModel,
-    ): ParseResponse? {
+    ): RetryOutcome<ParseResponse> {
         val erPlanBytes = String(erPlan.toByteArray(), Charsets.ISO_8859_1)
-        val dbParseResult =
-            parseStep(
-                "translator.parse_to_rel.target_db_from_rel_node",
-                ParseRequest
-                    .newBuilder()
-                    .setSource(erPlanBytes)
-                    .setSourceLanguage(Language.REL_NODE)
-                    .setTargetSchema(SchemaCode.DB)
-                    .setContext(context)
-                    .build(),
-                model,
-            )
-        return when (dbParseResult) {
-            is RetryOutcome.Success -> dbParseResult.value
-            is RetryOutcome.Failure -> null
-        }
+        return parseStep(
+            "translator.parse_to_rel.target_db_from_rel_node",
+            ParseRequest
+                .newBuilder()
+                .setSource(erPlanBytes)
+                .setSourceLanguage(Language.REL_NODE)
+                .setTargetSchema(SchemaCode.DB)
+                .setContext(context)
+                .build(),
+            model,
+        )
     }
 
     override suspend fun compile(request: RunRequest): CompileResponse {
@@ -713,11 +695,34 @@ class QueryServiceImpl(
     }
 
     private fun modelChanged(context: PipelineContext): CompileResponse =
+        unavailable(TRANSLATOR_UNAVAILABLE, MODEL_CHANGED, context)
+
+    private fun unavailable(
+        code: String,
+        message: String,
+        context: PipelineContext,
+    ): CompileResponse =
         CompileResponse
             .newBuilder()
             .setContext(context)
-            .addMessages(errorMessage(TRANSLATOR_UNAVAILABLE, MODEL_CHANGED))
+            .addMessages(errorMessage(code, message))
             .build()
+
+    /**
+     * What an answer says of this failure: [otherwise], but a refusal for a message's size in the exception's own words,
+     * which begin with the status. The same question meets it again, and the caller can tell only by them.
+     */
+    private fun RetryOutcome.Failure.said(otherwise: String): String {
+        val status = Status.fromThrowable(cause)
+        val forSize = status.code == Status.Code.RESOURCE_EXHAUSTED && OVER_LIMIT in status.description.orEmpty()
+        return cause.message?.takeIf { forSize } ?: otherwise
+    }
+
+    private inline fun <T> RetryOutcome<T>.orElse(failed: (RetryOutcome.Failure) -> Nothing): T =
+        when (this) {
+            is RetryOutcome.Success -> value
+            is RetryOutcome.Failure -> failed(this)
+        }
 
     /** One try at [compile]: all its calls to Translate must be answered from one [model]. */
     private suspend fun compileOnce(
@@ -759,11 +764,13 @@ class QueryServiceImpl(
                             SchemaCode.DB,
                             context,
                             model,
-                        ) ?: return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(errorMessage(TRANSLATOR_UNAVAILABLE, "Failed to parse DB path"))
-                            .build()
+                        ).orElse {
+                            return unavailable(
+                                TRANSLATOR_UNAVAILABLE,
+                                it.said("Failed to parse DB path"),
+                                context,
+                            )
+                        }
                     }
                 if (dbParsed != null && dbParsed.messagesList.any { it.severity == Severity.ERROR }) {
                     return CompileResponse
@@ -776,15 +783,13 @@ class QueryServiceImpl(
 
                 val dbValidated =
                     validateDbPlanCompile(windowed(compiled.physicalPlan, window), context, window)
-                        ?: return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(
-                                errorMessage(
-                                    "validator_unavailable",
-                                    "Failed to validate DB path",
-                                ),
-                            ).build()
+                        .orElse {
+                            return unavailable(
+                                VALIDATOR_UNAVAILABLE,
+                                it.said("Failed to validate DB path"),
+                                context,
+                            )
+                        }
                 if (dbValidated.refused()) return dbValidated.refusalResponse(context, resolution.detectionMessages)
                 if (request.hasAllowedErReads()) {
                     return CompileResponse
@@ -814,15 +819,14 @@ class QueryServiceImpl(
             SchemaCode.SCHEMA_CODE_UNSPECIFIED,
             -> {
                 val erParsed =
-                    parseErFirst(request, context, model) ?: return CompileResponse
-                        .newBuilder()
-                        .setContext(context)
-                        .addMessages(
-                            errorMessage(
+                    parseErFirst(request, context, model)
+                        .orElse {
+                            return unavailable(
                                 TRANSLATOR_UNAVAILABLE,
-                                "Failed to parse ER path",
-                            ),
-                        ).build()
+                                it.said("Failed to parse ER path"),
+                                context,
+                            )
+                        }
 
                 if (erParsed.messagesList.any { it.severity == Severity.ERROR }) {
                     return CompileResponse
@@ -834,15 +838,13 @@ class QueryServiceImpl(
 
                 val erValidated =
                     validateErPlanCompile(windowed(erParsed.plan, window), context, window)
-                        ?: return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(
-                                errorMessage(
-                                    "validator_unavailable",
-                                    "Failed to validate ER plan",
-                                ),
-                            ).build()
+                        .orElse {
+                            return unavailable(
+                                VALIDATOR_UNAVAILABLE,
+                                it.said("Failed to validate ER plan"),
+                                context,
+                            )
+                        }
                 if (erValidated.refused()) return erValidated.refusalResponse(context, resolution.detectionMessages)
                 val erReads = runCatching { ErReads.inspect(erValidated.plan) }.getOrNull()
                 if (request.hasAllowedErReads() &&
@@ -857,15 +859,14 @@ class QueryServiceImpl(
                 }
 
                 val dbParsed =
-                    translateToDbPlain(erValidated.plan, context, model) ?: return CompileResponse
-                        .newBuilder()
-                        .setContext(context)
-                        .addMessages(
-                            errorMessage(
+                    translateToDbPlain(erValidated.plan, context, model)
+                        .orElse {
+                            return unavailable(
                                 TRANSLATOR_UNAVAILABLE,
-                                "Failed to translate to DB",
-                            ),
-                        ).build()
+                                it.said("Failed to translate to DB"),
+                                context,
+                            )
+                        }
 
                 if (dbParsed.messagesList.any { it.severity == Severity.ERROR }) {
                     return CompileResponse
@@ -876,15 +877,14 @@ class QueryServiceImpl(
                 }
 
                 val dbValidated =
-                    validateDbPlanCompile(dbParsed.plan, context, window) ?: return CompileResponse
-                        .newBuilder()
-                        .setContext(context)
-                        .addMessages(
-                            errorMessage(
-                                "validator_unavailable",
-                                "Failed to validate DB plan",
-                            ),
-                        ).build()
+                    validateDbPlanCompile(dbParsed.plan, context, window)
+                        .orElse {
+                            return unavailable(
+                                VALIDATOR_UNAVAILABLE,
+                                it.said("Failed to validate DB plan"),
+                                context,
+                            )
+                        }
                 if (dbValidated.refused()) return dbValidated.refusalResponse(context, resolution.detectionMessages)
 
                 return CompileResponse
@@ -915,25 +915,19 @@ class QueryServiceImpl(
         targetSchema: SchemaCode,
         context: PipelineContext,
         model: QuestionModel,
-    ): ParseResponse? {
-        val result =
-            parseStep(
-                "translator.parse_single",
-                ParseRequest
-                    .newBuilder()
-                    .setSource(source)
-                    .setSourceLanguage(sourceLanguage)
-                    .setSourceSchema(sourceSchema)
-                    .setTargetSchema(targetSchema)
-                    .setContext(context)
-                    .build(),
-                model,
-            )
-        return when (result) {
-            is RetryOutcome.Success -> result.value
-            is RetryOutcome.Failure -> null
-        }
-    }
+    ): RetryOutcome<ParseResponse> =
+        parseStep(
+            "translator.parse_single",
+            ParseRequest
+                .newBuilder()
+                .setSource(source)
+                .setSourceLanguage(sourceLanguage)
+                .setSourceSchema(sourceSchema)
+                .setTargetSchema(targetSchema)
+                .setContext(context)
+                .build(),
+            model,
+        )
 
     /**
      * The ER half of a compile. Its plan is not cached, neither here nor in [parseEr]: it is rebuilt on each request,
@@ -943,15 +937,8 @@ class QueryServiceImpl(
         request: RunRequest,
         context: PipelineContext,
         model: QuestionModel,
-    ): ParseResponse? {
-        val erParseResult = parseStep("translator.parse_to_rel.target_er", erParseRequest(request, context), model)
-        val erParsed =
-            when (erParseResult) {
-                is RetryOutcome.Success -> erParseResult.value
-                is RetryOutcome.Failure -> return null
-            }
-        return erParsed
-    }
+    ): RetryOutcome<ParseResponse> =
+        parseStep("translator.parse_to_rel.target_er", erParseRequest(request, context), model)
 
     /**
      * The first call of the two-pass parse: the ER half (target ER). LQ (contract L-8) — with
@@ -1535,7 +1522,7 @@ class QueryServiceImpl(
 
         val parsed =
             parseSingle(request.source, Language.REL_NODE, SchemaCode.DB, SchemaCode.DB, context, model)
-                ?: return refuse(TRANSLATOR_UNAVAILABLE, "procedure_call translation unavailable")
+                .orElse { return refuse(TRANSLATOR_UNAVAILABLE, it.said("procedure_call translation unavailable")) }
         response.addAllMessages(parsed.messagesList)
         if (parsed.messagesList.any { it.severity == Severity.ERROR }) return response.build()
         if (parsed.plan != call) return changedBy("translate")
@@ -1562,7 +1549,7 @@ class QueryServiceImpl(
                 is RetryOutcome.Failure -> {
                     val status = Status.fromThrowable(result.cause)
                     if (status.code == Status.Code.PERMISSION_DENIED) throw status.asException()
-                    return refuse("validator_unavailable", "procedure_call validation unavailable")
+                    return refuse(VALIDATOR_UNAVAILABLE, result.said("procedure_call validation unavailable"))
                 }
             }
         response.addAllMessages(validated.messagesList)
@@ -1603,7 +1590,7 @@ class QueryServiceImpl(
         for (schema in listOf(SchemaCode.ER, SchemaCode.DB)) {
             val parsed =
                 parseSingle(planSource, Language.REL_NODE, request.sourceSchema, schema, workingContext, model)
-                    ?: return refuse(TRANSLATOR_UNAVAILABLE, "row_writes translation unavailable")
+                    .orElse { return refuse(TRANSLATOR_UNAVAILABLE, it.said("row_writes translation unavailable")) }
             response.addAllMessages(parsed.messagesList)
             if (parsed.messagesList.any { it.severity == Severity.ERROR }) return response.build()
             if ((scopedReadAccess?.classify(parsed.plan, connectionId) ?: ScopedAccess.UNRELATED) !=
@@ -1629,8 +1616,8 @@ class QueryServiceImpl(
                 ) {
                     is RetryOutcome.Success -> result.value
                     is RetryOutcome.Failure -> return refuse(
-                        "validator_unavailable",
-                        "row_writes validation unavailable",
+                        VALIDATOR_UNAVAILABLE,
+                        result.said("row_writes validation unavailable"),
                     )
                 }
             response.addAllMessages(validated.messagesList)
@@ -1720,6 +1707,10 @@ class QueryServiceImpl(
         /** Codes that end in `_unavailable` tell a caller to ask again. */
         private const val TRANSLATOR_UNAVAILABLE = "translator_unavailable"
         private const val DETECTOR_UNAVAILABLE = "detector_unavailable"
+        private const val VALIDATOR_UNAVAILABLE = "validator_unavailable"
+
+        /** The gRPC library's words, on either side of a call, for a message over the limit. */
+        private const val OVER_LIMIT = "gRPC message exceeds maximum size"
 
         /** Translate or validate gave back another plan than the procedure call query sent. */
         private const val PROCEDURE_PLAN_CHANGED = "procedure_plan_changed"

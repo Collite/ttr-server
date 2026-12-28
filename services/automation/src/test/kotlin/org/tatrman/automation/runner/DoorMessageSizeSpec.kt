@@ -185,6 +185,32 @@ class DoorMessageSizeSpec :
             }
         }
 
+        "a refusal for size at translate or validate is the same, and nothing of a write has run" {
+            opened(LIMIT).use { query ->
+                answer = { batch(LIMIT + 1) }
+                val met = shouldThrowAny { query.run(RunRequest.getDefaultInstance()).single() }.message!!
+                for (code in listOf("translator_unavailable", "validator_unavailable", "detector_unavailable")) {
+                    withClue(code) {
+                        answer = { refusing(code, met) }
+                        val failure = shouldThrow<DoorWriteFailure.TooLarge> { door(query).write(write("x")) }
+                        failure.sent shouldBe false
+                        failure.message shouldBe SAID
+                        check = { CompileResponse.getDefaultInstance() }
+                        refusal { door(query).query(ask) } shouldBe ("message-too-large" to SAID)
+                        check = { CompileResponse.newBuilder().addMessages(message(code, met)).build() }
+                        refusal { door(query).query(ask) } shouldBe ("message-too-large" to SAID)
+                        refusal { door(query).read(read) } shouldBe ("message-too-large" to SAID)
+
+                        // Without the size it may pass, and is sent again as before.
+                        answer = { refusing(code, "Failed to translate to DB") }
+                        shouldThrow<DoorWriteFailure.Refused> { door(query).write(write("x")) }.code shouldBe code
+                        check = { CompileResponse.getDefaultInstance() }
+                        refusal { door(query).query(ask) } shouldBe (code to "Failed to translate to DB")
+                    }
+                }
+            }
+        }
+
         "a request of the whole limit leaves, and one byte more does not" {
             // Letters outside ASCII take more bytes in the message than in the plan.
             val write = write("ž".repeat(1000))
