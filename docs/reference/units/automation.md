@@ -652,6 +652,7 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | a step's time-out is above `engine.longestStepSeconds` | or in a unit the service does not know |
 | a text of the model uses what the grammar has cut | since 0.12.0 also `def program`, `program:` of a grant or a deployment, and `def approval program`; the finding names what replaces it |
 | two bundles have a process of one key | |
+| a workflow's process has the key `ttr_recipe` | it is the service's own, for a recipe asked for by itself |
 | the engine refuses the process file | |
 
 Every replica gives the engine the process files of a bundle before it serves the bundle; the same file is deployed once.

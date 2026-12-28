@@ -140,6 +140,17 @@ class WorkflowBundleLoadSpec :
                 listOf("bundle pick_route: islands/a.sql does not match its sha256")
         }
 
+        "a workflow under the process of the service's own refuses the commit" {
+            refusal {
+                val before = Fingerprints.sha256(resolve(bpmn("route_order")).readText())
+                edit(bpmn("route_order")) { it.replace(WorkflowBundles.ROUTE_ORDER, "ttr_recipe") }
+                val after = Fingerprints.sha256(resolve(bpmn("route_order")).readText())
+                edit(manifest("route_order")) {
+                    it.replace(WorkflowBundles.ROUTE_ORDER, "ttr_recipe").replace(before, after)
+                }
+            } shouldBe listOf("bundle route_order: the process ttr_recipe is the service's own")
+        }
+
         "a binding this service does not know refuses the commit" {
             refusal { replace(manifest("release_order"), "\"binding\": 1", "\"binding\": 2") } shouldBe
                 listOf("bundle release_order: binding 2, this Server reads 1")

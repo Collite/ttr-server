@@ -8,6 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import org.tatrman.automation.workflow.RequestKey
+import org.tatrman.automation.workflow.SingleRecipe
 import org.w3c.dom.Element
 import org.xml.sax.helpers.DefaultHandler
 import java.nio.file.Files
@@ -207,6 +208,13 @@ internal class PieceReader(
         val problems =
             (inFile.keys - piece.stepsOf.keys).map { "$file has the process $it, which the manifest does not name" } +
                 (piece.stepsOf.keys - inFile.keys).map { "$file has no process $it" } +
+                // Deployed, it would take the place of the one that performs a recipe asked for by itself.
+                (
+                    piece.stepsOf.keys intersect
+                        setOf(
+                            SingleRecipe.PROCESS,
+                        )
+                ).map { "the process $it is the service's own" } +
                 stepProblems(piece.steps)
         return problems.ifEmpty { inFile.flatMap { (key, process) -> disagreements(piece, key, process) } }
     }
