@@ -288,12 +288,14 @@ class CancelSpec :
 
         "a run id names its run only as it was given out, not shortened" {
             waitingRun { rig, _ ->
-                // Only an id with a group that begins with a zero has a shorter form that reads as the same id.
+                // Only an id with a group that begins with a zero has a shorter form that reads as the same id: one in six.
                 val (run, short) =
-                    generateSequence(1) { it + 1 }
+                    (1..100)
+                        .asSequence()
                         .map { rig.request("short-$it").toString() }
                         .map { id -> id to id.split('-').joinToString("-") { it.trimStart('0').ifEmpty { "0" } } }
-                        .first { (id, short) -> short != id }
+                        .firstOrNull { (id, short) -> short != id }
+                        ?: error("none of 100 run ids has a shorter form")
                 UUID.fromString(short).toString() shouldBe run
                 api(rig) {
                     get("/$run").status shouldBe HttpStatusCode.OK
