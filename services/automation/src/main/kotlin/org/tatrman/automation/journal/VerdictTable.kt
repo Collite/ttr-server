@@ -331,6 +331,7 @@ class VerdictTable internal constructor(
 
         /** The rows that the step has there: the columns of [key], and when each was written. */
         suspend fun keys(timeout: Duration): List<Map<String, JsonElement>> {
+            val written = quoted(WRITTEN_AT)
             val answer =
                 door.read(
                     DoorRead(
@@ -341,9 +342,7 @@ class VerdictTable internal constructor(
                         sql =
                             // As text: a time without a zone comes through a worker in the zone of its machine.
                             "SELECT ${key.joinToString { quoted(it) }}, " +
-                                "CAST(${quoted(
-                                    WRITTEN_AT,
-                                )} AS VARCHAR) AS ${quoted(WRITTEN_AT)} FROM ${quoted(entity)} " +
+                                "CAST($written AS VARCHAR) AS $written FROM ${quoted(entity)} " +
                                 "WHERE ${quoted(RUN)} = :$RUN AND ${quoted(STEP)} = :$STEP",
                         bindings =
                             mapOf(
