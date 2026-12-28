@@ -318,13 +318,38 @@ Package `shared.logging`. The jar's `logback.xml` sends the root logger at INFO 
 installs).
 
 - `IncomingCallLoggingInterceptor` / `OutgoingCallLoggingInterceptor`: gRPC server and client
-  interceptors that log each call with its payload and close status, on loggers
-  `grpc.in.<method>` and `grpc.out.<method>`. Secret fields (`token`, `authorization`, `api_key`,
-  `password`, …) are masked; payloads are cut at `GRPC_LOG_PAYLOAD_MAX_CHARS` (env, default 4000).
+  interceptors that log each call and its close status, on loggers `grpc.in.<method>` and
+  `grpc.out.<method>`; at DEBUG also the request and the answer. See [the call log](#the-call-log).
 - `OtelPropagatingClientInterceptor` / `OtelContextServerInterceptor`: carry the W3C trace context
   across a gRPC hop. Install both halves for one trace across services.
 - `HttpClient.installLoggingInterceptor(...)`: request and response logging for a Ktor client.
 - `LoggingUtils`, `StackTraceUtil`: error logging helpers.
+
+### The call log
+
+The services take the level of the call log from `LOG_LEVEL`, INFO where it is not set. At DEBUG a request and an
+answer are one line of protobuf text each. The rendering stops at the cut, and the end of a cut line says how many
+bytes the message has.
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `GRPC_LOG_PAYLOAD_MAX_CHARS` | `4000` | Where a line is cut. |
+| `GRPC_LOG_SHOW_VALUES` | off | `true`, and nothing else, shows what the second list below masks. |
+
+Always masked: the text of a field named `token`, `resume_token`, `authorization`, `api_key`, `apikey`, `secret` or
+`password`, and a `ttrk-` key in any text.
+
+Masked unless values are shown:
+
+- the value of a parameter and of a literal in a plan (the `Value` and `Literal` of `org.tatrman.plan.v1`); the
+  name, the type and the plan's shape stay readable;
+- a `source` whose `source_language` is not SQL;
+- a stage's `canonical_form` in the translator's `Explain`;
+- a bytes field, such as the rows of an answer: its length is shown;
+- a field that the service's version of the message does not have: its number is shown.
+
+Not masked: a value written into a statement or a question, the values a service read from a question, and the text of
+an error. At INFO neither a request nor an answer is logged; the description of a failed call is, as a warning.
 
 ## mcp-identity
 

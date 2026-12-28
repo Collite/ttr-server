@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`logging-config`: the call log masks the values of parameters and literals.** `GRPC_LOG_SHOW_VALUES=true` shows them. A
+  `source` that is not SQL, the plan in a stage of `Explain`, a bytes field and a field the service does not know are masked
+  with them. The rendering of a request or an answer stops at the cut, and the end of the line gives the message's size in
+  bytes. What is masked and what is not is in the [reference](docs/reference/libraries.md#the-call-log).
 - **`automation`: a write without a workflow.** `POST /automation/operations/{operation}/call` performs one operation of the model, and
   `POST /automation/raw/procedure` a procedure that no model names. They need the client roles `guarded-write` and `raw-write` of the
   client that `auth.audience` names; without `auth.audience` every such call is `403`. The answer has what became of the write and what the
