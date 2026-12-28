@@ -39,6 +39,8 @@ import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.journal.Journal
+import org.tatrman.automation.journal.exec
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.RunOpen
 import org.tatrman.automation.protocol.ProtocolRecorder
@@ -272,6 +274,26 @@ class WorkflowProtocolSpec :
             api {
                 read(run).bodyAsText() shouldBe
                     """{"run":"$run","sections":{"automation":[$opened],$rest},"schema":"protocol/v1"}"""
+            }
+        }
+
+        "an answer that waited for the seal is noted with a time after it" {
+            WorkflowRig.rig(StandIns(steps), start = false) { rig ->
+                rig.workflows.all().forEach(rig.engine::deploy)
+                val run = rig.request("r")
+                val journal = Journal(rig.db, "replica-0", rig.pause)
+                val step = steps.getValue("release")
+                journal.enter(run, "release", step, "instance")
+                rig.waiting(run, { holder ->
+                    holder.exec(
+                        "UPDATE automation.runs SET status = 'failed', sealed_at = clock_timestamp(), " +
+                            "ended_at = clock_timestamp(), result = '{\"status\": \"failed\"}'",
+                    )
+                }) { journal.finish(run, "release", step, 1, StepAnswer.Done()) }
+                rig.rows(
+                    "SELECT p.payload ->> 'what', p.at >= r.sealed_at FROM automation.run_protocol p " +
+                        "JOIN automation.runs r ON r.id = p.run WHERE p.section = 'addendum'",
+                ) { it.getString(1) to it.getBoolean(2) } shouldBe listOf("late_answer" to true)
             }
         }
     })
