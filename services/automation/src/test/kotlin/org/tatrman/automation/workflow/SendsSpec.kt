@@ -59,8 +59,8 @@ class SendsSpec :
         "a text that the ledger cannot store is cut to what it can" {
             val zero = 0.toChar()
             val answer = outcomes.of(CallOutcome.Refused("rule 7", "no${zero}grant" + "x".repeat(1000)))
-            val reason = ((answer as Sent.Final).answer as StepAnswer.Wrote).detail.getValue("reason") as JsonPrimitive
-            reason.content shouldBe "nogrant" + "x".repeat(493)
+            val said = (answer as Sent.Final).answer.evaluation!!.getValue("message") as JsonPrimitive
+            said.content shouldBe "nogrant" + "x".repeat(493)
         }
 
         "a refusal by the policy is an effect, and the step fails" {
@@ -68,8 +68,12 @@ class SendsSpec :
                 Sent.Final(
                     StepAnswer.Wrote(
                         "refused",
-                        json("""{"refusedBy": "policy", "whose": "rule 7", "reason": "no grant"}"""),
-                        failure = "the call is refused: no grant",
+                        json(
+                            """{"refusedBy": "policy", "whose": "rule 7", "reason": "PERMISSION_DENIED: the policy does not allow it"}""",
+                        ),
+                        failure =
+                            StepAnswer.Failed("the call is refused: no grant", FailureCode.of("PERMISSION_DENIED")),
+                        evaluation = json("""{"message": "no grant"}"""),
                     ),
                     ofThisSend = true,
                 )
@@ -90,7 +94,12 @@ class SendsSpec :
                 Sent.Final(
                     StepAnswer.Wrote(
                         "refused",
-                        json("""{"refusedBy": "target", "reason": "locked", "code": "SP001"}"""),
+                        texts(
+                            "refusedBy" to "target",
+                            "reason" to FailureTexts.of("procedure_failed"),
+                            "code" to "SP001",
+                        ),
+                        evaluation = json("""{"message": "locked"}"""),
                     ),
                     ofThisSend = true,
                 )
@@ -101,9 +110,20 @@ class SendsSpec :
         }
 
         "what was not sent has no effect; it is tried again only where a later try may pass" {
-            val answer = StepAnswer.NotSent("the call was not sent: no worker")
+            val answer = StepAnswer.NotSent("the call was not sent: no worker", FailureCode.of("step-broken"))
             outcomes.of(CallOutcome.NotSent("no worker", again = true)) shouldBe Sent.Again(answer)
             outcomes.of(CallOutcome.NotSent("no worker", again = false)) shouldBe Sent.Final(answer, ofThisSend = true)
+        }
+
+        "the code that the door gave goes with the answer" {
+            val refused = outcomes.of(CallOutcome.Refused("rule 7", "no grant", "procedure_not_decided")) as Sent.Final
+            (refused.answer as StepAnswer.Wrote).let {
+                it.failure!!.code shouldBe FailureCode.of("procedure_not_decided")
+                it.detail["reason"] shouldBe
+                    JsonPrimitive("procedure_not_decided: the policy gave no decision on the call")
+            }
+            val notSent = outcomes.of(CallOutcome.NotSent("db1", again = true, "no_procedure_worker")) as Sent.Again
+            (notSent.otherwise as StepAnswer.NotSent).code shouldBe FailureCode.of("no_procedure_worker")
         }
 
         "a keyed write is sent until it has an answer" {
@@ -118,7 +138,9 @@ class SendsSpec :
                 it.sent shouldContainExactly listOf(1, 2, 3)
             }
             Rig(before = 2).let {
-                it.perform(LOST, DONE) shouldBe unanswered()
+                // Of the two losses the first one is told.
+                it.perform(LOST, DONE).effect() shouldBe
+                    StepAnswer.Wrote("done_not_confirmed", json("""{"why": "restart"}"""))
                 it.sent shouldContainExactly listOf(3)
             }
         }
@@ -129,8 +151,29 @@ class SendsSpec :
             rig.sent shouldBe emptyList()
         }
 
+        "sends of an earlier entry that never left are no loss" {
+            Rig(before = 1, lost = false).let {
+                it.perform(DONE) shouldBe DONE.answer
+                it.sent shouldContainExactly listOf(2)
+            }
+            Rig(before = 1, lost = false).let {
+                it.perform(NOT_SENT, NOT_SENT) shouldBe NOT_SENT.otherwise
+                it.sent shouldContainExactly listOf(2, 3)
+            }
+            Rig(before = 1, lost = false).perform(LOST, LOST) shouldBe unanswered()
+            // None is left, and the ledger knows what the last one met.
+            Rig(before = 3, lost = false).let {
+                it.perform(DONE) shouldBe StepAnswer.NotSent("no worker, says the ledger", WORKER)
+                it.sent shouldBe emptyList()
+            }
+        }
+
         "after a lost answer, a send that was refused or not sent does not say that nothing ran" {
-            val refused = Sent.Final(StepAnswer.Wrote("refused", failure = "no grant"), ofThisSend = true)
+            val refused =
+                Sent.Final(
+                    StepAnswer.Wrote("refused", failure = StepAnswer.Failed("no grant", WORKER)),
+                    ofThisSend = true,
+                )
             for (second in listOf(refused, NOT_SENT)) {
                 Rig().perform(LOST, second, NOT_SENT).effect() shouldBe unanswered().effect()
                 // The lost one was sent by an entry before this.
@@ -169,7 +212,13 @@ class SendsSpec :
                 return later.orEmpty().mapValues { (it.value as JsonPrimitive).content }
             }
             later(CallOutcome.Refused("rule 7", "no grant")) shouldBe
-                mapOf("outcome" to "refused", "refusedBy" to "policy", "whose" to "rule 7", "reason" to "no grant")
+                mapOf(
+                    "outcome" to "refused",
+                    "refusedBy" to "policy",
+                    "whose" to "rule 7",
+                    "reason" to "PERMISSION_DENIED: the policy does not allow it",
+                    "message" to "no grant",
+                )
             later(CallOutcome.NotSent("no worker", again = false)) shouldBe
                 mapOf("outcome" to "not_sent", "message" to "the call was not sent: no worker")
             later(CallOutcome.NotSent("no worker", again = true)) shouldBe
@@ -206,7 +255,11 @@ class SendsSpec :
 
         "a send that another entry made in between may have run, whatever became of this entry's own" {
             val restart = StepAnswer.Wrote("done_not_confirmed", json("""{"why": "restart"}"""))
-            val refused = Sent.Final(StepAnswer.Wrote("refused", failure = "no grant"), ofThisSend = true)
+            val refused =
+                Sent.Final(
+                    StepAnswer.Wrote("refused", failure = StepAnswer.Failed("no grant", WORKER)),
+                    ofThisSend = true,
+                )
             for (second in listOf(refused, NOT_SENT)) {
                 val rig = Rig(others = setOf(2))
                 rig.perform(NOT_SENT, second).effect() shouldBe restart
@@ -231,7 +284,11 @@ class SendsSpec :
         }
 
         "an answer says which send it speaks of, and the target's own answer speaks of the write" {
-            val refused = Sent.Final(StepAnswer.Wrote("refused", failure = "no grant"), ofThisSend = true)
+            val refused =
+                Sent.Final(
+                    StepAnswer.Wrote("refused", failure = StepAnswer.Failed("no grant", WORKER)),
+                    ofThisSend = true,
+                )
             for ((script, own) in listOf(
                 listOf(DONE) to null,
                 listOf(LOST, DONE) to null,
@@ -257,13 +314,15 @@ class SendsSpec :
                 rig.rests shouldContainExactly listOf(Duration.ofSeconds(given))
             }
             val none = Rig(runRest = Duration.ZERO)
-            none.perform(DONE) shouldBe StepAnswer.NotSent("the call was not sent: the step's time was over")
+            none.perform(DONE) shouldBe
+                StepAnswer.NotSent("the call was not sent: the step's time was over", FailureCode.OWN)
             none.sent shouldBe emptyList()
         }
 
         "when the count took all the time that was left, nothing leaves" {
             val first = Rig(timeout = 5, slow = 6)
-            first.perform(DONE) shouldBe StepAnswer.NotSent("the call was not sent: the step's time was over")
+            first.perform(DONE) shouldBe
+                StepAnswer.NotSent("the call was not sent: the step's time was over", FailureCode.OWN)
             first.sent shouldBe emptyList()
             val second = Rig(timeout = 10, slow = 6)
             second.perform(LOST, DONE) shouldBe unanswered()
@@ -285,7 +344,8 @@ class SendsSpec :
 
 private val DONE = Sent.Final(StepAnswer.Wrote("done_confirmed"))
 private val LOST = Sent.Again(unanswered())
-private val NOT_SENT = Sent.Again(StepAnswer.NotSent("no worker"))
+private val WORKER = FailureCode.of("no_procedure_worker")
+private val NOT_SENT = Sent.Again(StepAnswer.NotSent("no worker", WORKER))
 
 /** The answer without what is for the protocol only. */
 private fun StepAnswer.effect() = (this as StepAnswer.Wrote).copy(evaluation = null)
@@ -295,6 +355,13 @@ private fun unanswered() =
         "done_not_confirmed",
         json("""{"why": "no_answer"}"""),
         evaluation = json("""{"message": "cut"}"""),
+    )
+
+private fun texts(vararg values: Pair<String, String>) =
+    JsonObject(
+        values.toMap().mapValues {
+            JsonPrimitive(it.value)
+        },
     )
 
 private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
@@ -312,6 +379,8 @@ private class Rig(
     /** The seconds that the ledger takes for each count. */
     private val slow: Long = 0,
     private val runRest: Duration? = null,
+    /** False when the ledger knows that no send of an earlier entry has left. */
+    private val lost: Boolean = true,
 ) {
     private var clock = 0L
     val sent = mutableListOf<Int>()
@@ -336,10 +405,12 @@ private class Rig(
                     told += so
                     clock += Duration.ofSeconds(slow).toNanos()
                     while (before + 1 in others) before++
+                    val why = "restart".takeIf { lost }
+                    val last = StepAnswer.NotSent("no worker, says the ledger", WORKER).takeIf { !lost }
                     return when {
                         before + 1 == overAt -> Leave.Over("failed")
-                        limit != null && before >= limit -> Leave.NoneLeft(before, "restart")
-                        else -> Leave.Go(++before, "restart", runRest)
+                        limit != null && before >= limit -> Leave.NoneLeft(before, why, last)
+                        else -> Leave.Go(++before, why, runRest)
                     }
                 }
 

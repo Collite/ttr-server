@@ -98,6 +98,43 @@ class KeycloakTokenProviderTest :
             }
         }
 
+        "a redirect is an error status, and its address is never asked, strict or not" {
+            var elsewhere = 0
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/elsewhere") { exchange ->
+                elsewhere++
+                val token = """{"access_token":"of-elsewhere","expires_in":300}""".encodeToByteArray()
+                exchange.responseHeaders.set("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, token.size.toLong())
+                exchange.responseBody.use { it.write(token) }
+            }
+            server.createContext("/token") { exchange ->
+                exchange.requestBody.use { it.readBytes() }
+                exchange.responseHeaders.set("Location", "http://127.0.0.1:${server.address.port}/elsewhere")
+                exchange.sendResponseHeaders(
+                    exchange.requestURI.path
+                        .substringAfterLast('/')
+                        .toInt(),
+                    -1,
+                )
+                exchange.close()
+            }
+            server.start()
+            try {
+                for (status in listOf(301, 302, 303, 307, 308)) {
+                    for (strict in listOf(false, true)) {
+                        val url = "http://127.0.0.1:${server.address.port}/token/$status"
+                        val provider = KeycloakTokenProvider.create(url, "named", "synthetic", strictEndpoint = strict)
+                        val said = runCatching { provider.getToken() }.exceptionOrNull()
+                        (said as? KeycloakTokenProvider.TokenEndpointStatusException)?.status shouldBe status
+                    }
+                }
+                elsewhere shouldBe 0
+            } finally {
+                server.stop(0)
+            }
+        }
+
         "KeycloakTokenProvider should fetch token from given URL" {
             val mockProvider = mockk<TokenProvider>()
             coEvery { mockProvider.getToken() } returns "mocked-token"

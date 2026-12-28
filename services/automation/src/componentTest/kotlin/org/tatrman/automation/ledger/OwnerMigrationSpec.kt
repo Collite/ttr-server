@@ -21,7 +21,7 @@ class OwnerMigrationSpec :
             }
             val owned = LedgerTestDb.dataSource("ledger_owned", "ledger_owner", "owner")
 
-            migrateLedger(owned) shouldBe 25
+            migrateLedger(owned) shouldBe 26
 
             owned.connection.use { c ->
                 c.createStatement().use { s ->

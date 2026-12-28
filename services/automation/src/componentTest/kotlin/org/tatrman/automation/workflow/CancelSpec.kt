@@ -30,10 +30,12 @@ import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.requestRoutes
+import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.journal.Journal
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.mcp.identity.HttpJwksKeySource
@@ -123,6 +125,14 @@ class CancelSpec :
                     gate.await()
                     StepAnswer.Done()
                 }
+
+            /** Whatever comes of [block], the write ends: the engine waits for it when it closes. */
+            suspend fun during(block: suspend () -> Unit) =
+                try {
+                    block()
+                } finally {
+                    gate.countDown()
+                }
         }
 
         /** A run whose engine does not run yet. */
@@ -136,23 +146,25 @@ class CancelSpec :
             for (byRequest in listOf(false, true)) {
                 val slow = Slow()
                 WorkflowRig.rig(StandIns(linkedMapOf("release" to slow.step, "again" to write()))) { rig ->
-                    api(rig) {
-                        val run = rig.request("r")
-                        slow.entered.await()
-                        val before = engine(rig)
-                        val answer = post(if (byRequest) "/cancel?requestId=r" else "/$run/cancel")
-                        withClue("the engine is not called") { engine(rig) shouldBe before }
-                        answer.status shouldBe HttpStatusCode.OK
-                        answer.json() shouldBe cancelled(run)
-                        slow.gate.countDown()
-                        val result = rig.sealed(run)
-                        result.text("status") shouldBe "failed"
-                        result.failure() shouldBe cancelledAt("again")
-                        result["effects"] shouldBe confirmed
-                        rig.journal(run) shouldContainExactly
-                            listOf("release finished ok done_confirmed 1", "again held failed - 1")
-                        rig.protocol(run, "cancel").map { it.text("principal") } shouldBe
-                            listOf(WorkflowRig.CALLER.principal)
+                    slow.during {
+                        api(rig) {
+                            val run = rig.request("r")
+                            slow.entered.await()
+                            val before = engine(rig)
+                            val answer = post(if (byRequest) "/cancel?requestId=r" else "/$run/cancel")
+                            withClue("the engine is not called") { engine(rig) shouldBe before }
+                            answer.status shouldBe HttpStatusCode.OK
+                            answer.json() shouldBe cancelled(run)
+                            slow.gate.countDown()
+                            val result = rig.sealed(run)
+                            result.text("status") shouldBe "failed"
+                            result.failure() shouldBe cancelledAt("again")
+                            result["effects"] shouldBe confirmed
+                            rig.journal(run) shouldContainExactly
+                                listOf("release finished ok done_confirmed 1", "again held failed - 1")
+                            rig.protocol(run, "cancel").map { it.text("principal") } shouldBe
+                                listOf(WorkflowRig.CALLER.principal)
+                        }
                     }
                 }
             }
@@ -170,18 +182,59 @@ class CancelSpec :
             }
         }
 
+        "what a step failed with, a text from outside in it, is in nothing that the client of a cancelled run reads" {
+            val step = write()
+            val words = listOf("db1.internal", "UNAVAILABLE", "step-broken")
+            for (late in listOf(false, true)) {
+                for (thrown in listOf(false, true)) {
+                    waitingRun { rig, run ->
+                        val journal = Journal(rig.db, "replica-0", rig.pause)
+                        journal.enter(run, "release", step, "i")
+                        if (thrown) {
+                            journal.broke(run, "release", IllegalStateException("db1.internal is away"), lost = 1)
+                        } else {
+                            val away = StepAnswer.Failed("db1.internal is away", FailureCode.of("UNAVAILABLE"))
+                            journal.finish(run, "release", step, 1, away)
+                        }
+                        api(rig) {
+                            val read = mutableListOf(post("/$run/cancel").bodyAsText())
+                            if (late) {
+                                rig.expire(run)
+                                Sealing(rig.db).seal(run, "deadline", null)
+                            } else {
+                                Sealing(rig.db).seal(run, "step", "release")
+                            }
+                            for (path in listOf("/$run", "?requestId=r")) read += get(path).bodyAsText()
+                            for (path in listOf("/$run/cancel", "/cancel?requestId=r")) read += post(path).bodyAsText()
+                            withClue("late: $late, thrown: $thrown") {
+                                val failure = rig.result(run)!!.getValue("failure").jsonObject
+                                failure.text("kind") shouldBe "cancelled"
+                                failure.text("message") shouldBe "the run was cancelled"
+                                read.filter { body -> words.any { it in body } } shouldBe emptyList()
+                                // The operator still finds it.
+                                rig.rows("SELECT error FROM automation.effects") { it.getString(1) } shouldBe
+                                    listOf("db1.internal is away")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         "a cancel when no step is left: the run does not end done" {
             val slow = Slow()
             WorkflowRig.rig(StandIns(mapOf("release" to slow.step))) { rig ->
-                api(rig) {
-                    val run = rig.request("r")
-                    slow.entered.await()
-                    post("/$run/cancel").json() shouldBe cancelled(run)
-                    slow.gate.countDown()
-                    val result = rig.sealed(run)
-                    result.text("status") shouldBe "failed"
-                    result.failure() shouldBe cancelledAt(null)
-                    result["effects"] shouldBe confirmed
+                slow.during {
+                    api(rig) {
+                        val run = rig.request("r")
+                        slow.entered.await()
+                        post("/$run/cancel").json() shouldBe cancelled(run)
+                        slow.gate.countDown()
+                        val result = rig.sealed(run)
+                        result.text("status") shouldBe "failed"
+                        result.failure() shouldBe cancelledAt(null)
+                        result["effects"] shouldBe confirmed
+                    }
                 }
             }
         }
@@ -190,12 +243,14 @@ class CancelSpec :
             val slow = Slow()
             val steps = StandIns(linkedMapOf("release" to slow.step, "again" to write()))
             WorkflowRig.replicas(steps, start = false) { a, b ->
-                a.engine.start()
-                val run = a.request("r")
-                slow.entered.await()
-                api(b) { post("/$run/cancel").json() shouldBe cancelled(run) }
-                slow.gate.countDown()
-                a.sealed(run).failure() shouldBe cancelledAt("again")
+                slow.during {
+                    a.engine.start()
+                    val run = a.request("r")
+                    slow.entered.await()
+                    api(b) { post("/$run/cancel").json() shouldBe cancelled(run) }
+                    slow.gate.countDown()
+                    a.sealed(run).failure() shouldBe cancelledAt("again")
+                }
             }
         }
 
@@ -252,7 +307,6 @@ class CancelSpec :
                         "/$run" to other,
                         "?requestId=r" to other,
                         "/${UUID.randomUUID()}" to client,
-                        "/1-1-1-1-1" to client,
                         "?requestId=later" to client,
                         "?requestId=%00" to client,
                     )) {
@@ -269,6 +323,29 @@ class CancelSpec :
                     rig.rows("SELECT count(*) FROM automation.admission_refusals") { it.getInt(1) } shouldBe listOf(0)
                     rig.engine.start()
                     rig.sealed(rig.request("later")).text("status") shouldBe "done"
+                }
+            }
+        }
+
+        "a run id names its run only as it was given out, not shortened" {
+            waitingRun { rig, _ ->
+                // Only an id with a group that begins with a zero has a shorter form that reads as the same id: one in six.
+                val (run, short) =
+                    (1..100)
+                        .asSequence()
+                        .map { rig.request("short-$it").toString() }
+                        .map { id -> id to id.split('-').joinToString("-") { it.trimStart('0').ifEmpty { "0" } } }
+                        .firstOrNull { (id, short) -> short != id }
+                        ?: error("none of 100 run ids has a shorter form")
+                UUID.fromString(short).toString() shouldBe run
+                api(rig) {
+                    get("/$run").status shouldBe HttpStatusCode.OK
+                    for (answer in listOf(get("/$short"), post("/$short/cancel"))) {
+                        answer.status shouldBe HttpStatusCode.NotFound
+                        answer.error() shouldBe "request_unknown"
+                    }
+                    rig.rows("SELECT count(cancel_requested_at) FROM automation.runs") { it.getInt(1) } shouldBe
+                        listOf(0)
                 }
             }
         }

@@ -9,6 +9,7 @@ import java.sql.Types
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.ValueException
 
 /** Immutable, typed rows. The schema exists even for zero rows and all-null columns. */
@@ -35,7 +36,7 @@ internal const val MAX_DIGITS = 38
 /** This number as it can be bound; one with too many digits is refused, by the name of [what] it is. */
 internal fun BigDecimal.bindable(what: String): BigDecimal {
     if (wholeDigits + scale().coerceAtLeast(0) > MAX_DIGITS) {
-        throw ValueException("$what has more than $MAX_DIGITS digits")
+        throw ValueException("$what has more than $MAX_DIGITS digits", FailureCode.OWN)
     }
     return written
 }
@@ -196,7 +197,10 @@ class DuckDbCombiner(
         val scale = numbers.maxOfOrNull { it.scale().coerceAtLeast(0) } ?: 0
         val whole = numbers.maxOfOrNull { it.wholeDigits } ?: 0
         if (whole + scale > MAX_DIGITS) {
-            throw ValueException("the column $column of $table needs numbers of more than $MAX_DIGITS digits")
+            throw ValueException(
+                "the column $column of $table needs numbers of more than $MAX_DIGITS digits",
+                FailureCode.OWN,
+            )
         }
         return scale
     }

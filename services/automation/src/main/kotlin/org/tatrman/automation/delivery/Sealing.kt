@@ -21,6 +21,8 @@ import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.journal.storable
+import org.tatrman.automation.workflow.FailureCode
+import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.automation.workflow.ValueException
 import org.tatrman.automation.workflow.Verdicts
 import java.sql.Connection
@@ -91,7 +93,7 @@ class Sealing(
                 try {
                     values = returned(c)
                 } catch (e: ValueException) {
-                    failure = Failure(step, STEP, storable(e.message.orEmpty()))
+                    failure = Failure(step, STEP, storable(FailureTexts.read(e.message.orEmpty(), e.code)))
                 }
             }
             val result = result(c, run, failure, values)
@@ -115,11 +117,12 @@ class Sealing(
         val error: String?,
         /** The step's own kind of failure; null for the plain one. */
         val kind: String?,
+        val code: FailureCode,
     )
 
     /**
      * The reason the workflow names is refined from the ledger. A cancel wins over everything. A step that was held ends the
-     * run by what held it, and a run past its deadline is never done.
+     * run by what held it, and a run past its deadline is never done. No text from outside is in it ([FailureTexts]).
      */
     private fun failure(
         steps: List<StepRow>,
@@ -133,7 +136,8 @@ class Sealing(
             when {
                 run.cancelled -> Cause.CANCEL
                 kind == null -> Cause.DEADLINE.takeIf { run.late }
-                kind == STEP && row != null -> Cause.entries.firstOrNull { it.heldBy == row.heldBy }
+                kind == STEP && row != null ->
+                    Cause.entries.firstOrNull { it.heldBy == row.heldBy } ?: Cause.DEADLINE.takeIf { run.late }
                 kind == STEP || kind == Cause.DEADLINE.kind -> Cause.DEADLINE
                 else -> null
             }
@@ -142,16 +146,22 @@ class Sealing(
             Cause.CANCEL -> Failure(held, cause.kind, "the run was cancelled")
             Cause.DEADLINE -> {
                 val broken = steps.lastOrNull { it.error != null && it.outcome != OUTCOME_OK }
-                val failing = broken?.let { "; step ${it.path} kept failing: ${it.error}" }.orEmpty()
+                val code =
+                    broken
+                        ?.code
+                        ?.takeIf { it != FailureCode.OWN }
+                        ?.let { ": ${it.value}" }
+                        .orEmpty()
+                val failing = broken?.let { "; step ${it.path} kept failing$code" }.orEmpty()
                 Failure(broken?.path ?: held, cause.kind, "the run's deadline passed$failing")
             }
             Cause.PAUSE -> Failure(step, cause.kind, "the service was paused when the run reached a write")
-            null ->
-                kind?.let {
-                    // A step may say what kind of failure its own is.
-                    val own = row?.kind.takeIf { kind == STEP }
-                    Failure(step, own ?: it, row?.error ?: message ?: "step $step failed")
-                }
+            null -> {
+                val error = row?.error?.let { FailureTexts.read(it, row.code) }
+                // A step may say what kind of failure its own is.
+                val own = row?.kind.takeIf { kind == STEP }
+                kind?.let { Failure(step, own ?: it, error ?: message ?: "step $step failed") }
+            }
         }
     }
 
@@ -160,10 +170,19 @@ class Sealing(
         run: UUID,
     ): List<StepRow> =
         c.query(
-            "SELECT step_path, outcome, held_by, error, failure_kind FROM automation.effects WHERE run_id = ? " +
-                "ORDER BY started_at, step_path",
+            "SELECT step_path, outcome, held_by, error, failure_kind, failure_code FROM automation.effects " +
+                "WHERE run_id = ? ORDER BY started_at, step_path",
             run,
-        ) { StepRow(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5)) }
+        ) {
+            StepRow(
+                it.getString(1),
+                it.getString(2),
+                it.getString(3),
+                it.getString(4),
+                it.getString(5),
+                FailureCode.stored(it.getString(6)),
+            )
+        }
 
     /** One [part] of what the run's decisions came to, each entry with its step. */
     private fun verdicts(

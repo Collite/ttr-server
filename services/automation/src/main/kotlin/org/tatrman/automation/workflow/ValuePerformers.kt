@@ -66,7 +66,9 @@ object ValuePerformers : Performers {
         var inputs: Map<String, JsonElement> = emptyMap()
         return try {
             // What "request" names inside a called workflow is not the request of the run.
-            if ('/' in call.path) throw ValueException("a step of a called workflow cannot read values yet")
+            if ('/' in call.path) {
+                throw ValueException("a step of a called workflow cannot read values yet", FailureCode.OWN)
+            }
             val references = step.input.orEmpty().mapValues { (_, input) -> Reference(piece, input.ref) }
             val values = RunValues.read(EngineInternals.connection(), call.run, references.values)
             inputs = references.mapValues { (_, reference) -> values.getValue(reference) }
@@ -79,7 +81,7 @@ object ValuePerformers : Performers {
             val answer = output(value)
             StepAnswer.Done(answer, evaluation(inputs, value, answer[BRANCH]))
         } catch (e: ValueException) {
-            StepAnswer.Failed(checkNotNull(e.message), evaluation(inputs))
+            StepAnswer.Failed(checkNotNull(e.message), e.code, evaluation(inputs))
         }
     }
 
@@ -91,7 +93,7 @@ object ValuePerformers : Performers {
         return try {
             BoundValue(type.name, type.bound(value))
         } catch (e: ValueException) {
-            throw ValueException("${reference.text} cannot be read: ${e.message}")
+            throw ValueException("${reference.text} cannot be read: ${e.message}", e.code)
         }
     }
 
@@ -148,11 +150,17 @@ internal object Returns {
         val missing =
             RequestKey.required(result).filter { (returned[it] ?: JsonNull) == JsonNull }
         if (missing.isNotEmpty()) {
-            throw ValueException("the result requires ${missing.joinToString(" and ")}, and there is no value for it")
+            throw ValueException(
+                "the result requires ${missing.joinToString(" and ")}, and there is no value for it",
+                FailureCode.OWN,
+            )
         }
         val problems = RequestKey.resultProblems(result, returned)
         if (problems.isNotEmpty()) {
-            throw ValueException("what is returned does not fit the declared result: ${problems.joinToString("; ")}")
+            throw ValueException(
+                "what is returned does not fit the declared result: ${problems.joinToString("; ")}",
+                FailureCode.OWN,
+            )
         }
         return returned
     }

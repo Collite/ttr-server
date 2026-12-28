@@ -41,6 +41,11 @@ internal fun Model.ambiguous(name: String?): String? =
 /** The `def operation` that a call names; null when the model has none, or more than one. */
 internal fun Bundle.operation(name: String?): AutomationOperation? = model.operations(name).singleOrNull()
 
+/** The staging store did not take a set, and may the next time: the engine enters the step again. */
+internal class StagingFailed(
+    cause: Exception,
+) : Exception(cause.message ?: cause.javaClass.simpleName, cause)
+
 /** Where a call reads, and as whom. */
 class CallScope(
     val run: UUID,
@@ -89,24 +94,31 @@ class QueryCall(
                 }
             Sent.Final(staged(step, scope.run, attempt, answer))
         } catch (e: ValueException) {
-            failed("the step $path: ${e.message}")
+            failed("the step $path: ${e.message}", e.code)
         } catch (e: StagingRefused) {
-            failed("the answer of the step $path cannot be staged: ${e.message}")
+            val code = if (e.tooLarge) FailureCode.OWN else FailureCode.of(FailureTexts.STAGING_FAILED)
+            failed("the answer of the step $path cannot be staged: ${e.whole}", code)
         } catch (e: AutomationException) {
             val code = ((e.detail as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull
             val reason = listOfNotNull(code, e.message).joinToString(": ")
-            val answer = StepAnswer.Failed("the step $path was not answered: $reason")
+            val answer = StepAnswer.Failed("the step $path was not answered: $reason", FailureCode.of(code))
             if (passing(code)) Sent.Again(answer) else Sent.Final(answer)
         }
     }
 
-    private fun failed(message: String) = Sent.Final(StepAnswer.Failed(message))
+    private fun failed(
+        message: String,
+        code: FailureCode,
+    ) = Sent.Final(StepAnswer.Failed(message, code))
 
     /** The one route of the world that is not the service's own. Never a guess between two. */
     private fun storage(world: String): String {
         val routed = routes.filter { it.startsWith("$world/") }.map { it.substringAfter('/') }
         return routed.filterNot { it.startsWith("automation") }.singleOrNull()
-            ?: throw ValueException("which storage to read is not clear: the world $world routes ${routed.sorted()}")
+            ?: throw ValueException(
+                "which storage to read is not clear: the world $world routes ${routed.sorted()}",
+                FailureCode.of(FailureTexts.STORAGE_UNMAPPED),
+            )
     }
 
     private fun staged(
@@ -116,7 +128,10 @@ class QueryCall(
         answer: QueryAnswer,
     ): StepAnswer {
         if (answer.truncated) {
-            throw ValueException("its answer was cut: a set of more than $maxRows rows (query.maxLimit) cannot be read")
+            throw ValueException(
+                "its answer was cut: a set of more than $maxRows rows (query.maxLimit) cannot be read",
+                FailureCode.OWN,
+            )
         }
         val set = StagedSets.stage(staging, step, run, attempt, answer.table)
         return StepAnswer.Done(set, JsonObject(mapOf("rows" to set.getValue("rows"))))

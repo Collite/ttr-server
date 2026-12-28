@@ -75,6 +75,7 @@ class PgmqVendorSpec :
                     "V22__late_answers.sql",
                     "V23__switches.sql",
                     "V24__cancel_and_admission.sql",
+                    "V25__failure_code.sql",
                     "V26__verdicts.sql",
                 )
         }

@@ -19,12 +19,13 @@ a ledger (PostgreSQL) with a sealed protocol, and past runs stay readable. What 
 | Image | `ghcr.io/collite/automation` |
 | Helm value key | `automation` (opt-in: off by default in the umbrella chart) |
 
-The chart runs one replica with the `Recreate` strategy by default. More replicas, and `RollingUpdate`, need a staging
-store they share (`staging.kind` `redis` or `seaweed`); the chart does not render otherwise. With `Recreate` the service is
-away for a short time at every update. A workflow run goes on in any replica.
+The chart runs one replica with the `Recreate` strategy by default. More replicas need a staging store they share
+(`staging.kind` `redis` or `seaweed`); the chart does not render otherwise. With `Recreate` the service is away for a short time
+at every update. A workflow run goes on in any replica.
 
-Use `Recreate` for the update from a version before 0.12.0: a rolling one runs the old and the new version side by side for a
-short time, and the old one still opens runs that it takes with it when it stops.
+**Stay on `Recreate`, with several replicas too.** The chart accepts `RollingUpdate` with a shared staging store, but this version does
+not support it: the old and the new version then run side by side. A migration can wait behind a workflow step that is in flight
+on the old one, and a write that was done can read `done_not_confirmed`. The changelog will say when a rolling update is supported.
 
 The service learns the count from the chart's `replicaCount` (`AUTOMATION_REPLICAS`), so a change of it replaces the pods.
 `kubectl scale` and an autoscaler change the count without telling the service; do not use them. The clocks of the machines
@@ -245,7 +246,7 @@ whether a step may run when the engine enters it, for the first time or again:
 | none | The row is written as started, then the step runs. |
 | finished | The step keeps its answer and does not run. |
 | started, and a repeat does no harm (every read; a write that says so of itself) | The step runs again. |
-| started, but the write was never sent | The step runs again. |
+| started, but the write was never sent, or none of its sends left | The step runs again. Its earlier sends count for `retry`; when none is left, it fails with the code of the last one and there is no effect. |
 | started, any other write | Nothing is sent. The effect is `done_not_confirmed` and the run goes on. |
 
 **The deadline.** The engine fires a run's deadline on one of its step threads, and a step holds its thread for its whole
@@ -265,8 +266,68 @@ deadline, and the first end wins. The result says `done`, `partial` or `failed`.
 its end and has [candidates without a route](#decisions). A failed run names the `step`, the `kind` (`step`, `fail`, `deadline`,
 `cancelled`, `paused`, `refused_candidate` or `no_candidate`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
 with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
-in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise), and those that were `refused` or, in a
+in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise; when several sends
+were lost, it is the first one's), and those that were `refused` or, in a
 dry run, `skipped`.
+
+**What the message says.** A failure that came from outside the service, from the query service, a database, the identity provider
+or the staging store, is told by its code and the service's own sentence for it, as
+`UNAVAILABLE: the query service could not be reached`. The text that came with it can name a host or a schema, so it is only in the
+run's protocol and in the ledger (`automation.effects.error`, its code in `failure_code`, which is `(own text)` for a text of the service itself). The same holds for the `reason` of a write that
+the policy refused, or whose database error the operation reads as a refusal, in `effects` and where the workflow reads it. A
+message about a deadline names the step that kept failing and its code. An HTTP status of the identity provider is in the protocol only. Whole are the message of a `fail`, the reason an operation
+declares for a refusal, and what the service itself says of the request's values and of the workflow. A code that is not in this
+table is shown with a general sentence. A run that ended before this version keeps its message; an error that a run has when the
+service is updated to it is told as `step-broken`.
+
+<!-- failure codes -->
+| Code | What the caller reads |
+|---|---|
+| `ABORTED` | the call was broken off |
+| `CANCELLED` | the call was broken off |
+| `DEADLINE_EXCEEDED` | no answer came in the step's time |
+| `INTERNAL` | the query service failed |
+| `PERMISSION_DENIED` | the policy does not allow it |
+| `RESOURCE_EXHAUSTED` | the query service has no capacity left, or the answer is too large |
+| `UNAUTHENTICATED` | the call was not accepted without a valid identity |
+| `UNAVAILABLE` | the query service could not be reached |
+| `UNKNOWN` | the query service failed |
+| `access_denied` | the policy does not allow it |
+| `column_denied` | the policy does not allow a column of it |
+| `connection_not_supported` | the worker does not serve this connection |
+| `deadline-exceeded` | no answer came in the step's time |
+| `identity` | the call named no identity |
+| `identity-mismatch` | the identity provider answered with another identity |
+| `identity-refused` | the identity provider gave no token |
+| `identity-unavailable` | the identity provider could not be reached |
+| `identity-unmapped` | the token of the run's identity names nobody |
+| `invalid-result` | the answer could not be read |
+| `metadata_unavailable` | the model could not be read |
+| `no_procedure_worker` | no worker that can do this is ready |
+| `no_stateful_worker_available` | no worker that can do this is ready |
+| `no_worker_for_connection` | no worker that can do this is ready |
+| `procedure_connection_mismatch` | the call names another connection than its world has |
+| `procedure_connection_missing` | the call names no connection |
+| `procedure_failed` | the database raised an error, and nothing of the call stayed |
+| `procedure_not_decided` | the policy gave no decision on the call |
+| `procedure_not_started` | the worker could not begin the call |
+| `procedure_plan_changed` | the call was changed on its way, and was not made |
+| `procedure_request_invalid` | the call carried what a procedure call cannot have |
+| `procedure_shape` | the call or its answer does not fit the procedure |
+| `query_failed` | the query service failed and gave no reason |
+| `role_source_unavailable` | the roles of the identity could not be read |
+| `schema_ambiguous` | the statement does not fit the model or the database |
+| `schema_mixed` | the statement does not fit the model or the database |
+| `staging-failed` | the answer could not be kept in the staging store |
+| `step-broken` | an unexpected error ended the step |
+| `storage-unmapped` | it is not set up which storage this call goes to |
+| `translator_failed` | the statement could not be translated |
+| `translator_unavailable` | the translator could not be reached |
+| `unknown_table` | the statement does not fit the model or the database |
+| `validator_unavailable` | the policy could not be asked |
+| `worker_execution_failed` | the database raised an error |
+| `worker_stream_failed` | the connection to the worker was lost |
+<!-- end of failure codes -->
 
 **Before a write leaves.** The service asks the ledger before a write starts and again before each of its sends: has the run
 passed its deadline, was it cancelled, and is the service paused? If so, nothing leaves, the step fails and the run ends `failed` with that
@@ -388,8 +449,8 @@ call that needs an approval, is not admitted.
   step, which names itself and the limit; a set is never cut. So does an answer without a declared column.
 - **Numbers.** `query` takes a number as a 64-bit float. A decimal that this would change fails the step.
 - **How often it is sent.** `retry` counts the sends of the step, `calls.defaultRetry` where nothing says it, and `none` is one
-  send. A read that got no answer is sent again: `query`, a service behind it or the identity provider was not reached (HTTP 429
-  and every 5xx of it too; its other errors are final), a worker was lost or none is there, or `query` gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
+  send. A read that got no answer is sent again: `query`, a service behind it or the identity provider was not reached (HTTP 429,
+  every 5xx and a redirect too, which is never followed; its other errors are final), a worker was lost or none is there, or `query` gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
 - **How long it takes.** The step's time-out covers all sends of one entry into it, and a send gets no more than what is left of
   the run's time. Between two
   sends it waits 200 ms, then twice as long each time. So a second send helps after a quick loss, such as a dead worker; a
@@ -409,7 +470,7 @@ handed to it is not admitted. **It needs `verdicts.sink: direct`**; with the def
   that candidate counts.
 - **The whole picture or none.** The step fails when row security narrowed a read, when a read came to `query.maxLimit` rows, or
   when a read was refused. It is not sent again; only a read that had no token yet, because the identity provider was not
-  reached, is tried again. It fails too when two candidates have one key (`duplicate-key`), or one has none (`null-key`); nothing is
+  reached, is tried again. A refused read is told by [its code](#workflow-runs), as any text from outside. It fails too when two candidates have one key (`duplicate-key`), or one has none (`null-key`); nothing is
   decided for the others then. With a key, only the key that was asked for is looked at: another candidate's does not fail the step.
 - **When.** Every evaluation is as of the start of the run. It may take `engine.longestStepSeconds` in all, the reads and the decision, and no more than what
   is left of the run's time. A step that is entered again before it ended decides anew, and its verdicts replace the earlier ones.

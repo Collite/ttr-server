@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -102,10 +105,57 @@ class CallSendsSpec :
                             "effect" to "refused",
                             "refusedBy" to "policy",
                             "whose" to "rule 7",
-                            "reason" to "no grant",
+                            "reason" to "PERMISSION_DENIED: the policy does not allow it",
                         ),
                     )
                 door.sends.size shouldBe 1
+            }
+        }
+
+        "no text of a door or a database reaches the caller of a write, and the protocol keeps it" {
+            val host = "db1.internal"
+            val text = "$host: relation erp.order_block"
+            for ((outcome, onError, message) in listOf(
+                Triple(CallOutcome.Refused("rule 7", text), null, "PERMISSION_DENIED: the policy does not allow it"),
+                Triple(CallOutcome.TargetError("SP001", text), "refused", null),
+                Triple(CallOutcome.TargetError("SP001", text), null, null),
+                Triple(
+                    CallOutcome.NotSent(text, again = false, "no_procedure_worker"),
+                    null,
+                    "no_procedure_worker: no worker that can do this is ready",
+                ),
+            )) {
+                val step =
+                    Step("call", write = true, operation = "demo.orders.release", counted = true) { call ->
+                        Sends(1, Duration.ofSeconds(20), repeatable = false, write = true)
+                            .perform(call.sends(null)) { _, _ ->
+                                Outcomes(emptyMap(), onError).sent(outcome) { JsonObject(emptyMap()) }
+                            }
+                    }
+                WorkflowRig.rig(StandIns(mapOf("release" to step))) { rig ->
+                    val run = rig.request("r")
+                    val result = rig.sealed(run)
+                    withClue("$outcome $onError") {
+                        "$result" shouldNotContain host
+                        (result["failure"] as? JsonObject)?.text("message") shouldBe message
+                        "${rig.protocol(run)}" shouldContain host
+                    }
+                }
+            }
+        }
+
+        "a reason that the operation declares is read whole" {
+            val outcomes = Outcomes(mapOf("1" to OperationReturn.Refused("order 7 is closed at erp.internal")), null)
+            val step =
+                Step("call", write = true, operation = "demo.orders.release", counted = true) { call ->
+                    Sends(1, Duration.ofSeconds(20), repeatable = false, write = true)
+                        .perform(call.sends(null)) { _, _ ->
+                            outcomes.sent(CallOutcome.Returned(1, emptyMap())) { JsonObject(emptyMap()) }
+                        }
+                }
+            WorkflowRig.rig(StandIns(mapOf("release" to step))) { rig ->
+                rig.sealed(rig.request("r")).effects().single()["reason"] shouldBe
+                    JsonPrimitive("order 7 is closed at erp.internal")
             }
         }
 
@@ -113,7 +163,8 @@ class CallSendsSpec :
             run(keyed = true, noWorker) { rig, door ->
                 val run = rig.request("r")
                 val result = rig.sealed(run)
-                result.getValue("failure").jsonObject.text("message") shouldBe "the call was not sent: no worker"
+                result.getValue("failure").jsonObject.text("message") shouldBe
+                    "step-broken: an unexpected error ended the step"
                 result.effects() shouldBe emptyList()
                 door.sends.size shouldBe 3
                 rig.journal(run) shouldContainExactly listOf("release not_sent failed - 3")
@@ -170,7 +221,7 @@ class CallSendsSpec :
                 val keyed = step(StandInDoor(), keyed = true)
                 repeat(2) { journal.enter(run, "release", keyed, "i") }
                 journal.finish(run, "release", keyed, 0, StepAnswer.Wrote("done_confirmed")) shouldBe "ok"
-                journal.finish(run, "release", keyed, 0, StepAnswer.NotSent("no worker")) shouldBe "ok"
+                journal.finish(run, "release", keyed, 0, StepAnswer.NotSent("no worker", FailureCode.OWN)) shouldBe "ok"
                 rig.journal(run) shouldContainExactly listOf("release finished ok done_confirmed 0")
                 rig.rows(
                     "SELECT concat_ws(' ', payload ->> 'what', payload ->> 'state', payload ->> 'error') " +
@@ -181,10 +232,14 @@ class CallSendsSpec :
         }
 
         "an entry whose send is not the last leaves the step to the one that sent last" {
-            val refused = StepAnswer.Wrote("refused", failure = "no grant")
+            val refused = StepAnswer.Wrote("refused", failure = StepAnswer.Failed("no grant", FailureCode.OWN))
             for ((first, last, end) in listOf(
                 Triple(refused.copy(own = 1), StepAnswer.Wrote("done_confirmed"), "finished ok done_confirmed 2"),
-                Triple(StepAnswer.NotSent("no worker", own = 1), refused.copy(own = 2), "finished failed refused 2"),
+                Triple(
+                    StepAnswer.NotSent("no worker", FailureCode.OWN, own = 1),
+                    refused.copy(own = 2),
+                    "finished failed refused 2",
+                ),
                 // The target's own answer speaks of the write, whoever sent it.
                 Triple(StepAnswer.Wrote("done_confirmed"), refused.copy(own = 2), "finished ok done_confirmed 2"),
             )) {
@@ -338,8 +393,8 @@ class CallSendsSpec :
                 leave() shouldBe Leave.Go(2, "restart")
                 enter() shouldBe Entry.Perform(2)
                 leave() shouldBe Leave.NoneLeft(2, "restart")
-                journal.broke(run, "release", IllegalStateException("cut"))
-                leave() shouldBe Leave.NoneLeft(2, "no_answer")
+                journal.broke(run, "release", IllegalStateException("cut"), lost = 2)
+                leave() shouldBe Leave.NoneLeft(2, "restart")
 
                 val other = rig.request("unkeyed")
                 val unkeyed = step(StandInDoor(), keyed = false)

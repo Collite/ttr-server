@@ -79,6 +79,8 @@ class Decided(
 /** An evaluation without a verdict. [record] is what the protocol says of it. */
 internal class NotDecided(
     message: String,
+    /** Whose text the message is. */
+    val code: FailureCode,
     val record: JsonObject,
 ) : Exception(message)
 
@@ -102,9 +104,9 @@ class Decisions(
         return try {
             evaluation.run()
         } catch (e: ValueException) {
-            throw evaluation.failed(e.message.orEmpty())
+            throw evaluation.failed(e)
         } catch (_: TimeoutCancellationException) {
-            throw evaluation.failed(evaluation.late().message.orEmpty())
+            throw evaluation.failed(evaluation.late())
         } catch (e: CancellationException) {
             throw e
         } catch (e: IllegalArgumentException) {
@@ -129,12 +131,12 @@ class Decisions(
         @Volatile
         private var cause: String? = null
 
-        fun failed(message: String) = NotDecided(message, record(emptyMap()))
+        fun failed(why: ValueException) = NotDecided(why.message.orEmpty(), why.code, record(emptyMap()))
 
         /** Entered again, it would break the same way. */
         fun broken(e: Exception): NotDecided {
             cause = e.message
-            return failed("the recipe ${ask.name} cannot be performed as its manifest has it")
+            return failed(own("the recipe ${ask.name} cannot be performed as its manifest has it"))
         }
 
         private fun bind() {
@@ -143,13 +145,13 @@ class Decisions(
                 try {
                     RecipeBindings.resolve(read, ask.asOf)
                 } catch (e: IllegalArgumentException) {
-                    throw ValueException("the recipe ${ask.name}: ${e.message}")
+                    throw own("the recipe ${ask.name}: ${e.message}")
                 } catch (e: IllegalStateException) {
-                    throw ValueException("the recipe ${ask.name}: ${e.message}")
+                    throw own("the recipe ${ask.name}: ${e.message}")
                 } catch (_: ArithmeticException) {
-                    throw ValueException("the recipe ${ask.name}: a time it derives cannot be computed")
+                    throw own("the recipe ${ask.name}: a time it derives cannot be computed")
                 } catch (_: DateTimeException) {
-                    throw ValueException("the recipe ${ask.name}: a time it derives cannot be computed")
+                    throw own("the recipe ${ask.name}: a time it derives cannot be computed")
                 }
         }
 
@@ -172,7 +174,7 @@ class Decisions(
                     if (over()) throw late()
                     // Behind an empty line the database repeats the statement.
                     cause = e.message.orEmpty().substringBefore("\n\n")
-                    throw ValueException("the decision of the recipe ${ask.name} cannot be computed")
+                    throw own("the decision of the recipe ${ask.name} cannot be computed")
                 }
             val read = Answer(ask.name, recipe.keyColumns, answer, ask.key)
             val verdicts = Verdicts(ask.name, read.rows)
@@ -199,16 +201,16 @@ class Decisions(
             val keys = CandidateKeys.keysOf(CandidateKeys.narrowed(candidates, ask.key), key)
             val named = key.joinToString(" and ")
             if (keys.any { null in it }) {
-                throw ValueException("the recipe ${ask.name} finds a candidate without a $named (null-key)")
+                throw own("the recipe ${ask.name} finds a candidate without a $named (null-key)")
             }
             if (keys.distinct().size < keys.size) {
-                throw ValueException("the recipe ${ask.name} finds two candidates with one $named (duplicate-key)")
+                throw own("the recipe ${ask.name} finds two candidates with one $named (duplicate-key)")
             }
         }
 
         private fun over() = now() - end >= 0
 
-        fun late() = ValueException("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
+        fun late() = own("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
 
         /** [work] in [db], which is stopped when the time is over: also a decision that came too late does not count. */
         private fun <T> inTime(
@@ -261,7 +263,10 @@ class Decisions(
                             continue
                         }
                         cause = e.message
-                        throw ValueException("a read of the recipe ${ask.name} was refused: $code")
+                        throw ValueException(
+                            "a read of the recipe ${ask.name} was refused: $code",
+                            FailureCode.of(code),
+                        )
                     }
                 return complete(part, statement.bindings, answer)
             }
@@ -274,7 +279,7 @@ class Decisions(
                 } else {
                     val missing = ask.key.keys - part.columns.map { it.name }.toSet()
                     if (missing.isNotEmpty()) {
-                        throw ValueException(
+                        throw own(
                             "the recipe ${ask.name} reads the part ${part.name} by $missing, which it lacks",
                         )
                     }
@@ -330,12 +335,12 @@ class Decisions(
                     if (answer.warnings.isNotEmpty()) put("warnings", texts(answer.warnings.sorted()))
                 }
             if (NARROWED in answer.warnings) {
-                throw ValueException(
+                throw own(
                     "a read of the recipe ${ask.name} was narrowed by row security (${ErrorCode.RESTRICTED_VIEW.code})",
                 )
             }
             if (answer.table.rows.size >= readCeiling || CAPPED in answer.warnings) {
-                throw ValueException(
+                throw own(
                     "a read of the recipe ${ask.name} may not be complete (${ErrorCode.CANDIDATES_TRUNCATED.code})",
                 )
             }
@@ -411,7 +416,7 @@ class Decisions(
 
         init {
             val missing = (key + OWN).filter { it !in at }
-            if (missing.isNotEmpty()) throw ValueException("the decision of the recipe $recipe answers no $missing")
+            if (missing.isNotEmpty()) throw own("the decision of the recipe $recipe answers no $missing")
         }
 
         private val table = CandidateKeys.narrowed(answer, asked)
@@ -457,7 +462,7 @@ class Decisions(
             try {
                 json(row[at.getValue(column)])
             } catch (e: ValueException) {
-                throw ValueException("the decision of the recipe $recipe: $column: ${e.message}")
+                throw own("the decision of the recipe $recipe: $column: ${e.message}")
             }
 
         private fun parsed(text: String) =
@@ -524,6 +529,9 @@ internal fun exactAtDoor(
 ) {
     val number = value.value as? BigDecimal ?: return
     if (BigDecimal(number.toDouble().toString()).compareTo(number) != 0) {
-        throw ValueException("the argument $name has more digits than a query can be given")
+        throw own("the argument $name has more digits than a query can be given")
     }
 }
+
+/** A failure told in the service's own words: of the recipe, of what was asked, or of the time. */
+private fun own(message: String) = ValueException(message, FailureCode.OWN)

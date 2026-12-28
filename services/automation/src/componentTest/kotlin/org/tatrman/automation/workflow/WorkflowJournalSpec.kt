@@ -6,7 +6,6 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldBeIn
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -261,13 +260,13 @@ class WorkflowJournalSpec :
             }
         }
 
-        "a step that keeps failing until the deadline is named with its last error" {
+        "a step that keeps failing until the deadline is named with the code of its last error" {
             val steps = StandIns(mapOf("a" to read { error("the pool is closed") }), Duration.ofSeconds(3))
             rig(steps) {
                 val failure = failure(it.sealed(it.request("r")))
                 failure.text("kind") shouldBe "deadline"
                 failure.text("step") shouldBe "a"
-                failure.text("message") shouldContain "the pool is closed"
+                failure.text("message") shouldBe "the run's deadline passed; step a kept failing: step-broken"
             }
         }
 
@@ -276,7 +275,7 @@ class WorkflowJournalSpec :
                 StandIns(
                     linkedMapOf(
                         "a" to read(),
-                        "b" to read { StepAnswer.Failed("no such order") },
+                        "b" to read { StepAnswer.Failed("no such order", FailureCode.OWN) },
                         "c" to counted(write()),
                     ),
                 ),
@@ -378,7 +377,7 @@ class WorkflowJournalSpec :
                 journal.enter(run, "a", step, "instance") shouldBe Entry.Perform(1)
                 journal.enter(run, "a", step, "instance") shouldBe Entry.Perform(2)
                 journal.finish(run, "a", step, 2, StepAnswer.Done(JsonObject(mapOf("rows" to JsonPrimitive(3)))))
-                journal.finish(run, "a", step, 1, StepAnswer.Failed("no such order"))
+                journal.finish(run, "a", step, 1, StepAnswer.Failed("no such order", FailureCode.OWN))
                 it.journal(run) shouldContainExactly listOf("a finished ok - 2")
                 it.rows("SELECT output ->> 'rows' FROM automation.effects") { r -> r.getString(1) } shouldBe listOf("3")
                 it.sections(run) shouldContainExactly listOf("admission", "pins", "request", "step")

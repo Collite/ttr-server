@@ -80,9 +80,9 @@ class DecideStep(
                 )
             answer(step, call, ask, decisions.decide(ask))
         } catch (e: ValueException) {
-            StepAnswer.Failed(checkNotNull(e.message))
+            StepAnswer.Failed(checkNotNull(e.message), e.code)
         } catch (e: NotDecided) {
-            StepAnswer.Failed(checkNotNull(e.message), e.record)
+            StepAnswer.Failed(checkNotNull(e.message), e.code, e.record)
         }
     }
 
@@ -97,6 +97,7 @@ class DecideStep(
         if (verdicts.allRefused) {
             return StepAnswer.Failed(
                 "the recipe ${ask.name} refused every candidate: ${verdicts.reasons}",
+                FailureCode.OWN,
                 decided.record,
                 REFUSED_CANDIDATE,
                 verdicts,
@@ -108,16 +109,10 @@ class DecideStep(
             val staged = StagedSets.stage(staging, step, call.run, call.attempt, decided.table)
             StepAnswer.Done(staged, decided.record, verdicts)
         } catch (e: StagingRefused) {
-            val record =
-                decided.record + (
-                    e.cause
-                        ?.message
-                        ?.let { mapOf("cause" to Values.json(it)) }
-                        .orEmpty()
-                )
             StepAnswer.Failed(
-                "the verdicts of the step ${step.path} cannot be staged: ${e.message}",
-                JsonObject(record),
+                "the verdicts of the step ${step.path} cannot be staged: ${e.whole}",
+                if (e.tooLarge) FailureCode.OWN else FailureCode.of(FailureTexts.STAGING_FAILED),
+                decided.record,
             )
         }
     }
@@ -134,6 +129,7 @@ class DecideStep(
         "the recipe $recipe has no candidate with ${key.entries.joinToString { (name, value) ->
             "$name = ${value.value}"
         }}",
+        FailureCode.OWN,
         record,
         NO_CANDIDATE,
     )
@@ -146,7 +142,9 @@ class DecideStep(
     ): Map<String, BoundValue>? {
         if (step.key.isNullOrEmpty()) return null
         // What "request" names inside a called workflow is not the request of the run.
-        if ('/' in call.path) throw ValueException("a step of a called workflow cannot read values yet")
+        if ('/' in call.path) {
+            throw ValueException("a step of a called workflow cannot read values yet", FailureCode.OWN)
+        }
         val references = step.key.mapValues { (_, text) -> Reference(piece, text) }
         val values = RunValues.read(c, call.run, references.values)
         return references.mapValues { (_, reference) -> ValuePerformers.bound(reference, values.getValue(reference)) }

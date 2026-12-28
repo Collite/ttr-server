@@ -3,11 +3,11 @@
 # db.passwordSecret.name, auth.jwksUrl, auth.issuer — and the render fails, naming the key, when one
 # is missing (AU contracts §8: a misconfigured pod should not get as far as a crash loop).
 
-# More than one replica, and the strategy RollingUpdate, need a staging store the replicas share (`staging.kind` below);
-# the render fails otherwise. Change the count here, never with `kubectl scale` or an autoscaler: the service learns it
-# from this value.
+# More than one replica needs a staging store the replicas share (`staging.kind` below); the render fails otherwise. Change
+# the count here, never with `kubectl scale` or an autoscaler: the service learns it from this value.
 #
-# With `Recreate` and one replica the service is away for a short time at every update.
+# Stay on `Recreate`, with several replicas too: `RollingUpdate` renders with a shared staging store, but the service does not
+# support an old and a new version side by side yet. The service is away for a short time at every update.
 replicaCount: 1
 strategy:
   type: Recreate

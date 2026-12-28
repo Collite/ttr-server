@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.Table
+import org.tatrman.automation.staging.StagingRefused
 import org.tatrman.automation.staging.StagingStore
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -25,7 +26,13 @@ internal object StagedSets {
         val bytes = ArrowTables.encode(table)
         // Of this send alone: another one may read other rows, and what is staged does not change.
         val ref = "runs/$run/steps/${step.path}.$attempt.arrow"
-        staging.putIfAbsent(ref, bytes)
+        try {
+            staging.putIfAbsent(ref, bytes)
+        } catch (e: StagingRefused) {
+            throw e
+        } catch (e: Exception) {
+            throw StagingFailed(e)
+        }
         return buildJsonObject {
             put("ref", ref)
             put("rows", table.rows.size)
@@ -44,11 +51,14 @@ internal object StagedSets {
         val at = table.columns.withIndex().associate { (i, c) -> c.name to i }
         val picked =
             columns.map { (name, declared) ->
-                val i = at[name] ?: throw ValueException("its answer has no column $name")
+                val i = at[name] ?: throw ValueException("its answer has no column $name", FailureCode.OWN)
                 val type = table.columns[i].type
                 // A column of either kind of number stands for a declared one of either.
                 if (ValueType.of(declared, floats = false) !in TYPES[type].orEmpty()) {
-                    throw ValueException("its answer has the column $name as $type, which is not what is declared")
+                    throw ValueException(
+                        "its answer has the column $name as $type, which is not what is declared",
+                        FailureCode.OWN,
+                    )
                 }
                 i
             }

@@ -148,7 +148,7 @@ class CalledWorkflowSpec :
         }
 
         "a step that fails in the called process ends the run, and the caller's next step is not performed" {
-            val served = served(write = counted { StepAnswer.Failed("no such order") })
+            val served = served(write = counted { StepAnswer.Failed("no such order", FailureCode.OWN) })
             rig(served, start = false) {
                 served.all().forEach(it.engine::deploy)
                 val run = it.request("r")

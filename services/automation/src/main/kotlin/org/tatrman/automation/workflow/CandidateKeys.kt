@@ -28,7 +28,12 @@ internal object CandidateKeys {
         names: List<String>,
     ): List<List<Any?>> {
         val at = names.map { name -> table.columns.indexOfFirst { it.name == name } }
-        if (-1 in at) throw ValueException("a candidate is known by ${names.sorted()}, and there is no such column")
+        if (at.any { it < 0 }) {
+            throw ValueException(
+                "a candidate is known by ${names.sorted()}, and there is no such column",
+                FailureCode.OWN,
+            )
+        }
         return table.rows.map { row -> at.map { comparable(row[it]) } }
     }
 
