@@ -16,6 +16,8 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: update it with the strategy `Recreate`.** The migration V27 adds an empty column to the runs, for the
+  groups of a run's user. A replica of the older version would admit runs without them, and answers `501` to a workflow that writes.
 - **`automation`: a run's protocol is read with an operator's role. Breaking for who reads their own.**
   `GET /automation/runs/{id}/protocol` now asks for a role in `ops.roles`. A caller with it reads the protocol of a run also when
   somebody else opened it. Without it nobody does, not even who opened the run: the answer is the same `403 identity` as for a

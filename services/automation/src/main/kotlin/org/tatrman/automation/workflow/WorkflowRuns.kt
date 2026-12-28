@@ -275,11 +275,11 @@ class WorkflowRuns(
             c.exec(
                 "INSERT INTO automation.runs (id, kind, recipe, workflow, workflow_fp, bundle_id, status, client, " +
                     "request_id, content_hash, key, deployment, mode, identity, dry_run, origin, callback_address, " +
-                    "callback_correlation, caller_principal, caller_roles, user_principal, user_roles, " +
+                    "callback_correlation, caller_principal, caller_roles, user_principal, user_roles, user_groups, " +
                     "service_version, started_at, deadline) " +
                     "SELECT ?, 'workflow', ?, ?, ?, ?, 'running', ?, " +
                     "?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, " +
-                    "?, ?, ?::jsonb, ?, ?::jsonb, ?, " +
+                    "?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb, ?, " +
                     " t.at, t.at + ? * interval '1 millisecond' " +
                     "FROM (SELECT clock_timestamp() AS at) t ON CONFLICT (client, request_id) DO NOTHING",
                 run.id,
@@ -302,6 +302,7 @@ class WorkflowRuns(
                 roles(run.caller),
                 admitted.user?.principal,
                 admitted.user?.let(::roles),
+                admitted.user?.let { names(it.groups) },
                 version,
                 run.deadline.toMillis(),
             ) == 1
@@ -335,7 +336,9 @@ class WorkflowRuns(
         }
     }
 
-    private fun roles(person: Caller) = JsonArray(person.roles.sorted().map(::JsonPrimitive)).toString()
+    private fun roles(person: Caller) = names(person.roles)
+
+    private fun names(all: Collection<String>) = JsonArray(all.sorted().map(::JsonPrimitive)).toString()
 
     /** What the run is performed from, so that it can be judged later by what was in force. */
     private fun pins(admitted: Admitted): JsonObject =
