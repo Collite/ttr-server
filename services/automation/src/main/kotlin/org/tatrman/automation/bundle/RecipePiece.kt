@@ -79,6 +79,17 @@ class RecipePiece(
 
     fun statement(file: String): String = statements.getValue(file)
 
+    /** The key's columns, each with the type the candidates have it in; null when they say none. */
+    val keyTypes: Map<String, String?>
+        get() {
+            val columns =
+                body.islands
+                    .filter { it.name == recipe.roles.candidates }
+                    .flatMap { it.outputs }
+                    .flatMap { it.columns }
+            return recipe.keyColumns.associateWith { name -> columns.firstOrNull { it.name == name }?.type }
+        }
+
     internal companion object {
         /** Every statement the manifest names, with its checksum. */
         fun files(body: RecipeBody): List<Pair<String, String>> =

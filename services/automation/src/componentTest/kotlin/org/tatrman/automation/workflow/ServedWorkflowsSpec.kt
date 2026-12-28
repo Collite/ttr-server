@@ -83,6 +83,8 @@ class ServedWorkflowsSpec :
                         listOf(b, c).map { it.bundles.refreshFailed } shouldBe listOf(false, false)
                         val keys =
                             listOf(
+                                // The service's own, for a recipe that is asked for by itself.
+                                "ttr_recipe",
                                 WorkflowBundles.FORMAT_ANSWER,
                                 WorkflowBundles.RELEASE_ALL,
                                 WorkflowBundles.RELEASE_ORDER,
