@@ -424,7 +424,7 @@ class DecisionsSpec :
                         val reads = door.asked.size
                         val again =
                             Decisions(door, 1000, 1_000_000)
-                                .again(recipe, piece, first.kept(), Duration.ofSeconds(20))
+                                .again(recipe, piece, first.kept(), Duration.ofSeconds(20))!!
                         again.verdicts shouldBe first.verdicts
                         again.record.getValue("explain") shouldBe first.record.getValue("explain")
                         door.asked.size shouldBe reads
@@ -469,7 +469,7 @@ class DecisionsSpec :
             for (key in 1L..2L) {
                 val first = decide(whole, "still_blocked", mapOf("block_id" to key)) { it.typed() }
                 val changed = piece.with(piece.body.copy(recipe = piece.recipe.typed()), null)
-                val again = Decisions(whole, 1000, 1_000_000).again("still_blocked", changed, first.kept(), TIME)
+                val again = Decisions(whole, 1000, 1_000_000).again("still_blocked", changed, first.kept(), TIME)!!
                 again.record.getValue("inputs") shouldBe first.record.getValue("inputs")
                 again.verdicts shouldBe first.verdicts
             }

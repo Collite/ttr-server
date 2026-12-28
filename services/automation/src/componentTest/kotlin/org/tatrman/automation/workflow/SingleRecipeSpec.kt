@@ -37,7 +37,9 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.runner.PartsDoor
+import org.tatrman.automation.staging.BoundedStagingStore
 import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.automation.staging.StagingStore
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Files
@@ -60,7 +62,7 @@ class SingleRecipeSpec :
         val operator = realm.person("olga", listOf("hartland-ops"))
 
         lateinit var dir: Path
-        lateinit var staging: LocalStagingStore
+        lateinit var staging: StagingStore
         beforeEach {
             WorkflowRig.reset()
             staging = LocalStagingStore(Files.createTempDirectory("single-recipe"))
@@ -204,6 +206,19 @@ class SingleRecipeSpec :
             }
         }
 
+        "nothing of it is staged, so its verdicts may be more than a staged set may have" {
+            val rows = (1L..500L).map { listOf(it, it, "active") }
+            // Every write to it would be refused.
+            staging = BoundedStagingStore(LocalStagingStore(Files.createTempDirectory("single-recipe")), 1)
+            served(PartsDoor(BLOCKS to rows)) { b ->
+                val (run, result) = b.decided("still_blocked", "{}")
+                result.text("status") shouldBe "done"
+                b.rig.rows("SELECT count(*) FROM automation.verdict_rows WHERE run_id = ?", run) {
+                    it.getInt(1)
+                } shouldBe listOf(500)
+            }
+        }
+
         "an empty key with no candidate at all is done, with nothing decided" {
             served(PartsDoor(LINES to emptyList(), LIMITS to emptyList())) { b ->
                 val (_, result) = b.decided("line_fits", "{}")
@@ -333,10 +348,15 @@ class SingleRecipeSpec :
                 val (status, why) = b.why(door, run, """{ "block_id" : 2.0 }""")
                 withClue("$why") {
                     status shouldBe "200"
-                    why.keys shouldBe setOf("run", "step", "key", "route", "because", "explain")
+                    why.keys shouldBe setOf("run", "step", "key", "decisions", "refused", "explain")
                     why.text("run") to why.text("step") shouldBe ("$run" to "decide")
                     why.getValue("key") shouldBe json("""{"block_id": 2}""")
-                    why.text("route") to why.text("because") shouldBe ("not_active" to "the block is already removed")
+                    why.getValue("decisions") shouldBe
+                        json(
+                            """[{"recipe": "still_blocked", "candidate": {"block_id": 2}, "route": "not_active",
+                                "because": "the block is already removed", "values": {}}]""",
+                        )
+                    why.getValue("refused") shouldBe json("[]")
                     val table =
                         why
                             .getValue("explain")
@@ -372,7 +392,9 @@ class SingleRecipeSpec :
             served(door) { b ->
                 val (run, _) = b.decided("line_fits", """{"line_id": 2}""")
                 val (status, why) = b.why(door, run, """{"line_id": 2}""")
-                status to why.getValue("route") shouldBe ("200" to JsonNull)
+                status to why.getValue("decisions") shouldBe ("200" to json("[]"))
+                why.getValue("refused") shouldBe
+                    json("""[{"candidate": {"line_id": 2}, "reason": "missing_input", "names": ["low", "high"]}]""")
                 val ofWorkflow =
                     b.rig.runs
                         .request(caller, """{"workflow": "decide_line", "requestId": "two", "key": {"line": 2}}""")
@@ -380,6 +402,28 @@ class SingleRecipeSpec :
                 b.sealed(ofWorkflow)
                 val (_, there) = b.why(door, ofWorkflow, """{"line_id": 2}""", "verdict")
                 there.getValue("explain") shouldBe why.getValue("explain")
+            }
+        }
+
+        "why: where every matching row counts, each of them has its verdict, and the explanation is one" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 95000L, "active")))
+            served(door) { b ->
+                val (run, result) = b.decided("notify_block", """{"block_id": 1}""")
+                val (status, why) = b.why(door, run, """{"block_id": 1}""")
+                status shouldBe "200"
+                val verdicts = why.getValue("decisions").jsonArray.map { it.jsonObject }
+                verdicts.map { it.text("route") } shouldContainExactly listOf("desk", "warehouse", "export")
+                verdicts shouldBe result.getValue("decisions").jsonArray.map { JsonObject(it.jsonObject - "step") }
+                why
+                    .getValue("explain")
+                    .jsonObject
+                    .getValue("tables")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+                    .getValue("rows")
+                    .jsonArray
+                    .count { it.jsonObject.text("fired") == "true" } shouldBe 3
             }
         }
 
