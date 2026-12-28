@@ -33,7 +33,7 @@ class LedgerSchemaSpec :
                 exec(sql) { rs -> buildList { while (rs.next()) add(read(rs)) } } ?: emptyList()
             }
 
-        "Flyway applies V1–V26 on a clean database; a second migrate applies nothing" {
+        "Flyway applies V1–V27 on a clean database; a second migrate applies nothing" {
             LedgerTestDb.firstMigration shouldBe 27
             rows(
                 "SELECT version, success FROM automation.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank",
