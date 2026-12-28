@@ -2,6 +2,7 @@
 package org.tatrman.automation.api
 
 import com.sun.net.httpserver.HttpServer
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
@@ -40,8 +41,10 @@ import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.bundle.StudioChangePreviewAuthority
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
+import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.identity.TokenKind
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.net.InetSocketAddress
@@ -153,6 +156,76 @@ class PreviewRefreshSpec :
             }
         }
 
+        "who made the change needs no role to see and use the preview a service made, only to refresh it" {
+            ChangeLookup().use { lookup ->
+                val it = PreviewRefreshes(lookup)
+                testApplication {
+                    serve(it, realm)
+                    val answer = refresh(realm.service("studio", roles = listOf(PREVIEW_ROLE)), BRANCH)
+                    val id = answer.json()["bundle"]!!.jsonPrimitive.content
+                    val maya = realm.person("maya", emptyList())
+
+                    previews(maya) shouldBe listOf(id)
+                    val described = described(maya, id)
+                    described.status shouldBe HttpStatusCode.OK
+                    val manifest =
+                        described
+                            .json()
+                            .getValue("programs")
+                            .jsonArray
+                            .map { p -> p.jsonObject.getValue("manifest") }
+                            .first { m -> m != JsonNull }
+                            .jsonPrimitive.content
+                    client
+                        .get("$manifest?bundle=$id") { header(HttpHeaders.Authorization, "Bearer $maya") }
+                        .status shouldBe HttpStatusCode.OK
+                    // What a run on a preview goes through: it is given at the start and confirmed before the claim.
+                    val access = it.bundles.previewAccess(id, MAYA_CALLER)
+                    access.bundle.id shouldBe id
+                    access.confirm()
+
+                    val asked = lookup.questions.size
+                    val refused = refresh(maya, BRANCH)
+                    refused.status shouldBe HttpStatusCode.Forbidden
+                    refused.code() shouldBe "refresh-forbidden"
+                    lookup.questions.size shouldBe asked
+                    previews(maya) shouldBe listOf(id)
+                }
+            }
+        }
+
+        "nobody else learns of a preview: another person, a service, or its creator once the lookup refuses them" {
+            ChangeLookup().use { lookup ->
+                val it = PreviewRefreshes(lookup)
+                testApplication {
+                    serve(it, realm)
+                    // This service's token has the issuer and the subject of the person who made the change.
+                    val service = realm.service("maya", roles = listOf(PREVIEW_ROLE))
+                    val id = refresh(service, BRANCH).json()["bundle"]!!.jsonPrimitive.content
+                    val asked = lookup.questions.size
+                    for (other in listOf(service, realm.person("olga", emptyList()), previewToken("olga"))) {
+                        previews(other).shouldBeEmpty()
+                        described(other, id).status shouldBe HttpStatusCode.NotFound
+                    }
+                    val others = listOf(MAYA_CALLER.copy(kind = TokenKind.SERVICE), MAYA_CALLER.copy(sub = "sub-olga"))
+                    for (other in others) {
+                        shouldThrow<AutomationException> { it.bundles.previewAccess(id, other) }.code shouldBe
+                            ErrorCode.BUNDLE_UNKNOWN
+                    }
+                    lookup.questions.size shouldBe asked
+
+                    lookup.entitled = null
+                    val maya = realm.person("maya", emptyList())
+                    previews(maya).shouldBeEmpty()
+                    described(maya, id).status shouldBe HttpStatusCode.NotFound
+                    shouldThrow<AutomationException> { it.bundles.previewAccess(id, MAYA_CALLER) }.code shouldBe
+                        ErrorCode.BUNDLE_UNKNOWN
+                    // It was the lookup that refused, not a role: it was asked each time.
+                    lookup.questions.size shouldBe asked + 3
+                }
+            }
+        }
+
         "a service's refresh without a creator in the answer is refused, and nothing is published" {
             val nobody =
                 listOf(
@@ -209,6 +282,9 @@ private const val SERVED_ROLE = "operators"
 private const val BRANCH = "model/maya/1"
 private val MAYA = PreviewPerson(TestRealm.ISSUER, "sub-maya")
 private val MAYA_JSON = Json.encodeToJsonElement(PreviewPerson.serializer(), MAYA)
+
+/** The person who made the change, without any role. */
+private val MAYA_CALLER = Caller(MAYA.subject, "maya", emptySet(), TokenKind.PERSON, "unused", issuer = MAYA.issuer)
 
 /** The lookup as its owner describes it: a question with a person is answered for the creator only, one without for all. */
 private class ChangeLookup : AutoCloseable {
