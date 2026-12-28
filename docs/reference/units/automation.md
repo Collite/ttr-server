@@ -756,8 +756,9 @@ each with these attributes and no other; `<step>` is a name of the manifest:
 
 Every replica gives the engine the process files of a bundle before it serves the bundle; the same file is deployed once.
 
-A bundle that is already stored is checked too, whenever it is loaded. If it is refused, the service starts and does not serve it,
-and a run that was started with it tries its step until its deadline and ends as failed.
+A bundle that is already stored is checked too, whenever it is loaded. If it is refused, the service starts and does not serve it. A
+run that was started with it tries its step until its deadline and ends as failed, unless the engine refuses the definition of the
+run too.
 
 The engine asks the same two checks of every definition it reads, also of one that is stored in its tables. If it refuses the
 definition of a run, that run goes no further, and its deadline does not end it. The service cannot end it either; an operator does,

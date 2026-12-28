@@ -261,8 +261,8 @@ internal class WorkflowFileCheck private constructor(
             val key = checkNotNull(piece.manifest.workflow).bpmn.processKey
             val check = WorkflowFileCheck(checkNotNull(piece.bpmn), file, key, piece.stepsOf)
             val digits = key.removePrefix("wf_${piece.name}_")
-            // The key stands in the file, and the name in the key.
-            val named = NAME.matches(piece.name) && DIGITS.matches(digits)
+            // The key stands in the file, and the name in the key. Without its beginning the key would be taken for digits.
+            val named = NAME.matches(piece.name) && digits != key && DIGITS.matches(digits)
             return check.nameProblem()
                 ?: "the key of its process is not one of the workflow ${piece.name}".takeUnless { named }
                 ?: check.roundProblem() ?: check.formProblem() ?: check.digitsProblem()

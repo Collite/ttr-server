@@ -530,6 +530,30 @@ class WorkflowFileSpec :
             }
         }
 
+        "a key of another form is refused with the manifest and without it, though its digits are the file's" {
+            for (bare in listOf(
+                "",
+                "wf_",
+                "wf__",
+                "trailing_loop_",
+                "WF_trailing_loop_",
+                "wf_trailing_loop",
+                "wf_1_",
+            )) {
+                val dir = WorkflowBundles.compiled()
+                val file = written().replace(key, bare + "0".repeat(12))
+                val own = WorkflowBundles.keyOf(bare + "0".repeat(12), file)
+                dir.editBpmn(loop) { written().replace(key, own) }
+                dir.resolve(manifest(loop)).let { it.writeText(it.readText().replace(key, own)) }
+                withClue(own) {
+                    WorkflowFileCheck.problem(written().replace(key, own), "file") shouldBe
+                        "the key of file is not one of a workflow"
+                    findings(dir) shouldBe
+                        listOf("bundle trailing_loop: the key of its process is not one of the workflow trailing_loop")
+                }
+            }
+        }
+
         "refused: a workflow whose name is none, though its key has it too" {
             val dir = WorkflowBundles.compiled()
             dir.resolve("automation/answer_only").moveTo(dir.resolve("automation/answer only"))
