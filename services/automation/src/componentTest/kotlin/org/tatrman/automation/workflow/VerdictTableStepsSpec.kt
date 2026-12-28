@@ -417,8 +417,16 @@ class VerdictTableStepsSpec :
             val blocks = (1L..1000L).map { listOf(it, 10L, "active", true) }
             losingTheEnd {
                 served(PartsDoor(STOCK_BLOCKS to blocks, MISSING to emptyList())) { b, door ->
+                    val started = System.nanoTime()
+
+                    fun since() = (System.nanoTime() - started) / 1_000_000
+                    door.onWrite = {
+                        println("a thousand candidates: ${it.rows.rowsCount} rows sent at ${since()} ms")
+                    }
+                    door.onWritten = { println("a thousand candidates: answered at ${since()} ms") }
                     val run = b.ask("decide_blocks", """{"order": 10}""")
                     b.ended(run, Duration.ofSeconds(90)).text("status") shouldBe "done"
+                    println("a thousand candidates: the run ended at ${since()} ms")
                     door.requests.size shouldBe 2
                     rows(run, "release_stock_block").size shouldBe 1000
                 }

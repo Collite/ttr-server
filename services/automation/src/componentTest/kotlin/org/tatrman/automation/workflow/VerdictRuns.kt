@@ -169,6 +169,13 @@ private class VerdictReads(
                     ).let { it as? UnparseResult.Success ?: error("$it") }
             val table =
                 LedgerTestDb.ready().getDataSource().connection.use { c ->
+                    // The search path of the connection, as worker-postgres sets it.
+                    c.autoCommit = false
+                    c.createStatement().use {
+                        it.execute(
+                            "SET LOCAL search_path = \"${VerdictRuns.SCHEMA}\", pg_catalog",
+                        )
+                    }
                     c.prepareStatement(physical.output).use { statement ->
                         physical.parameters.forEachIndexed { i, p -> statement.setString(i + 1, p.value.stringValue) }
                         statement.executeQuery().use { rs ->

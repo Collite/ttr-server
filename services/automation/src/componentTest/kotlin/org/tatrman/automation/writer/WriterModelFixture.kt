@@ -101,7 +101,7 @@ fun writerModelHandle(bundle: Bundle): SnapshotModelHandle {
     }
     return SnapshotModelHandle.from(
         snapshot.build(),
-        placedPackages = setOf("hartland.automation.generated"),
+        placedPackages = setOf("hartland.automation.generated", "automation.generated"),
         placedEntities = setOf("obligation", "state_history", "approvals"),
     )
 }
