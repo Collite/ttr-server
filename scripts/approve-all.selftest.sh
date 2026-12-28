@@ -82,7 +82,91 @@ set -e
 [ "$(wc -l <"$FAKE_LOG" | tr -d ' ')" = 1 ] || fail "404: expected one POST before stopping"
 grep -q 'AUTOMATION_DEV_ROUTES=true is needed' <<<"$out" || fail "404: reason: $out"
 
-# 4. Without URL/token (and not a dry run from a file) it refuses with exit 2 and sends nothing.
+# 4. `workflows`: each approval once over all deployments, on the fingerprint its kind is judged by, after the bodies of
+# the old arrays. What is not served as it is named is never a body: it is listed and the exit is 1, dry run or not.
+jq '. + {workflows: [
+  {deployment: "release", workflow: "release", asks: [
+    {objectKind: "workflow", object: "release", kind: "workflow", fingerprint: "w1"},
+    {objectKind: "workflow", object: "release", kind: "values", fingerprint: "w2"},
+    {objectKind: "recipe", object: "check", kind: "recipe", fingerprint: "c1"},
+    {objectKind: "recipe", object: "check", kind: "values", fingerprint: "c2"},
+    {objectKind: "rule_set", object: "who", kind: "rule_set", fingerprint: "r1"},
+    {objectKind: "context", object: "history", kind: "context", fingerprint: "h1"},
+    {objectKind: "deployment", object: "release", kind: "deployment", fingerprint: "e1"}]},
+  {deployment: "check", recipe: "check", asks: [
+    {objectKind: "recipe", object: "check", kind: "recipe", fingerprint: "c1"},
+    {objectKind: "recipe", object: "check", kind: "values", fingerprint: "c2"},
+    {objectKind: "deployment", object: "check", kind: "deployment", fingerprint: "e2"}]}]}' \
+  "$work/descriptor.json" >"$work/workflows.json"
+cat >"$work/expected" <<'EOF'
+{"objectKind":"workflow","object":"release","kind":"workflow","fps":{"text":"w1"},"note":"seed"}
+{"objectKind":"workflow","object":"release","kind":"values","fps":{"values":"w2"},"note":"seed"}
+{"objectKind":"recipe","object":"check","kind":"recipe","fps":{"text":"c1"},"note":"seed"}
+{"objectKind":"recipe","object":"check","kind":"values","fps":{"values":"c2"},"note":"seed"}
+{"objectKind":"rule_set","object":"who","kind":"rule_set","fps":{"fp":"r1"},"note":"seed"}
+{"objectKind":"context","object":"history","kind":"context","fps":{"fp":"h1"},"note":"seed"}
+{"objectKind":"deployment","object":"release","kind":"deployment","fps":{"fp":"e1"},"note":"seed"}
+{"objectKind":"deployment","object":"check","kind":"deployment","fps":{"fp":"e2"},"note":"seed"}
+EOF
+both=$(bash "$script" --dry-run --descriptor "$work/workflows.json" --note seed)
+[ "$both" = "$dry"$'\n'"$(cat "$work/expected")" ] || fail "workflows: bodies: $both"
+
+jq '.workflows[].asks += [{objectKind: "recipe", object: "gone", kind: "recipe", fingerprint: "g1", served: false}]' \
+  "$work/workflows.json" >"$work/unserved.json"
+set +e
+out=$(bash "$script" --dry-run --descriptor "$work/unserved.json" --note seed 2>"$work/err")
+rc=$?
+set -e
+[ "$rc" = 1 ] || fail "not served, dry run: expected exit 1, got $rc"
+[ "$out" = "$both" ] || fail "not served, dry run: bodies: $out"
+[ "$(grep -c 'recipe gone (recipe): not served' "$work/err")" = 1 ] || fail "not served, dry run: $(cat "$work/err")"
+
+: >"$FAKE_LOG"
+set +e
+out=$(FAKE_STATUS=201 FAKE_DESCRIPTOR="$work/unserved.json" PATH="$work/bin:$PATH" bash "$script" --note seed 2>&1)
+rc=$?
+set -e
+[ "$rc" = 1 ] || fail "not served: expected exit 1, got $rc: $out"
+[ "$(cat "$FAKE_LOG")" = "$both" ] || fail "not served: sent: $(cat "$FAKE_LOG")"
+grep -q 'approve-all: 13 approved, 1 refused' <<<"$out" || fail "not served: summary: $out"
+[ "$(grep -c '^  recipe gone (recipe): not served' <<<"$out")" = 1 ] || fail "not served: listed once: $out"
+
+# Only the refusals of the service end the run early; what is not served is listed before the first of them.
+: >"$FAKE_LOG"
+set +e
+out=$(FAKE_STATUS=403 FAKE_DESCRIPTOR="$work/unserved.json" PATH="$work/bin:$PATH" bash "$script" 2>&1)
+rc=$?
+set -e
+[ "$rc" = 1 ] || fail "403: expected exit 1, got $rc"
+[ "$(wc -l <"$FAKE_LOG" | tr -d ' ')" = 1 ] || fail "403: expected one POST before stopping"
+grep -q '^  recipe gone (recipe): not served' <<<"$out" || fail "403: what is not served is not listed: $out"
+
+# 5. The old arrays empty: `workflows` alone is approved; of nothing but unserved pieces no body, and exit 1.
+jq '. + {recipes: [], programs: [], deployments: []}' "$work/workflows.json" >"$work/new.json"
+only=$(bash "$script" --dry-run --descriptor "$work/new.json" --note seed)
+[ "$only" = "$(cat "$work/expected")" ] || fail "workflows alone: bodies: $only"
+
+jq '.workflows = [{deployment: "d", workflow: "gone", asks: [
+  {objectKind: "recipe", object: "gone", kind: "recipe", served: false}]}]' \
+  "$work/new.json" >"$work/nothing.json"
+for args in "" "--dry-run"; do
+  : >"$FAKE_LOG"
+  set +e
+  # shellcheck disable=SC2086 # no argument at all when empty
+  out=$(FAKE_DESCRIPTOR="$work/nothing.json" PATH="$work/bin:$PATH" bash "$script" $args 2>&1)
+  rc=$?
+  set -e
+  [ "$rc" = 1 ] || fail "only unserved $args: expected exit 1, got $rc: $out"
+  [ ! -s "$FAKE_LOG" ] || fail "only unserved $args: sent: $(cat "$FAKE_LOG")"
+  grep -q 'recipe gone (recipe): not served' <<<"$out" || fail "only unserved $args: not listed: $out"
+  if grep -q 'nothing is served' <<<"$out"; then fail "only unserved $args: $out"; fi
+done
+
+out=$(jq '.workflows = []' "$work/new.json" | bash "$script" --dry-run --descriptor /dev/stdin) ||
+  fail "nothing served: expected exit 0"
+[ "$out" = "approve-all: nothing is served" ] || fail "nothing served: $out"
+
+# 6. Without URL/token (and not a dry run from a file) it refuses with exit 2 and sends nothing.
 set +e
 AUTOMATION_URL="" AUTOMATION_TOKEN="" PATH="$work/bin:$PATH" bash "$script" >/dev/null 2>&1
 rc=$?
