@@ -91,7 +91,8 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/operations/{operation}/call` | Perform one operation of the model that writes, outside any workflow: `{args, requestId}`. See [A direct call](#a-direct-call). |
 | POST | `/automation/raw/procedure` | Call a procedure that no model names: `{world, connection, procedure, args, outs?, code?, returns?, onError?, idempotency?, requestId}`. Not there with `raw.enabled = false`. |
 
-A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used.
+A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used. The run of a direct call is
+[its caller's alone](#a-direct-call).
 
 A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query` or a `procedure` that writes, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
 
@@ -624,6 +625,14 @@ is read and cancelled at `/automation/requests/{runId}`, and its result has `cal
   the operation's declared response, or the `outs` of a raw call. After any other effect they are in the protocol only.
 - **Without an effect.** `effect` is not there when nothing could be sent. The `200` does not say why: the reason is in `failure` of the
   result at `/automation/requests/{runId}`.
+
+**Whose run it is.** The caller's that made it: the same client and the same principal, a person or the client itself. Only that caller
+reads and cancels it, by the run id or by the request id. To everybody else, also to another person of the same client, it is
+`404 request_unknown`, like an id that nobody has used. An operator reads its [protocol](#the-protocol-of-a-workflow-run), as of every run.
+
+The principal is a name: a person's user name in the realm, or the client id of a client's own token. So a person whose user name is the
+id of the client they sign in through counts as that client. And a person who is renamed in the realm no longer finds the runs of the
+former name; whoever has that name next does. A grant goes by the name too.
 
 **The request id** is one per client over these routes and `/automation/requests`. The same id with the same content is the same run, and
 nothing is sent again. Another content, another route or another person is `409 request_id_conflict`. The content of a raw call is
