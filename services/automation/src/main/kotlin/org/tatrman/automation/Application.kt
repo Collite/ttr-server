@@ -32,6 +32,7 @@ import org.tatrman.automation.bundle.MetadataHandshake
 import org.tatrman.automation.bundle.StudioChangePreviewAuthority
 import org.tatrman.automation.bundle.previewCaContext
 import org.tatrman.automation.config.AutomationConfig
+import org.tatrman.automation.config.VerdictSink
 import org.tatrman.automation.engine.DeploymentDefinitions
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AuthorMap
@@ -49,6 +50,8 @@ import org.tatrman.automation.api.requestRoutes
 import org.tatrman.automation.workflow.Admission
 import org.tatrman.automation.workflow.AdmissionRefusals
 import org.tatrman.automation.workflow.CallDefaults
+import org.tatrman.automation.workflow.DecideStep
+import org.tatrman.automation.workflow.Decisions
 import org.tatrman.automation.workflow.Performers
 import org.tatrman.automation.workflow.QueryCall
 import org.tatrman.automation.workflow.ServedAdmission
@@ -264,6 +267,15 @@ fun Application.module(
                 automation.query.maxLimit,
             ),
             CallDefaults(automation.calls.defaultRetry, automation.workflow.longestStep),
+            if (automation.verdictSink == VerdictSink.DIRECT) {
+                DecideStep(
+                    Decisions(door, automation.query.maxLimit, automation.staging.maxOutputBytes),
+                    staging,
+                    automation.workflow.longestStep,
+                )
+            } else {
+                null
+            },
         )
     val workflows = workflowsOf(bundles, performers)
     // It stops the start when the database does not suit it.
@@ -297,7 +309,13 @@ fun Application.module(
     val served = { bundles.served }
     val admission = admissionOf(ServedAdmission(served, performers, ledgerBundles, callers))
     val workflowRuns =
-        WorkflowRuns(admission, workflowEngine, db.getDataSource(), automation.workflow.defaultDeadline)
+        WorkflowRuns(
+            admission,
+            workflowEngine,
+            db.getDataSource(),
+            automation.workflow.defaultDeadline,
+            automation.version,
+        )
     val refusals = AdmissionRefusals(db.getDataSource())
     val protocolHistory = Duration.ofDays(automation.retention.protocolDays)
     val queryStep =

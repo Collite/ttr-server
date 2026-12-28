@@ -108,6 +108,8 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
   value: {{ required "automation: staging.bucket is required for seaweed" .Values.staging.bucket | quote }}
 {{- end }}
 {{- end }}
+- name: AUTOMATION_VERDICTS_SINK
+  value: {{ .Values.verdicts.sink | quote }}
 - name: AUTOMATION_PAUSED
   value: {{ .Values.paused | quote }}
 {{- with .Values.ops.pauseRoles }}

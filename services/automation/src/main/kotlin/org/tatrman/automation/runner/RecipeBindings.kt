@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import java.time.format.DateTimeFormatter
+import org.tatrman.automation.bundle.ManifestParameter
 import org.tatrman.automation.bundle.ManifestRecipe
 import org.tatrman.automation.bundle.ManifestDerive
 import java.math.BigDecimal
@@ -29,7 +31,7 @@ object RecipeBindings {
                         overrides[p.name]?.also { require(it.type == p.type) { "override type differs for ${p.name}" } }
                             ?: BoundValue(
                                 p.type,
-                                literal(p.type, requireNotNull(p.value) { "parameter ${p.name} has no value" }),
+                                read(p),
                             )
                     )
                 }.toMutableMap()
@@ -155,6 +157,12 @@ object RecipeBindings {
             null
         }
 
+    /** A refusal names the parameter and never its value; what a reader below says of it holds the value. */
+    private fun read(p: ManifestParameter): Any =
+        p.value?.let { runCatching { literal(p.type, it) }.getOrNull() }
+            ?: throw IllegalArgumentException("the parameter ${p.name} cannot be read as ${p.type}")
+
+    /** As the compiler writes it: a text as it is, a time with a zone or without one, which is then UTC. */
     private fun literal(
         type: String,
         value: String,
@@ -165,10 +173,14 @@ object RecipeBindings {
             "float", "double" -> value.toDouble()
             "bool", "boolean" -> value.toBooleanStrict()
             "date" -> LocalDate.parse(value.removeSurrounding("\""))
-            "datetime", "timestamp" -> Instant.parse(value.removeSurrounding("\""))
-            "text", "varchar" ->
-                kotlinx.serialization.json.Json
-                    .decodeFromString<String>(value)
+            "datetime", "timestamp" -> instant(value.removeSurrounding("\""))
+            "text", "varchar" -> value
             else -> error("unsupported recipe parameter type $type")
+        }
+
+    private fun instant(value: String): Instant =
+        when (val time = DateTimeFormatter.ISO_DATE_TIME.parseBest(value, OffsetDateTime::from, LocalDateTime::from)) {
+            is OffsetDateTime -> time.toInstant()
+            else -> LocalDateTime.from(time).toInstant(ZoneOffset.UTC)
         }
 }

@@ -30,13 +30,33 @@ internal object NeededApprovals {
         pieces: Map<String, LoadedPiece>,
     ): List<NeededApproval> {
         val asked = linkedSetOf<NeededApproval>()
+        walk(piece, pieces, { asked += it }, {})
+        return asked.toList()
+    }
+
+    /** What a run of [piece] uses and nobody is asked about by itself. */
+    fun covered(
+        piece: LoadedPiece,
+        pieces: Map<String, LoadedPiece>,
+    ): List<PieceUse> {
+        val covered = linkedSetOf<PieceUse>()
+        walk(piece, pieces, {}, { covered += it })
+        return covered.toList()
+    }
+
+    private fun walk(
+        piece: LoadedPiece,
+        pieces: Map<String, LoadedPiece>,
+        asked: (NeededApproval) -> Unit,
+        covered: (PieceUse) -> Unit,
+    ) {
         val reached = mutableSetOf<String>()
 
         fun walk(at: LoadedPiece) {
             if (!reached.add(at.name)) return
             val fingerprints = at.manifest.fingerprints
-            asked += NeededApproval(at.manifest.kind, at.name, fingerprints.text)
-            asked += NeededApproval("values", at.name, fingerprints.values)
+            asked(NeededApproval(at.manifest.kind, at.name, fingerprints.text))
+            asked(NeededApproval("values", at.name, fingerprints.values))
             for (use in at.manifest.uses + at.steps.flatMap(::named)) {
                 when (use.kind) {
                     PieceManifest.WORKFLOW, PieceManifest.RECIPE -> {
@@ -45,17 +65,17 @@ internal object NeededApprovals {
                                 it.manifest.kind == use.kind && it.manifest.fingerprints.text == use.fingerprint
                             }
                         if (served == null) {
-                            asked += NeededApproval(use.kind, use.name, use.fingerprint, served = false)
+                            asked(NeededApproval(use.kind, use.name, use.fingerprint, served = false))
                         } else {
                             walk(served)
                         }
                     }
-                    !in COVERED -> asked += NeededApproval(use.kind, use.name, use.fingerprint)
+                    in COVERED -> covered(use)
+                    else -> asked(NeededApproval(use.kind, use.name, use.fingerprint))
                 }
             }
         }
         walk(piece)
-        return asked.toList()
     }
 
     /** Everything that must be approved for a run of [deployment]: its workflow or recipe as in [of], and itself. */

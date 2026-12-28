@@ -11,9 +11,12 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.runner.BoundValue
+import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.JdbcTables
+import org.tatrman.automation.runner.bindable
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.DriverManager
@@ -60,7 +63,7 @@ internal enum class ValueType(
         return try {
             when (this) {
                 INTEGER -> BigDecimal(content).longValueExact()
-                NUMBER -> decimal(content)
+                NUMBER -> BigDecimal(content).bindable("it")
                 FLOAT -> float(content)
                 BOOLEAN -> value.boolean
                 TEXT -> content
@@ -74,15 +77,6 @@ internal enum class ValueType(
         }
     }
 
-    /** The database's driver binds a number with more digits as a null, without a word. */
-    private fun decimal(content: String): BigDecimal {
-        val number = BigDecimal(content).let { if (it.scale() < 0) it.setScale(0) else it }
-        if (maxOf(number.precision(), number.scale()) > MAX_DIGITS) {
-            throw ValueException("it has more than $MAX_DIGITS digits", FailureCode.OWN)
-        }
-        return number
-    }
-
     /** The nearest one. Beyond the largest there is none, and the conversion would say infinity. */
     private fun float(content: String): Double =
         content.toDouble().also {
@@ -92,8 +86,6 @@ internal enum class ValueType(
         }
 
     companion object {
-        private const val MAX_DIGITS = 38
-
         /**
          * Null for a schema that is not one of a single value. With [floats], a number that does not say how many digits
          * it has is a float.
@@ -201,28 +193,13 @@ internal object RunValues {
     private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 }
 
-/**
- * One value from one expression. The SQL is the compiler's and runs as it is; each evaluation has a database of its own,
- * in memory, that reaches no file and loads no extension.
- */
-internal object Expressions {
-    fun evaluate(
-        expression: String,
-        inputs: Map<String, BoundValue>,
+/** A value of the database as JSON has it. */
+internal object Values {
+    /** [giver] is who gave it, for the message about a value that no text has. */
+    fun json(
+        value: Any?,
+        giver: String = "it",
     ): JsonElement =
-        DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD).use { c ->
-            c.createStatement().use { st -> CLOSED.forEach(st::execute) }
-            val answer =
-                try {
-                    JdbcTables.query(c, "SELECT $expression", inputs)
-                } catch (e: SQLException) {
-                    // Behind an empty line the database repeats the statement.
-                    throw ValueException(e.message.orEmpty().substringBefore("\n\n"), FailureCode.OWN)
-                }
-            json(answer.rows.single().single())
-        }
-
-    private fun json(value: Any?): JsonElement =
         when (value) {
             null -> JsonNull
             is Boolean -> JsonPrimitive(value)
@@ -233,21 +210,35 @@ internal object Expressions {
                 if (value.isFinite()) {
                     JsonPrimitive(value)
                 } else {
-                    throw ValueException("the expression gives $value, which is no number", FailureCode.OWN)
+                    throw ValueException("$giver gives $value, which is no number", FailureCode.OWN)
                 }
             is LocalDate -> JsonPrimitive(value.toString())
             is LocalDateTime -> JsonPrimitive(value.toInstant(ZoneOffset.UTC).toString())
-            is String -> JsonPrimitive(value)
-            else -> throw ValueException("the expression gives a value of a type that no text has", FailureCode.OWN)
+            is String -> JsonPrimitive(value.filter { it != NUL })
+            else -> throw ValueException("$giver gives a value of a type that no text has", FailureCode.OWN)
+        }
+}
+
+/**
+ * One value from one expression. The SQL is the compiler's and runs as it is; each evaluation has a database of its own,
+ * in memory, that reaches no file and loads no extension.
+ */
+internal object Expressions {
+    fun evaluate(
+        expression: String,
+        inputs: Map<String, BoundValue>,
+    ): JsonElement =
+        DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD).use { c ->
+            c.createStatement().use { st -> DuckDb.CLOSED.forEach(st::execute) }
+            val answer =
+                try {
+                    JdbcTables.query(c, "SELECT $expression", inputs)
+                } catch (e: SQLException) {
+                    // Behind an empty line the database repeats the statement.
+                    throw ValueException(e.message.orEmpty().substringBefore("\n\n"), FailureCode.OWN)
+                }
+            Values.json(answer.rows.single().single(), "the expression")
         }
 
     private val ONE_THREAD = Properties().apply { setProperty("threads", "1") }
-    private val CLOSED =
-        listOf(
-            "SET TimeZone = 'UTC'",
-            "SET autoinstall_known_extensions = false",
-            "SET autoload_known_extensions = false",
-            "SET enable_external_access = false",
-            "SET lock_configuration = true",
-        )
 }

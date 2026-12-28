@@ -1,0 +1,33 @@
+// What the workflows that only decide take and answer, and the read that hands a set on.
+package hartland.automation
+import hartland.queries.*
+model automation
+
+def schema block_asked { columns: [def column block { type: int }] }
+def schema line_asked  { columns: [def column line { type: int }] }
+def schema order_asked { columns: [def column order { type: int }] }
+def schema order_seen  { columns: [def column order { type: int }] }
+def schema block_seen  { columns: [def column block { type: int }] }
+def schema block_decided {
+    columns: [
+        def column route { type: text, optional: true },
+        def column because { type: text, optional: true }
+    ]
+}
+def schema payment_decided {
+    columns: [
+        def column route { type: text, optional: true },
+        def column because { type: text, optional: true },
+        def column owed { type: decimal, optional: true }
+    ]
+}
+def schema missing_lines {
+    columns: [def column block_id { type: int }, def column short_quantity { type: int }]
+}
+def operation read_missing_lines {
+    kind: query,
+    write: false,
+    request: order_key,
+    response: missing_lines,
+    query: active_order_blocks
+}

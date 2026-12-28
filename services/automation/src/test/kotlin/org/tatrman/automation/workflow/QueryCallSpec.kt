@@ -376,7 +376,7 @@ class QueryCallSpec :
             door.asked.size shouldBe 1
             val long = mapOf("order_number" to BoundValue("decimal", BigDecimal("12345678901234567.89")))
             send(door, 7, inputs = long).message() shouldBe
-                "the step blocks: the argument order_number, 12345678901234567.89, has more digits than a query can be given"
+                "the step blocks: the argument order_number has more digits than a query can be given"
             door.asked.size shouldBe 1
         }
     })

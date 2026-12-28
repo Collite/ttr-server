@@ -562,7 +562,7 @@ private fun Path.recipe(name: String): Path {
         """{"schemaVersion":5,"kind":"recipe","ttrpVersion":2,"name":"$name",
         "fingerprints":{"text":"sha256:a","values":"sha256:b","labels":"sha256:c"},"uses":[],"tests":[],
         "files":[{"path":"islands/a.sql","sha256":"${Fingerprints.sha256("SELECT 1")}"}],
-        "recipe":{"anything":"at all"}}""",
+        "islands":[],"recipe":{"roles":{},"decision":{}}}""",
     )
     return bundle
 }

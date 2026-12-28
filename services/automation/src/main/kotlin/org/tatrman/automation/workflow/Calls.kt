@@ -28,10 +28,12 @@ data class CallDefaults(
     val timeout: Duration = Duration.ofSeconds(120),
 )
 
-/** What the service carries out: values, and calls whose operation is a query. */
+/** What the service carries out: values, calls whose operation is a query, and decisions. */
 class ServicePerformers(
     private val queries: QueryCall,
     private val defaults: CallDefaults,
+    /** Null where the verdicts go to a place this version does not write to. */
+    private val decide: DecideStep? = null,
 ) : Performers by ValuePerformers {
     override fun within(bundle: Bundle): Performers = InBundle(bundle)
 
@@ -40,7 +42,13 @@ class ServicePerformers(
         private val bundle: Bundle,
     ) : Performers by ValuePerformers {
         override fun of(kind: String): Performer =
-            if (kind == WorkflowStep.CALL) Performer(::call) else ValuePerformers.of(kind)
+            when (kind) {
+                WorkflowStep.CALL -> Performer(::call)
+                WorkflowStep.DECIDE ->
+                    decide?.let { d -> Performer { piece, step, call -> d.perform(bundle, piece, step, call) } }
+                        ?: ValuePerformers.of(kind)
+                else -> ValuePerformers.of(kind)
+            }
 
         override fun counts(kind: String) = kind == WorkflowStep.CALL
 
@@ -48,6 +56,11 @@ class ServicePerformers(
             piece: LoadedPiece,
             step: WorkflowStep,
         ): String? {
+            if (step.kind ==
+                WorkflowStep.DECIDE
+            ) {
+                return if (decide == null) NO_SINK else decide.lacks(bundle, piece, step)
+            }
             if (step.kind != WorkflowStep.CALL) return ValuePerformers.lacks(piece, step)
             val operation = bundle.operation(step.operation)
             val kind = operation?.operationKind
@@ -101,6 +114,7 @@ class ServicePerformers(
 
     private companion object {
         const val QUERY = "query"
+        const val NO_SINK = "its verdicts would be written through the door (verdicts.sink), which cannot be done yet"
 
         /** The tag a value of each type travels under at the door. */
         fun argument(

@@ -1,0 +1,317 @@
+{
+  "schemaVersion": 5,
+  "kind": "recipe",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "missing_given",
+  "fingerprints": {
+    "text": "sha256:c933dc5c9fc056a65e7b9184d6d5103d30c94c4cc38fb6b36ee4c2b461230202",
+    "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+    "labels": "sha256:c5985d4819d01c27144228b6f91efd7151c6400f12fd6860a81e45070da767fc"
+  },
+  "uses": [
+    {
+      "kind": "rule_set",
+      "name": "goods_not_in_stock",
+      "fingerprint": "sha256:4c8cc55010ba35de25c300cfb54317d3b87b8054a10b816eb82df1e72fd300b7"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "sha256:84eae31e02f38d6ca992ec118de1ff805177dd9c4ca0e3e8c41152b38a6cd23e"
+    },
+    {
+      "path": "catalog/missing_given.ttrm",
+      "sha256": "sha256:8ba8935da0b7b1f4c635efc690ec426ab2d73c5651e11fd56d1035068921261d"
+    },
+    {
+      "path": "catalog/missing_given_verdict.ttrm",
+      "sha256": "sha256:8a1e892561ee4120f672205b2a3ddf917b4c9104a8370dd2e0128e8b80dc87e7"
+    },
+    {
+      "path": "islands/blocks.blocks.sql",
+      "sha256": "sha256:7d84168b7cf1f2b56233ea53be2014a550bed37d888126d0ae7d7ca0f3c31023"
+    },
+    {
+      "path": "islands/verdict.verdict.duckdb.sql",
+      "sha256": "sha256:432cf718318f4b0ac43a5545bca7eecdb5db002a6b604a4371a54d7519a9635e"
+    },
+    {
+      "path": "parts/p_bad63bb0.sql",
+      "sha256": "sha256:7d84168b7cf1f2b56233ea53be2014a550bed37d888126d0ae7d7ca0f3c31023"
+    }
+  ],
+  "tests": [],
+  "program": "missing_given.ttrp",
+  "islands": [
+    {
+      "name": "blocks",
+      "engine": "erp",
+      "executor": "native",
+      "invocation": "sql-text",
+      "file": "islands/blocks.blocks.sql",
+      "sha256": "sha256:7d84168b7cf1f2b56233ea53be2014a550bed37d888126d0ae7d7ca0f3c31023",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "blocks",
+          "file": "islands/blocks.blocks.sql",
+          "sha256": "sha256:7d84168b7cf1f2b56233ea53be2014a550bed37d888126d0ae7d7ca0f3c31023",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "substitute_agreed",
+              "type": "bool"
+            }
+          ],
+          "keyed": true,
+          "storage": "erp_db"
+        }
+      ],
+      "schema": "er"
+    },
+    {
+      "name": "verdict",
+      "engine": "duckdb",
+      "executor": "native",
+      "invocation": "duckdb",
+      "file": "islands/verdict.verdict.duckdb.sql",
+      "sha256": "sha256:432cf718318f4b0ac43a5545bca7eecdb5db002a6b604a4371a54d7519a9635e",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "verdict",
+          "file": "islands/verdict.verdict.duckdb.sql",
+          "sha256": "sha256:432cf718318f4b0ac43a5545bca7eecdb5db002a6b604a4371a54d7519a9635e",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "route",
+              "type": "text"
+            },
+            {
+              "name": "because",
+              "type": "text"
+            },
+            {
+              "name": "lines_missing",
+              "type": "int"
+            },
+            {
+              "name": "pieces_short",
+              "type": "int"
+            },
+            {
+              "name": "ttr_refused",
+              "type": "text"
+            },
+            {
+              "name": "ttr_refused_names",
+              "type": "text"
+            },
+            {
+              "name": "ttr_explain",
+              "type": "text"
+            }
+          ],
+          "keyed": true,
+          "combine": {
+            "file": "islands/verdict.verdict.duckdb.sql",
+            "sha256": "sha256:432cf718318f4b0ac43a5545bca7eecdb5db002a6b604a4371a54d7519a9635e",
+            "parts": [
+              "p_bad63bb0"
+            ],
+            "params": [],
+            "engine": "duckdb",
+            "dialect": "duckdb",
+            "contexts": [
+              "missing"
+            ]
+          }
+        }
+      ],
+      "schema": "db"
+    }
+  ],
+  "transfers": [],
+  "waves": [
+    [
+      "blocks",
+      "missing"
+    ],
+    [
+      "verdict"
+    ]
+  ],
+  "connections": [
+    "TTR_CONN_ERP"
+  ],
+  "displays": [],
+  "rejectSites": [],
+  "recipe": {
+    "name": "missing_given",
+    "key": [
+      "order_block.block_id"
+    ],
+    "asOf": "now",
+    "parameters": [],
+    "bindings": [
+      {
+        "name": "as_of",
+        "type": "datetime",
+        "source": "run"
+      }
+    ],
+    "roles": {
+      "candidates": "blocks",
+      "contexts": [
+        {
+          "name": "missing",
+          "class": "per-candidate",
+          "kind": "given"
+        }
+      ],
+      "decision": "verdict",
+      "routes": [
+        {
+          "name": "release",
+          "detail": [],
+          "turnFed": false
+        },
+        {
+          "name": "hand_over",
+          "detail": [],
+          "turnFed": false
+        }
+      ]
+    },
+    "kinds": [
+      "given",
+      "sql"
+    ],
+    "mode": "per-candidate",
+    "windows": [],
+    "verdictSchema": {
+      "entity": "missing_given_verdict",
+      "columns": [
+        {
+          "name": "run",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
+        },
+        {
+          "name": "block_id",
+          "type": "int"
+        },
+        {
+          "name": "route",
+          "type": "text"
+        },
+        {
+          "name": "verdict_reason",
+          "type": "text"
+        },
+        {
+          "name": "parameters_fp",
+          "type": "text"
+        },
+        {
+          "name": "run_as",
+          "type": "text"
+        },
+        {
+          "name": "written_at",
+          "type": "timestamp"
+        },
+        {
+          "name": "lines_missing",
+          "type": "int"
+        },
+        {
+          "name": "pieces_short",
+          "type": "int"
+        }
+      ],
+      "detail": "missing_given_verdict_detail",
+      "current": "missing_given_verdict_current"
+    },
+    "objectsRead": [
+      "er.entity.customer_order",
+      "er.entity.order_block"
+    ],
+    "fingerprints": {
+      "text": "sha256:c933dc5c9fc056a65e7b9184d6d5103d30c94c4cc38fb6b36ee4c2b461230202",
+      "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+      "labels": "sha256:c5985d4819d01c27144228b6f91efd7151c6400f12fd6860a81e45070da767fc"
+    },
+    "protocol": "always",
+    "parts": [
+      {
+        "name": "p_bad63bb0",
+        "storage": "erp_db",
+        "engine": "erp",
+        "file": "parts/p_bad63bb0.sql",
+        "sha256": "sha256:7d84168b7cf1f2b56233ea53be2014a550bed37d888126d0ae7d7ca0f3c31023",
+        "columns": [
+          {
+            "name": "block_id",
+            "type": "int"
+          },
+          {
+            "name": "substitute_agreed",
+            "type": "bool"
+          }
+        ],
+        "params": [],
+        "keyed": true
+      }
+    ],
+    "decision": {
+      "ruleSets": [
+        {
+          "name": "goods_not_in_stock",
+          "fingerprint": "sha256:4c8cc55010ba35de25c300cfb54317d3b87b8054a10b816eb82df1e72fd300b7"
+        }
+      ],
+      "engine": "duckdb",
+      "explain": true,
+      "mode": {
+        "goods_not_in_stock": "exclusive"
+      }
+    },
+    "given": [
+      {
+        "name": "missing",
+        "schema": "missing_lines",
+        "columns": [
+          {
+            "name": "block_id",
+            "type": "int"
+          },
+          {
+            "name": "short_quantity",
+            "type": "int"
+          }
+        ]
+      }
+    ]
+  }
+}

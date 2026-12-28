@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// One block with several verdicts, or none.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow decide_notices {
+    request: block_asked
+    result:  block_seen
+
+    notices := decide notify_block(block_id: request.block)
+    return { block: request.block }
+}

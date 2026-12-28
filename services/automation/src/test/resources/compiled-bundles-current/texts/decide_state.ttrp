@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// One block, by its key; the steps after it read the verdict.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow decide_state {
+    request: block_asked
+    result:  block_decided
+
+    verdict := decide still_blocked(block_id: request.block)
+    let said := coalesce(verdict.because, "nothing")
+    return { route: verdict.route, because: said }
+}

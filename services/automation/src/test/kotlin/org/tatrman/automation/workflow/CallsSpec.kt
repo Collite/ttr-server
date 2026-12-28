@@ -4,6 +4,8 @@ package org.tatrman.automation.workflow
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import java.time.Duration
+import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.Caller
@@ -124,6 +126,56 @@ class CallsSpec :
                     .within(changed)
                     .lacks(piece, piece.steps.first())
             lacks!!.substringAfter(" is ") shouldBe "TRANSFORMATION_DSL, not SQL over entities"
+        }
+
+        "a decision is performed for a recipe with a rule set and nothing else; what is lacking is named" {
+            val served = WorkflowBundles.load(WorkflowBundles.compiledNow())
+
+            fun lacks(
+                workflow: String,
+                direct: Boolean = true,
+                bundle: Bundle = served,
+            ): String? {
+                val piece = bundle.pieces.getValue(workflow)
+                val decide = DecideStep(Decisions(NoDoor, 1, 1), NO_STAGING, Duration.ofSeconds(1)).takeIf { direct }
+                return ServicePerformers(QueryCall(NoDoor, emptySet(), NO_STAGING, 1), CallDefaults(), decide)
+                    .within(bundle)
+                    .lacks(piece, piece.steps.first { it.kind == "decide" })
+            }
+            for (workflow in listOf(
+                "decide_state",
+                "decide_payment",
+                "decide_line",
+                "decide_blocks",
+                "decide_notices",
+            )) {
+                lacks(workflow) shouldBe null
+            }
+            lacks("decide_by_switch") shouldBe
+                "the recipe switch_block decides by a switch of its own, and only a rule set can be performed yet"
+            lacks("decide_typed") shouldBe "the recipe release_comment_block asks an LLM, and none can be asked yet"
+            lacks("decide_given") shouldBe "the recipe missing_given is given a set, and no step reads a set yet"
+            lacks("decide_state", direct = false) shouldBe
+                "its verdicts would be written through the door (verdicts.sink), which cannot be done yet"
+            val ofSet = WorkflowBundles.compiledNow()
+            ofSet.resolve(WorkflowBundles.manifest("decide_state")).let {
+                it.writeText(it.readText().replace("\"block_id\": \"request.block\"", "\"block_id\": \"request.gone\""))
+            }
+            lacks("decide_state", bundle = WorkflowBundles.load(ofSet)) shouldBe
+                "it reads request.gone, which the manifest does not declare as a single value"
+            val other = WorkflowBundles.compiledNow()
+            other.resolve(WorkflowBundles.manifest("still_blocked")).let {
+                val ruleSets = it.readText().substringAfter("\"decision\": {")
+                it.writeText(it.readText().replace(ruleSets, ruleSets.replaceFirst("duckdb", "drools")))
+            }
+            lacks("decide_state", bundle = WorkflowBundles.load(other)) shouldBe
+                "the recipe still_blocked decides by the engine drools, which is not there"
+            val nowhere = WorkflowBundles.compiledNow()
+            nowhere.resolve(WorkflowBundles.manifest("still_blocked")).let {
+                it.writeText(it.readText().replace("\"candidates\": \"blocks\"", "\"candidates\": \"nowhere\""))
+            }
+            lacks("decide_state", bundle = WorkflowBundles.load(nowhere)) shouldBe
+                "the recipe still_blocked does not say how its candidates are found in a way that can be performed"
         }
 
         "a call counts its sends itself, and a value step does not" {

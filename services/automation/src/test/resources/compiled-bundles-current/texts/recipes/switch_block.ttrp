@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+// It decides with a switch of its own, without a rule set.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+import hartland.model.*
+
+recipe {
+    key: order_block.block_id
+
+    candidates blocks(out blocks) target erp """sql
+        SELECT b.block_id, b.order_number, b.state
+        FROM   er.entity.order_block b
+    """
+
+    decision way(in blocks) {
+        blocks -> switch {
+            mode: exclusive
+            active: state = "active" because: "the block is active"
+            else:   not_active       because: "the block is gone"
+        }
+    }
+}

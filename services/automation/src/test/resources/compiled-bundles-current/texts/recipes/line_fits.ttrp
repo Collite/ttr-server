@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+// Is the quantity of an order line within the limits of its item?
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+import hartland.model.*
+
+recipe {
+    key: order_line.line_id
+
+    candidates lines(out lines) target erp """sql
+        SELECT l.line_id, l.quantity, l.item
+        FROM   er.entity.order_line l
+    """
+
+    context limits(in lines, out rows) target erp """sql
+        SELECT l.line_id, s.item AS low, s.quantity AS high
+        FROM   lines l JOIN er.entity.stock s ON s.item = l.item
+    """
+
+    decision verdict(in lines, in limits) {
+        rules line_band(quantity: lines.quantity, low: limits.low, high: limits.high)
+    }
+}

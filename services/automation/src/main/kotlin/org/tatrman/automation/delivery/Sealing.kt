@@ -5,7 +5,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.journal.Cause
@@ -22,6 +24,7 @@ import org.tatrman.automation.journal.storable
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.automation.workflow.ValueException
+import org.tatrman.automation.workflow.Verdicts
 import java.sql.Connection
 import java.time.Duration
 import java.time.OffsetDateTime
@@ -95,7 +98,7 @@ class Sealing(
             }
             val result = result(c, run, failure, values)
             c.exec(
-                "UPDATE automation.runs SET status = ?, partial = false, result = r.body, " +
+                "UPDATE automation.runs SET status = ?, partial = r.body ->> 'status' = '$PARTIAL', result = r.body, " +
                     "sealed_at = (r.body ->> 'sealedAt')::timestamptz, " +
                     "ended_at = (r.body ->> 'sealedAt')::timestamptz " +
                     "FROM (SELECT ?::jsonb AS body) r WHERE id = ?",
@@ -112,6 +115,8 @@ class Sealing(
         val outcome: String?,
         val heldBy: String?,
         val error: String?,
+        /** The step's own kind of failure; null for the plain one. */
+        val kind: String?,
         val code: FailureCode,
     )
 
@@ -153,7 +158,9 @@ class Sealing(
             Cause.PAUSE -> Failure(step, cause.kind, "the service was paused when the run reached a write")
             null -> {
                 val error = row?.error?.let { FailureTexts.read(it, row.code) }
-                kind?.let { Failure(step, it, error ?: message ?: "step $step failed") }
+                // A step may say what kind of failure its own is.
+                val own = row?.kind.takeIf { kind == STEP }
+                kind?.let { Failure(step, own ?: it, error ?: message ?: "step $step failed") }
             }
         }
     }
@@ -163,8 +170,8 @@ class Sealing(
         run: UUID,
     ): List<StepRow> =
         c.query(
-            "SELECT step_path, outcome, held_by, error, failure_code FROM automation.effects WHERE run_id = ? " +
-                "ORDER BY started_at, step_path",
+            "SELECT step_path, outcome, held_by, error, failure_kind, failure_code FROM automation.effects " +
+                "WHERE run_id = ? ORDER BY started_at, step_path",
             run,
         ) {
             StepRow(
@@ -172,11 +179,33 @@ class Sealing(
                 it.getString(2),
                 it.getString(3),
                 it.getString(4),
-                FailureCode.stored(it.getString(5)),
+                it.getString(5),
+                FailureCode.stored(it.getString(6)),
             )
         }
 
-    /** `result/v1`. What no step can fill yet (decisions, refused candidates, rounds) is there and empty. */
+    /** One [part] of what the run's decisions came to, each entry with its step. */
+    private fun verdicts(
+        c: Connection,
+        run: UUID,
+        part: String,
+    ): List<JsonObject> =
+        c
+            .query(
+                "SELECT step_path, (verdicts -> ?)::text FROM automation.effects " +
+                    "WHERE run_id = ? AND verdicts IS NOT NULL ORDER BY started_at, step_path",
+                part,
+                run,
+            ) { row ->
+                val step = JsonPrimitive(row.getString(1))
+                Json.parseToJsonElement(row.getString(2)).jsonArray.map {
+                    JsonObject(
+                        mapOf("step" to step) + it.jsonObject,
+                    )
+                }
+            }.flatten()
+
+    /** `result/v1`. What no step can fill yet (rounds) is there and empty. */
     private fun result(
         c: Connection,
         run: UUID,
@@ -198,6 +227,15 @@ class Sealing(
                     }
                 }
             }
+        val refused = verdicts(c, run, Verdicts.REFUSED)
+        val status =
+            if (failure != null) {
+                "failed"
+            } else if (refused.isEmpty()) {
+                "done"
+            } else {
+                PARTIAL
+            }
         return c
             .query(
                 "SELECT request_id, workflow, key::text, dry_run, started_at, clock_timestamp() " +
@@ -210,13 +248,13 @@ class Sealing(
                     put("requestId", row.getString(1))
                     put("workflow", row.getString(2))
                     put("key", Json.parseToJsonElement(row.getString(3)))
-                    put("status", if (failure == null) "done" else "failed")
+                    put("status", status)
                     put("dryRun", row.getBoolean(4))
                     put("startedAt", instant(row.getObject(5, OffsetDateTime::class.java)))
                     put("sealedAt", instant(row.getObject(6, OffsetDateTime::class.java)))
                     if (failure == null) put("returned", returned)
-                    put("decisions", JsonArray(emptyList()))
-                    put("refused", JsonArray(emptyList()))
+                    put("decisions", JsonArray(verdicts(c, run, Verdicts.DECISIONS)))
+                    put("refused", JsonArray(refused))
                     put("effects", JsonArray(effects))
                     put("rounds", JsonArray(emptyList()))
                     put("failure", failure?.let(::json) ?: JsonNull)
@@ -236,5 +274,8 @@ class Sealing(
 
     private companion object {
         const val STEP = "step"
+
+        /** The status of a run that reached its end with candidates that got no route. */
+        const val PARTIAL = "partial"
     }
 }

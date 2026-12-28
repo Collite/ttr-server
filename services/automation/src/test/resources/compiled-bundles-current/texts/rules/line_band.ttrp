@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+// Its limits come with the data, so that a line may fit no row, or both.
+rules line_band(quantity: int, low: int, high: int) {
+    switch quantity {
+        case < low  : short because "{quantity} is under {low} :true"
+        case > high : over  because "{quantity} is over {high}" set too_many := quantity - high
+    }
+}

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+// Its candidates come from two storages, and a context counts them all: no part can be read by a key.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+import hartland.model.*
+
+recipe {
+    key: order_block.block_id
+
+    candidates blocks(out blocks) target erp """sql
+        SELECT b.block_id, b.order_number, b.state, v.route AS before
+        FROM   er.entity.order_block b LEFT JOIN er.entity.earlier_verdict v ON v.block_id = b.block_id
+    """
+
+    context busy(in blocks, out rows) target erp """sql
+        SELECT COUNT(b.block_id) AS n FROM blocks b
+    """
+
+    decision verdict(in blocks) {
+        rules block_state(state: blocks.state)
+    }
+}

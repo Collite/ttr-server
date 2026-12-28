@@ -86,6 +86,9 @@ jib {
         mainClass = "org.tatrman.automation.ApplicationKt"
         ports = listOf("7131")
         jvmFlags = listOf("--add-opens=java.base/java.nio=ALL-UNNAMED")
+        // A workflow run names the release it was performed by: the tag of the image.
+        environment =
+            mapOf("AUTOMATION_VERSION" to (System.getProperty("jib.to.image")?.substringAfterLast(':') ?: "dev"))
     }
     dockerClient {
         executable = "docker"

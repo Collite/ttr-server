@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import java.sql.Statement
 import org.tatrman.automation.bundle.ManifestColumn
 import java.math.BigDecimal
 import java.sql.Connection
@@ -8,6 +9,8 @@ import java.sql.Types
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import org.tatrman.automation.workflow.FailureCode
+import org.tatrman.automation.workflow.ValueException
 
 /** Immutable, typed rows. The schema exists even for zero rows and all-null columns. */
 data class Table(
@@ -27,21 +30,42 @@ data class BoundValue(
 
 fun quoted(name: String): String = "\"" + name.replace("\"", "\"\"") + "\""
 
+/** What the database's numbers can hold. Its driver binds one with more digits as a null, without a word. */
+internal const val MAX_DIGITS = 38
+
+/** This number as it can be bound; one with too many digits is refused, by the name of [what] it is. */
+internal fun BigDecimal.bindable(what: String): BigDecimal {
+    if (wholeDigits + scale().coerceAtLeast(0) > MAX_DIGITS) {
+        throw ValueException("$what has more than $MAX_DIGITS digits", FailureCode.OWN)
+    }
+    return written
+}
+
+/** The digits before the point. Counted, and not written out: a short text can stand for a number of any length. */
+private val BigDecimal.wholeDigits: Long
+    get() = if (signum() == 0) 0 else (precision().toLong() - scale()).coerceAtLeast(0)
+
+/** The same number without a power of ten, which the driver does not take. */
+private val BigDecimal.written: BigDecimal get() = if (scale() < 0) setScale(0) else this
+
 /** Prepared JDBC only; no values are interpolated into SQL. */
 object JdbcTables {
     fun query(
         connection: Connection,
         sql: String,
         bindings: Map<String, BoundValue>,
+        /** Is given the statement before it runs. */
+        started: (Statement) -> Unit = {},
     ): Table {
         val values = mutableListOf<Any?>()
         val prepared =
             SqlParameters.rewrite(sql) { name ->
                 val value = requireNotNull(bindings[name]) { "unbound parameter $name" }
-                values += value.value
+                values += (value.value as? BigDecimal)?.bindable("the parameter $name") ?: value.value
                 "?"
             }
         connection.prepareStatement(prepared).use { st ->
+            started(st)
             values.forEachIndexed { i, value ->
                 st.setObject(i + 1, if (value is java.time.Instant) value.atOffset(java.time.ZoneOffset.UTC) else value)
             }
@@ -96,12 +120,36 @@ object JdbcTables {
     }
 }
 
+internal object DuckDb {
+    const val UTC = "SET TimeZone = 'UTC'"
+
+    /** A database that reads no file and no network, loads no extension, and stays so. */
+    val CLOSED =
+        listOf(
+            UTC,
+            "SET autoinstall_known_extensions = false",
+            "SET autoload_known_extensions = false",
+            "SET enable_external_access = false",
+            "SET lock_configuration = true",
+        )
+}
+
 /** One in-memory database per run. It contains only governed door results. */
-class DuckDbCombiner : AutoCloseable {
+class DuckDbCombiner(
+    settings: List<String> = listOf(DuckDb.UTC),
+) : AutoCloseable {
     private val connection =
         java.sql.DriverManager
             .getConnection("jdbc:duckdb:")
-            .also { db -> db.createStatement().use { it.execute("SET TimeZone = 'UTC'") } }
+            .also { db -> db.createStatement().use { settings.forEach(it::execute) } }
+
+    @Volatile
+    private var running: Statement? = null
+
+    /** Stops the statement that runs, from another thread; it ends with an error. Nothing happens when none does. */
+    fun cancel() {
+        runCatching { running?.cancel() }
+    }
 
     @Synchronized fun load(
         name: String,
@@ -113,13 +161,11 @@ class DuckDbCombiner : AutoCloseable {
                     when (c.type.lowercase()) {
                         "int", "integer", "bigint" -> "BIGINT"
                         "decimal", "numeric" -> {
-                            val scale =
-                                table.rows
-                                    .mapNotNull { (it[i] as? BigDecimal)?.scale() }
-                                    .maxOrNull()
-                                    ?.coerceAtLeast(0) ?: 0
-                            require(scale <= 38) { "decimal scale exceeds DuckDB precision" }
-                            "DECIMAL(38,$scale)"
+                            "DECIMAL($MAX_DIGITS,${scale(
+                                name,
+                                c.name,
+                                table.rows.mapNotNull { it[i] as? BigDecimal },
+                            )})"
                         }
                         "float", "double", "real" -> "DOUBLE"
                         "bool", "boolean" -> "BOOLEAN"
@@ -133,18 +179,36 @@ class DuckDbCombiner : AutoCloseable {
         if (table.rows.isEmpty()) return
         val insert = "INSERT INTO ${quoted(name)} VALUES (${table.columns.joinToString { "?" }})"
         connection.prepareStatement(insert).use { st ->
+            running = st
             table.rows.forEach { row ->
-                row.forEachIndexed { i, v -> st.setObject(i + 1, v) }
+                row.forEachIndexed { i, v -> st.setObject(i + 1, (v as? BigDecimal)?.written ?: v) }
                 st.addBatch()
             }
             st.executeBatch()
         }
     }
 
+    /** The digits after the point that all of [numbers] need; their column has one type for all. */
+    private fun scale(
+        table: String,
+        column: String,
+        numbers: List<BigDecimal>,
+    ): Int {
+        val scale = numbers.maxOfOrNull { it.scale().coerceAtLeast(0) } ?: 0
+        val whole = numbers.maxOfOrNull { it.wholeDigits } ?: 0
+        if (whole + scale > MAX_DIGITS) {
+            throw ValueException(
+                "the column $column of $table needs numbers of more than $MAX_DIGITS digits",
+                FailureCode.OWN,
+            )
+        }
+        return scale
+    }
+
     @Synchronized fun query(
         sql: String,
         bindings: Map<String, BoundValue>,
-    ): Table = JdbcTables.query(connection, sql, bindings)
+    ): Table = JdbcTables.query(connection, sql, bindings) { running = it }
 
     override fun close() {
         connection.close()

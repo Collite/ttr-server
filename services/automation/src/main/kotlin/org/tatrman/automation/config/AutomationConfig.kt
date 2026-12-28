@@ -32,6 +32,22 @@ data class CallsConfig(
     }
 }
 
+/** Where the verdicts of a workflow's decisions are written. */
+enum class VerdictSink {
+    /** Into the model's verdict tables, through `query`. */
+    DOOR,
+
+    /** Into the service's own ledger. */
+    DIRECT,
+    ;
+
+    internal companion object {
+        fun of(text: String): VerdictSink =
+            entries.firstOrNull { it.name.lowercase() == text }
+                ?: throw IllegalArgumentException("automation.verdicts.sink must be door or direct, not $text")
+    }
+}
+
 /** S3.1 `POST /automation/query`: the row limit (default, ceiling) and `table`'s `max_table_rows`. */
 data class QueryConfig(
     val defaultLimit: Int = 1000,
@@ -424,6 +440,9 @@ data class AutomationConfig(
     val ops: OpsConfig = OpsConfig(),
     val workflow: WorkflowConfig = WorkflowConfig(replica = "automation"),
     val calls: CallsConfig = CallsConfig(),
+    val verdictSink: VerdictSink = VerdictSink.DOOR,
+    /** The release this process is of, as its image names it. */
+    val version: String = "dev",
     /** How many processes serve this ledger together. The chart sets it; a process cannot count the others. */
     val replicas: Int = 1,
 ) {
@@ -545,6 +564,9 @@ data class AutomationConfig(
                 pgSchemas = pgSchemas(env["AUTOMATION_PG_SCHEMAS"] ?: c.optString("pgSchemas")),
                 worldZones = worldZones(env["AUTOMATION_WORLD_ZONES"] ?: c.optString("worldZones")),
                 devRoutes = c.hasPath("devRoutes") && c.getBoolean("devRoutes"),
+                verdictSink =
+                    if (c.hasPath("verdicts.sink")) VerdictSink.of(c.getString("verdicts.sink")) else VerdictSink.DOOR,
+                version = if (c.hasPath("version")) c.getString("version") else "dev",
                 calls = CallsConfig(if (c.hasPath("calls.defaultRetry")) c.getInt("calls.defaultRetry") else 3),
                 query =
                     QueryConfig(

@@ -1,0 +1,12 @@
+package hartland.model
+model er
+
+def entity earlier_verdict {
+    description: "What was decided of a block before.",
+    attributes: [
+        def attribute run { type: text, isKey: true },
+        def attribute block_id { type: int },
+        def attribute order_number { type: int },
+        def attribute route { type: text }
+    ]
+}

@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "decide_payment",
+  "fingerprints": {
+    "text": "sha256:1f02f122bdbf31f5dc1be1e770e713e6c353b45104ebb269dc9fe924201775d0",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "recipe",
+      "name": "release_payment_block",
+      "fingerprint": "sha256:cc9a10dfaeac32c4bc401013b17e9f329a9f537bb171c1f68d494c6bd921a202"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/decide_payment.bpmn",
+      "sha256": "sha256:4f7e1d480cd40594f0447c709ea65d30d95ad7fe4d67511d22ca4ef6db0b3815"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "route": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "because": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owed": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "precision": 19,
+          "scale": 2
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/decide_payment.bpmn",
+      "sha256": "sha256:4f7e1d480cd40594f0447c709ea65d30d95ad7fe4d67511d22ca4ef6db0b3815",
+      "binding": 1,
+      "processKey": "wf_decide_payment_bc56d83049e6"
+    },
+    "steps": [
+      {
+        "kind": "decide",
+        "name": "verdict",
+        "path": "verdict",
+        "recipe": {
+          "name": "release_payment_block",
+          "fingerprint": "sha256:cc9a10dfaeac32c4bc401013b17e9f329a9f537bb171c1f68d494c6bd921a202"
+        },
+        "key": {
+          "block_id": "request.block"
+        },
+        "given": {},
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "because": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "amount_owed": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "precision": 38,
+                "scale": 2
+              }
+            }
+          },
+          "set": false
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "route": "verdict.route",
+          "because": "verdict.because",
+          "owed": "verdict.amount_owed"
+        }
+      }
+    ]
+  }
+}

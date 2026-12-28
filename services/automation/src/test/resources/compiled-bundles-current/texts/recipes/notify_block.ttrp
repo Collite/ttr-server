@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+// Who is told of a block: several, or nobody.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+import hartland.model.*
+
+recipe {
+    key: order_block.block_id
+
+    candidates blocks(out blocks) target erp """sql
+        SELECT b.block_id, b.order_number, b.state
+        FROM   er.entity.order_block b
+    """
+
+    decision verdict(in blocks) {
+        rules block_notices(state: blocks.state, order_number: blocks.order_number)
+    }
+}

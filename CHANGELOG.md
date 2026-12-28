@@ -89,6 +89,19 @@ outside this repo could notice is in.
   answer is sent again, up to `retry` times or the new `calls.defaultRetry` (3), inside the step's time-out. More in the
   [reference](docs/reference/units/automation.md#calls). **Update with all replicas stopped (`Recreate`)**, or send no such
   request until the last old replica is gone: one that takes the step of such a run fails the run.
+- **`automation`: a workflow can decide.** A `decide` performs a recipe of the commit that has a rule set, for one candidate
+  or for all of them. The result has the `decisions` and the `refused` candidates, with a new status `partial` for a run that has
+  some refused. **It needs the new `verdicts.sink: direct`** (chart: `automation.verdicts.sink`); with the default, `door`, such
+  a workflow is refused with `501` as before. The verdicts are kept in the service's database. More in the
+  [reference](docs/reference/units/automation.md#decisions). The update brings the migration `V26`, which changes a table of
+  the journal: **update with `Recreate`**, so that no older replica runs. With `RollingUpdate` the migration and a step in
+  flight can wait for each other, and a write whose end was lost by it can read `done_not_confirmed` although it was done.
+- **`automation`: a commit with a wrong recipe bundle is refused at the refresh**: a statement that is missing or does not
+  match its checksum, a manifest without its islands or its decision. Until now the statements of a recipe were not looked at.
+- **`automation`: a run keeps what it was performed from**, in the new section `pins` of its protocol: the bundle, the release
+  of the service, and every piece with who approved it.
+- **`automation`: a number with more than 38 digits is refused by its name** wherever a statement is given one. Until now a
+  parameter with more digits was silently taken for null.
 - **`automation`: the codes `identity-unavailable` and `identity-refused`** say that a query was not asked: the identity provider
   could not be reached (HTTP 429 and every 5xx too), or it gave no token. Until now `POST /automation/query` said
   `invalid-result` for both. The time of a query now covers the fetch of the token.

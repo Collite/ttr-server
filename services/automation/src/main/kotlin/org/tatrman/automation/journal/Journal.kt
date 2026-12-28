@@ -14,6 +14,7 @@ import org.tatrman.automation.workflow.SoFar
 import org.tatrman.automation.workflow.StagingFailed
 import org.tatrman.automation.workflow.Step
 import org.tatrman.automation.workflow.StepAnswer
+import org.tatrman.automation.workflow.Verdicts
 import java.sql.Connection
 import java.time.Duration
 import java.util.UUID
@@ -271,6 +272,8 @@ class Journal(
         val error: String? = null,
         /** Whose text the [error] is. */
         val code: FailureCode? = null,
+        val kind: String? = null,
+        val verdicts: Verdicts? = null,
     )
 
     private fun end(
@@ -279,7 +282,13 @@ class Journal(
     ): End =
         when (answer) {
             is StepAnswer.Done ->
-                End("finished", OUTCOME_OK, if (step.write) CONFIRMED else null, output = answer.output)
+                End(
+                    "finished",
+                    OUTCOME_OK,
+                    if (step.write) CONFIRMED else null,
+                    output = answer.output,
+                    verdicts = answer.verdicts,
+                )
             is StepAnswer.Failed ->
                 if (step.write) {
                     End(
@@ -291,7 +300,14 @@ class Journal(
                         code = answer.code,
                     )
                 } else {
-                    End("failed", OUTCOME_FAILED, error = answer.message, code = answer.code)
+                    End(
+                        "failed",
+                        OUTCOME_FAILED,
+                        error = answer.message,
+                        code = answer.code,
+                        kind = answer.kind,
+                        verdicts = answer.verdicts,
+                    )
                 }
             is StepAnswer.Wrote ->
                 End(
@@ -351,8 +367,8 @@ class Journal(
             val finished =
                 c.exec(
                     "UPDATE automation.effects SET state = ?, outcome = ?, effect = ?, effect_detail = ?::jsonb, " +
-                        "output = ?::jsonb, error = ?, failure_code = ?, finished_at = clock_timestamp() " +
-                        "WHERE run_id = ? AND step_path = ? AND state = 'started'",
+                        "output = ?::jsonb, error = ?, failure_code = ?, failure_kind = ?, verdicts = ?::jsonb, " +
+                        "finished_at = clock_timestamp() WHERE run_id = ? AND step_path = ? AND state = 'started'",
                     end.state,
                     end.outcome,
                     end.effect,
@@ -360,10 +376,13 @@ class Journal(
                     end.output?.toString(),
                     end.error?.let(::storable),
                     end.code?.value,
+                    end.kind,
+                    end.verdicts?.summary()?.toString(),
                     run,
                     path,
                 )
             if (finished == 1) {
+                end.verdicts?.let { VerdictRows.replace(c, run, path, it) }
                 stepEntry(c, run, path, count(c, run, path, step, attempt), end.outcome, answer.evaluation)
                 return@readCommitted end.outcome
             }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import java.time.Instant
+
 /**
  * The approvals a deployment's staleness reads (D-60): is there an `approved` row of this kind for this object
  * under exactly this fingerprint. Kinds: `recipe` (the text fp), `values` (the values fp), `program`, `deployment`.
@@ -12,6 +14,13 @@ fun interface ApprovalReader {
         obj: String,
         fp: String,
     ): Boolean
+
+    /** Who gave the most recent approval of this fingerprint, and when; null when there is none, or it is not kept. */
+    fun given(
+        kind: String,
+        obj: String,
+        fp: String,
+    ): GivenApproval? = null
 
     /** The most recent approved fingerprint, for a stale response; null when no approval exists. */
     fun latestApproved(
@@ -31,6 +40,11 @@ fun interface ApprovalReader {
      */
     fun snapshot(objects: Collection<String>): ApprovalReader = this
 }
+
+data class GivenApproval(
+    val by: String,
+    val at: Instant,
+)
 
 /** Which of a deployment's fingerprints lack an approval — empty = not stale. */
 data class Staleness(

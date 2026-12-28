@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.bundle
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+
+/** What the manifest of a `kind: recipe` holds beside its head, as far as this service performs it. */
+@Serializable
+data class RecipeBody(
+    val islands: List<ManifestIsland>,
+    val recipe: RecipeBlock,
+)
+
+@Serializable
+data class RecipeBlock(
+    /** The columns that name a candidate, each with its entity. */
+    val key: List<String> = emptyList(),
+    val parameters: List<ManifestParameter> = emptyList(),
+    val bindings: List<ManifestBinding> = emptyList(),
+    val roles: ManifestRoles,
+    val objectsRead: List<String> = emptyList(),
+    val parts: List<ManifestPart> = emptyList(),
+    val decision: RecipeDecision,
+    val llmCalls: List<JsonObject> = emptyList(),
+    /** The sets that are handed to the recipe. */
+    val given: List<JsonObject> = emptyList(),
+) {
+    val keyColumns: List<String> get() = key.map { it.substringAfterLast('.') }
+}
+
+@Serializable
+data class RecipeDecision(
+    /** Empty when the recipe decides by a `switch` of its own. */
+    val ruleSets: List<NamedFingerprint> = emptyList(),
+    /** By the rule set. */
+    val mode: Map<String, String> = emptyMap(),
+    /** What decides; when it is not written, the database of this service. */
+    val engine: String = DUCKDB,
+) {
+    companion object {
+        const val DUCKDB = "duckdb"
+    }
+}
+
+/** The verdict of a rule set: one statement, over the results of the [parts] it names. */
+class DecisionIsland(
+    val combine: ManifestCombine,
+    val parts: List<ManifestPart>,
+    /**
+     * The parts that another output combines too. Such a one may join them to a candidate by something else than its key,
+     * and would miss a row of another candidate: for a key they are read whole.
+     */
+    val combined: Set<String>,
+    /** What finds the candidates; null when the manifest does not say it in a way that can be repeated. */
+    val candidates: CandidateSource?,
+)
+
+/** The rows of the candidates: those of one part, or of a statement over several. */
+sealed interface CandidateSource {
+    data class Part(
+        val name: String,
+    ) : CandidateSource
+
+    data class Combined(
+        val combine: ManifestCombine,
+    ) : CandidateSource
+}
+
+/** A recipe as loaded, with the text of every statement by its file. */
+class RecipePiece(
+    val body: RecipeBody,
+    private val statements: Map<String, String>,
+) {
+    val recipe: RecipeBlock get() = body.recipe
+
+    /** Null for a recipe without a rule set. */
+    val decision: DecisionIsland? =
+        if (recipe.decision.ruleSets.isEmpty()) null else island(body)
+
+    fun statement(file: String): String = statements.getValue(file)
+
+    internal companion object {
+        /** Every statement the manifest names, with its checksum. */
+        fun files(body: RecipeBody): List<Pair<String, String>> =
+            (
+                body.islands.flatMap { it.outputs }.flatMap { o ->
+                    listOfNotNull(o.file to o.sha256, o.combine?.let { it.file to it.sha256 })
+                } + body.recipe.parts.map { it.file to it.sha256 }
+            ).distinct()
+
+        /** Why the decision of a rule set could not be performed as the manifest has it. */
+        fun problems(body: RecipeBody): List<String> {
+            if (body.recipe.decision.ruleSets
+                    .isEmpty()
+            ) {
+                return emptyList()
+            }
+            val combine = verdict(body) ?: return listOf("the decision of its rule set has no single statement")
+            val parts = body.recipe.parts.map { it.name }
+            return combine.parts.filter { it !in parts }.map { "its decision reads the part $it, which is not there" }
+        }
+
+        private fun verdict(body: RecipeBody): ManifestCombine? =
+            body.islands
+                .filter { it.name == body.recipe.roles.decision }
+                .flatMap { it.outputs }
+                .singleOrNull()
+                ?.combine
+
+        private fun island(body: RecipeBody): DecisionIsland {
+            val combine = checkNotNull(verdict(body))
+            return DecisionIsland(
+                combine,
+                combine.parts.map { name -> body.recipe.parts.first { it.name == name } },
+                body.islands
+                    .filter { it.name != body.recipe.roles.decision }
+                    .flatMap { it.outputs }
+                    .flatMap { it.combine?.parts.orEmpty() }
+                    .toSet(),
+                candidates(body, combine.parts),
+            )
+        }
+
+        /** Only what the decision reads too is there to find them in. */
+        private fun candidates(
+            body: RecipeBody,
+            read: List<String>,
+        ): CandidateSource? {
+            val output =
+                body.islands
+                    .filter { it.name == body.recipe.roles.candidates }
+                    .flatMap { it.outputs }
+                    .singleOrNull() ?: return null
+            output.combine?.let { of -> return CandidateSource.Combined(of).takeIf { read.containsAll(of.parts) } }
+            // Of one storage: the same statement is a part of the decision.
+            return body.recipe.parts
+                .firstOrNull { it.sha256 == output.sha256 && it.name in read }
+                ?.let { CandidateSource.Part(it.name) }
+        }
+    }
+}

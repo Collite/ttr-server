@@ -57,6 +57,29 @@ class RecipeBindingsSpec :
             RecipeBindings.resolve(recipe, Instant.parse("2026-10-24T12:30:00Z")).getValue("soon").value shouldBe
                 Instant.parse("2026-10-24T12:45:00Z")
         }
+        "a text is read as it is written, and a time with a zone or without one, which is then UTC" {
+            fun read(
+                type: String,
+                value: String?,
+            ) = RecipeBindings
+                .resolve(ManifestRecipe("r", parameters = listOf(ManifestParameter("p", type, value))), Instant.EPOCH)
+                .getValue("p")
+                .value
+            for (text in listOf("a:b 'c'", "", "\"quoted\"", "{", "12")) read("text", text) shouldBe text
+            for (time in listOf("2026-01-31T10:00:00", "2026-01-31T10:00:00Z", "2026-01-31T12:00:00+02:00")) {
+                read("timestamp", time) shouldBe Instant.parse("2026-01-31T10:00:00Z")
+            }
+            for ((type, value) in listOf(
+                "timestamp" to "S3CRET",
+                "int" to "S3CRET",
+                "colour" to "S3CRET",
+                "int" to null,
+            )) {
+                val refused = shouldThrow<IllegalArgumentException> { read(type, value) }
+                refused.message shouldBe "the parameter p cannot be read as $type"
+                refused.cause shouldBe null
+            }
+        }
         "date bindings and subday derivations retain date versus timestamp types" {
             val recipe =
                 ManifestRecipe(

@@ -12,6 +12,7 @@ import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.GivenApproval
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.PieceManifest
@@ -63,6 +64,8 @@ data class Admitted(
     /** The grant that let the caller in, and the deployment as the model declares it: for the run's protocol. */
     val grant: WorkflowGrantDecl? = null,
     val settings: WorkflowDeployment? = null,
+    /** Every piece the run uses, with its fingerprint and who approved it, for the protocol. */
+    val pieces: JsonArray = JsonArray(emptyList()),
 )
 
 /**
@@ -142,7 +145,7 @@ class ServedAdmission(
             val takingPart = takingPart(deployment, user)
             val grant = granted(piece.name, deployment)
             val identity = identity(deployment)
-            approved(deployment)
+            val pieces = approved(piece, deployment)
             checkKey(piece, request.key)
             request.callback?.let { checkCallback(it) }
             return Admitted(
@@ -158,6 +161,7 @@ class ServedAdmission(
                 dryRun = deployment.dryRun || request.dryRun,
                 grant = grant,
                 settings = deployment,
+                pieces = pieces,
             )
         }
 
@@ -238,11 +242,30 @@ class ServedAdmission(
 
         private fun noGrant(message: String): Nothing = throw RequestRefused(RequestErrorCode.NO_GRANT, message)
 
-        private fun approved(deployment: WorkflowDeployment) {
+        /** Every piece the run uses, as it is approved; refused when one is not. */
+        private fun approved(
+            piece: LoadedPiece,
+            deployment: WorkflowDeployment,
+        ): JsonArray {
             val asked = NeededApprovals.ofDeployment(deployment, bundle)
             val given = approvals.snapshot(asked.map { it.name }.distinct())
             val missing =
-                asked.firstOrNull { !it.served || !given.approved(it.kind, it.name, it.fingerprint) } ?: return
+                asked.firstOrNull { !it.served || !given.approved(it.kind, it.name, it.fingerprint) }
+                    ?: return JsonArray(
+                        asked.map {
+                            pin(
+                                it.kind,
+                                it.name,
+                                it.fingerprint,
+                                given.given(it.kind, it.name, it.fingerprint),
+                            )
+                        } +
+                            NeededApprovals
+                                .covered(
+                                    piece,
+                                    bundle.pieces,
+                                ).map { pin(it.kind, it.name, it.fingerprint, null) },
+                    )
             throw RequestRefused(
                 RequestErrorCode.NOT_APPROVED,
                 if (missing.served) {
@@ -257,6 +280,27 @@ class ServedAdmission(
                 },
             )
         }
+
+        private fun pin(
+            kind: String,
+            name: String,
+            fingerprint: String,
+            approval: GivenApproval?,
+        ): JsonObject =
+            buildJsonObject {
+                put("kind", kind)
+                put("name", name)
+                put("fingerprint", fingerprint)
+                approval?.let {
+                    put(
+                        "approval",
+                        buildJsonObject {
+                            put("by", it.by)
+                            put("at", it.at.toString())
+                        },
+                    )
+                }
+            }
 
         private fun checkKey(
             piece: LoadedPiece,

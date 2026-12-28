@@ -1,0 +1,5 @@
+SELECT "t0"."block_id", "order_remark"."remark"
+FROM (SELECT "block_id", "order_number", "state"
+        FROM "order_block"
+        WHERE "block_type" = 'comment') AS "t0"
+    INNER JOIN "order_remark" ON "t0"."order_number" = "order_remark"."order_number"

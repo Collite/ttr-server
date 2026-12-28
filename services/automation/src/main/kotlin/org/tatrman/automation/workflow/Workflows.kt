@@ -34,6 +34,8 @@ sealed interface StepAnswer {
     data class Done(
         val output: JsonObject? = null,
         override val evaluation: JsonObject? = null,
+        /** Of a `decide`. */
+        val verdicts: Verdicts? = null,
     ) : StepAnswer
 
     /** The caller reads the message only when its [code] says that it is this service's own ([FailureTexts]). */
@@ -41,6 +43,10 @@ sealed interface StepAnswer {
         val message: String,
         val code: FailureCode,
         override val evaluation: JsonObject? = null,
+        /** The `kind` of the run's failure, where it is another than `step`. */
+        val kind: String? = null,
+        /** Of a `decide` that refused every candidate. */
+        val verdicts: Verdicts? = null,
     ) : StepAnswer
 
     /**

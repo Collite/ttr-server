@@ -127,8 +127,10 @@ class RemoteStagingSpec :
                     store.putIfAbsent("runs/$run/a.rows.arrow", byteArrayOf(1))
                     redisCommands.configSet("maxmemory", "1mb")
                     try {
-                        shouldThrow<StagingRefused> { store.putIfAbsent("runs/$run/b.rows.arrow", byteArrayOf(2)) }
-                            .message!! shouldStartWith "the store refuses its 1 bytes: OOM"
+                        val refused =
+                            shouldThrow<StagingRefused> { store.putIfAbsent("runs/$run/b.rows.arrow", byteArrayOf(2)) }
+                        refused.message shouldBe "the store refuses its 1 bytes"
+                        refused.cause!!.message!! shouldStartWith "OOM"
                     } finally {
                         redisCommands.configSet("maxmemory", "0")
                     }

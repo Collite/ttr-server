@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import java.time.DateTimeException
+import java.time.OffsetDateTime
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.CandidateSource
+import org.tatrman.automation.bundle.DecisionIsland
+import org.tatrman.automation.bundle.ManifestPart
+import org.tatrman.automation.bundle.ManifestRecipe
+import org.tatrman.automation.bundle.RecipePiece
+import org.tatrman.automation.journal.NUL
+import org.tatrman.automation.runner.BoundValue
+import org.tatrman.automation.runner.CandidateScope
+import org.tatrman.automation.runner.Door
+import org.tatrman.automation.runner.DoorRead
+import org.tatrman.automation.runner.DuckDb
+import org.tatrman.automation.runner.DuckDbCombiner
+import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
+import org.tatrman.automation.runner.ReadResult
+import org.tatrman.automation.runner.RecipeBindings
+import org.tatrman.automation.runner.Table
+import java.math.BigDecimal
+import java.sql.SQLException
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+
+/** One evaluation: of which recipe, for whom, and for which candidates. */
+class DecisionAsk(
+    val name: String,
+    val fingerprint: String,
+    val recipe: RecipePiece,
+    val scope: CallScope,
+    /** The step's path. */
+    val path: String,
+    val modelFp: String,
+    /** The one candidate, by the key's columns; null for every candidate the recipe finds. */
+    val key: Map<String, BoundValue>?,
+    val asOf: Instant,
+    val timeout: Duration,
+)
+
+/** The verdicts, and what the protocol says of them. */
+class Decided(
+    val verdicts: Verdicts,
+    /** The rows with a route or without one, but none that was refused, as the decision gave them. */
+    val table: Table,
+    val record: JsonObject,
+) {
+    /** For a key: whether there is such a candidate. One that no row of the table matches has a verdict without a route. */
+    val found: Boolean get() = verdicts.rows.isNotEmpty()
+}
+
+/** An evaluation without a verdict. [record] is what the protocol says of it. */
+internal class NotDecided(
+    message: String,
+    /** Whose text the message is. */
+    val code: FailureCode,
+    val record: JsonObject,
+) : Exception(message)
+
+/**
+ * Performs the decision of a recipe that has a rule set. The parts it is made from are read through the door, at most
+ * [READS] at once, each once; the compiler's statement then decides over them, in a database of its own in memory. A
+ * decision sees the whole picture or there is none: a read that row security narrowed, or that came to the ceiling,
+ * ends the evaluation. It keeps nothing: another evaluation reads and decides anew.
+ */
+class Decisions(
+    private val door: Door,
+    /** A read with this many rows may not be all there is. */
+    private val readCeiling: Int,
+    /** The size up to which the rows a decision was given are kept with it. */
+    private val maxRecordBytes: Long,
+    /** The clock that a decision's time is measured by, in nanoseconds. */
+    private val now: () -> Long = System::nanoTime,
+) {
+    fun decide(ask: DecisionAsk): Decided {
+        val evaluation = Evaluation(ask)
+        return try {
+            evaluation.run()
+        } catch (e: ValueException) {
+            throw evaluation.failed(e)
+        } catch (_: TimeoutCancellationException) {
+            throw evaluation.failed(evaluation.late())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            throw evaluation.broken(e)
+        } catch (e: IllegalStateException) {
+            throw evaluation.broken(e)
+        }
+    }
+
+    private inner class Evaluation(
+        private val ask: DecisionAsk,
+    ) {
+        private val recipe = ask.recipe.recipe
+        private val island: DecisionIsland = checkNotNull(ask.recipe.decision) { "the recipe has no rule set" }
+        private val end = now() + ask.timeout.toNanos()
+        private val reads = ConcurrentHashMap<String, JsonObject>()
+
+        /** The parameters, and what the run gives a statement; none until they are read. */
+        private var bindings: Map<String, BoundValue> = emptyMap()
+
+        /** What a door, a transport or a database said: for the protocol, not for the caller. */
+        @Volatile
+        private var cause: String? = null
+
+        fun failed(why: ValueException) = NotDecided(why.message.orEmpty(), why.code, record(emptyMap()))
+
+        /** Entered again, it would break the same way. */
+        fun broken(e: Exception): NotDecided {
+            cause = e.message
+            return failed(own("the recipe ${ask.name} cannot be performed as its manifest has it"))
+        }
+
+        private fun bind() {
+            val read = ManifestRecipe(ask.name, parameters = recipe.parameters, bindings = recipe.bindings)
+            bindings =
+                try {
+                    RecipeBindings.resolve(read, ask.asOf)
+                } catch (e: IllegalArgumentException) {
+                    throw own("the recipe ${ask.name}: ${e.message}")
+                } catch (e: IllegalStateException) {
+                    throw own("the recipe ${ask.name}: ${e.message}")
+                } catch (_: ArithmeticException) {
+                    throw own("the recipe ${ask.name}: a time it derives cannot be computed")
+                } catch (_: DateTimeException) {
+                    throw own("the recipe ${ask.name}: a time it derives cannot be computed")
+                }
+        }
+
+        fun run(): Decided {
+            bind()
+            val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
+            val answer =
+                try {
+                    DuckDbCombiner(DuckDb.CLOSED).use { db ->
+                        inTime(db) {
+                            parts.forEach { (part, table) ->
+                                db.load(part.name, table)
+                                if (over()) throw late()
+                            }
+                            known(candidates(parts, db))
+                            db.query(ask.recipe.statement(island.combine.file), bindings)
+                        }
+                    }
+                } catch (e: SQLException) {
+                    if (over()) throw late()
+                    // Behind an empty line the database repeats the statement.
+                    cause = e.message.orEmpty().substringBefore("\n\n")
+                    throw own("the decision of the recipe ${ask.name} cannot be computed")
+                }
+            val read = Answer(ask.name, recipe.keyColumns, answer, ask.key)
+            val verdicts = Verdicts(ask.name, read.rows)
+            val more =
+                mapOf(
+                    "decision" to verdicts.counts(),
+                    "explain" to explained(read),
+                ) + if (ask.key == null) emptyMap() else mapOf("inputs" to bounded(inputs(parts)))
+            return Decided(verdicts, read.decided, record(more))
+        }
+
+        private fun candidates(
+            parts: Map<ManifestPart, Table>,
+            db: DuckDbCombiner,
+        ): Table =
+            when (val from = checkNotNull(island.candidates) { "nothing says what its candidates are" }) {
+                is CandidateSource.Part -> parts.entries.first { it.key.name == from.name }.value
+                is CandidateSource.Combined -> db.query(ask.recipe.statement(from.combine.file), bindings)
+            }
+
+        /** A candidate is known by its key: with a key twice, or without one, a decision would be about the wrong one. */
+        private fun known(candidates: Table) {
+            val key = recipe.keyColumns
+            val keys = CandidateKeys.keysOf(CandidateKeys.narrowed(candidates, ask.key), key)
+            val named = key.joinToString(" and ")
+            if (keys.any { null in it }) {
+                throw own("the recipe ${ask.name} finds a candidate without a $named (null-key)")
+            }
+            if (keys.distinct().size < keys.size) {
+                throw own("the recipe ${ask.name} finds two candidates with one $named (duplicate-key)")
+            }
+        }
+
+        private fun over() = now() - end >= 0
+
+        fun late() = own("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
+
+        /** [work] in [db], which is stopped when the time is over: also a decision that came too late does not count. */
+        private fun <T> inTime(
+            db: DuckDbCombiner,
+            work: () -> T,
+        ): T =
+            runBlocking {
+                val stop =
+                    launch(Dispatchers.IO) {
+                        delay(Duration.ofNanos((end - now()).coerceAtLeast(0)).toMillis())
+                        // Again and again: between two statements there is nothing to stop.
+                        while (true) {
+                            db.cancel()
+                            delay(50)
+                        }
+                    }
+                try {
+                    withContext(Dispatchers.IO) { work() }
+                } finally {
+                    stop.cancelAndJoin()
+                }
+            }.also { if (over()) throw late() }
+
+        private suspend fun read(): Map<ManifestPart, Table> =
+            coroutineScope {
+                val slots = Semaphore(READS)
+                island.parts
+                    .map { part -> async { part to slots.withPermit { read(part) } } }
+                    .awaitAll()
+                    .toMap()
+            }
+
+        /** A read that never left, because there was no token for it, is tried again while there is time; no other is. */
+        private suspend fun read(part: ManifestPart): Table {
+            val statement = scoped(part)
+            var pause = FIRST_PAUSE
+            while (true) {
+                val answer =
+                    try {
+                        door.read(
+                            statement.copy(
+                                timeout = Duration.ofNanos((end - now()).coerceAtLeast(1_000_000)),
+                            ),
+                        )
+                    } catch (e: AutomationException) {
+                        val code = codeOf(e)
+                        if (code == IDENTITY_UNAVAILABLE && end - now() > pause.toNanos()) {
+                            delay(pause.toMillis())
+                            pause = pause.multipliedBy(2)
+                            continue
+                        }
+                        cause = e.message
+                        throw ValueException(
+                            "a read of the recipe ${ask.name} was refused: $code",
+                            FailureCode.of(code),
+                        )
+                    }
+                return complete(part, statement.bindings, answer)
+            }
+        }
+
+        private fun scoped(part: ManifestPart): DoorRead {
+            val wrapped =
+                if (ask.key == null || !part.keyed || part.name in island.combined) {
+                    CandidateScope.wrap(ask.recipe.statement(part.file), part.columns, null)
+                } else {
+                    val missing = ask.key.keys - part.columns.map { it.name }.toSet()
+                    if (missing.isNotEmpty()) {
+                        throw own(
+                            "the recipe ${ask.name} reads the part ${part.name} by $missing, which it lacks",
+                        )
+                    }
+                    CandidateScope.wrap(
+                        ask.recipe.statement(part.file),
+                        part.columns,
+                        listOf(ask.key.mapValues { it.value.value }),
+                    )
+                }
+            val given = bindings.filterKeys { it in part.params } + wrapped.bindings
+            given.forEach { (name, value) -> exactAtDoor(name, value) }
+            return DoorRead(
+                run = ask.scope.run,
+                island = "${ask.path}/${part.name}",
+                world = ask.scope.world,
+                storage = part.storage,
+                sql = wrapped.sql,
+                bindings = given,
+                identity = ask.scope.identity,
+                modelFp = ask.modelFp,
+                readCeiling = readCeiling,
+                columns = part.columns,
+                timeout = ask.timeout,
+                objectsRead = recipe.objectsRead.toSet(),
+            )
+        }
+
+        private fun complete(
+            part: ManifestPart,
+            given: Map<String, BoundValue>,
+            answer: ReadResult,
+        ): Table {
+            reads[part.name] =
+                buildJsonObject {
+                    put("part", part.name)
+                    put("storage", part.storage)
+                    // Its text is in the bundle the run is pinned to.
+                    put("statement", part.file)
+                    put("sha256", part.sha256)
+                    put(
+                        "parameters",
+                        JsonArray(
+                            given.map { (name, bound) ->
+                                buildJsonObject {
+                                    put("name", name)
+                                    put("type", bound.type)
+                                    put("value", recorded(bound.value))
+                                }
+                            },
+                        ),
+                    )
+                    put("rows", answer.table.rows.size)
+                    if (answer.warnings.isNotEmpty()) put("warnings", texts(answer.warnings.sorted()))
+                }
+            if (NARROWED in answer.warnings) {
+                throw own(
+                    "a read of the recipe ${ask.name} was narrowed by row security (${ErrorCode.RESTRICTED_VIEW.code})",
+                )
+            }
+            if (answer.table.rows.size >= readCeiling || CAPPED in answer.warnings) {
+                throw own(
+                    "a read of the recipe ${ask.name} may not be complete (${ErrorCode.CANDIDATES_TRUNCATED.code})",
+                )
+            }
+            return answer.table
+        }
+
+        private fun record(more: Map<String, JsonElement>): JsonObject =
+            buildJsonObject {
+                put("recipe", ask.name)
+                put("fingerprint", ask.fingerprint)
+                put("asOf", ask.asOf.toString())
+                ask.key?.let { key -> put("key", JsonObject(key.mapValues { recorded(it.value.value) })) }
+                put("parameters", JsonObject((bindings - "as_of").mapValues { recorded(it.value.value) }))
+                put("reads", JsonArray(island.parts.mapNotNull { reads[it.name] }))
+                more.forEach { (name, value) -> put(name, value) }
+                cause?.let { put("cause", clean(it)) }
+            }
+
+        private fun inputs(parts: Map<ManifestPart, Table>) =
+            JsonObject(
+                parts.entries.associate { (part, table) ->
+                    part.name to
+                        buildJsonObject {
+                            put(
+                                "columns",
+                                JsonArray(
+                                    table.columns.map { c ->
+                                        buildJsonObject {
+                                            put("name", c.name)
+                                            put("type", c.type)
+                                        }
+                                    },
+                                ),
+                            )
+                            put("rows", JsonArray(table.rows.map { row -> JsonArray(row.map(::recorded)) }))
+                        }
+                },
+            )
+
+        /** Whole for one candidate; of many, the rows that fired. */
+        private fun explained(answer: Answer): JsonElement {
+            val all =
+                answer.explained.map { (candidate, explain) ->
+                    buildJsonObject {
+                        put("candidate", candidate)
+                        put("explain", if (ask.key == null) fired(explain) else explain)
+                    }
+                }
+            return bounded(JsonArray(all))
+        }
+
+        /** The decision stands when its record would be too large; the record then says so. */
+        private fun bounded(part: JsonElement): JsonElement {
+            val bytes = part.toString().toByteArray().size
+            if (bytes <= maxRecordBytes) return part
+            return buildJsonObject {
+                put("notKept", true)
+                put("bytes", bytes)
+            }
+        }
+    }
+
+    /** What the decision's statement answered, read by the names of its columns. */
+    private class Answer(
+        private val recipe: String,
+        private val key: List<String>,
+        answer: Table,
+        /** The candidate that was asked for. The decision may have answered others too. */
+        asked: Map<String, BoundValue>?,
+    ) {
+        private val at = answer.columns.withIndex().associate { (i, c) -> c.name to i }
+        private val values = answer.columns.map { it.name } - key.toSet() - OWN
+
+        init {
+            val missing = (key + OWN).filter { it !in at }
+            if (missing.isNotEmpty()) throw own("the decision of the recipe $recipe answers no $missing")
+        }
+
+        private val table = CandidateKeys.narrowed(answer, asked)
+
+        val rows: List<VerdictRow> =
+            buildList {
+                val seen = mutableMapOf<String, Int>()
+                for (row in table.rows) {
+                    val verdict =
+                        VerdictRow(
+                            candidate = JsonObject(key.associateWith { value(row, it) }),
+                            ordinal = 0,
+                            route = text(row, ROUTE),
+                            because = text(row, BECAUSE),
+                            values = JsonObject(values.associateWith { value(row, it) }),
+                            refused =
+                                text(row, REASON)?.let { reason ->
+                                    Refusal(reason, text(row, NAMES).orEmpty().split(", ").filter { it.isNotEmpty() })
+                                },
+                        )
+                    val ordinal = seen.merge(verdict.hash, 1, Int::plus)!! - 1
+                    add(verdict.copy(ordinal = ordinal))
+                }
+            }
+
+        val decided = table.copy(rows = table.rows.filter { it[at.getValue(REASON)] == null })
+
+        /** Per candidate; the rows of one candidate all have the same. */
+        val explained: List<Pair<JsonObject, JsonElement>> =
+            rows.zip(table.rows).distinctBy { (verdict, _) -> verdict.hash }.mapNotNull { (verdict, row) ->
+                text(row, EXPLAIN)?.let { verdict.candidate to parsed(it) }
+            }
+
+        private fun text(
+            row: List<Any?>,
+            column: String,
+        ): String? = row[at.getValue(column)]?.toString()?.let(::clean)
+
+        private fun value(
+            row: List<Any?>,
+            column: String,
+        ): JsonElement =
+            try {
+                json(row[at.getValue(column)])
+            } catch (e: ValueException) {
+                throw own("the decision of the recipe $recipe: $column: ${e.message}")
+            }
+
+        private fun parsed(text: String) =
+            try {
+                Json.parseToJsonElement(text)
+            } catch (_: IllegalArgumentException) {
+                JsonPrimitive(text)
+            }
+    }
+
+    companion object {
+        private const val READS = 4
+        private const val NARROWED = "security_predicate_applied"
+        private const val CAPPED = "top_n_applied"
+        private const val ROUTE = "route"
+        private const val BECAUSE = "because"
+        private const val REASON = "ttr_refused"
+        private const val NAMES = "ttr_refused_names"
+        private const val EXPLAIN = "ttr_explain"
+        private val OWN = setOf(ROUTE, BECAUSE, REASON, NAMES, EXPLAIN)
+        private val FIRST_PAUSE: Duration = Duration.ofMillis(200)
+
+        /** The door's own code when it gives one. */
+        private fun codeOf(e: AutomationException): String =
+            ((e.detail as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull ?: e.code.code
+
+        private fun clean(text: String) = text.filter { it != NUL }
+
+        private fun texts(of: List<String>) = JsonArray(of.map { JsonPrimitive(clean(it)) })
+
+        /** A row of a model may have a time with a zone; it is told in UTC, as every other. */
+        private fun json(value: Any?): JsonElement =
+            Values.json(if (value is OffsetDateTime) value.toInstant().toString() else value)
+
+        /** A value as the protocol has it: also one that JSON has no word for. */
+        private fun recorded(value: Any?): JsonElement =
+            when (value) {
+                is Double -> if (value.isFinite()) JsonPrimitive(value) else JsonPrimitive(value.toString())
+                is Instant -> JsonPrimitive(value.toString())
+                else -> json(value)
+            }
+
+        private fun fired(explain: JsonElement): JsonElement {
+            val tables = (explain as? JsonObject)?.get("tables") as? JsonArray ?: return explain
+            val kept =
+                tables.map { table ->
+                    val rows = (table as? JsonObject)?.get("rows") as? JsonArray ?: return@map table
+                    val fired =
+                        rows.filter {
+                            ((it as? JsonObject)?.get("fired") as? JsonPrimitive)?.booleanOrNull ==
+                                true
+                        }
+                    JsonObject(table + ("rows" to JsonArray(fired)))
+                }
+            return JsonObject(explain + ("tables" to JsonArray(kept)))
+        }
+    }
+}
+
+/** The door takes a number as a floating one, and another value than the one meant would read other rows. */
+internal fun exactAtDoor(
+    name: String,
+    value: BoundValue,
+) {
+    val number = value.value as? BigDecimal ?: return
+    if (BigDecimal(number.toDouble().toString()).compareTo(number) != 0) {
+        throw own("the argument $name has more digits than a query can be given")
+    }
+}
+
+/** A failure told in the service's own words: of the recipe, of what was asked, or of the time. */
+private fun own(message: String) = ValueException(message, FailureCode.OWN)

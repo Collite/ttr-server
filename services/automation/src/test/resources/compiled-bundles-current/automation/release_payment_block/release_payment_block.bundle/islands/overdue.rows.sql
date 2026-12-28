@@ -1,0 +1,7 @@
+SELECT "t1"."block_id", "t1"."customer", "open_invoice"."invoice_id", "open_invoice"."open_amount"
+FROM (SELECT "block_id", "customer"
+        FROM (SELECT "order_block"."block_id", "order_block"."order_number", "order_block"."block_type", "order_block"."state", "customer_order"."customer", "customer_order"."substitute_agreed"
+                FROM "order_block"
+                    INNER JOIN "customer_order" ON "order_block"."order_number" = "customer_order"."order_number") AS "t"
+        WHERE "t"."block_type" = 'payment') AS "t1"
+    INNER JOIN "open_invoice" ON "t1"."customer" = "open_invoice"."customer"

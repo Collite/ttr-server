@@ -77,7 +77,7 @@ object WorkflowBundles {
     }
 
     /**
-     * The compiled sample names three recipes and has none of them. Here they are, by hand: only their heads are read.
+     * The compiled sample names three recipes and has none of them. Here they are, by hand, with nothing to decide.
      * One uses a rule set and a shared context, which the workflow's own `uses` does not name.
      */
     fun Path.recipes(change: (String) -> String = { it }) {
@@ -97,7 +97,7 @@ object WorkflowBundles {
             file.writeText(
                 change(
                     """{"schemaVersion": 5, "kind": "recipe", "name": "$name", "files": [], "tests": ["one"],
-                        "uses": [$uses],
+                        "uses": [$uses], "islands": [], "recipe": {"roles": {}, "decision": {}},
                         "fingerprints": {"text": "$text", "values": "sha256:v-$name", "labels": ""}}""",
                 ),
             )
