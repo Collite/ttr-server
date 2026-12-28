@@ -330,7 +330,8 @@ class QueryStepComponentSpec :
                     f.run("""{"statement":"SELECT line_id FROM obligation"}""")
                 }
             e.code shouldBe ErrorCode.STATEMENT
-            e.message shouldBe "unknown attribute line_id at 1:8"
+            e.message shouldBe
+                "validation_failed: the statement does not fit the model: a name in it is unknown there, or a type does not fit"
             f.requests.shouldBeEmpty() // refused at validate: nothing ran
             val out =
                 f.run(

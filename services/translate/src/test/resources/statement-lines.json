@@ -1,0 +1,242 @@
+[
+  {
+    "what": "nothing is rewritten",
+    "statement": "SELECT id\nFROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 3,
+    "given": true
+  },
+  {
+    "what": "a TOP on one line",
+    "statement": "SELECT TOP 5 id\nFROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 3,
+    "given": true
+  },
+  {
+    "what": "a TOP on a line of its own",
+    "statement": "SELECT DISTINCT\nTOP 5\nid FROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 4,
+    "told": 4,
+    "given": true
+  },
+  {
+    "what": "a parameter",
+    "statement": "SELECT id FROM customer\nWHERE name = {name}\nAND no_such = 1",
+    "parameters": ["name"],
+    "line": 3,
+    "told": 3,
+    "given": true
+  },
+  {
+    "what": "a quoted parameter",
+    "statement": "SELECT id FROM customer\nWHERE name LIKE '%{name}%'\nAND no_such = 1",
+    "parameters": ["name"],
+    "line": 3,
+    "told": 3,
+    "given": true
+  },
+  {
+    "what": "a line end in a quoted text with a parameter",
+    "statement": "SELECT id FROM customer\nWHERE name LIKE '%{name}\n%'\nAND no_such = 1",
+    "parameters": ["name"],
+    "line": 4,
+    "told": 4,
+    "given": true
+  },
+  {
+    "what": "a TOP with a bracket over lines is not rewritten",
+    "statement": "SELECT\nTOP (\n5\n) id FROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 5,
+    "told": 5,
+    "given": false
+  },
+  {
+    "what": "a comment after TOP stops the rewriting",
+    "statement": "SELECT TOP -- c\n5 id FROM customer",
+    "parameters": [],
+    "line": 2,
+    "told": 2,
+    "given": true
+  },
+  {
+    "what": "a comment after WITH stops the rewriting",
+    "statement": "SELECT id FROM customer\nWITH -- c\n(NOLOCK)",
+    "parameters": [],
+    "line": 2,
+    "told": 2,
+    "given": true
+  },
+  {
+    "what": "a hint on one line",
+    "statement": "SELECT id FROM customer WITH (NOLOCK)\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 2,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "a line end between TOP and its number",
+    "statement": "SELECT TOP\n5 id FROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "the same after ALL",
+    "statement": "SELECT ALL TOP \n 5 id FROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "the same in a sub-query",
+    "statement": "SELECT id FROM (SELECT TOP\n5 id FROM customer) q\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "the same with a space that no keyboard types",
+    "statement": "SELECT TOP\u00a0\n5 id FROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "a TOP whose number has a digit of another script",
+    "statement": "SELECT TOP \u0665 id\nFROM customer\nWHERE id = 1",
+    "parameters": [],
+    "line": 1,
+    "told": 3,
+    "given": false
+  },
+  {
+    "what": "a line end between WITH and its bracket",
+    "statement": "SELECT id FROM customer WITH\n(NOLOCK)\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "a line end in a hint",
+    "statement": "SELECT id FROM customer WITH (\nNOLOCK\n)\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 4,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "the same with an i without a dot",
+    "statement": "SELECT id FROM customer W\u0131TH (\nNOLOCK)\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "the same directly behind an accent of its own",
+    "statement": "SELECT id FROM customer AS c\u0301WITH (\nNOLOCK)\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "a line end after an inner bracket of a hint",
+    "statement": "SELECT id FROM customer WITH (INDEX(0)\n, NOLOCK)\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "a line end behind a bracket in a comment",
+    "statement": "SELECT id FROM customer WITH (NOLOCK /* )\n */)\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "a line end behind a bracket in a quoted text",
+    "statement": "SELECT id FROM customer WITH (INDEX(')\n'))\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 2,
+    "given": false
+  },
+  {
+    "what": "a line end in the name of a parameter",
+    "statement": "SELECT id FROM customer\nWHERE name = {a\nb}\nAND no_such = 1",
+    "parameters": ["a\nb"],
+    "line": 4,
+    "told": 3,
+    "given": false
+  },
+  {
+    "what": "the same with a brace in the name",
+    "statement": "SELECT id FROM customer\nWHERE name = {a\n{b}\nAND no_such = 1",
+    "parameters": ["a\n{b"],
+    "line": 4,
+    "told": 3,
+    "given": false
+  },
+  {
+    "what": "a name with a line end in a quoted text is not replaced",
+    "statement": "SELECT id FROM customer\nWHERE name = '{a\nb}'\nAND no_such = 1",
+    "parameters": ["a\nb"],
+    "line": 4,
+    "told": 4,
+    "given": false
+  },
+  {
+    "what": "a TOP in one half of a UNION",
+    "statement": "SELECT TOP 5 id FROM customer\nUNION\nSELECT id FROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 4,
+    "told": 4,
+    "given": true
+  },
+  {
+    "what": "a TOP with PERCENT is not rewritten",
+    "statement": "SELECT TOP 5\nPERCENT id\nFROM customer\nWHERE no_such = 1",
+    "parameters": [],
+    "line": 1,
+    "told": 1,
+    "given": true
+  },
+  {
+    "what": "a TOP in each half of a UNION, whose numbers both move to the end",
+    "statement": "SELECT TOP 5 id FROM customer\nUNION\nSELECT TOP 3 id FROM customer\nWHERE id = 1",
+    "parameters": [],
+    "line": 3,
+    "told": 4,
+    "given": false
+  },
+  {
+    "what": "a TOP and a LIMIT in a sub-query",
+    "statement": "SELECT id\nFROM customer\nWHERE id IN (SELECT TOP 5 id\nFROM customer\nLIMIT 3\n)",
+    "parameters": [],
+    "line": 5,
+    "told": 6,
+    "given": false
+  },
+  {
+    "what": "a TOP and a FETCH, and a comment behind them",
+    "statement": "SELECT TOP 5 id\nFROM customer\nFETCH FIRST 3 ROWS ONLY\n/* c */",
+    "parameters": [],
+    "line": 3,
+    "told": 4,
+    "given": false
+  }
+]
