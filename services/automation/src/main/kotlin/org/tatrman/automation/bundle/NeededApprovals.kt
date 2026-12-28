@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import org.tatrman.ttr.metadata.model.WorkflowDeployment
+
 /**
  * An approval a run needs: of [kind], for the piece [name], on [fingerprint]. It is not [served] when a piece names
- * another one than the bundle has; then no approval helps.
+ * another one than the bundle has. Where a deployment names a piece that is not there, its [fingerprint] is empty.
  */
 data class NeededApproval(
     val kind: String,
@@ -55,6 +57,32 @@ internal object NeededApprovals {
         walk(piece)
         return asked.toList()
     }
+
+    /** Everything that must be approved for a run of [deployment]: its workflow or recipe as in [of], and itself. */
+    fun ofDeployment(
+        deployment: WorkflowDeployment,
+        bundle: Bundle,
+    ): List<NeededApproval> {
+        val name = deployment.qname.name
+        return piecesOf(deployment, bundle) +
+            NeededApproval(DEPLOYMENT, name, bundle.deploymentFps.getValue(name))
+    }
+
+    /** [ofDeployment] without the deployment itself. */
+    fun piecesOf(
+        deployment: WorkflowDeployment,
+        bundle: Bundle,
+    ): List<NeededApproval> {
+        val workflow = deployment.workflow
+        val kind = if (workflow != null) PieceManifest.WORKFLOW else PieceManifest.RECIPE
+        val name = workflow ?: deployment.recipe ?: return emptyList()
+        val piece =
+            bundle.pieces[name]?.takeIf { it.manifest.kind == kind }
+                ?: return listOf(NeededApproval(kind, name, "", served = false))
+        return bundle.approvalsOf[name] ?: of(piece, bundle.pieces)
+    }
+
+    private const val DEPLOYMENT = "deployment"
 
     /** What a step performs, should `uses` not name it. */
     private fun named(step: WorkflowStep): List<PieceUse> =

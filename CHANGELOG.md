@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the descriptor names what must be approved before a workflow can run.** `GET /automation/` has a new array
+  `workflows`: one entry per deployment of a workflow or of a single recipe, with every approval a request for it is checked
+  for. The other arrays are unchanged. `scripts/approve-all.sh` approves from it too; it now ends with 1, in a dry run as
+  well, when a piece is not served as its user names it. More in the
+  [reference](docs/reference/units/automation.md#what-must-be-approved).
 - **`charon`: the image gives back more of the memory that large moves have used.** It now also sets
   `MALLOC_MMAP_THRESHOLD_=131072`. In two runs of ten minutes on amd64 that differ in nothing else, with reads of large
   tables beside other large moves, the container came to its limit of 1 GiB without the line and to 747 MiB with it. That is

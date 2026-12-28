@@ -76,6 +76,34 @@ object WorkflowBundles {
         "${Json.parseToJsonElement(text).jsonObject.with(listOf("workflow") + at.split('.'))}"
     }
 
+    /**
+     * The compiled sample names three recipes and has none of them. Here they are, by hand: only their heads are read.
+     * One uses a rule set and a shared context, which the workflow's own `uses` does not name.
+     */
+    fun Path.recipes(change: (String) -> String = { it }) {
+        val workflow = resolve(manifest("release_blocked_order")).readText()
+        for (name in listOf("release_comment_block", "release_payment_block", "release_stock_block")) {
+            val text = Regex("\"name\": \"$name\",\\s*\"fingerprint\": \"([^\"]+)\"").find(workflow)!!.groupValues[1]
+            val uses =
+                if (name != "release_payment_block") {
+                    ""
+                } else {
+                    """{"kind": "rule_set", "name": "who_may_release", "fingerprint": "sha256:r1"},
+                       {"kind": "context", "name": "payment_history", "fingerprint": "sha256:c1"},
+                       {"kind": "operation", "name": "read_order_block", "fingerprint": "sha256:o1"}"""
+                }
+            val file = resolve(manifest(name))
+            file.parent.toFile().mkdirs()
+            file.writeText(
+                change(
+                    """{"schemaVersion": 5, "kind": "recipe", "name": "$name", "files": [], "tests": ["one"],
+                        "uses": [$uses],
+                        "fingerprints": {"text": "$text", "values": "sha256:v-$name", "labels": ""}}""",
+                ),
+            )
+        }
+    }
+
     /** Changes a workflow's file and names the changed file in its manifest. */
     fun Path.editBpmn(
         name: String,
