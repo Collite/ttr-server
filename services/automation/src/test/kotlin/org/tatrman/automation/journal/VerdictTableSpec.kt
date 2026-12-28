@@ -222,6 +222,14 @@ class VerdictTableSpec :
             rig.door.writes.shouldBeEmpty()
         }
 
+        "every value goes with its own row, and none beside the plan" {
+            val rig = Rig(TableDoor(listOf(listOf(1L, 0L, WRITTEN))))
+            rig.replace(writing(listOf(row(1), row(2)))).failure shouldBe null
+            rig.door.writes
+                .single()
+                .parameters shouldBe emptyList()
+        }
+
         "an evaluation without rows clears what an entry before it left" {
             val rig = Rig(TableDoor(listOf(listOf(1L, 0L, WRITTEN))))
             rig.replace(writing(emptyList())).failure shouldBe null
@@ -406,8 +414,9 @@ private class TableDoor(
     }
 }
 
-private fun DoorWrite.bound(at: Expression): String? {
-    val value = parameters.single { it.name == at.parameter.name }.value
+private fun bound(at: Expression): String? {
+    at.exprCase shouldBe Expression.ExprCase.LITERAL
+    val value = at.literal
     return when {
         value.isNull -> null
         value.hasIntValue() -> "${value.intValue}"

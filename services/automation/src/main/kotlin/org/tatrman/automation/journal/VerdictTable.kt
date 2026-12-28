@@ -33,14 +33,12 @@ import org.tatrman.plan.v1.ColumnRef
 import org.tatrman.plan.v1.ColumnValue
 import org.tatrman.plan.v1.Expression
 import org.tatrman.plan.v1.FunctionCall
-import org.tatrman.plan.v1.ParameterBinding
-import org.tatrman.plan.v1.ParameterRef
+import org.tatrman.plan.v1.Literal
 import org.tatrman.plan.v1.QualifiedName
 import org.tatrman.plan.v1.RowWrite
 import org.tatrman.plan.v1.RowWriteOp
 import org.tatrman.plan.v1.RowWrites
 import org.tatrman.plan.v1.SchemaCode
-import org.tatrman.plan.v1.Value
 import org.tatrman.ttr.metadata.model.WorldSchema
 import org.tatrman.ttr.metadata.world.WorldResolution
 import org.tatrman.ttr.metadata.world.WorldResolver
@@ -211,7 +209,7 @@ class VerdictTable internal constructor(
                     world = write.scope.world,
                     storage = target.storage,
                     rows = RowWrites.newBuilder().addAllRows(request.rows).build(),
-                    parameters = request.parameters,
+                    parameters = emptyList(),
                     identity = writer(write.scope),
                     modelFp = write.bundle.modelFp,
                     timeout = rest(end, write),
@@ -381,13 +379,16 @@ class VerdictTable internal constructor(
             )
     }
 
-    /** The rows of one request; every value is bound. */
+    /**
+     * The rows of one request. Every value is a literal of its row, which the database is given as a bound value. A worker
+     * has each row translated by itself, with all the parameters of the request, so parameters would cost the square of
+     * the rows.
+     */
     private class Request(
         private val target: Target,
     ) {
         private val write = target.write
         val rows = mutableListOf<RowWrite>()
-        val parameters = mutableListOf<ParameterBinding>()
         private val step =
             mapOf(RUN to JsonPrimitive(write.scope.run.toString()), STEP to JsonPrimitive(write.path))
 
@@ -456,16 +457,8 @@ class VerdictTable internal constructor(
             column: String,
             value: JsonElement,
         ): Expression {
-            val name = "v${parameters.size}"
-            val (tag, bound) = VerdictValues.bind(write.name, column, target.type(column), value)
-            parameters +=
-                ParameterBinding
-                    .newBuilder()
-                    .setName(name)
-                    .setType(tag)
-                    .setValue(bound)
-                    .build()
-            return Expression.newBuilder().setParameter(ParameterRef.newBuilder().setName(name)).build()
+            val literal = VerdictValues.literal(write.name, column, target.type(column), value)
+            return Expression.newBuilder().setLiteral(literal).build()
         }
     }
 
@@ -501,12 +494,12 @@ internal object VerdictValues {
     /** PostgreSQL makes a numeric of a double with this many digits; the wire has no decimal of its own. */
     private const val DIGITS = 15
 
-    fun bind(
+    fun literal(
         recipe: String,
         column: String,
         type: String,
         value: JsonElement,
-    ): Pair<String, Value> {
+    ): Literal {
         val base = type.substringBefore('(').trim().lowercase()
         val tag =
             when (base) {
@@ -516,8 +509,8 @@ internal object VerdictValues {
                 "date", "datetime", "timestamp", "timestamptz" -> "datetime"
                 else -> "text"
             }
-        val bound = Value.newBuilder()
-        if (value == JsonNull) return tag to bound.setIsNull(true).build()
+        val bound = Literal.newBuilder().setType(tag)
+        if (value == JsonNull) return bound.setIsNull(true).build()
         val content = (value as? JsonPrimitive)?.content ?: value.toString()
         try {
             when (tag) {
@@ -544,7 +537,7 @@ internal object VerdictValues {
         } catch (_: RuntimeException) {
             throw ValueException("the recipe $recipe: $column is no $base", FailureCode.OWN)
         }
-        return tag to bound.build()
+        return bound.build()
     }
 
     private val FLOATS = setOf("float", "double", "real")
