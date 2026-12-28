@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "toolchain": "org.tatrman:ttrp:0.23.2",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -46,7 +46,7 @@
     },
     {
       "path": "catalog/release_comment_block_verdict.ttrm",
-      "sha256": "sha256:0041cd499aa077b8f761191b53b7cc4e484d2051b004aa3e096f095b77f51ab4"
+      "sha256": "sha256:8bfa222d8c8c8c4b063f3b918738d81e3f3d99a02bd12ad5ad97c232ea5a3723"
     },
     {
       "path": "islands/blocks.blocks.sql",
@@ -284,11 +284,15 @@
           "type": "text"
         },
         {
-          "name": "as_of",
-          "type": "timestamp"
+          "name": "step",
+          "type": "text"
         },
         {
           "name": "block_id",
+          "type": "int"
+        },
+        {
+          "name": "ordinal",
           "type": "int"
         },
         {
@@ -296,8 +300,20 @@
           "type": "text"
         },
         {
+          "name": "refused",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
+        },
+        {
           "name": "verdict_reason",
           "type": "text"
+        },
+        {
+          "name": "remarks_read",
+          "type": "int"
         },
         {
           "name": "parameters_fp",
@@ -310,14 +326,8 @@
         {
           "name": "written_at",
           "type": "timestamp"
-        },
-        {
-          "name": "remarks_read",
-          "type": "int"
         }
-      ],
-      "detail": "release_comment_block_verdict_detail",
-      "current": "release_comment_block_verdict_current"
+      ]
     },
     "objectsRead": [
       "er.entity.order_block",

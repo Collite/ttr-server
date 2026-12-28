@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "toolchain": "org.tatrman:ttrp:0.23.2",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -31,7 +31,7 @@
     },
     {
       "path": "catalog/missing_given_verdict.ttrm",
-      "sha256": "sha256:8a1e892561ee4120f672205b2a3ddf917b4c9104a8370dd2e0128e8b80dc87e7"
+      "sha256": "sha256:927f02283f53d344f0df7f93e2aed24bb4e5fd6f17d7b4a18f3987dfc51cfc5e"
     },
     {
       "path": "islands/blocks.blocks.sql",
@@ -214,11 +214,15 @@
           "type": "text"
         },
         {
-          "name": "as_of",
-          "type": "timestamp"
+          "name": "step",
+          "type": "text"
         },
         {
           "name": "block_id",
+          "type": "int"
+        },
+        {
+          "name": "ordinal",
           "type": "int"
         },
         {
@@ -226,8 +230,24 @@
           "type": "text"
         },
         {
+          "name": "refused",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
+        },
+        {
           "name": "verdict_reason",
           "type": "text"
+        },
+        {
+          "name": "lines_missing",
+          "type": "int"
+        },
+        {
+          "name": "pieces_short",
+          "type": "int"
         },
         {
           "name": "parameters_fp",
@@ -240,18 +260,8 @@
         {
           "name": "written_at",
           "type": "timestamp"
-        },
-        {
-          "name": "lines_missing",
-          "type": "int"
-        },
-        {
-          "name": "pieces_short",
-          "type": "int"
         }
-      ],
-      "detail": "missing_given_verdict_detail",
-      "current": "missing_given_verdict_current"
+      ]
     },
     "objectsRead": [
       "er.entity.customer_order",

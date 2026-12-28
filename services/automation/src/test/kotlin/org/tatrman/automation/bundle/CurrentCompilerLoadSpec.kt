@@ -10,6 +10,7 @@ import io.kotest.matchers.string.shouldStartWith
 import java.nio.file.Path
 import kotlin.io.path.deleteExisting
 import kotlinx.coroutines.runBlocking
+import org.tatrman.automation.journal.VerdictTable
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.bundle.WorkflowBundles.declare
 import org.tatrman.automation.config.PreviewsConfig
@@ -36,6 +37,7 @@ class CurrentCompilerLoadSpec :
                     "decide_notices",
                     "decide_payment",
                     "decide_state",
+                    "decide_twice",
                     "decide_typed",
                     "format_release",
                     "rate_steps",
@@ -48,7 +50,7 @@ class CurrentCompilerLoadSpec :
                 )
             b.pieces.values
                 .map { it.manifest.toolchain }
-                .toSet() shouldBe setOf("org.tatrman:ttrp:0.23.1")
+                .toSet() shouldBe setOf("org.tatrman:ttrp:0.23.2")
         }
 
         "a recipe loads with its statements; one that is missing or is not the manifest's refuses the commit" {
@@ -67,6 +69,10 @@ class CurrentCompilerLoadSpec :
                     "still_blocked",
                     "switch_block",
                 )
+            b.pieces.values
+                .mapNotNull { it.recipe?.recipe }
+                .filterNot(VerdictTable::fits)
+                .shouldBeEmpty()
             val payment = b.pieces.getValue("release_payment_block").recipe!!
             payment.recipe.keyColumns shouldBe listOf("block_id")
             payment.decision!!.parts.map { it.columns.size } shouldBe listOf(4, 4)

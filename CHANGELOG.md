@@ -19,9 +19,9 @@ outside this repo could notice is in.
 - **`automation`: the verdicts of a workflow go to the model's verdict table.** With `verdicts.sink: door`, the default, a workflow with a
   `decide` is no longer answered `501`: its verdicts are written through `query`, as the run's identity, to the table of
   `<recipe>_verdict`, which the service creates. It needs a read and a write route for that storage
-  (`AUTOMATION_DOOR_ROUTES`, `AUTOMATION_DOOR_WRITE_ROUTES`) and recipes built with compiler 0.23.2 or later. **A table of that name from an earlier version has another key, and a commit is
-  refused while it is there**: drop or rename it before the update. `verdicts.sink: direct` works as before. More in the
-  [reference](docs/reference/units/automation.md#the-verdict-table).
+  (`AUTOMATION_DOOR_ROUTES`, `AUTOMATION_DOOR_WRITE_ROUTES`) and recipes built with compiler 0.23.2 or later. **A table of that
+  name from an earlier version has another key, and a commit is refused while it is there**: drop or rename it before the
+  update. `verdicts.sink: direct` works as before. More in the [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`automation`: a preview's refresh can have roles of its own, and a service can refresh a preview for the person who made
   the change.** The new `previews.refreshRoles` (`AUTOMATION_PREVIEWS_REFRESH_ROLES`, in the chart
   `automation.previews.refreshRoles`) says who may call `POST /automation/refresh?branch=…`; `auth.refreshRoles` then gates the served

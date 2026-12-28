@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.1",
+  "toolchain": "org.tatrman:ttrp:0.23.2",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -36,7 +36,7 @@
     },
     {
       "path": "catalog/release_payment_block_verdict.ttrm",
-      "sha256": "sha256:e6a39b8cf28daf9f187033e1040902abb43eea3f5ec7d17018cc2dc7c9908584"
+      "sha256": "sha256:9f4903fd58b1524196f7cd6de56ecc0e7fbea2c07b6083b68c086d6a9f27b0a6"
     },
     {
       "path": "islands/blocks.blocks.sql",
@@ -294,11 +294,15 @@
           "type": "text"
         },
         {
-          "name": "as_of",
-          "type": "timestamp"
+          "name": "step",
+          "type": "text"
         },
         {
           "name": "block_id",
+          "type": "int"
+        },
+        {
+          "name": "ordinal",
           "type": "int"
         },
         {
@@ -306,8 +310,20 @@
           "type": "text"
         },
         {
+          "name": "refused",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
+        },
+        {
           "name": "verdict_reason",
           "type": "text"
+        },
+        {
+          "name": "amount_owed",
+          "type": "decimal"
         },
         {
           "name": "parameters_fp",
@@ -320,14 +336,8 @@
         {
           "name": "written_at",
           "type": "timestamp"
-        },
-        {
-          "name": "amount_owed",
-          "type": "decimal"
         }
-      ],
-      "detail": "release_payment_block_verdict_detail",
-      "current": "release_payment_block_verdict_current"
+      ]
     },
     "objectsRead": [
       "er.entity.customer_order",
