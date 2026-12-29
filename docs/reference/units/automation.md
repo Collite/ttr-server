@@ -869,8 +869,9 @@ A person can try a workflow or a recipe of [their own preview](#who-refreshes-wh
 #### Going back to a version without trials
 
 Withdraw the stored trials first. Such a version does not know them, and would show each
-one to every caller of its client. Version 0.12.0 also does not know [direct calls](#a-direct-call), a
-[recipe by itself](#a-single-recipe) or a workflow that writes, and cannot perform one that is under way.
+one to every caller of its client. Version 0.12.0 performs no workflow, no
+[recipe by itself](#a-single-recipe) and no [direct call](#a-direct-call): it can neither start one nor go on with one that is
+under way.
 
 1. Let nobody start a run, and let those under way end, trials included; one that takes long ends at its deadline, or when it is
    [cancelled](#the-cancel):
