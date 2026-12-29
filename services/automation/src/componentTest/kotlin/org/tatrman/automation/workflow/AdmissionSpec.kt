@@ -925,7 +925,8 @@ class AdmissionSpec :
                     .call()
             }
             WorkflowBundles.load(dir).approveAll()
-            started("""automation.bundle.git.url = "${dir.toUri()}"""") {
+            val ops = "automation.ops.roles = [\"$OPS\"]\nautomation.auth.audience = \"${TestRealm.AUDIENCE}\""
+            started("automation.bundle.git.url = \"${dir.toUri()}\"\n$ops") {
                 withTimeout(30_000) {
                     while (rows("SELECT 1 FROM automation.served_bundles") { it.getInt(1) }.isEmpty()) delay(50)
                 }
@@ -933,13 +934,10 @@ class AdmissionSpec :
                 refused.status.value to refused.code() shouldBe (501 to "workflow_not_supported")
                 rows("SELECT count(*) FROM automation.runs") { it.getInt(1) } shouldBe listOf(0)
 
-                val asked = ask(plain.copy(key = """{"route": "keep", "because": "the order is not paid"}"""))
-                withClue(asked.bodyAsText()) { asked.status.value shouldBe 202 }
-                val result =
+                suspend fun sealed(place: String): JsonObject =
                     // The first expression of a process loads DuckDB's library, which takes long on a busy machine.
                     withTimeout(90_000) {
-                        val read =
-                            suspend { client.get(asked.headers["Location"]!!) { bearerAuth(plain.token) }.json() }
+                        val read = suspend { client.get(place) { bearerAuth(plain.token) }.json() }
                         var now = read()
                         while (now.text("status") == "running") {
                             delay(50)
@@ -947,6 +945,12 @@ class AdmissionSpec :
                         }
                         now
                     }
+
+                val values = plain.copy(key = """{"route": "keep", "because": "the order is not paid"}""")
+                val asked = ask(values)
+                withClue(asked.bodyAsText()) { asked.status.value shouldBe 202 }
+                val place = asked.headers["Location"]!!
+                val result = sealed(place)
                 result.text("status") shouldBe "done"
                 result.getValue("returned") shouldBe
                     JsonObject(
@@ -955,6 +959,31 @@ class AdmissionSpec :
                             "message" to JsonPrimitive("the order is not paid"),
                         ),
                     )
+
+                // Only a dry run is a golden case. This deployment's runs all are dry, and that one's are not.
+                val wet = ask(plain.copy(workflow = "answer_only", key = TEXTS, id = "r-wet")).headers["Location"]!!
+                sealed(wet)
+                val operator = realm.person("olga", listOf(OPS))
+                client.get("$wet/case") { bearerAuth(operator) }.code() shouldBe "case_not_available"
+                // Who made the request reads its result, and not its case.
+                client.get("$place/case") { bearerAuth(plain.token) }.code() shouldBe "identity"
+                val dry = ask(values.copy(id = "r-dry", more = """, "dryRun": true""")).headers["Location"]!!
+                val end = sealed(dry)
+                val case = client.get("$dry/case") { bearerAuth(operator) }
+                withClue(case.bodyAsText()) {
+                    case.status.value shouldBe 200
+                    case
+                        .json()
+                        .getValue("request")
+                        .jsonObject
+                        .text("requestId") shouldBe "r-dry"
+                    case.json().getValue("responses") shouldBe JsonObject(emptyMap())
+                    case
+                        .json()
+                        .getValue("result")
+                        .jsonObject
+                        .getValue("returned") shouldBe end.getValue("returned")
+                }
             }
         }
 
@@ -1119,6 +1148,7 @@ class AdmissionSpec :
 /** How many statements wait for the table of the runs. */
 private const val WAITING =
     "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'automation.runs'::regclass"
+private const val OPS = "hartland-ops"
 private const val TEXTS = """{"outcome": "a", "message": "b"}"""
 private const val ORDER = """{"order": 1}"""
 private val NOT_A_PERSON = JsonObject(mapOf("reason" to JsonPrimitive("not_a_person")))

@@ -133,6 +133,19 @@ outside this repo could notice is in.
   V29 adds columns to the runs that every step reads; a replica of an older version does not read them and must not perform a step
   of a trial. **Before going back to an older version**, let the runs that are under way end, and withdraw the stored trials, as the
   [reference](docs/reference/units/automation.md#going-back-to-a-version-without-trials) says: an older version does not know trials.
+- **`automation`: a dry run can be read as a golden case.** `GET /automation/requests/{runId}/case` answers a dry run of a workflow or a
+  recipe, a trial included, with the request, when the run was, the rows that each step was given, and the result. A skipped write has
+  `"outcome": null`. It is for who may ask "why not", and not for the client that made the request. For a run without a case it is the new
+  code `409 case_not_available`. A replica makes one case or answers one "why not" at a time, else `503 why_busy`; over more than 1 MiB
+  of kept rows either also needs the place of a large decision. More in the
+  [reference](docs/reference/units/automation.md#a-run-as-a-golden-case).
+- **`automation`: a decision about every candidate keeps the rows it was made from**, in the staging store and up to
+  `staging.maxOutputBytes`, so that `…/why` answers for each of its candidates; until now that was `409 inputs_not_kept`, as it still is
+  for the runs of an older version. The store needs room for them. When it does not take them, the decision stands without them.
+- **`automation`: the staged rows of a workflow's run stand longer.** Those of a dry run stay for `retention.stagingHours` after its start
+  also when it ended well, where it was `retention.graceHours` after its end. Those of a run that has not ended stay until
+  `retention.stagingHours` after its deadline: until now a run that took longer than that lost them under way. More in the
+  [reference](docs/reference/units/automation.md#how-long-staged-rows-are-kept).
 - **`automation`: a workflow can run another one, and a step can read one value of a set.** Both were answered `501` before the
   run until now. The called workflow has as its request what the `do` gives it, and its `return` is what the `do` gives. A
   failure inside is told with its path, `answer/ttr_fail_1`. A step that reads one column of a set gets null for no row and the

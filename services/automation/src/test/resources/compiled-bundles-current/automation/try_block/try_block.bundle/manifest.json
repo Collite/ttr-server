@@ -1,0 +1,270 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "try_block",
+  "fingerprints": {
+    "text": "sha256:38e75819ea9420c11f0c42d84c5a4aca5a4b96210c0d034772597d1e5f8e3349",
+    "values": "sha256:e37ee194e86ad2c77a26daf6ce5ad04148a5e818aea99dd66ad69e65a4f97c7a",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_blocks_of_order",
+      "fingerprint": "sha256:73497fa6a3a5ef04865fc59dcf0a648632d8f5ef670f2597a04d9040e739ccb3"
+    },
+    {
+      "kind": "operation",
+      "name": "release_order_block",
+      "fingerprint": "sha256:d34ee4e3001df3c03481ffe6b0ae443aaa4952cfe35564a0413b7cfae66a64db"
+    },
+    {
+      "kind": "recipe",
+      "name": "line_fits",
+      "fingerprint": "sha256:a2a181f483c6571fa8cbd00379f0494a58a6f77d772d6f12fe94d4e3b92aeef6"
+    },
+    {
+      "kind": "recipe",
+      "name": "still_blocked",
+      "fingerprint": "sha256:65305e3005babe864b99a765dc52a2effe5cd11b185f8951b0b52f243262fe00"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/try_block.bpmn",
+      "sha256": "sha256:f07683883507a2f7c01f55f8e3ca25216628b376011fdb006aa121f67d539894"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "route": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "because": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/try_block.bpmn",
+      "sha256": "sha256:f07683883507a2f7c01f55f8e3ca25216628b376011fdb006aa121f67d539894",
+      "binding": 1,
+      "processKey": "wf_try_block_3d24e0fdd17f"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "blocks",
+        "path": "blocks",
+        "operation": "read_blocks_of_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.block",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "block_type"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "block_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "decide",
+        "name": "verdict",
+        "path": "verdict",
+        "recipe": {
+          "name": "still_blocked",
+          "fingerprint": "sha256:65305e3005babe864b99a765dc52a2effe5cd11b185f8951b0b52f243262fe00"
+        },
+        "key": {
+          "block_id": "request.block"
+        },
+        "given": {},
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "because": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": false
+        }
+      },
+      {
+        "kind": "call",
+        "name": "release",
+        "path": "release",
+        "operation": "release_order_block",
+        "write": true,
+        "retryable": true,
+        "in": {
+          "block_id": {
+            "ref": "request.block",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "result_code"
+            ],
+            "properties": {
+              "result_code": {
+                "type": "integer"
+              }
+            }
+          },
+          "set": false
+        },
+        "timeout": {
+          "amount": 30,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "decide",
+        "name": "lines",
+        "path": "lines",
+        "recipe": {
+          "name": "line_fits",
+          "fingerprint": "sha256:a2a181f483c6571fa8cbd00379f0494a58a6f77d772d6f12fe94d4e3b92aeef6"
+        },
+        "key": {},
+        "given": {},
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "line_id"
+            ],
+            "properties": {
+              "line_id": {
+                "type": "integer"
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "because": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "too_many": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": true
+        }
+      },
+      {
+        "kind": "let",
+        "name": "said",
+        "path": "said",
+        "expr": "CAST(CAST(COALESCE(CAST(:verdict_because AS TEXT), 'nothing') AS TEXT) AS TEXT)",
+        "in": {
+          "verdict_because": {
+            "ref": "verdict.because",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "route": "verdict.route",
+          "because": "said"
+        }
+      }
+    ]
+  }
+}

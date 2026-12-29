@@ -162,6 +162,9 @@ class WorkflowEngine(
             },
         )
 
+    /** The place of a large evaluation for [what] a request asks; null at once when it is not free. */
+    fun tryLargePlace(what: String): AutoCloseable? = place.tryEnter(what)
+
     /** False when the engine has lost the thread that takes up jobs: only a new process has one again. */
     fun working(): Boolean = executor.acquires()
 

@@ -2,6 +2,7 @@
 package org.tatrman.automation.ledger
 
 import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -44,17 +45,11 @@ open class StagingRetention(
             val now = clock.instant()
             exec(
                 """
-                SELECT id FROM automation.runs
-                WHERE staging_released_at IS NOT NULL OR status = 'abandoned'
-                   OR started_at <= ?::timestamptz
-                   OR (status = 'closed' AND ended_at <= ?::timestamptz)
+                SELECT id FROM automation.runs, $TIMES
+                WHERE staging_released_at IS NOT NULL OR $DUE
                 ORDER BY staging_checked_at NULLS FIRST, started_at, id LIMIT ?
                 """.trimIndent(),
-                listOf(
-                    TextColumnType() to now.minus(lifetime).toString(),
-                    TextColumnType() to now.minus(grace).toString(),
-                    IntegerColumnType() to limit,
-                ),
+                times(now) + (IntegerColumnType() to limit),
             ) { rs -> buildList { while (rs.next()) add(rs.getObject("id", UUID::class.java)) } }!!
         }
     }
@@ -70,7 +65,7 @@ open class StagingRetention(
                     .forUpdate()
                     .singleOrNull() ?: return@transaction false
             val now = clock.instant()
-            if (row[Runs.stagingReleasedAt] == null && !due(row, now)) return@transaction false
+            if (row[Runs.stagingReleasedAt] == null && !due(id, now)) return@transaction false
             Runs.update({ Runs.id eq id }) {
                 if (row[Runs.stagingReleasedAt] == null) it[stagingReleasedAt] = now.atOffset(ZoneOffset.UTC)
                 it[stagingCheckedAt] = now.atOffset(ZoneOffset.UTC)
@@ -103,19 +98,38 @@ open class StagingRetention(
         }
     }
 
-    private fun due(
-        row: ResultRow,
+    private fun JdbcTransaction.due(
+        id: UUID,
         now: Instant,
     ): Boolean =
-        row[Runs.status] == RunStatus.ABANDONED.wire ||
-            !row[Runs.startedAt].toInstant().plus(lifetime).isAfter(now) ||
-            (
-                row[Runs.status] == RunStatus.CLOSED.wire &&
-                    row[Runs.endedAt]?.toInstant()?.plus(grace)?.let { !it.isAfter(now) } == true
-            )
+        exec("SELECT $DUE FROM automation.runs, $TIMES WHERE id = ?::uuid", times(now) + (TextColumnType() to "$id")) {
+            it.next() && it.getBoolean(1)
+        } == true
+
+    private fun times(now: Instant): List<Pair<IColumnType<*>, Any?>> =
+        listOf(
+            TextColumnType() to now.minus(lifetime).toString(),
+            TextColumnType() to now.minus(grace).toString(),
+        )
 
     private fun outermost() =
         check(TransactionManager.currentOrNull() == null) {
             "staging retention requires its own transaction"
         }
+
+    private companion object {
+        /** What started before `lifetime`, or ended before `grace`, has stood as long as it is kept. */
+        const val TIMES = "(SELECT ?::timestamptz AS lifetime, ?::timestamptz AS grace) t"
+
+        /**
+         * Whether a run's staging is due. A workflow that runs needs its sets until its deadline at the latest; what nobody could
+         * seal then is given up after the lifetime. A dry run of one is read again after its end, however it ended.
+         */
+        const val DUE =
+            "(status = 'abandoned' OR CASE " +
+                "WHEN kind = '$RUN_KIND_WORKFLOW' AND sealed_at IS NULL THEN deadline <= t.lifetime " +
+                "WHEN kind = '$RUN_KIND_WORKFLOW' AND dry_run " +
+                "THEN started_at <= t.lifetime AND ended_at <= t.grace " +
+                "ELSE started_at <= t.lifetime OR (status = 'closed' AND ended_at <= t.grace) END)"
+    }
 }

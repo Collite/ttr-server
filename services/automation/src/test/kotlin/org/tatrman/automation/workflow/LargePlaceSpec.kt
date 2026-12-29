@@ -108,6 +108,41 @@ class LargePlaceSpec :
             place.enter("c", RUN, of("c"))
         }
 
+        "a request gets the place at once or not at all, and leaves nothing behind" {
+            val place = place()
+            val asked = checkNotNull(place.tryEnter("a case"))
+            place.tryEnter("another") shouldBe null
+            jobs.woken.shouldBeEmpty()
+            // The job waits, and is offered as soon as the request has its answer; the second close changes nothing.
+            place.refused("b")
+            asked.close()
+            jobs.woken shouldContainExactly listOf("b")
+            asked.close()
+            jobs.woken shouldContainExactly listOf("b")
+            // It waits still, so the place is its own.
+            place.tryEnter("a case") shouldBe null
+            val b = place.enter("b", RUN, of("b"))
+            place.tryEnter("a case") shouldBe null
+            b.end()
+            checkNotNull(place.tryEnter("a case")).close()
+        }
+
+        "a request does not wait for a job that has gone, and says nothing of what is small" {
+            val place = place()
+            place.enter("a", RUN, of("lines")).sized(10)
+            val held = place.enter("l", RUN, of("orders"))
+            place.refused("gone")
+            held.end()
+            place.tryEnter("a case") shouldBe null
+            time = pause.multipliedBy(7).toNanos()
+            checkNotNull(place.tryEnter("a case")).use {
+                // One seen small goes beside it, and stays small.
+                place.enter("c", RUN, of("lines")).sized(10)
+                place.refused("d", of("orders"))
+            }
+            jobs.woken.last() shouldBe "d"
+        }
+
         "one seen small goes beside a large one, and gives the place back as soon as it is seen" {
             val place = place()
             val first = place.enter("a", RUN, of("lines"))

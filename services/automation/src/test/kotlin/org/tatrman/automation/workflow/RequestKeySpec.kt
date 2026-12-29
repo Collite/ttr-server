@@ -24,6 +24,24 @@ class RequestKeySpec :
         fun declared(type: String) =
             """{"type": "object", "additionalProperties": false, "required": ["v"], "properties": {"v": $type}}"""
 
+        "the key of a recipe with a decimal column has up to 28 digits before the point and 10 after it" {
+            val request = SingleRecipe.request(mapOf("v" to "decimal"))
+
+            fun fits(value: String) =
+                RequestKey.problems(request, Json.parseToJsonElement("""{"v": $value}""").jsonObject).isEmpty()
+            val before = "9".repeat(28)
+            for ((value, good) in listOf(
+                "$before.0123456789" to true,
+                "-$before.0123456789" to true,
+                "0.01234567890" to true,
+                "0.01234567891" to false,
+                "9$before" to false,
+                "\"1\"" to false,
+            )) {
+                withClue(value) { fits(value) shouldBe good }
+            }
+        }
+
         "a value fits its declared type and no other" {
             val fits =
                 mapOf(

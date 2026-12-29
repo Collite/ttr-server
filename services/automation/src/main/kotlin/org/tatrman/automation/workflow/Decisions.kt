@@ -82,6 +82,8 @@ class Decided(
     val record: JsonObject,
     /** What the decision says of each candidate, whole: the record may have less. */
     val explained: List<Pair<JsonObject, JsonElement>> = emptyList(),
+    /** Of a decision without a key, the rows it was made from: they are too many for the record. */
+    val inputs: BatchInputs? = null,
 ) {
     /** For a key: whether there is such a candidate. One that no row of the table matches has a verdict without a route. */
     val found: Boolean get() = verdicts.rows.isNotEmpty()
@@ -145,10 +147,16 @@ class Decisions(
         recipe: RecipePiece,
         record: JsonObject,
         timeout: Duration,
+    ): Decided? = RecordedDecision(name, recipe, record).let { again(it, it.key, timeout) }
+
+    /** The same for the candidate with this [key], where the decision was about more than one. */
+    internal fun again(
+        kept: RecordedDecision,
+        key: Map<String, BoundValue>,
+        timeout: Duration,
     ): Decided? {
-        val kept = RecordedDecision(name, recipe, record)
         val inputs = kept.inputs ?: return null
-        return settled(Evaluation(kept.ask(timeout))) { over(inputs) }
+        return settled(Evaluation(kept.ask(key, timeout))) { over(inputs) }
     }
 
     private fun settled(
@@ -236,7 +244,7 @@ class Decisions(
             bind()
             val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
             sized(held.bytes)
-            return decided(parts, keep = ask.key != null)
+            return decided(parts, keep = true)
         }
 
         /** [parts] are the rows that a decision was given before: they are in its record, and not kept once more. */
@@ -282,12 +290,15 @@ class Decisions(
             val remarks = typed.flatMap { it.remarks }.groupBy({ it.first }, { it.second })
             val told = Answer(ask.name, recipe.keyColumns, answer, ask.key, remarks.takeIf { typing != null })
             val verdicts = Verdicts(ask.name, told.rows)
+            // What it was made from: the rows of the parts, and what an LLM typed.
+            val given = parts.mapKeys { it.key.name } + typed.associate { it.name to it.table }
             val more =
                 mapOf(
                     "decision" to verdicts.counts(),
                     "explain" to explained(told),
-                ) + if (keep) mapOf("inputs" to kept(parts, typed)) else emptyMap()
-            return Decided(verdicts, told.decided, record(more), told.explained)
+                ) + if (keep && ask.key != null) mapOf("inputs" to kept(given)) else emptyMap()
+            val batch = if (keep && ask.key == null) BatchInputs(given, maxRecordBytes) else null
+            return Decided(verdicts, told.decided, record(more), told.explained, batch)
         }
 
         /** The rows of a read that are about no candidate: they are in its record, or they end the decision. */
@@ -575,17 +586,10 @@ class Decisions(
                 cause?.let { put("cause", clean(it)) }
             }
 
-        /**
-         * The rows of the parts and what an LLM typed, counted before anything is made of them: they may be far more than
-         * is kept.
-         */
-        private fun kept(
-            parts: Map<ManifestPart, Table>,
-            typed: List<Typed>,
-        ): JsonElement {
-            val tables = parts.mapKeys { it.key.name } + typed.associate { it.name to it.table }
+        /** What the decision was given, counted before anything is made of it: it may be far more than is kept. */
+        private fun kept(tables: Map<String, Table>): JsonElement {
             val frame = inputs(tables) { JsonArray(emptyList()) }
-            val bytes = JsonSize.of(frame) + tables.values.sumOf(::rowBytes)
+            val bytes = JsonSize.of(frame) + tables.values.sumOf(::tableBytes)
             val values = tables.values.sumOf { it.rows.size.toLong() * it.columns.size }
             return bounded(bytes, values) {
                 inputs(tables) { table -> JsonArray(table.rows.map { row -> JsonArray(row.map(::recorded)) }) }
@@ -741,7 +745,7 @@ class Decisions(
             Values.json(if (value is OffsetDateTime) value.toInstant().toString() else value)
 
         /** A value as the protocol has it: also one that JSON has no word for. */
-        private fun recorded(value: Any?): JsonElement =
+        internal fun recorded(value: Any?): JsonElement =
             when (value) {
                 is Double -> if (value.isFinite()) JsonPrimitive(value) else JsonPrimitive(value.toString())
                 is Instant -> JsonPrimitive(value.toString())
@@ -749,9 +753,12 @@ class Decisions(
             }
 
         /** The bytes of a table's rows in the protocol's text, without the brackets around them all. */
-        private fun rowBytes(table: Table): Long =
+        private fun tableBytes(table: Table): Long =
             JsonSize.commas(table.rows.size) +
-                table.rows.sumOf { row -> 2L + JsonSize.commas(row.size) + row.sumOf(::recordedBytes) }
+                table.rows.sumOf(::rowBytes)
+
+        /** The bytes of one row as a list. */
+        internal fun rowBytes(row: List<Any?>): Long = 2L + JsonSize.commas(row.size) + row.sumOf(::recordedBytes)
 
         /** The size of what [recorded] gives. A text is counted where it is: it may be large, and has no copy then. */
         private fun recordedBytes(value: Any?): Long =

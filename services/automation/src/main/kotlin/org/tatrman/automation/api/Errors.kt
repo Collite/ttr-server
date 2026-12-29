@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.api
 
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.ContentType
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.ContentTransformationException
 import io.ktor.server.plugins.statuspages.StatusPagesConfig
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.request.path
@@ -198,6 +200,7 @@ internal suspend fun ApplicationCall.respondAutomationError(error: AutomationExc
             request.local.method.value,
         )
     }
+    if (error.code == ErrorCode.CONNECTOR_UNAVAILABLE) response.header(HttpHeaders.RetryAfter, "1")
     if (request.path() == OPS_PACKAGE_PATH) {
         // Metadata requests an archive on success; refusals still use the Automation JSON envelope.
         respondText(Json.encodeToString(error.envelope()), ContentType.Application.Json, error.code.status)

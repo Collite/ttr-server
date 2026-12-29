@@ -7,6 +7,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
@@ -28,6 +29,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
+import org.tatrman.automation.api.DecisionReaders
 import org.tatrman.automation.api.whyRoutes
 import org.tatrman.automation.MutableClock
 import org.tatrman.automation.bundle.ApprovalReader
@@ -330,13 +332,16 @@ class SingleRecipeSpec :
         val clock = MutableClock(Instant.now())
         beforeEach { clock.now = Instant.now() }
 
-        /** `status code` and the body of a `why`. */
+        var retryAfter: String? = null
+
+        /** `status code` and the body of a `why`; its `Retry-After` is in [retryAfter]. */
         fun BundleReplica.why(
             door: PartsDoor,
             run: Any,
             key: String?,
             path: String = "decide",
             token: String = operator,
+            rows: KeptRows = KeptRows { null },
         ): Pair<String, JsonObject> {
             lateinit var answer: Pair<String, JsonObject>
             testApplication {
@@ -348,11 +353,11 @@ class SingleRecipeSpec :
                         installRequestErrors()
                     }
                     val protocol = ProtocolRecorder(Ledger(Duration.ofMinutes(30), clock, window))
-                    val why = WhyNot(rig.db, bundles::bundle, decisions(door), Duration.ofSeconds(20))
+                    val why = WhyNot(rig.db, bundles::bundle, decisions(door), Duration.ofSeconds(20), staging, rows)
                     routing {
                         authenticate(
                             AUTOMATION_AUTH,
-                        ) { whyRoutes(why, protocol, setOf("hartland-ops"), verifier) }
+                        ) { whyRoutes(why, protocol, DecisionReaders(setOf("hartland-ops"), verifier)) }
                     }
                 }
                 val got =
@@ -362,6 +367,7 @@ class SingleRecipeSpec :
                     }
                 val body = json(got.bodyAsText()).jsonObject
                 val code = (body["error"] as? JsonObject)?.text("code").orEmpty()
+                retryAfter = got.headers["Retry-After"]
                 answer = "${got.status.value} $code".trim() to body
             }
             return answer
@@ -499,8 +505,6 @@ class SingleRecipeSpec :
                 for (key in listOf(null, "", "1", "{")) {
                     withClue("$key") { b.why(door, run, key).first shouldBe "400 bad-request" }
                 }
-                val (all, _) = b.decided("block_before", "{}", "all")
-                b.why(door, all, """{"block_id": 1}""").first shouldBe "409 inputs_not_kept"
                 val (nobody, _) = b.decided("block_before", """{"block_id": 9}""", "nobody")
                 b.why(door, nobody, """{"block_id": 9}""").first shouldBe "404 candidate_unknown"
             }
@@ -511,6 +515,170 @@ class SingleRecipeSpec :
             served(door, keep = 20) { b ->
                 val (run, _) = b.decided("still_blocked", """{"block_id": 1}""")
                 b.why(door, run, """{"block_id": 1}""").first shouldBe "409 inputs_not_kept"
+                // The run of a batch ends as it does with room for them.
+                val (all, result) = b.decided("still_blocked", "{}", "all")
+                result.text("status") shouldBe "done"
+                b.why(door, all, """{"block_id": 1}""").first shouldBe "409 inputs_not_kept"
+                val said =
+                    b.rig
+                        .protocol(all)
+                        .single()
+                        .getValue("inputsRef")
+                        .jsonObject
+                said.keys shouldBe setOf("notKept", "bytes", "why")
+            }
+        }
+
+        /** One more entry of the run's only step in its protocol, which nobody can change: the first one with a [change]. */
+        fun BundleReplica.entry(
+            run: UUID,
+            change: String,
+        ) = rig.execute(
+            "INSERT INTO automation.run_protocol (run, section, seq, payload) SELECT run, section, " +
+                "(SELECT max(seq) + 1 FROM automation.run_protocol WHERE run = p.run AND section = 'step'), " +
+                "$change FROM automation.run_protocol p WHERE run = ? AND section = 'step' ORDER BY seq LIMIT 1",
+            run,
+        )
+
+        /** A block that is active and one that is removed, decided without a key. */
+        fun batch(block: (BundleReplica, PartsDoor, UUID, JsonObject) -> Unit) {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active"), listOf(2L, 20L, "removed")))
+            served(door) { b ->
+                val (run, result) = b.decided("still_blocked", "{}")
+                block(b, door, run, result)
+            }
+        }
+
+        "why: of a batch, each candidate has the verdict the run gave it, and nothing is read" {
+            batch { b, door, run, result ->
+                for (id in 1..2) {
+                    val key = """{"block_id": $id}"""
+                    val (status, why) = b.why(door, run, """{"block_id": $id.0}""")
+                    withClue("$why") {
+                        status shouldBe "200"
+                        why.getValue("key") shouldBe json(key)
+                        why.getValue("refused") shouldBe json("[]")
+                        why.getValue("decisions").jsonArray shouldBe
+                            result
+                                .getValue("decisions")
+                                .jsonArray
+                                .map { JsonObject(it.jsonObject - "step") }
+                                .filter { it.getValue("candidate") == json(key) }
+                        // Every row of the table, and not those alone that fired.
+                        val rows =
+                            why
+                                .getValue("explain")
+                                .jsonObject
+                                .getValue("tables")
+                                .jsonArray
+                                .single()
+                                .jsonObject
+                                .getValue("rows")
+                                .jsonArray
+                        rows.map { it.jsonObject.text("fired") }.toSet() shouldBe setOf("true", "false")
+                    }
+                }
+                for (key in listOf("""{"block_id": 3}""", """{"block": 1}""", "{}", """{"block_id": null}""")) {
+                    withClue(key) { b.why(door, run, key).first shouldBe "404 candidate_unknown" }
+                }
+                door.asked.size shouldBe 1
+            }
+        }
+
+        "why: of a batch whose every candidate was refused" {
+            val door = PartsDoor(LINES to listOf(listOf(1L, 5L, 1L), listOf(2L, 5L, 2L)), LIMITS to emptyList())
+            served(door) { b ->
+                val (run, result) = b.decided("line_fits", "{}")
+                result.getValue("failure").jsonObject.text("kind") shouldBe "refused_candidate"
+                val (status, why) = b.why(door, run, """{"line_id": 2}""")
+                status shouldBe "200"
+                why.getValue("refused") shouldBe
+                    json("""[{"candidate": {"line_id": 2}, "reason": "missing_input", "names": ["low", "high"]}]""")
+            }
+        }
+
+        "why: of a batch, as long as its rows are there, and a store that is away is not a store without them" {
+            val key = """{"block_id": 1}"""
+            batch { b, door, run, _ ->
+                val store = staging
+                staging =
+                    object : StagingStore by store {
+                        override fun get(path: String): ByteArray = error("$HOST is away")
+                    }
+                val (status, said) = b.why(door, run, key)
+                status to retryAfter shouldBe ("503 connector-unavailable" to "1")
+                "$said" shouldNotContain HOST
+                staging = store
+                b.why(door, run, key).first shouldBe "200"
+                // The object is gone by itself, as with a store that has a time of its own.
+                store.deleteRun(run)
+                b.why(door, run, key).first shouldBe "410 staging-released"
+            }
+        }
+
+        "why: of a batch whose run is released, also while its rows are still being deleted" {
+            batch { b, door, run, _ ->
+                b.rig.execute("UPDATE automation.runs SET staging_released_at = clock_timestamp() WHERE id = ?", run)
+                b.why(door, run, """{"block_id": 1}""").first shouldBe "410 staging-released"
+            }
+        }
+
+        "why: a batch of a version that kept no rows" {
+            batch { b, door, run, _ ->
+                b.entry(run, "payload - 'inputsRef'")
+                b.why(door, run, """{"block_id": 1}""").first shouldBe "409 inputs_not_kept"
+            }
+        }
+
+        "why: of two entries of one step that have its outcome, the later one counts, and one without it never" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            served(door) { b ->
+                val (run, _) = b.decided("still_blocked", """{"block_id": 1}""")
+
+                fun state() =
+                    b
+                        .why(door, run, """{"block_id": 1}""")
+                        .second
+                        .getValue("decisions")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                        .text("route")
+                state() shouldBe "active"
+                val removed = "replace(payload::text, '\"active\"', '\"removed\"')::jsonb"
+                // What another entry met has no outcome of the step.
+                b.entry(run, "$removed - 'outcome'")
+                state() shouldBe "active"
+                b.entry(run, removed)
+                state() shouldBe "not_active"
+                // The step's end by the run's seal says nothing of a recipe.
+                b.entry(run, "payload - 'recipe' - 'inputs' - 'key'")
+                state() shouldBe "not_active"
+            }
+        }
+
+        "why: rows of more than one MiB need the place of a large evaluation, in the protocol and in the store" {
+            val long = "x".repeat(700_000)
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, long + long), listOf(2L, 20L, "active")))
+            served(door, keep = 4_000_000) { b ->
+                val asked = mutableListOf<String>()
+                for ((id, key) in listOf("one" to """{"block_id": 1}""", "all" to "{}")) {
+                    val (run, _) = b.decided("still_blocked", key, id)
+                    val busy = KeptRows { null }
+                    b.why(door, run, """{"block_id": 1}""", rows = busy).first shouldBe "503 why_busy"
+                    retryAfter shouldBe "1"
+                    var closed = 0
+                    val free =
+                        KeptRows {
+                            asked += it
+                            AutoCloseable { closed++ }
+                        }
+                    b.why(door, run, """{"block_id": 1}""", rows = free).first shouldBe "200"
+                    asked.last() shouldContain "$run"
+                    closed shouldBe 1
+                }
+                val (few, _) = b.decided("still_blocked", """{"block_id": 2}""", "few")
+                b.why(door, few, """{"block_id": 2}""").first shouldBe "200"
             }
         }
 
@@ -597,6 +765,9 @@ private fun refusal(block: () -> Unit): String =
     } catch (e: org.tatrman.automation.api.RequestRefused) {
         e.code.code
     }
+
+/** Stands for what the installation has set up, and no caller may read. */
+private const val HOST = "store.internal"
 
 private val BLOCKS = listOf("block_id", "order_number", "state")
 private val LINES = listOf("line_id", "quantity", "item")
