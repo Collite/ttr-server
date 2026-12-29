@@ -423,6 +423,11 @@ class TrialRunsSpec :
                     statuses(null) shouldBe List(4) { 404 }
                     statuses(karel) shouldBe List(4) { 404 }
                     statuses(maya) shouldBe List(4) { 200 }
+                    // The same subject of another realm is another person.
+                    a.rig.execute("UPDATE automation.runs SET slot_issuer = slot_issuer || '/other'")
+                    statuses(maya) shouldBe List(4) { 404 }
+                    a.rig.execute("UPDATE automation.runs SET slot_issuer = replace(slot_issuer, '/other', '')")
+                    statuses(maya) shouldBe List(4) { 200 }
                     // Withdrawn, as before going back to a version without trials.
                     a.rig.execute("UPDATE automation.runs SET client = 'withdrawn ' || client WHERE slot IS NOT NULL")
                     statuses(maya) shouldBe List(4) { 404 }
