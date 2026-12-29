@@ -8,6 +8,27 @@ Caller-key seed (values `keySeed`): the vault's `ttrk-` keys → sha256 rows in 
 {{- $teams := list }}
 {{- $vaultKeys := list }}
 {{- range $ks.teams }}{{ $teams = append $teams .team }}{{ $vaultKeys = append $vaultKeys (printf "%s=%s" .team .vaultKey) }}{{ end }}
+{{- /* A key's own limits. In the gateway's table 0 or less means NO limit, so nothing but a number above 0 passes. */}}
+{{- $budgets := list }}
+{{- $rpmLimits := list }}
+{{- range $ks.teams }}
+{{- if hasKey . "budgetUsd" }}
+{{- $n := -1.0 }}
+{{- if or (kindIs "float64" .budgetUsd) (kindIs "int64" .budgetUsd) (kindIs "int" .budgetUsd) }}{{ $n = float64 .budgetUsd }}{{ end }}
+{{- if or (le $n 0.0) (ge $n 1000000.0) (ne (printf "%.6f" $n | float64) $n) }}
+{{- fail (printf "keySeed.teams, team %s: budgetUsd must be a number above 0 and below 1000000, with at most six decimals, not %v" .team .budgetUsd) }}
+{{- end }}
+{{- $budgets = append $budgets (printf "%s=%.6f" .team $n) }}
+{{- end }}
+{{- if hasKey . "rpmLimit" }}
+{{- $n := -1.0 }}
+{{- if or (kindIs "float64" .rpmLimit) (kindIs "int64" .rpmLimit) (kindIs "int" .rpmLimit) }}{{ $n = float64 .rpmLimit }}{{ end }}
+{{- if or (le $n 0.0) (gt $n 2147483647.0) (ne (printf "%.0f" $n | float64) $n) }}
+{{- fail (printf "keySeed.teams, team %s: rpmLimit must be a whole number above 0, not %v" .team .rpmLimit) }}
+{{- end }}
+{{- $rpmLimits = append $rpmLimits (printf "%s=%.0f" .team $n) }}
+{{- end }}
+{{- end }}
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -71,6 +92,12 @@ spec:
                 secretKeyRef: { name: {{ $ks.db.passwordSecret }}, key: {{ $ks.db.passwordKey }} }
             - { name: TEAMS, value: {{ join " " $teams | quote }} }
             - { name: VAULT_KEYS, value: {{ join " " $vaultKeys | quote }} }
+            {{- if $budgets }}
+            - { name: BUDGETS, value: {{ join " " $budgets | quote }} }
+            {{- end }}
+            {{- if $rpmLimits }}
+            - { name: RPM_LIMITS, value: {{ join " " $rpmLimits | quote }} }
+            {{- end }}
             - { name: REVOKE_STALE, value: {{ $ks.revokeStale | quote }} }
           command: ["bash", "-c"]
           args:
