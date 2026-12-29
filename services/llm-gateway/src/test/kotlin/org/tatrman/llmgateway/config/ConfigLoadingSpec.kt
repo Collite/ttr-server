@@ -108,7 +108,7 @@ class ConfigLoadingSpec :
                         id = "automation",
                         costCenterPrefix = "automation/",
                         budget = BudgetDef("automation-monthly", 20.0, "hard"),
-                        rateLimit = RateLimitDef("automation-rl", 120),
+                        rateLimit = RateLimitDef("automation-rl", 300),
                     ),
                 )
             governance.keys.none { it.team == "automation" } shouldBe true

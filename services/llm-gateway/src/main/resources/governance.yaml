@@ -41,6 +41,6 @@ teams:
   - id: automation                                                  # /v1/chat/completions from a workflow or a recipe
     costCenterPrefix: "automation/"
     budget: { id: automation-monthly, usdPerMonth: 20.0, mode: hard }  # nobody waits at the call, so the end is hard
-    rateLimit: { id: automation-rl, requestsPerMinute: 120 }
+    rateLimit: { id: automation-rl, requestsPerMinute: 300 }  # one decision may ask about 500 texts
 
 keys: []   # seeded at cutover (G-3) — hashes from k8s secrets, never committed
