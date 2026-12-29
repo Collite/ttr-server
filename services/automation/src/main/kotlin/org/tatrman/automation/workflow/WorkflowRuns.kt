@@ -23,6 +23,7 @@ import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.ledger.ENGINE_RUN_KINDS_SQL
+import org.tatrman.automation.ledger.RUN_KIND_WORKFLOW
 import org.tatrman.ttr.metadata.model.WorkflowDeployment
 import java.sql.Connection
 import java.sql.ResultSet
@@ -132,7 +133,7 @@ class WorkflowRuns(
         ref: RunRef,
     ): RunView {
         val client = caller.requireClient()
-        return db.readCommitted { c -> view(c, find(c, client, ref)) }
+        return db.readCommitted { c -> view(c, find(c, caller, client, ref)) }
     }
 
     /**
@@ -146,7 +147,7 @@ class WorkflowRuns(
     ): RunView {
         val client = caller.requireClient()
         return db.readCommitted { c ->
-            val run = find(c, client, ref)
+            val run = find(c, caller, client, ref)
             val state = lockRun(c, run)
             when {
                 state.sealed -> note(c, run, "addendum", "clock_timestamp()", caller) { put("what", "cancel") }
@@ -190,9 +191,13 @@ class WorkflowRuns(
         )
     }
 
-    /** The run of this client; to any other it is as unknown as one that nobody made. */
+    /**
+     * The run of this client, and of every other kind than a workflow's the run of this caller; to anybody else it is as
+     * unknown as one that nobody made.
+     */
     private fun find(
         c: Connection,
+        caller: Caller,
         client: String,
         ref: RunRef,
     ): UUID {
@@ -210,9 +215,11 @@ class WorkflowRuns(
         return id?.let {
             c
                 .query(
-                    "SELECT id FROM automation.runs WHERE $column = ? AND client = ? AND kind IN $ENGINE_RUN_KINDS_SQL",
+                    "SELECT id FROM automation.runs WHERE $column = ? AND client = ? " +
+                        "AND kind IN $ENGINE_RUN_KINDS_SQL AND (kind = '$RUN_KIND_WORKFLOW' OR caller_principal = ?)",
                     it,
                     client,
+                    caller.principal,
                 ) { row -> row.getObject(1, UUID::class.java) }
                 .singleOrNull()
         } ?: throw RequestRefused(RequestErrorCode.REQUEST_UNKNOWN, "no such request of this client")

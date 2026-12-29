@@ -594,6 +594,87 @@ class DirectRoutesSpec :
             }
         }
 
+        /** The four ways to a run: the read and the cancel, each by its own id and by the request's. */
+        suspend fun Api.ways(
+            run: Any,
+            request: String,
+            token: String,
+        ): List<HttpResponse> =
+            listOf(
+                http.client.get("/automation/requests/$run") { bearerAuth(token) },
+                http.client.get("/automation/requests?requestId=$request") { bearerAuth(token) },
+                http.client.post("/automation/requests/$run/cancel") { bearerAuth(token) },
+                http.client.post("/automation/requests/cancel?requestId=$request") { bearerAuth(token) },
+            )
+
+        /** To [token] the run is what an id is that nobody has used, word for word. */
+        suspend fun Api.unknownTo(
+            token: String,
+            run: UUID,
+            request: String,
+        ) = ways(run, request, token).zip(ways(UUID.randomUUID(), "nobody-s", token)).forEach { (answer, nobody) ->
+            answer.refused(HttpStatusCode.NotFound, "request_unknown")
+            nobody.status shouldBe answer.status
+            answer.bodyAsText() shouldBe nobody.bodyAsText()
+        }
+
+        val asked =
+            listOf<Pair<String, (String) -> String>>(
+                call("release_order_block") to { id -> ask(id = id) },
+                RAW to { id -> raw("requestId" to JsonPrimitive(id)) },
+            )
+        val async = arrayOf("Prefer" to "respond-async")
+
+        for ((path, body) in asked) {
+            "the run of a call at $path is read and cancelled by its caller alone while it is under way" {
+                api(start = false) {
+                    val maya = runs.signedIn("maya", GUARDED, RAW_WRITE)
+                    val ben = runs.signedIn("ben", GUARDED, RAW_WRITE)
+                    val client = runs.token(GUARDED, RAW_WRITE)
+                    val elsewhere = runs.signedIn("maya", GUARDED, RAW_WRITE, at = "nobody")
+                    // A client's own token is a caller as a person's is.
+                    for ((id, owner, others) in listOf(
+                        Triple("of-maya", maya, listOf(ben, client, elsewhere)),
+                        Triple("of-the-client", client, listOf(maya, ben, elsewhere)),
+                    )) {
+                        withClue(id) {
+                            val run =
+                                post(path, body(id), owner, *async).answered(HttpStatusCode.Accepted).run()
+                            others.forEach { unknownTo(it, run, id) }
+                            of(run, "cancel_requested_at") { it.getString(1) } shouldBe null
+                            replica.rig.protocol(run, "cancel") shouldBe emptyList()
+                            for (answer in ways(run, id, owner)) answer.answered().run() shouldBe run
+                            of(run, "cancel_requested_at IS NOT NULL") { it.getBoolean(1) } shouldBe true
+                        }
+                    }
+                }
+            }
+
+            "the result of a call at $path is its caller's alone, and an operator reads the protocol" {
+                runs.query.answers(row(0))
+                api {
+                    val run = post(path, body("a"), runs.signedIn("maya", GUARDED, RAW_WRITE)).answered().run()
+                    val operator = runs.token(roles = listOf(OPS))
+                    unknownTo(runs.signedIn("ben", GUARDED, RAW_WRITE), run, "a")
+                    unknownTo(operator, run, "a")
+                    replica.rig.protocol(run, "addendum") shouldBe emptyList()
+                    http.client.get("/automation/runs/$run/protocol") { bearerAuth(operator) }.answered()
+                    for (answer in ways(run, "a", runs.signedIn("maya"))) {
+                        answer.answered().text("status") shouldBe "done"
+                    }
+                }
+            }
+        }
+
+        "a workflow's run is read and cancelled by every caller of its client" {
+            api(start = false) {
+                val body = """{"workflow": "write_note", "requestId": "a", "key": {"block": 7}}"""
+                val run = post("/automation/requests", body).answered(HttpStatusCode.Accepted).run()
+                for (answer in ways(run, "a", runs.signedIn("maya"))) answer.answered().run() shouldBe run
+                of(run, "cancel_by") { it.getString(1) } shouldBe "maya"
+            }
+        }
+
         "a client that no world declares calls no operation; the raw route names its world and asks for none" {
             runs.query.answers(row(0))
             api {

@@ -53,7 +53,7 @@ outside this repo could notice is in.
 - **`automation`: a write without a workflow.** `POST /automation/operations/{operation}/call` performs one operation of the model, and
   `POST /automation/raw/procedure` a procedure that no model names. They need the client roles `guarded-write` and `raw-write` of the
   client that `auth.audience` names; without `auth.audience` every such call is `403`. The answer has what became of the write and what the
-  procedure put out. **The raw route is on by default**: set
+  procedure put out. Only the caller that made such a call reads and cancels its run. **The raw route is on by default**: set
   `AUTOMATION_RAW_ENABLED=false` (in the chart `raw.enabled`) to take it away. More in the
   [reference](docs/reference/units/automation.md#a-direct-call). **Update with all replicas stopped (`Recreate`)**: the migration V28 adds two
   kinds of runs, which a replica of an older version cannot perform and would end as abandoned.
