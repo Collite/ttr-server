@@ -14,6 +14,7 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.GivenApproval
 import org.tatrman.automation.bundle.LoadedPiece
+import org.tatrman.automation.bundle.NeededApproval
 import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.PieceManifest
 import org.tatrman.automation.bundle.WorkflowStep
@@ -270,7 +271,8 @@ class ServedAdmission(
 
         /**
          * Every piece the run uses, as it is approved; refused when one is not. Of what a preview changed no approval is
-         * asked: a trial is what comes before one.
+         * asked: a trial is what comes before one. But it does send live texts, so an LLM call that the preview changed
+         * may only go to a model that an approved call of the served bundle asks.
          */
         private fun approved(
             piece: LoadedPiece,
@@ -278,11 +280,18 @@ class ServedAdmission(
             decides: Bundle,
         ): JsonArray {
             val asked = NeededApprovals.piecesOf(deployment, decides) + NeededApprovals.itself(deployment, bundle)
-            val given = approvals.snapshot(asked.map { it.name }.distinct())
             val same = if (decides === bundle) asked.toSet() else NeededApprovals.ofAll(bundle) + asked.last()
+            val calls = if (decides === bundle) emptyList() else same.filter { it.kind == LLM_CALL }
+            val given = approvals.snapshot((asked + calls).map { it.name }.distinct())
+            val models by lazy {
+                calls.filter { given.approved(it.kind, it.name, it.fingerprint) }.mapNotNull(bundle::modelOf)
+            }
+
+            fun needed(piece: NeededApproval) =
+                piece in same || (piece.kind == LLM_CALL && decides.modelOf(piece) !in models)
             val missing =
                 asked.firstOrNull {
-                    !it.served || (it in same && !given.approved(it.kind, it.name, it.fingerprint))
+                    !it.served || (needed(it) && !given.approved(it.kind, it.name, it.fingerprint))
                 }
                     ?: return JsonArray(
                         asked.map {
@@ -301,10 +310,13 @@ class ServedAdmission(
                     )
             throw RequestRefused(
                 RequestErrorCode.NOT_APPROVED,
-                if (missing.served) {
-                    "the ${missing.kind} ${missing.name} is not approved as it is served"
-                } else {
-                    "the ${missing.kind} ${missing.name} is not served as the piece that uses it names it"
+                when {
+                    !missing.served ->
+                        "the ${missing.kind} ${missing.name} is not served as the piece that uses it names it"
+                    missing in same -> "the ${missing.kind} ${missing.name} is not approved as it is served"
+                    else ->
+                        "the ${missing.kind} ${missing.name} asks a model that no approved call of the served " +
+                            "bundle asks"
                 },
                 buildJsonObject {
                     put("kind", missing.kind)
@@ -443,3 +455,13 @@ internal object WorkflowPieces {
         return null
     }
 }
+
+private const val LLM_CALL = "llm_call"
+
+/** The model that [call] asks; null when no recipe here says it. Its fingerprint covers it, so there is one at most. */
+private fun Bundle.modelOf(call: NeededApproval): String? =
+    pieces.values.mapNotNull { it.recipe }.firstNotNullOfOrNull { recipe ->
+        recipe.recipe.llmCalls
+            .firstOrNull { it.llmCall.name == call.name && it.llmCall.fingerprint == call.fingerprint }
+            ?.let { recipe.llmTexts[it.island]?.model }
+    }

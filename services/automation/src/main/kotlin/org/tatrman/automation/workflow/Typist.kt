@@ -156,6 +156,7 @@ class Typist(
 ) {
     private companion object {
         const val GIVEN_UP = "given-up"
+        val PAST_THE_END: Duration = Duration.ofMillis(5)
     }
 
     /** One evaluation's questions. What was asked is in its [record], also after a failure. */
@@ -181,13 +182,15 @@ class Typist(
             suspend fun put(): LlmAnswer {
                 asked = true
                 val call = ask.call
-                val rest = left()
+                // Where the step's time is the shorter one, the call ends after it and never before: a clock counts whole
+                // milliseconds, and the same end would by chance be told as the gateway's fault.
+                val most = left() + PAST_THE_END
                 val shape =
                     LlmShape(call.fields.associate { it.name to call.items(it.name) }, call.out.rows, call.schema)
                 val question =
                     LlmQuestion(call.llmCall.name, ask.text.model, prompt, shape, ask.text.sends ?: defaultSends)
                 return try {
-                    gateway.ask(question, run, minOf(ask.text.timeout ?: rest, rest)).also { answer = it }
+                    gateway.ask(question, run, minOf(ask.text.timeout ?: most, most)).also { answer = it }
                 } catch (e: LlmFailure) {
                     failed = e.code
                     throw e
