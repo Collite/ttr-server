@@ -59,14 +59,18 @@ internal class TypingAsk(
 
     /** Of each row the prompt with its values; null for one without a text, which nobody is asked about. */
     val prompts: List<String?> by lazy {
+        // Rows with one text share one prompt: a text may be large.
+        val made = HashMap<String, String>()
         rows.rows.map { row ->
             if (!hasText(row)) return@map null
             val values = call.input.params.associate { it.name to text(row, it.column) }
             // In one pass: a value that looks like a parameter stays what it is.
-            PARAMETER.replace(text.prompt) { found ->
-                val name = found.groupValues[1]
-                if (name in values) values[name].orEmpty() else found.value
-            }
+            val prompt =
+                PARAMETER.replace(text.prompt) { found ->
+                    val name = found.groupValues[1]
+                    if (name in values) values[name].orEmpty() else found.value
+                }
+            made.getOrPut(prompt) { prompt }
         }
     }
 
@@ -103,6 +107,7 @@ internal class TypingAsk(
     ): String? =
         when (val value = row[at.getValue(column)]) {
             null -> null
+            is String -> clean(value)
             is OffsetDateTime -> value.toInstant().toString()
             else -> (Values.json(value) as JsonPrimitive).content
         }

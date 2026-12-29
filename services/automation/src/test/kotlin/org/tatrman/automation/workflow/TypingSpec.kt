@@ -421,6 +421,11 @@ class TypingSpec :
             }
         }
 
+        "a large text that many rows have is in the memory once" {
+            said(LargeTexts::class.java, LargeTexts.HEAP_MIB) shouldContain
+                "asked 1, decided 1: {\"notKept\":true,\"bytes\":"
+        }
+
         "why a candidate has its route is told again from the record, with the gateway gone" {
             val gateway = StandInGateway()
             val door = door(listOf(1L, "come"), listOf(1L, "wait"))
@@ -432,6 +437,11 @@ class TypingSpec :
             for (who in listOf(decisions, Decisions(door, 1000, 1_000_000))) {
                 val again = who.again(RECIPE, compiled, json("${first.record}").jsonObject, Duration.ofSeconds(30))!!
                 again.explained shouldBe first.explained
+                // What was asked and read is in the first record, and is not kept once more.
+                for (part in listOf("llmCalls", "inputs")) {
+                    first.record.containsKey(part) shouldBe true
+                    again.record.containsKey(part) shouldBe false
+                }
                 again.verdicts.rows.map { it.route to it.because } shouldBe
                     first.verdicts.rows.map { it.route to it.because }
                 again.verdicts.rows
@@ -517,6 +527,50 @@ class TypingSpec :
             }
         }
     })
+
+/** A decision over rows whose texts would need more than the whole heap, were each of them there by itself. */
+internal object LargeTexts {
+    const val HEAP_MIB = 160
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val text = "x".repeat(1024 * 1024)
+        val recipe =
+            WorkflowBundles
+                .load(WorkflowBundles.compiledNow())
+                .pieces
+                .getValue(RECIPE)
+                .recipe!!
+        val caller = Caller("svc", "svc", emptySet(), TokenKind.SERVICE, "")
+        val run = CallScope(RUN, "hero", RunIdentity(caller, RunAsRef.Caller, "svc", null))
+        val key = mapOf("block_id" to BoundValue("INTEGER", 1L))
+        val start = Instant.parse("2026-01-02T03:04:05Z")
+        StandInGateway().use { gateway ->
+            gateway.answering = { type("release_now") }
+            val decided =
+                Decisions(
+                    door(*Array(HEAP_MIB) { listOf(1L, text) }),
+                    1000,
+                    1000,
+                    typist = Typist(gateway.client, 4, 500, 1),
+                ).decide(
+                    DecisionAsk(
+                        RECIPE,
+                        "sha256:f",
+                        recipe,
+                        run,
+                        "verdict",
+                        "sha256:m",
+                        key,
+                        start,
+                        Duration.ofSeconds(120),
+                    ),
+                )
+            println("asked ${gateway.asked.size}, decided ${decided.verdicts.rows.size}: ${decided.record["llmCalls"]}")
+        }
+        System.exit(0)
+    }
+}
 
 private const val RECIPE = "release_comment_block"
 private const val MARKED = "PLEASE-WAIT-4711"
