@@ -289,7 +289,7 @@ data class WorkflowConfig(
     /** A decision whose parts hold at most so many bytes together in the heap is small, and is made beside any other. */
     val smallBytes: Long = 2L shl 20,
     /** What the parts of one decision may hold in the heap, in percent of the largest heap. More fails the step. */
-    val maxHeldShare: Int = 70,
+    val maxHeldShare: Int = 55,
 ) {
     init {
         require(smallBytes >= 0) { "automation.decide.smallBytes must not be negative" }

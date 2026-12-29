@@ -784,6 +784,8 @@ A decision holds all its rows in memory, so each replica makes one large decisio
   A number or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more.
   What an LLM was asked and has answered counts as well. A decision over that fails and is not tried again, and the message names the
   recipe, what it held and the most: read fewer columns or rows, or give the service more memory.
+- **One under that bound can still run out of its time.** In our runs a decision that held 334 MB took 35 to 45 seconds alone. Beside
+  nine small ones without a pause it was not made in 100 seconds. The step then fails with its own words, and the small ones are made.
 - **What is not bounded:** the `call`s of queries. Each may hold an answer up to the [message limit](#the-size-of-a-message), and several of
   them at once can fill the memory. Their reads and those of a `decide` have a connection to `query` of their own, so that they do not break
   a procedure call or a write of verdicts that is under way.
@@ -1227,7 +1229,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
 | `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
-| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `70` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
+| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `AUTOMATION_LLM_GATEWAY_URL` (`llm.gatewayUrl`) | unset | The LLM gateway that [recipes ask](#what-an-llm-is-asked). Unset: a workflow or a recipe that asks an LLM is refused. With it the next two are required, or the service does not start. |
 | `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |
 | `AUTOMATION_LLM_COMPLETIONS_PATH` (`llm.completionsPath`) | `/v1/chat/completions` | The path of the gateway's chat completions. |

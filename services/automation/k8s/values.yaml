@@ -100,7 +100,7 @@ grpc:
 # of the largest heap; more fails the step. A higher share needs a larger heap, or the memory runs out before it is reached.
 decide:
   smallBytes: 2097152
-  maxHeldShare: 70
+  maxHeldShare: 55
 
 # Bearer verification (§7, LR-14): RS256 against the realm's JWKS; `iss` must equal `issuer`; `aud`
 # must contain `audience` when one is set. ⚑ Without an audience a token the realm issued to ANY

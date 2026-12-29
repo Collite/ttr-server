@@ -75,7 +75,8 @@ class LargeMessagesSpec :
         }
     })
 
-private const val HEAP_MIB = 448
+/** 40 percent of 1.5 GiB. */
+private const val HEAP_MIB = 614
 private const val ROUNDS = 6
 private const val PARTS = 4
 
@@ -88,7 +89,7 @@ object FourLargeParts {
         println("message ${message.remaining()}")
         repeat(ROUNDS) { round ->
             val door = door(message)
-            val held = HeldRows(Runtime.getRuntime().maxMemory() / 100 * 70)
+            val held = HeldRows(Runtime.getRuntime().maxMemory() / 100 * 55)
             val said =
                 try {
                     val read = read(columns, held)

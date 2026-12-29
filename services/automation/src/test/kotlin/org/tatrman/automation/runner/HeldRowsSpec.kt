@@ -27,8 +27,8 @@ import java.util.UUID
 /** What rows hold is counted, and the shapes that were measured fall on their sides of the bound. */
 class HeldRowsSpec :
     StringSpec({
-        /** Seventy percent of the heap that the service has at its chart's values. */
-        val most = 448L * 1024 * 1024 / 100 * 70
+        /** The default share of a heap of 595 MiB, which a pod of 1.5 GiB gives with 40 percent for the heap. */
+        val most = 595L * 1024 * 1024 / 100 * 55
 
         /** Four parts of the most rows that one read may have; true when they were let through. */
         fun fits(row: List<Any?>): Boolean {

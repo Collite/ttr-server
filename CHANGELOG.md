@@ -20,7 +20,7 @@ outside this repo could notice is in.
   each replica makes one large `decide` at a time, and the others wait their turn without taking a thread. Large is one whose parts held
   more than `decide.smallBytes` (2 MiB) together in the heap the last time, or that this process has not made yet. More in the
   reference: [Large decisions](docs/reference/units/automation.md#large-decisions).
-- **`automation`: a decision that holds too much fails with its own words**, before the memory is full: above `decide.maxHeldShare` (70)
+- **`automation`: a decision that holds too much fails with its own words**, before the memory is full: above `decide.maxHeldShare` (55)
   percent of the largest heap. The message names the recipe, what it held and the most. The protocol keeps the rows of a decision
   for a key up to 500,000 values, beside the limit in bytes.
 - **`automation`: a question "why not" is answered one at a time in each replica.** Meanwhile another one gets `503 why_busy` with `Retry-After`.
