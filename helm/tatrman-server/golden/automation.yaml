@@ -758,6 +758,9 @@ spec:
             - name: OTEL_ENABLED_AUTOMATION
               value: "false"
             
+            - name: JDK_JAVA_OPTIONS
+              value: "-XX:MaxRAMPercentage=30"
+            
             - name: JAVA_TOOL_OPTIONS
               value: "-Dconfig.file=/etc/tatrman/conf.d/overlay.conf"
           startupProbe:
@@ -783,10 +786,10 @@ spec:
           resources:
             limits:
               cpu: "1"
-              memory: 1Gi
+              memory: 1536Mi
             requests:
               cpu: 100m
-              memory: 384Mi
+              memory: 448Mi
           volumeMounts:
             - name: config-fragment
               mountPath: /etc/tatrman/conf.d

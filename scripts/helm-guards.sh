@@ -134,6 +134,9 @@ own=$(deployment_of metadata --set metadata.jvm.maxRamPercentage=40 \
 expect_heap_lines "an own JDK_JAVA_OPTIONS in extraEnv is the only one" 1 "$own"
 expect_lines "an own JDK_JAVA_OPTIONS in extraEnv is kept" "$own" '- name: JDK_JAVA_OPTIONS~ +value: -Xmx700m~'
 
+expect_lines "automation: the heap share and the memory limit it was measured with" \
+  "$(automation_deployment)" "$(heap_share 30)" 'limits:~ +cpu: "1"~ +memory: 1536Mi~'
+
 owner="- name: HOSTNAME~ +valueFrom:~ +fieldRef:~ +fieldPath: metadata.name~"
 expect_lines "automation: one replica with Recreate" "$(automation_deployment)" \
   '~  replicas: 1~' '~  strategy:~    type: Recreate~' '~      terminationGracePeriodSeconds: 150~' "$owner" \

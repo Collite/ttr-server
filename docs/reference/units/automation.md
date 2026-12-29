@@ -863,8 +863,13 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   `translator_unavailable` or `validator_unavailable` with the size in the message, and the step ends at once. Only the call of a
   procedure is sent again, as often as its `retry` says. Nothing of a write has run then. A `query` from before this version gives no size, and the step is sent again until its time is over.
 - **It costs memory.** Each of the services holds a whole message, often more than once, for each answer that is under way.
-  - **The default holds a recipe like the sample.** The charts set no heap, so it is a quarter of the pod's memory limit: 256 MiB of
-    1 GiB. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written
+  - **`automation`'s chart sets the heap's share.** The memory limit is 1.5 GiB, and the heap gets 30 percent of it, about 446 MiB
+    (`jvm.maxRamPercentage`). The share follows the limit: another limit gives another heap, and a pod without a limit takes its share
+    of the whole node. The rest is for the messages on their way, which are held outside the heap.
+  - **What the pod holds.** About 412 MiB after its start, which is where the chart's request of 448 MiB comes from. In our runs it
+    stayed near 1.3 GiB after wide steps, so an alert on its memory has to reckon with that.
+  - **The other services' charts set no heap**, so there it is a quarter of the pod's memory limit: 256 MiB of 1 GiB. That holds a recipe
+    like the sample. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written
     and replaced; `translate` and `validate` were stand-ins inside the test's process.
   - **A wide `decide` needs more, also when it is under half of the limit.** Many small columns take many times their message in memory,
     in `automation` and in `query` alike. At 256 MiB a `decide` of 9,999 candidates ran out of memory in `query` with 20 more integer
@@ -872,11 +877,12 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   - **The rest of the process needs room beside the heap.** With one answer of 32 MiB on its way `automation` used about 430 MiB
     outside its heap, and more with each further answer at the same time. When the heap's share is too large, the kernel ends the pod,
     and with it every step that is under way.
-  - **What was seen in a pod of 1 GiB**, with that `decide` of 16 MB, a decision under evaluation and answers of 32 MiB at the same time,
-    `query` a stand-in, one to three runs of each: with a quarter for the heap the writes failed for lack of memory; with 40 % all
-    was done, with one such answer and with three; with half of it all was done with one or two answers, and with three the pod was
-    ended in one of three runs. The runs with 40 % were two, one of each kind.
-  - **To set a share of your own**, put `JDK_JAVA_OPTIONS` with `-XX:MaxRAMPercentage=…` in the chart's `extraEnv`. Not
+  - **What `automation` did in a pod of 1 GiB**, the limit of its chart before, with that `decide` of 16 MB, a decision under evaluation and
+    answers of 32 MiB at the same time, `query` a stand-in, one to three runs of each: with a quarter for the heap the writes failed for
+    lack of memory; with 40 % all was done, with one such answer and with three; with half of it all was done with one or two answers, and
+    with three the pod was ended in one of three runs. The runs with 40 % were two, one of each kind.
+  - **To set a share of your own**, set `jvm.maxRamPercentage` in the values of any of these services' charts. Or put
+    `JDK_JAVA_OPTIONS` with `-XX:MaxRAMPercentage=…` in the chart's `extraEnv`: it replaces the chart's own whole. Not
     `JAVA_TOOL_OPTIONS`: the chart's config fragment sets that one when it is on. `query`'s chart fills `extraEnv` itself, and a
     values file replaces the list whole: copy its entries.
   - **Large reads add up in the heap as well.** With 256 MiB, four answers of 27 MB at the same time went well and six did not.

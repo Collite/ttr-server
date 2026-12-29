@@ -55,11 +55,18 @@ service:
 
 resources:
   requests:
-    memory: 384Mi
+    # What the service holds at rest after its start. It holds more after large steps, and does not give it all back.
+    memory: 448Mi
     cpu: 100m
   limits:
-    memory: 1Gi
+    # Measured together with jvm.maxRamPercentage: change one only with the other.
+    memory: 1536Mi
     cpu: "1"
+
+# The heap's share of the memory limit, in percent. The rest is for what the process holds outside its heap: the
+# messages on their way take several times their size there. With too large a share the kernel ends the pod.
+jvm:
+  maxRamPercentage: 30
 
 # OpenTelemetry. The otel-config lib reads a HOST and a gRPC PORT (OTEL_EXPORTER_OTLP_HOST /
 # OTEL_EXPORTER_OTLP_GRPC_PORT), never a single endpoint URL — see services/resolver/k8s/_env.tpl.
