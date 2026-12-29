@@ -727,24 +727,37 @@ workflow or a recipe that asks an LLM is refused when it is asked for. A call th
 refused with every setting.
 
 - **What is asked.** One question for each row of a candidate, with the row's values in the prompt. The same prompt is sent once and
-  its answer counts for every row that has it. A row whose texts are all empty is not sent: it is `unknown`, and gives no record where
-  one text can have several. A step with more rows to ask about than `llm.maxCallsPerStep` fails before its first call.
+  its answer counts for every row that has it. A row whose texts are all blank is not sent. It gives one record: each item
+  is `unknown`, and a free text field is the text as it was read. A step with more rows to ask about than `llm.maxCallsPerStep` fails before its first call.
+- **A text that nobody can place.** The database that is asked for the texts of one candidate may take two keys for one, such as `A1` and
+  `a1`; the decision does not. When it gives such a row for a candidate that is there, the step fails before its first call. In a
+  decision about all candidates, and where the texts come from several databases, such a row may rightly belong to nobody: there the
+  protocol counts it.
+- **A candidate without any row of a text** has no remark, and a rule of the form "every remark is …" holds for it. Let the rule set
+  say what follows when there is none.
+- **A dry run and a trial ask as well.** The calls are real, and are paid for. In a [trial](#a-trial-on-a-preview) a prompt or a model that the
+  preview changed gets the texts of real customers before anybody has approved it.
+- **A text can try to steer its own type**, for it stands in the prompt. The answer stays within the list, but the item can be the one
+  that the text asks for. What may follow from an item is for the rule set to say.
 - **What is sent.** `POST` to the gateway's chat completions with the call's `model`, the prompt as one message and the
   form of the answer as a strict `json_schema`. No other parameter is sent, so the provider's defaults hold. The headers are the key,
   `X-Cost-Center`, `X-Turn-Ref` with the run's id and `X-Call-Purpose: automation`. No person is named. The texts are sent as they were read, with whatever a customer wrote in them.
   **The model has to be one whose provider the gateway passes the form on to**; otherwise nothing holds the answer to it.
 - **What fits.** An item that is not in its list, or a `null` for it, is `unknown`. Everything else has to have the form: no field
-  less or more, no text around it, not cut off. Where one text can have several records there is at least one.
+  less or more, none twice, no text around it, not cut off, and not longer than 2 MiB. Where one text can have several records there is
+  at least one.
 - **When it is asked again.** After an answer that does not fit, past the gateway's cache; after `429`, not before the time that the
   gateway names; and after `5xx` or no answer. `retry` of the call counts every send, or `calls.defaultRetry` where it says nothing, and its
   `timeout` covers them all, without the wait until one of the `llm.callsAtOnce` places is free.
 - **All or none.** When one question ends without an answer that fits, the step fails with its [code](#workflow-runs) and nothing is
-  decided. No text is left out of a decision.
+  decided. The questions that are still under way are given up.
 - **What the result has.** Each entry of `decisions` has `remarks`, a list of `{text, type}` in the order of the rows: the text, or the part of
   it that the LLM named, and the item. What a call does not have is left out. The client reads the texts too.
 - **What is kept.** The protocol's `llmCalls` has every prompt, the answer, the model that was asked for and the one that answered, and how
-  often it was sent, up to `staging.maxOutputBytes`. No text is in the service's log. **The gateway can keep the prompts and answers
-  as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
+  often it was sent, up to `staging.maxOutputBytes`. A question without an answer has the code in `failed`, or `given-up` when another one
+  had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
+  rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none. No text is in the service's log.
+  **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
 - **Entered again.** A step that is entered again before it ended asks again, and may get other answers. What is decided is what
   its last entry read.
 
@@ -947,7 +960,7 @@ in a workflow or by itself:
 }
 ```
 
-`decisions` and `refused` are as in the result: in a table with `mode: all` there is one verdict for each row that matched. `explain` has every row of
+`decisions` and `refused` are as in the result, but without the `remarks` of [what an LLM was asked](#what-an-llm-is-asked): in a table with `mode: all` there is one verdict for each row that matched. `explain` has every row of
 the table; for one that did not fire, the first cell that failed and the value it met. The decision is made again by the statement of the bundle the run
 is pinned to, over the rows that the protocol kept. Nothing is read from a database of the data, so the answer explains the
 decision that was made, and not one on the data of today.
