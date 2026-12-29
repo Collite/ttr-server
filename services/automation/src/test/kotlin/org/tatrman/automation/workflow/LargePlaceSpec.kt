@@ -240,6 +240,24 @@ class LargePlaceSpec :
             place.enter("c", RUN, of("lines")).end()
         }
 
+        "one that ends when not all of it was read is large by what it held, and never small" {
+            val place = place()
+            place.enter("a", RUN, of("lines")).run {
+                sized(10, all = false)
+                end()
+            }
+            place.enter("b", RUN, of("lines")).run {
+                large shouldBe true
+                sized(5_000, all = false)
+                end()
+            }
+            place.enter("c", RUN, of("lines")).run {
+                sized(10)
+                end()
+            }
+            place.enter("d", RUN, of("lines")).large shouldBe true
+        }
+
         "the place is held until the journal has the end of the step" {
             val place = place()
             val journal = mockk<Journal>()

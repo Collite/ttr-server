@@ -295,14 +295,14 @@ class LargeDecisionsSpec :
             val lines =
                 decision("demo.orders.lines") {
                     alone += it.large
-                    it.sized(1_000)
+                    it.sized(1_000, true)
                     small.held()
                     StepAnswer.Done()
                 }
             val orders =
                 decision("demo.orders.all") {
                     alone += it.large
-                    it.sized(30_000_000)
+                    it.sized(30_000_000, true)
                     large.held()
                     StepAnswer.Done()
                 }
@@ -328,7 +328,7 @@ class LargeDecisionsSpec :
             val slow = gate()
             val orders =
                 decision("demo.orders.all") {
-                    it.sized(30_000_000)
+                    it.sized(30_000_000, true)
                     if (begun.size == 1) slow.held()
                     StepAnswer.Done()
                 }

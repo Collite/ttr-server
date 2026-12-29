@@ -25,7 +25,7 @@ class StepCall(
     /** Of a step that [evaluates][Step.evaluates]: it may be large, and has this process's one place for such a one. */
     val large: Boolean = false,
     /** Of a step that [evaluates][Step.evaluates]: told the bytes of what it has read, null when they are not known. */
-    val sized: (bytes: Long) -> Unit = {},
+    val sized: (bytes: Long, all: Boolean) -> Unit = { _, _ -> },
     /** What the ledger keeps of the sends that leave with this key; for a step that is [counted][Step.counted]. */
     val sends: (key: String?) -> Counting = { error("this step's sends are not counted") },
 )

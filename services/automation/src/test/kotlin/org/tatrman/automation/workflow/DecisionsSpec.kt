@@ -80,7 +80,7 @@ class DecisionsSpec :
             most: Long = Long.MAX_VALUE,
             large: Boolean = false,
             settings: List<String> = DuckDb.CLOSED,
-            sized: (Long) -> Unit = {},
+            sized: (Long, Boolean) -> Unit = { _, _ -> },
             change: (RecipeBlock) -> RecipeBlock = { it },
         ): Decided {
             val piece = bundle.pieces.getValue(recipe).recipe!!
@@ -348,14 +348,15 @@ class DecisionsSpec :
             val first = 100L * (3 * 5 + 53)
             val second = 100L * (3 * 5 + 109)
 
-            val told = mutableListOf<Long>()
+            val told = mutableListOf<Pair<Long, Boolean>>()
 
             fun over(most: Long): Decided {
                 told.clear()
                 val door = PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to invoices)
-                return decide(door, "release_payment_block", most = most, sized = { told += it })
+                return decide(door, "release_payment_block", most = most, sized = { bytes, all -> told += bytes to all })
             }
             over(first + second).verdicts.rows.size shouldBe 100
+            told shouldBe listOf(first + second to true)
             val failed = failure { over(first + second - 1) }
             failed.message shouldBe
                 "the recipe release_payment_block reads more than one decision may hold in memory: " +
@@ -363,7 +364,7 @@ class DecisionsSpec :
             failed.code shouldBe FailureCode.OWN
             failed.record.text("recipe") shouldBe "release_payment_block"
             // Also the one that is refused tells its size: it may have been small the last time.
-            told shouldBe listOf(first + second)
+            told shouldBe listOf(first + second to false)
         }
 
         "a decision that has read much and then fails is known as large, by whatever it fails" {
@@ -384,11 +385,13 @@ class DecisionsSpec :
                     "out of time" to { delay(60_000) },
                     "out of memory" to { throw OutOfMemoryError("Java heap space") },
                 )
-            for ((name, end) in ends) {
+            for ((name, fails) in ends) {
                 val place = LargePlace(nobody, smallBytes = 1_000)
+                // Either of the two may be the first, so both have many rows.
                 val blocks = List(100) { listOf(it + 1L, 10L, "active", 7L) }
-                val door = PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to emptyList())
-                door.onRead = { if (door.asked.size == 2) end() }
+                val invoices = List(100) { listOf(it + 1L, 7L, 100L, "90.00".toBigDecimal()) }
+                val door = PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to invoices)
+                door.onRead = { if (door.asked.size == 2) fails() }
                 val first = place.enter("a", UUID.randomUUID(), what)
                 shouldThrow<Throwable> {
                     val time = Duration.ofSeconds(5)

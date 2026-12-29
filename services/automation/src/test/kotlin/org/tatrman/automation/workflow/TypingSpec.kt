@@ -685,7 +685,7 @@ class TypingSpec :
                     gateway.answering = { type(long) }
                     val asked = ask(compiled, 1, Duration.ofSeconds(120))
                     decisions(gateway, door(listOf(1L, "come"), listOf(1L, "go")), held = most)
-                        .decide(asked) { sizes += it }
+                        .decide(asked) { bytes, _ -> sizes += bytes }
                 }
             decided(Long.MAX_VALUE)
             sizes.single() shouldBeLessThan 1_000
@@ -710,7 +710,7 @@ class TypingSpec :
                     shouldThrow<NotDecided> {
                         decisions.decide(
                             ask(compiled, 1, Duration.ofSeconds(120)),
-                        ) { sizes += it }
+                        ) { bytes, _ -> sizes += bytes }
                     }
                 failed.message shouldContain "reads more than one decision may hold in memory"
                 gateway.asked shouldHaveSize 0

@@ -61,11 +61,11 @@ class DecideStepSpec :
                     mockk<Decisions> {
                         every { decide(any(), any(), any()) } answers {
                             asked += secondArg<Boolean>()
-                            thirdArg<(Long) -> Unit>()(7)
+                            thirdArg<(Long, Boolean) -> Unit>()(7, true)
                             throw NotDecided("enough", FailureCode.OWN, JsonObject(emptyMap()))
                         }
                     }
-                val call = StepCall(UUID.randomUUID(), "decide", 1, large, { sizes += it })
+                val call = StepCall(UUID.randomUUID(), "decide", 1, large, { bytes, _ -> sizes += bytes })
                 DecideStep(decisions, mockk(), Duration.ofSeconds(20))
                     .perform(bundle, Place(piece), step, call)
                     .shouldBeInstanceOf<StepAnswer.Failed>()

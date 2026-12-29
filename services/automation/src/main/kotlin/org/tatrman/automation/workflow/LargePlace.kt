@@ -219,9 +219,16 @@ internal class LargePlace(
         /** Whether it has told what it holds. */
         private var told = false
 
-        /** What it has read holds [bytes] together in the heap. Large once is large from then on, however small it is now. */
-        fun sized(bytes: Long) {
+        /**
+         * What it has read holds [bytes] together in the heap. Large once is large from then on, however small it is now.
+         * When that is not [all] that it reads, it may be large, and is never small.
+         */
+        fun sized(
+            bytes: Long,
+            all: Boolean = true,
+        ) {
             val isSmall = bytes <= smallBytes
+            if (isSmall && !all) return
             synchronized(this@LargePlace) {
                 told = true
                 if (!isSmall) seen[what] = true else seen.putIfAbsent(what, false)

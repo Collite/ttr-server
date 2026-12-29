@@ -112,7 +112,7 @@ internal class TtrStep(
                             path,
                             entry.attempt,
                             turn?.large == true,
-                            { bytes -> turn?.sized(bytes) },
+                            { bytes, all -> turn?.sized(bytes, all) },
                         ) { key ->
                             journal.sends(run, path, step, key).also { sends = it }
                         }
