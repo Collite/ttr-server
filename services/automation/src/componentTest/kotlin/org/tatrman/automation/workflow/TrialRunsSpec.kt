@@ -307,14 +307,19 @@ class TrialRunsSpec :
         }
 
         "a changed piece runs without its approval, and an unchanged one does not" {
-            changed.resolve(WorkflowBundles.manifest("write_release")).let { file ->
-                val text =
-                    WorkflowBundles
-                        .load(main)
-                        .pieces
-                        .getValue("write_release")
-                        .manifest.fingerprints.text
-                file.writeText(file.readText().replace(text, "sha256:" + "0".repeat(64)))
+            val text =
+                WorkflowBundles
+                    .load(main)
+                    .pieces
+                    .getValue("write_release")
+                    .manifest.fingerprints.text
+            // As a compiler leaves it: the workflow that runs the changed one names its new fingerprint.
+            for (name in listOf("write_release", "write_inside")) {
+                changed.resolve(WorkflowBundles.manifest(name)).let { file ->
+                    val now = file.readText()
+                    now shouldContain text
+                    file.writeText(now.replace(text, "sha256:" + "0".repeat(64)))
+                }
             }
             replica("r0", BundleReplica.answering(), { it != "workflow write_release" }).use { a ->
                 a.refresh()

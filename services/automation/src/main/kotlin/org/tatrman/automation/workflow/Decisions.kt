@@ -46,10 +46,12 @@ import org.tatrman.automation.runner.DuckDbCombiner
 import org.tatrman.automation.runner.HeldRows
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
 import org.tatrman.automation.runner.MESSAGE_TOO_LARGE
+import org.tatrman.automation.runner.PaddedConstants
 import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.RecipeBindings
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.runner.TooMuchHeld
+import org.tatrman.automation.runner.padded
 import java.math.BigDecimal
 import java.sql.SQLException
 import java.time.Duration
@@ -208,7 +210,20 @@ class Decisions(
             return failed(own("the recipe ${ask.name} cannot be performed as its manifest has it"))
         }
 
+        /** A rule that no text can fulfil decides wrongly and says nothing, so the recipe is not performed. */
+        private fun comparable() {
+            val combined = island.typings.mapNotNull { (it.rows as? TypingRows.Combined)?.combine }
+            val constant =
+                (combined + island.combine).firstNotNullOfOrNull {
+                    PaddedConstants.first(
+                        ask.recipe.statement(it.file),
+                    )
+                }
+            if (constant != null) throw own("the recipe ${ask.name} ${padded(constant)}")
+        }
+
         private fun bind() {
+            comparable()
             val read = ManifestRecipe(ask.name, parameters = recipe.parameters, bindings = recipe.bindings)
             bindings =
                 try {
@@ -248,14 +263,17 @@ class Decisions(
             var typed = before.orEmpty()
             val answer =
                 try {
-                    DuckDbCombiner(settings).use { db ->
+                    DuckDbCombiner(settings, unpadded = true).use { db ->
                         inTime(db) {
                             parts.forEach { (part, table) ->
                                 db.load(part.name, table)
                                 if (over()) throw late()
                             }
                             val candidates = known(candidates(parts, db))
-                            if (before == null) typed = typed(read, candidates, db)
+                            if (before == null) {
+                                read.forEach { (part, table) -> count(part, table, candidates) }
+                                typed = typed(read, candidates, db)
+                            }
                             typed.forEach { db.load(it.name, it.table) }
                             db.query(ask.recipe.statement(island.combine.file), bindings)
                         }
@@ -281,6 +299,37 @@ class Decisions(
             val batch = if (keep && ask.key == null) BatchInputs(given, maxRecordBytes) else null
             return Decided(verdicts, told.decided, record(more), told.explained, batch)
         }
+
+        /** The rows of a read that are about no candidate: they are in its record, or they end the decision. */
+        private fun count(
+            part: ManifestPart,
+            table: Table,
+            candidates: Table,
+        ) {
+            if (!part.columns.map { it.name }.containsAll(recipe.keyColumns)) return
+            val strays = strays(part, table, candidates)
+            reads.computeIfPresent(part.name) { _, read -> JsonObject(read + strays.counts()) }
+            // The source took each row's key for the one that was asked for. Without its candidate there is nothing to
+            // decide. What is read for the texts alone is told by who asks about them.
+            if (strays.any && part in island.parts && narrowed(part) && candidates.rows.isNotEmpty()) {
+                throw strays.failure(ask.name, "rows", "read ${part.name}")
+            }
+        }
+
+        /**
+         * The rows of [table] about no candidate. Of what is read whole for one candidate none is counted: the rows of all
+         * the others are there, and rightly.
+         */
+        private fun strays(
+            part: ManifestPart?,
+            table: Table,
+            candidates: Table,
+        ): Strays =
+            if (ask.key != null && (part == null || !narrowed(part))) {
+                Strays.NONE
+            } else {
+                CandidateKeys.strays(candidates, table, recipe.keyColumns)
+            }
 
         /** Asks about the rows of [candidates] and about no others: an answer about another one would decide nothing. */
         private fun typed(
@@ -314,7 +363,7 @@ class Decisions(
                         ask.recipe.llmTexts.getValue(typing.call.island),
                         CandidateKeys.about(candidates, all, recipe.keyColumns),
                         recipe.keyColumns,
-                        CandidateKeys.strays(candidates, all, recipe.keyColumns),
+                        strays(source, all, candidates),
                         // The source took each row's key for the one that was asked for. Without its candidate there is
                         // nothing to decide.
                         whole = source != null && narrowed(source) && candidates.rows.isNotEmpty(),

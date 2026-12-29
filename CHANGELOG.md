@@ -187,6 +187,11 @@ outside this repo could notice is in.
   The result's `decisions` have the `remarks`, each text with what it was taken for, and the protocol has every prompt and
   answer. New codes of a failed step are `llm-unavailable`, `llm-busy`, `llm-refused` and `llm-answer-unfit`. More in the
   [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
+- **`automation`: blanks at the end of a text do not count** in a decision, in "why not" and in a workflow's `let`, `if` and `switch`,
+  wherever the text comes from. A column of a fixed width (`char(n)`) has them. What goes to a source or into a write goes as it was
+  given. The key of a verdict has no such blanks. A row whose key is nobody's is counted at its read in the protocol, or fails the
+  step when the database was asked for one candidate. A rule or an expression that compares a text with a constant written with such
+  blanks fails the step and says so. More in the [reference](docs/reference/units/automation.md#decisions).
 - **`automation`: a workflow can write, by a stored procedure.** A `call` of an operation of the kind `procedure` is no longer answered
   `501` when it writes. It goes through `query`, where the policy decides; the result's `effects` say what became of it. **Set
   `AUTOMATION_DOOR_PROCEDURE_ROUTES`** (in the chart `door.procedureRoutes`) for each database that is written to: without an entry
