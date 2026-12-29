@@ -82,7 +82,7 @@ class WhyNot(
             put("run", run.toString())
             put("step", path)
             put("key", decided)
-            // As the run's result has them: one for each row that counted, or the reason there is none.
+            // As the run's result has them, without the remarks: one for each row that counted, or the reason there is none.
             again.verdicts.summary().forEach { (part, verdicts) -> put(part, verdicts) }
             put("explain", again.explained.firstOrNull()?.second ?: JsonNull)
         }

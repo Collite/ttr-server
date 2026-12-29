@@ -156,6 +156,21 @@ paused: false
 raw:
   enabled: true
 
+# The LLM gateway that a recipe's LLM calls go to, e.g. http://llm-gateway:7280. Empty: a workflow or recipe that asks an
+# LLM is refused when it is asked for. With an address the key's secret and the cost centre are required.
+llm:
+  gatewayUrl: ""
+  completionsPath: /v1/chat/completions
+  # The gateway's key of the team that pays.
+  gatewayKeySecret:
+    name: ""
+    key: key
+  # Begins with the prefix of the key's team.
+  costCenter: ""
+  # The calls under way together for one step, and the most rows one step asks about; more fail it before its first call.
+  callsAtOnce: 4
+  maxCallsPerStep: 500
+
 # `pauseRoles`: the realm roles that may read and set the pause with /automation/pause; empty = nobody. It needs
 # `auth.audience`: without one the service does not start.
 ops:

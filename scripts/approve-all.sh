@@ -11,8 +11,7 @@
 #
 # Per served recipe: one `recipe` and one `values` approval; per deployment: one approval of its fp. Then everything
 # the deployments of workflows and of single recipes ask for (`workflows` of the descriptor), each approval once. A
-# piece that is not served as its user names it is listed, not sent, and the exit is 1. An LLM call is sent and
-# refused: it cannot be approved yet.
+# piece that is not served as its user names it is listed, not sent, and the exit is 1.
 # Re-running is harmless (an identical approval is answered as is).
 #
 # Usage:
@@ -23,7 +22,7 @@
 # Exit: 0 all approved · 1 an approval refused or a piece not served (listed) · 2 usage / environment error.
 set -euo pipefail
 
-usage() { sed -n '4,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,22p' "$0" | sed 's/^# \{0,1\}//'; }
 
 url=${AUTOMATION_URL:-}
 url=${url%/}

@@ -108,6 +108,26 @@ class ApprovalsSpec :
                 .getValue(recipe)
                 .recipe.fingerprints
 
+        "an LLM call is approved on its own fingerprint, and a new one takes the place of the old" {
+            fun approve(fp: String) =
+                book.approve(
+                    ApprovalRecord(
+                        UUID.randomUUID().toString(),
+                        "llm_call",
+                        "order_remark_type",
+                        "llm_call",
+                        ApprovalFps(fp = fp),
+                        "po",
+                        now.toString(),
+                    ),
+                )
+            approve("sha256:a").created shouldBe true
+            approve("sha256:a").created shouldBe false
+            approve("sha256:b").created shouldBe true
+            strings("SELECT fp || ' ' || status FROM automation.approvals ORDER BY fp") shouldContainExactly
+                listOf("sha256:a superseded", "sha256:b approved")
+        }
+
         fun approveAll(
             except: String? = null,
             bundle: Bundle = golden,

@@ -8,7 +8,9 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import org.tatrman.automation.llm.LlmConfig
 import org.tatrman.automation.runner.ProcedureRoute
+import java.net.URI
 import java.time.Duration
 
 /** AU contracts §8: the typed config, fail-at-load naming every missing required key, secrets kept out of logs. */
@@ -70,6 +72,23 @@ class AutomationConfigSpec :
             load("$required\nautomation.raw.enabled = false").rawEnabled shouldBe false
             // As the chart gives it.
             load("$required\nautomation.raw.enabled = \"false\"").rawEnabled shouldBe false
+        }
+
+        "an LLM gateway: none, or one with its key and who pays; the key is in no text of the configuration" {
+            load(required).llm shouldBe null
+            // As the chart leaves it without a gateway.
+            load("$required\nautomation.llm { gatewayUrl = \"\", gatewayKey = \"\" }").llm shouldBe null
+            val url = "$required\nautomation.llm.gatewayUrl = \"http://llm-gateway:7280\""
+            shouldThrow<IllegalArgumentException> { load(url) }.message shouldContain "automation.llm.gatewayKey"
+            shouldThrow<IllegalArgumentException> { load("$url\nautomation.llm.gatewayKey = ttrk-key") }
+                .message shouldContain "automation.llm.costCenter"
+            val whole = load("$url\nautomation.llm { gatewayKey = ttrk-key, costCenter = orders-1 }")
+            whole.llm shouldBe LlmConfig(URI("http://llm-gateway:7280"), "ttrk-key", "orders-1")
+            "$whole" shouldNotContain "ttrk-key"
+            load(
+                "$url\nautomation.llm { gatewayKey = k, costCenter = c, callsAtOnce = \"2\", maxCallsPerStep = \"9\" }",
+            ).llm
+                ?.let { it.callsAtOnce to it.maxCallsPerStep } shouldBe (2 to 9)
         }
 
         "the size of a message: 32 MiB, or what the operator says, and never nothing" {

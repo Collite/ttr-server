@@ -218,7 +218,7 @@ class RecipeAdmissionSpec :
                 )
             for ((recipe, why) in listOf(
                 "switch_block" to "a switch of its own",
-                "release_comment_block" to "asks an LLM",
+                "release_comment_block" to "asks an LLM, and no LLM gateway is set up",
                 "missing_given" to "is given a set",
             )) {
                 withClue(recipe) {
