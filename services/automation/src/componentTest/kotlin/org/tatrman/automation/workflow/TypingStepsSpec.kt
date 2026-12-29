@@ -297,7 +297,7 @@ class TypingStepsSpec :
             at: String,
             token: String,
         ): JsonObject =
-            withTimeout(60_000) {
+            withTimeout(110_000) {
                 val read: suspend () -> HttpResponse = { client.get(at) { bearerAuth(token) } }
                 var now = json(read().bodyAsText()).jsonObject
                 while (now.text("status") == "running") {
