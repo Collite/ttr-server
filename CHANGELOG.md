@@ -16,6 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
+  only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
+  SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in
+  `ports.extra` and no `flightFrom`. The HTTP port stays open. The policy takes effect where the cluster enforces
+  network policies. In the `dispatch` and `worker-postgres` charts, whose policies share the template, a port of
+  `ports.extra` now needs its own list the same way; without such a port nothing changes.
+- **`worker-mssql`, `worker-polars` charts: the same network policy as `worker-postgres`, off by default.** With
+  `networkPolicy.enabled`, only the pods of `networkPolicy.grpcFrom` (`dispatch`) reach the gRPC port; the HTTP port
+  stays open. Where `charon` uses the Polars worker, it needs an entry of its own.
 - **`automation`, `lex-matcher`: the log line for a broken database connection names its SQLState.**
 - **`automation`: the chart sets the heap's share, and a larger memory limit.** The limit is 1536Mi instead of 1Gi, the heap gets 40
   percent of it (`jvm.maxRamPercentage`), the C library uses two arenas (`jvm.mallocArenas`), and the request is 448Mi instead of 384Mi.
@@ -3155,6 +3164,8 @@ artifact.
   its own lockfile (the same resolved versions). `n8n-nodes.yml` runs the same checks; the tag
   `n8n-nodes-tatrman/v0.1.1` publishes `@collite/n8n-nodes-tatrman@0.1.1` to GitHub Packages and
   `ghcr.io/collite/n8n-tatrman:2.44.6-0.1.1`; the image lane excludes it.
+- **`metadata` and `charon`: the images are published for `linux/arm64` as well as `linux/amd64`**, from their next
+  releases on.
 
 ## chrono 0.11.32 — 2026-11-12
 

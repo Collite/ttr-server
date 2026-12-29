@@ -41,6 +41,16 @@ telemetry:
 # Any other env (a deploying env REPLACES this list).
 extraEnv: []
 
+# Who may call the gRPC port: dispatch. OFF by default; turn it on in a cluster that enforces network policies. Where
+# charon is set to use this worker (CHARON_WORKER_POLARS_TARGET), it calls the port too and needs an entry of its own. A
+# caller in another namespace needs an entry with a namespaceSelector. The HTTP port stays open.
+networkPolicy:
+  enabled: false
+  grpcFrom:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: dispatch
+
 # Probes (HTTP on the http port).
 readinessProbe:
   path: /ready

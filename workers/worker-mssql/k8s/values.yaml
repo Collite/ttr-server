@@ -45,6 +45,15 @@ extraEnv:
   - { name: TRANSLATE_SERVER, value: "translate" }
   - { name: TRANSLATE_SERVER_GRPC_PORT, value: "7276" }
 
+# Who may call the gRPC port: dispatch only. OFF by default; turn it on in a cluster that enforces network policies. A
+# caller in another namespace needs its own entry with a namespaceSelector. The HTTP port stays open.
+networkPolicy:
+  enabled: false
+  grpcFrom:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: dispatch
+
 # Probes (HTTP on the http port).
 readinessProbe:
   path: /ready
