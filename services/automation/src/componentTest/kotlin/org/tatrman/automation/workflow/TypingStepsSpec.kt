@@ -35,7 +35,7 @@ import org.eclipse.jgit.lib.PersonIdent
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.bundle.ApprovalFps
-import org.tatrman.automation.bundle.ApprovalRecord
+import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.ManifestColumn
@@ -65,7 +65,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
-import java.util.UUID
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -330,32 +329,17 @@ class TypingStepsSpec :
                     .single { it.kind == "recipe" }
                     .name
 
-            fun write(
-                kind: String,
-                name: String,
-                fps: ApprovalFps,
-                by: String = kind,
-                toolchain: String? = null,
-            ) = LedgerBundles().approve(
-                ApprovalRecord(
-                    "${UUID.randomUUID()}",
-                    kind,
-                    name,
-                    by,
-                    fps,
-                    "olga",
-                    "${Instant.now()}",
-                    toolchain = toolchain,
-                ),
-            )
+            val bundle = this
+            val approver = Approver({ bundle }, LedgerBundles(), Instant::now)
             for (piece in listOf(workflow, recipe).map { pieces.getValue(it).manifest }) {
                 val fps = ApprovalFps(piece.fingerprints.text, piece.fingerprints.values)
-                for (by in listOf(piece.kind, "values")) write(piece.kind, piece.name, fps, by, piece.toolchain)
+                for (kind in listOf(piece.kind, "values")) approver.approve(piece.kind, piece.name, fps, kind, "olga")
                 for (use in piece.uses.filter { it.kind == "rule_set" || it.kind == "llm_call" }) {
-                    write(use.kind, use.name, ApprovalFps(fp = use.fingerprint))
+                    approver.approve(use.kind, use.name, ApprovalFps(fp = use.fingerprint), use.kind, "olga")
                 }
             }
-            write("deployment", "typed", ApprovalFps(fp = deploymentFps.getValue("typed")))
+            val typed = ApprovalFps(fp = deploymentFps.getValue("typed"))
+            approver.approve("deployment", "typed", typed, "deployment", "olga")
         }
     }
 }
