@@ -857,6 +857,22 @@ class DecisionsSpec :
             }
         }
 
+        "a read whose answer was refused for its size fails the decide at once, and the size is said" {
+            val said = "a message of 4194305 bytes is over the limit of 4194304 bytes (grpc.max-message-size-bytes)"
+            val door = PartsDoor()
+            door.onRead = {
+                throw AutomationException(
+                    ErrorCode.DOOR_REFUSED,
+                    said,
+                    buildJsonObject { put("code", "message-too-large") },
+                )
+            }
+            val failed = failure { decide(door, "still_blocked") }
+            failed.message shouldBe "a read of the recipe still_blocked was refused: $said"
+            failed.code shouldBe FailureCode.OWN
+            door.asked.size shouldBe 1
+        }
+
         "a decimal of 39 digits, as a parameter or as a value, gives no decision and is named" {
             val long = BigDecimal("1".repeat(37) + ".25")
             val door =

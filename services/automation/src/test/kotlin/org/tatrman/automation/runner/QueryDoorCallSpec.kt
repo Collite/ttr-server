@@ -292,12 +292,15 @@ class QueryDoorCallSpec :
             val server = NettyServerBuilder.forAddress(InetSocketAddress("127.0.0.1", 0)).build().start()
             val port = server.port
             try {
-                GrpcQueryRun("127.0.0.1:$port").use { it.ready(Duration.ofSeconds(10)) shouldBe true }
+                GrpcQueryRun("127.0.0.1:$port", 4 * 1024 * 1024).use { it.ready(Duration.ofSeconds(10)) shouldBe true }
             } finally {
                 server.shutdownNow().awaitTermination()
             }
             val (ready, took) =
-                GrpcQueryRun("127.0.0.1:$port").use { measureTimedValue { it.ready(Duration.ofMillis(300)) } }
+                GrpcQueryRun(
+                    "127.0.0.1:$port",
+                    4 * 1024 * 1024,
+                ).use { measureTimedValue { it.ready(Duration.ofMillis(300)) } }
             ready shouldBe false
             took.inWholeMilliseconds shouldBeInRange 250L..5_000L
         }

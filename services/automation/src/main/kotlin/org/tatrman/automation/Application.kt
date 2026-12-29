@@ -265,7 +265,7 @@ fun Application.module(
     install(Authentication) { AutomationBearerProvider.register(this, callers) }
     val metadataStatus = GrpcMetadataStatus(automation.door.metadataUrl)
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
-    val query = GrpcQueryRun(automation.door.queryUrl)
+    val query = queryRun(automation)
     val door =
         QueryDoor(
             query,
@@ -519,3 +519,5 @@ private class LedgerHealthSources(
 
     override fun pausedByInstallation(): Boolean = pause.static
 }
+
+internal fun queryRun(automation: AutomationConfig) = GrpcQueryRun(automation.door.queryUrl, automation.maxMessageBytes)

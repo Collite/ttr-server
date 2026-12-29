@@ -32,6 +32,8 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
 - name: AUTOMATION_DOOR_PROCEDURE_ROUTES
   value: {{ . | quote }}
 {{- end }}
+- name: AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES
+  value: {{ .Values.grpc.maxMessageSizeBytes | int64 | quote }}
 - name: AUTOMATION_AUTH_JWKS_URL
   value: {{ required "automation: auth.jwksUrl is required" .Values.auth.jwksUrl | quote }}
 - name: AUTOMATION_AUTH_ISSUER

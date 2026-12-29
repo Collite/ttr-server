@@ -79,9 +79,9 @@ require the bearer. `{id}` is a run UUID.
 |---|---|---|
 | POST | `/automation/requests` | Ask for one run of a workflow, or of [a single recipe](#a-single-recipe): `{workflow, key, requestId, callback?, origin?, deployment?, dryRun?, slot?, bundleId?}`, with `recipe` in place of `workflow` for a recipe. With the `slot` of a preview it is [a trial](#a-trial-on-a-preview). `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
-| GET | `/automation/requests?requestId=<id>` | The same, for the run this client made with that id. It starts nothing. `400` when the query does not name exactly one id. |
+| GET | `/automation/requests?requestId=<id>` | The same, for this client's run with that id, when you may read it. It starts nothing. `400` when the query does not name exactly one id. |
 | POST | `/automation/requests/{runId}/cancel` | Ask for the run's end: `{runId, status: "running", cancelled: true}`, or the result when the run has ended. See [The cancel](#the-cancel). |
-| POST | `/automation/requests/cancel?requestId=<id>` | The same, for the run this client made with that id. |
+| POST | `/automation/requests/cancel?requestId=<id>` | The same, for this client's run with that id, when you may cancel it. |
 | GET | `/automation/runs/{runId}/steps/{path}/why?key=<the candidate's key as JSON>` | Why a `decide` gave a candidate the route it has, and no other: see [Why not](#why-not). For a caller with a role in `ops.roles`, and for the person of [a trial](#a-trial-on-a-preview) with their token in `X-Ttr-On-Behalf-Of`; everybody else gets the protocol's `403 identity`, also for a run that does not exist. |
 
 **Direct calls**
@@ -91,7 +91,8 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/operations/{operation}/call` | Perform one operation of the model that writes, outside any workflow: `{args, requestId}`. See [A direct call](#a-direct-call). |
 | POST | `/automation/raw/procedure` | Call a procedure that no model names: `{world, connection, procedure, args, outs?, code?, returns?, onError?, idempotency?, requestId}`. Not there with `raw.enabled = false`. |
 
-A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used.
+A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used. The run of a direct call is
+[its caller's alone](#a-direct-call).
 
 A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query` or a `procedure` that writes, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
 
@@ -340,6 +341,7 @@ service is updated to it is told as `step-broken`.
 | `identity-unmapped` | the token of the run's identity names nobody |
 | `invalid-result` | the answer could not be read |
 | `join_unconditioned` | a join in the statement has no condition, and the model gives none |
+| `message-too-large` | the request or its answer is larger than the services take in one message |
 | `metadata_unavailable` | the model could not be read |
 | `no_procedure_worker` | no worker that can do this is ready |
 | `no_stateful_worker_available` | no worker that can do this is ready |
@@ -446,7 +448,8 @@ approved yet, and a recipe without a golden case (`409 golden-required`).
 
 ### The cancel
 
-The client that asked for a run can cancel it, by its run id or by its own request id. **Once the cancel is answered, no write of
+The client that asked for a run can cancel it, by its run id or by its own request id; the run of a direct call only
+[the caller that made it](#a-direct-call). **Once the cancel is answered, no write of
 that run starts**, on any replica. The answer comes at once and the run ends a little later:
 
 - A write that was already sent is not recalled. Its step runs to its end, and `effects` says what became of the write.
@@ -458,8 +461,8 @@ The same cancel again answers the same and changes nothing. A run that has ended
 protocol notes each such call in the section `addendum`. For an id this client has not used nothing is recorded, and a request
 sent later with that id runs.
 
-**A `404` by request id, of the cancel or of the read, says that no run with that id was stored at that moment.** A request that is
-still being admitted is not stored yet, and its run starts afterwards. If the answer to a request was lost, send the request again,
+**A `404` by request id, of the cancel or of the read, says that no run with that id that you may read was stored at that
+moment.** A request that is still being admitted is not stored yet, and its run starts afterwards. If the answer to a request was lost, send the request again,
 which starts nothing twice, and then read or cancel.
 
 The cancel is answered under the pause. A replica that is stopping refuses it with `503 draining`:
@@ -639,6 +642,14 @@ is read and cancelled at `/automation/requests/{runId}`, and its result has `cal
 - **Without an effect.** `effect` is not there when nothing could be sent. The `200` does not say why: the reason is in `failure` of the
   result at `/automation/requests/{runId}`.
 
+**Whose run it is.** The caller's that made it: the same client and the same principal, a person or the client itself. Only that caller
+reads and cancels it, by the run id or by the request id. To everybody else, also to another person of the same client, it is
+`404 request_unknown`, like an id that nobody has used. An operator reads its [protocol](#the-protocol-of-a-workflow-run), as of every run.
+
+The principal is a name: a person's user name in the realm, or the client id of a client's own token. So a person whose user name is the
+id of the client they sign in through counts as that client. And a person who is renamed in the realm no longer finds the runs of the
+former name; whoever has that name next does. A grant goes by the name too.
+
 **The request id** is one per client over these routes and `/automation/requests`. The same id with the same content is the same run, and
 nothing is sent again. Another content, another route or another person is `409 request_id_conflict`. The content of a raw call is
 its body as it was sent, with its numbers compared by value: `1` and `1.0` are the same content, though one is sent as an `int` and
@@ -726,20 +737,25 @@ changes its type. Drop or rename the table then.
 - **How a step's rows are replaced.** The service reads the rows that the step has, and one request deletes them and inserts the
   new ones, in one transaction. So a step that is entered again leaves exactly the rows of its last evaluation. A row is deleted only
   as it was read, by its key and its `written_at`.
-- **How many rows: a limit of this version.** The write of a step, and the answer to it, must stay under 4 MiB in each message
-  between the services; `translate` and `validate` send the whole write back to `query`. How many rows that is depends on the columns
-  and on the length of the texts. With the 13 columns of the sample recipe `release_stock_block` it is about 7,300 candidates when a
-  step is entered for the first time, and about 4,800 when it is entered again, because the request then deletes the earlier rows too.
-  - Over the limit nothing is written. The step sends again until its time is over and then fails with `translator_unavailable`, *the
-    translator could not be reached*, although the translator is well.
-  - Between the two numbers the verdicts are stored the first time, and a later entry of the step cannot replace them: it fails, and
-    the earlier rows stay.
+- **How many rows.** The write of a step is one message, and so is the answer to it. A message between the services has at most
+  `grpc.max-message-size-bytes`, 32 MiB unless you change it: see [The size of a message](#the-size-of-a-message).
+  - **A `decide` may fill half of it.** Before its first send the service measures the request that would replace the rows of the
+    step, which deletes and inserts each of them. When it is over half of the limit, the step fails before anything is sent, and the
+    message names both sizes. So no verdicts are stored that a later entry of the step could not replace.
+  - **That is 16 MiB, or about 1,670 bytes a candidate at 9,999 candidates.** With the 13 columns of the sample recipe
+    `release_stock_block` and short reasons a candidate takes about 870 bytes, 580 for the new row and 290 for the deleted one, so
+    all 9,999 go in 8.5 MiB. Longer reasons and more columns take more. A letter outside ASCII, as `ž`, takes four bytes.
+  - The rows that an earlier entry left can be more than this one gives. The real request is measured too, before each send, against
+    the whole limit: over it nothing is sent, and the step fails with the size named.
+  - The answer is smaller than the request: 45 % of it for a recipe like the sample, and up to 99 % for one with 200 integer columns.
   - A `decide` that gives `query.maxLimit` rows (10,000) or more fails before anything is sent. In a table with `mode: all` one
     candidate can have several rows.
-- **How long it takes.** With `dispatch` and `worker-postgres` on one machine, a request with 1,000 new rows took 1.8 s, and one that
-  replaced 1,000 rows 1.8 s; with 3,000 rows it was 3.4 s and 4.5 s. In that measurement `translate` ran inside the test's process, `query`
-  and `validate` took no part, the services logged at DEBUG, and the machine's load was about 3. A deployment takes longer. The step's
-  time has to hold it, beside the evaluation.
+- **How long it takes.** With `query`, `dispatch` and `worker-postgres` on one machine, a request with 1,000 new rows took 2.2 s, and one
+  that replaced 1,000 rows 1.8 s; with 3,000 rows it was 3.6 s and 4.7 s, with 9,999 rows 9.5 s and 13.4 s. That is one run of each. The
+  services logged at INFO with a heap of 256 MiB each, `translate` ran inside the test's process, `validate` only gave back what it got,
+  and the machine's load was between 6 and 10. A deployment takes longer. The step's time has to hold it, beside the evaluation.
+- **When an answer is refused for its size**, on any of the ways between `automation`, `query`, `dispatch` and the worker, the step
+  fails at once, with the size in its message, and the protocol has `no_answer` under `verdictTable`: the rows may be there.
 - **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
   is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
   refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
@@ -753,6 +769,50 @@ changes its type. Drop or rename the table then.
 - **Where the values travel.** The values of a verdict travel inside the plan of the row write, not as parameters beside it.
 - **A dry run writes no rows.** Its decisions are in its result and its protocol.
 - **Numbers.** A decimal with more than 15 significant digits fails the step: the table could not be given it exactly.
+
+### The size of a message
+
+`automation`, `query`, `dispatch`, `translate`, `validate` and the workers send each other messages of at most
+`grpc.max-message-size-bytes`, 32 MiB (33,554,432 bytes) by default. A server refuses a larger request, and a client a larger answer.
+What one message has to hold:
+
+- **What a read answers.** A read under `query.maxLimit` rows comes from `worker-postgres` as one message. At 10,000 rows that is about
+  3,300 bytes a row. One cell may have up to 8 MiB, the worker's own limit. It is not cut into smaller messages: the worker settles
+  how many digits a number has by the first of them.
+- **What a write of verdicts sends and is answered**: see [The verdict table](#the-verdict-table).
+
+A read of a `decide`, a `call` of a query and a write of verdicts whose answer is too large end their step at once, and the message
+names the size, as `a message of 40000123 bytes is over the limit of 33554432 bytes (grpc.max-message-size-bytes)`. In
+`POST /automation/query` it is the code `message-too-large`. For a `call` the limit of the staging store, `staging.maxOutputBytes` with
+16 MiB, comes first.
+
+- **Raise it in all of these services or in none.** The smallest of them holds. In `automation` it is
+  `AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES`. The other services have no environment variable for it: there it is set in the
+  configuration file, or for a JVM service as a system property (`-Dgrpc.max-message-size-bytes=…` in `JAVA_TOOL_OPTIONS`). In
+  `worker-polars` the key is `grpc.max-message-bytes`.
+- **A lower limit in `translate` or `validate` is not told as a size.** `query` then answers `translator_unavailable` or
+  `validator_unavailable`, and a write of verdicts is sent again until the step's time is over. With one limit everywhere this does not
+  happen: the request to `query` is the largest message of the write.
+- **It costs memory.** Each of the services holds a whole message, often more than once, for each answer that is under way.
+  - **The default holds a recipe like the sample.** The charts set no heap, so it is a quarter of the pod's memory limit: 256 MiB of
+    1 GiB. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written
+    and replaced; `translate` and `validate` were stand-ins inside the test's process.
+  - **A wide `decide` needs more, also when it is under half of the limit.** Many small columns take many times their message in memory,
+    in `automation` and in `query` alike. At 256 MiB a `decide` of 9,999 candidates ran out of memory in `query` with 20 more integer
+    columns, and in `automation` with 40 more, a message of 16 MB.
+  - **The rest of the process needs room beside the heap.** With one answer of 32 MiB on its way `automation` used about 430 MiB
+    outside its heap, and more with each further answer at the same time. When the heap's share is too large, the kernel ends the pod,
+    and with it every step that is under way.
+  - **What was seen in a pod of 1 GiB**, with that `decide` of 16 MB, a decision under evaluation and answers of 32 MiB at the same time,
+    `query` a stand-in, one to three runs of each: with a quarter for the heap the writes failed for lack of memory; with 40 % all
+    was done, with one such answer and with three; with half of it all was done with one or two answers, and with three the pod was
+    ended in one of three runs. The runs with 40 % were two, one of each kind.
+  - **To set a share of your own**, put `JDK_JAVA_OPTIONS` with `-XX:MaxRAMPercentage=…` in the chart's `extraEnv`. Not
+    `JAVA_TOOL_OPTIONS`: the chart's config fragment sets that one when it is on. `query`'s chart fills `extraEnv` itself, and a
+    values file replaces the list whole: copy its entries.
+  - **Large reads add up in the heap as well.** With 256 MiB, four answers of 27 MB at the same time went well and six did not.
+- **Two clients keep the library's 4 MiB:** the workers' for `translate`, which carries one statement or one row at a time, and
+  `automation`'s for `metadata`, which asks for the model's version. Neither carries a set of rows.
 
 ### A single recipe
 
@@ -1011,6 +1071,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DOOR_ROUTES` (`door.routes`) | empty | `world/storage=alias` pairs, comma-separated: the `query` world each logical storage reads through (each alias must exist in query's `QUERY_WORLDS`). An unmapped storage refuses before any read. |
 | `AUTOMATION_DOOR_WRITE_ROUTES` (`door.writeRoutes`) | empty | The same shape for row writes; never falls back to `door.routes`. Each alias needs a writable world in `query`. |
 | `AUTOMATION_DOOR_PROCEDURE_ROUTES` (`door.procedureRoutes`) | empty | `world/connection=query-world/connection-id` entries, comma-separated: where the procedure calls of workflows and the direct calls go. The left side is the model's, the right side is `query`'s world and the id of its database there. Never falls back to the other routes: a call without an entry is not made. |
+| `AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES` (`grpc.max-message-size-bytes`, not under `automation.`) | `33554432` | The largest message, in bytes, that the service takes from `query` and sends to it: see [The size of a message](#the-size-of-a-message). 0 or less stops the start. |
 | `AUTOMATION_DOOR_SIDECAR_URL` (`door.sidecarUrl`) | unset | Loaded, not used by the current code. |
 | `AUTOMATION_DOOR_IRIS_URL` (`door.irisUrl`) | unset | Base URL of the agent front for the `golem` lane of `POST /automation/query`; unset disables that lane. |
 | `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read; a read of a `decide` must stay under it. |

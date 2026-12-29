@@ -22,6 +22,7 @@ import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.DoorWrite
 import org.tatrman.automation.runner.DoorWriteFailure
+import org.tatrman.automation.runner.MESSAGE_TOO_LARGE
 import org.tatrman.automation.workflow.CallScope
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.QueryCall
@@ -157,7 +158,7 @@ class VerdictTable internal constructor(
                         FailureCode.OWN,
                     )
                 }
-                Target(write)
+                Target(write).also { replaceable(it, end) }
             } catch (e: ValueException) {
                 return write.failed(checkNotNull(e.message), e.code, sends)
             }
@@ -173,7 +174,15 @@ class VerdictTable internal constructor(
                     return write.failed(checkNotNull(e.message), e.code, sends, unanswered)
                 } catch (e: AutomationException) {
                     val code = (e.detail as? JsonObject)?.get("code").let { (it as? JsonPrimitive)?.contentOrNull }
+                    if (code == MESSAGE_TOO_LARGE) {
+                        sends += Lost(code, e.message.orEmpty(), "not_read", again = false).json()
+                        return write.failed(write.tooLarge(e.message), FailureCode.OWN, sends, unanswered)
+                    }
                     Lost(code ?: e.code.code, e.message.orEmpty(), "not_read", QueryCall.passing(code))
+                } catch (e: DoorWriteFailure.TooLarge) {
+                    unanswered = unanswered || e.sent
+                    sends += Lost(e.code, e.message.orEmpty(), "too_large", again = false).json()
+                    return write.failed(write.tooLarge(e.message), FailureCode.OWN, sends, unanswered)
                 } catch (e: DoorWriteFailure.Unknown) {
                     unanswered = true
                     Lost(e.code, e.message.orEmpty(), "no_answer", again = true)
@@ -195,6 +204,62 @@ class VerdictTable internal constructor(
         }
     }
 
+    private fun VerdictWrite.tooLarge(why: String?) = "the verdicts of the recipe $name were not kept: $why"
+
+    /**
+     * Fails a decide that could be written once and then not be replaced, before anything is sent. What replaces its rows
+     * deletes and inserts each of them, and the answers on the way grow with it; so it may fill half of a message. The rows
+     * that an entry before this one left are not known here: the door measures the real request before each send.
+     */
+    private fun replaceable(
+        target: Target,
+        end: Long,
+    ) {
+        val write = target.write
+        val most = (door.size(write.request(target, emptyList(), end)) ?: return).limit / 2
+
+        fun refuse(bytes: String): Nothing =
+            throw ValueException(
+                "the recipe ${write.name} gave ${write.rows.size} verdicts that need a message of $bytes bytes to be " +
+                    "replaced, and a decide of more than $most, half of grpc.max-message-size-bytes, is not sent",
+                FailureCode.OWN,
+            )
+
+        // The longest that a time is written.
+        val at = clock().truncatedTo(ChronoUnit.SECONDS).plusNanos(999_999_000)
+        val rows = Rows(target)
+        val replacing =
+            write.rows.asSequence().map { rows.delete(target.key(it) + (WRITTEN_AT to JsonPrimitive(at.toString()))) } +
+                write.rows.asSequence().map { rows.insert(it, at) }
+        // One row at a time: far over the limit, all of them together could exhaust the memory.
+        val least = replacing.sumOf { inMessage(it) }
+        if (least > most) refuse("at least $least")
+        val size = door.size(write.request(target, replacing.toList(), end)) ?: return
+        if (size.bytes > most) refuse("${size.bytes}")
+    }
+
+    /** The bytes that [row] has in a message, without its frame: a plan travels as text, one letter for each byte. */
+    private fun inMessage(row: RowWrite): Long {
+        val bytes = row.toByteArray()
+        return bytes.size.toLong() + bytes.count { it < 0 }
+    }
+
+    private fun VerdictWrite.request(
+        target: Target,
+        rows: List<RowWrite>,
+        end: Long,
+    ) = DoorWrite(
+        run = scope.run,
+        label = "$path/verdicts",
+        world = scope.world,
+        storage = target.storage,
+        rows = RowWrites.newBuilder().addAllRows(rows).build(),
+        parameters = emptyList(),
+        identity = writer(scope),
+        modelFp = bundle.modelFp,
+        timeout = rest(end, this),
+    )
+
     /** One read and one request. False when nothing more may leave, because the run or the step is over. */
     private fun send(
         target: Target,
@@ -203,27 +268,11 @@ class VerdictTable internal constructor(
     ): Boolean {
         val write = target.write
         val there = runBlocking { target.keys(rest(end, write)) }
-        val request = Request(target)
-        there.forEach(request::delete)
         val at = clock().truncatedTo(ChronoUnit.MICROS)
-        write.rows.forEach { request.insert(it, at) }
+        val rows = Rows(target).run { there.map(::delete) + write.rows.map { insert(it, at) } }
         if (!entries.maySend(write, again)) return false
-        if (request.rows.isEmpty()) return true
-        runBlocking {
-            door.write(
-                DoorWrite(
-                    run = write.scope.run,
-                    label = "${write.path}/verdicts",
-                    world = write.scope.world,
-                    storage = target.storage,
-                    rows = RowWrites.newBuilder().addAllRows(request.rows).build(),
-                    parameters = emptyList(),
-                    identity = writer(write.scope),
-                    modelFp = write.bundle.modelFp,
-                    timeout = rest(end, write),
-                ),
-            )
-        }
+        if (rows.isEmpty()) return true
+        runBlocking { door.write(write.request(target, rows, end)) }
         return true
     }
 
@@ -335,6 +384,17 @@ class VerdictTable internal constructor(
             return storages.singleOrNull()
         }
 
+        /** The values of [key] that [row] is written under. */
+        fun key(row: VerdictRow): Map<String, JsonElement> =
+            key.associateWith { if (it == ORDINAL) JsonPrimitive(row.ordinal) else row.candidate[it] ?: JsonNull }
+
+        /**
+         * [column] is the parameter of its name. The translator makes an equality with a text parameter blind to case, by a
+         * function around both sides. Then no key of the table serves the read, and it finds the rows of a step whose path
+         * differs in case. Two bounds with the same value it leaves as they are.
+         */
+        private fun exactly(column: String) = quoted(column).let { "$it >= :$column AND $it <= :$column" }
+
         /** The rows that the step has there: the columns of [key], and when each was written. */
         suspend fun keys(timeout: Duration): List<Map<String, JsonElement>> {
             val written = quoted(WRITTEN_AT)
@@ -349,7 +409,7 @@ class VerdictTable internal constructor(
                             // As text: a time without a zone comes through a worker in the zone of its machine.
                             "SELECT ${key.joinToString { quoted(it) }}, " +
                                 "CAST($written AS VARCHAR) AS $written FROM ${quoted(entity)} " +
-                                "WHERE ${quoted(RUN)} = :$RUN AND ${quoted(STEP)} = :$STEP",
+                                "WHERE ${exactly(RUN)} AND ${exactly(STEP)}",
                         bindings =
                             mapOf(
                                 RUN to BoundValue("text", write.scope.run.toString()),
@@ -388,20 +448,18 @@ class VerdictTable internal constructor(
     }
 
     /**
-     * The rows of one request. Every value is a literal of its row, which the database is given as a bound value. A worker
-     * has each row translated by itself, with all the parameters of the request, so parameters would cost the square of
-     * the rows.
+     * The rows of one request. Every value is a literal of its row, which the database is given as a bound value; the
+     * request has no parameters.
      */
-    private class Request(
+    private class Rows(
         private val target: Target,
     ) {
         private val write = target.write
-        val rows = mutableListOf<RowWrite>()
         private val step =
             mapOf(RUN to JsonPrimitive(write.scope.run.toString()), STEP to JsonPrimitive(write.path))
 
         /** Only the row that was read: one that a later entry has put in its place stays, and the insert beside it fails. */
-        fun delete(read: Map<String, JsonElement>) {
+        fun delete(read: Map<String, JsonElement>): RowWrite {
             val equal =
                 (step + read).map { (name, value) ->
                     call(
@@ -410,13 +468,13 @@ class VerdictTable internal constructor(
                         bound(name, value),
                     )
                 }
-            rows += row(RowWriteOp.DELETE).setWhere(call("and", *equal.toTypedArray())).build()
+            return row(RowWriteOp.DELETE).setWhere(call("and", *equal.toTypedArray())).build()
         }
 
         fun insert(
             verdict: VerdictRow,
             at: Instant,
-        ) {
+        ): RowWrite {
             val own =
                 mapOf(
                     ORDINAL to JsonPrimitive(verdict.ordinal),
@@ -428,17 +486,16 @@ class VerdictTable internal constructor(
                     "run_as" to JsonPrimitive(write.scope.identity.principal),
                     WRITTEN_AT to JsonPrimitive(at.toString()),
                 )
-            rows +=
-                row(RowWriteOp.INSERT)
-                    .addAllValues(
-                        (step + verdict.candidate + verdict.values + own).map { (name, value) ->
-                            ColumnValue
-                                .newBuilder()
-                                .setName(name)
-                                .setValue(bound(name, value))
-                                .build()
-                        },
-                    ).build()
+            return row(RowWriteOp.INSERT)
+                .addAllValues(
+                    (step + verdict.candidate + verdict.values + own).map { (name, value) ->
+                        ColumnValue
+                            .newBuilder()
+                            .setName(name)
+                            .setValue(bound(name, value))
+                            .build()
+                    },
+                ).build()
         }
 
         private fun row(op: RowWriteOp) =

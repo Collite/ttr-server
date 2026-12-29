@@ -26,6 +26,8 @@ interface WorkerClient : AutoCloseable {
 
 class GrpcWorkerClient(
     val endpoint: String,
+    /** The largest answer taken, as this service's own server takes a request. The library's default is 4 MiB. */
+    maxMessageSizeBytes: Int,
     private val capabilityTimeoutSeconds: Long = 5,
 ) : WorkerClient {
     private val parsedEndpoint = parseEndpoint(endpoint)
@@ -34,6 +36,7 @@ class GrpcWorkerClient(
         ManagedChannelBuilder
             .forAddress(parsedEndpoint.first, parsedEndpoint.second)
             .usePlaintext()
+            .maxInboundMessageSize(maxMessageSizeBytes)
             .keepAliveTime(30, TimeUnit.SECONDS)
             .keepAliveTimeout(10, TimeUnit.SECONDS)
             .keepAliveWithoutCalls(true)
