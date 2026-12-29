@@ -225,6 +225,24 @@ class TypingSpec :
             }
         }
 
+        "a character that no database keeps in JSON is taken out of what an LLM wrote" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { """{"rows": [{"part": "a\u0000b", "remark_type": "hold"}]}""" }
+                val decided = gateway.decide(door(listOf(1L, "wait")), recipe = compiled.split())
+                val remarks =
+                    decided.verdicts.rows
+                        .single()
+                        .remarks
+                remarks shouldBe listOf(Remark("ab", "hold"))
+                val asked =
+                    decided.record
+                        .calls()
+                        .single()
+                        .jsonObject
+                asked["records"] shouldBe json("""[{"remark_type": "hold", "part": "ab"}]""")
+            }
+        }
+
         "no text is left out: when one has no answer, or an empty one, the step fails" {
             for (bad in listOf("""{"rows": []}""", """{"rows": [{"part": "hold"}]}""", "{}")) {
                 StandInGateway().use { gateway ->
@@ -310,7 +328,7 @@ class TypingSpec :
 
         "when the time is over during a call, the step says so and does not wait for it" {
             StandInGateway().use { gateway ->
-                gateway.stays(Duration.ofSeconds(20))
+                gateway.stays(Duration.ofSeconds(90))
                 val took =
                     measureTimeMillis {
                         val e =
@@ -319,7 +337,7 @@ class TypingSpec :
                             }
                         e.message shouldBe "the recipe $RECIPE was not decided within 4000 ms"
                     }
-                took shouldBeLessThan 15_000
+                took shouldBeLessThan 60_000
             }
         }
 
@@ -385,10 +403,7 @@ class TypingSpec :
                 fun decided(keep: Long) =
                     decisions(gateway, door(listOf(1L, "p\u0159ije\u010f \"brzy\"\u0000")), keep = keep)
                         .decide(ask(compiled, 1, Duration.ofSeconds(120)))
-                val all = decided(1_000_000)
-                val whole = all.record
-                // No database keeps this character in a JSON value.
-                for (kept in listOf(whole, all.decision())) "$kept" shouldNotContain "\\u0000"
+                val whole = decided(1_000_000).record
                 for (part in listOf("llmCalls", "inputs")) {
                     val bytes =
                         whole

@@ -730,8 +730,8 @@ refused with every setting.
   its answer counts for every row that has it. A row whose texts are all empty is not sent: it is `unknown`, and gives no record where
   one text can have several. A step with more rows to ask about than `llm.maxCallsPerStep` fails before its first call.
 - **What is sent.** `POST` to the gateway's chat completions with the call's `model`, the prompt as one message and the
-  form of the answer as a strict `json_schema`; no other parameter of the model, so its provider's defaults hold. The headers are the key, `X-Cost-Center`, `X-Turn-Ref` with the run's id and
-  `X-Call-Purpose: automation`. No person is named. The texts are sent as they were read, with whatever a customer wrote in them.
+  form of the answer as a strict `json_schema`. No other parameter is sent, so the provider's defaults hold. The headers are the key,
+  `X-Cost-Center`, `X-Turn-Ref` with the run's id and `X-Call-Purpose: automation`. No person is named. The texts are sent as they were read, with whatever a customer wrote in them.
   **The model has to be one whose provider the gateway passes the form on to**; otherwise nothing holds the answer to it.
 - **What fits.** An item that is not in its list, or a `null` for it, is `unknown`. Everything else has to have the form: no field
   less or more, no text around it, not cut off. Where one text can have several records there is at least one.
