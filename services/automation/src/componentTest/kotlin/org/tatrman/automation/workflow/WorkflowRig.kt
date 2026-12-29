@@ -25,6 +25,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.Timestamp
+import java.sql.DriverManager
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -277,8 +278,12 @@ class WorkflowRig(
 
         fun key(order: Int) = JsonObject(mapOf("order" to JsonPrimitive(order)))
 
-        /** Nothing of an earlier spec is left in the ledger or in the engine. */
+        /** The first database of a process loads a native library, for up to a minute on some machines. */
+        private val decisionsLoaded: Unit by lazy { DriverManager.getConnection("jdbc:duckdb:").close() }
+
+        /** Nothing of an earlier spec is left in the ledger or in the engine, and no run waits for that library. */
         fun reset() {
+            decisionsLoaded
             LedgerTestDb.reset()
             LedgerTestDb.ready().getDataSource().readCommitted {
                 it.exec(
