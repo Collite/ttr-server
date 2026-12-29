@@ -711,6 +711,10 @@ spec:
               value: "hartland/hartland_erp=erp-write/erp-main"
             - name: AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES
               value: "33554432"
+            - name: AUTOMATION_DECIDE_SMALL_BYTES
+              value: "2097152"
+            - name: AUTOMATION_DECIDE_MAX_HELD_SHARE
+              value: "55"
             - name: AUTOMATION_AUTH_JWKS_URL
               value: "http://keycloak.keycloak:8080/realms/tatrman/protocol/openid-connect/certs"
             - name: AUTOMATION_AUTH_ISSUER
@@ -758,6 +762,11 @@ spec:
             - name: OTEL_ENABLED_AUTOMATION
               value: "false"
             
+            - name: JDK_JAVA_OPTIONS
+              value: "-XX:MaxRAMPercentage=40"
+            - name: MALLOC_ARENA_MAX
+              value: "2"
+            
             - name: JAVA_TOOL_OPTIONS
               value: "-Dconfig.file=/etc/tatrman/conf.d/overlay.conf"
           startupProbe:
@@ -783,10 +792,10 @@ spec:
           resources:
             limits:
               cpu: "1"
-              memory: 1Gi
+              memory: 1536Mi
             requests:
               cpu: 100m
-              memory: 384Mi
+              memory: 448Mi
           volumeMounts:
             - name: config-fragment
               mountPath: /etc/tatrman/conf.d

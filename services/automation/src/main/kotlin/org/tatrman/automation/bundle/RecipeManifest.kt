@@ -123,6 +123,14 @@ data class ManifestContext(
     val name: String,
     @SerialName("class") val contextClass: String? = null,
     val kind: String? = null,
+    /** The query of the model that is behind it, for one that recipes share. */
+    val shared: ManifestSharedContext? = null,
+)
+
+@Serializable
+data class ManifestSharedContext(
+    val query: String,
+    val fingerprint: String,
 )
 
 @Serializable

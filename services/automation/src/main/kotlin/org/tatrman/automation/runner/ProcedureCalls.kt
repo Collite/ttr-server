@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import org.tatrman.automation.byLackOfMemory
 import io.grpc.Status
 import io.grpc.StatusException
 import io.grpc.StatusRuntimeException
@@ -50,6 +51,7 @@ internal class ProcedureCalls(
                 withTimeoutOrNull(rest.toMillis()) { query.compile(request) }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
+                if (e.byLackOfMemory()) return NotSent(NO_MEMORY_FOR_ANSWER, true, OUT_OF_MEMORY)
                 val status = e.status() ?: return NotSent("the answer could not be read", true, UNREADABLE)
                 return denied(status) ?: NotSent(status.text(), true, status.code.name)
             } ?: return late()
@@ -76,6 +78,7 @@ internal class ProcedureCalls(
                 }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
+                if (e.byLackOfMemory()) return NoAnswer(NO_MEMORY_FOR_ANSWER)
                 val status = e.status() ?: return NoAnswer("the answer could not be read")
                 return denied(status) ?: NoAnswer(status.text())
             }

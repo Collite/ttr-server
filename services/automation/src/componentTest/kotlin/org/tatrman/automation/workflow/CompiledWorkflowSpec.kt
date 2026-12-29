@@ -101,15 +101,11 @@ class CompiledWorkflowSpec :
         "a workflow may begin with a step that runs another workflow" {
             served().use { a ->
                 val run = a.texts("ask_first")
-                // The other workflow has run. What it returned is no output of the step yet, so the return finds no value;
-                // it is "done" with the two texts once such a step has its output.
                 val result = checkNotNull(a.rig.result(run))
-                result.text("status") shouldBe "failed"
-                result.getValue("failure").jsonObject.run {
-                    text("kind") shouldBe "step"
-                    text("step") shouldBe "ttr_return_1"
-                    text("message") shouldBe "the result requires outcome and message, and there is no value for it"
-                }
+                result.text("status") shouldBe "done"
+                result.getValue("returned") shouldBe
+                    JsonObject(mapOf("outcome" to JsonPrimitive("a"), "message" to JsonPrimitive("b")))
+                a.steps(run) shouldContainExactly listOf("answer r0 do -")
                 a.rig.engineIsEmpty()
             }
         }

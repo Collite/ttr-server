@@ -1,31 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.StagingRefused
 import org.tatrman.automation.staging.StagingStore
+import java.nio.file.NoSuchFileException
 import java.security.MessageDigest
+import java.time.OffsetDateTime
 import java.util.HexFormat
 import java.util.UUID
 
-/** The set a step answers: its rows are staged, whole or not at all, and its output is the reference to them. */
+/** The sets that steps answer: the rows are staged, whole or not at all, and the step's output is the reference to them. */
 internal object StagedSets {
     fun stage(
         staging: StagingStore,
         step: WorkflowStep,
         run: UUID,
+        /** Where the step stands in the run: a workflow that runs twice answers two sets. */
+        path: String,
         attempt: Int,
         answer: Table,
     ): JsonObject {
         val table = declared(step, answer)
         val bytes = ArrowTables.encode(table)
         // Of this send alone: another one may read other rows, and what is staged does not change.
-        val ref = "runs/$run/steps/${step.path}.$attempt.arrow"
+        val ref = "runs/$run/steps/$path.$attempt.arrow"
         try {
             staging.putIfAbsent(ref, bytes)
         } catch (e: StagingRefused) {
@@ -37,9 +46,51 @@ internal object StagedSets {
             put("ref", ref)
             put("rows", table.rows.size)
             put("bytes", bytes.size)
-            put("sha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
+            put("sha256", sum(bytes))
         }
     }
+
+    /**
+     * The one value that the set at [path] has for [of]: null when the set has no row, and a failure when it has several,
+     * for nothing says which of them is meant. That is told without a read of the store. [output] is what [stage] gave, null for a step that did not run. The set
+     * may be [released] already, and then it may be there or not.
+     */
+    fun one(
+        staging: StagingStore,
+        output: JsonObject?,
+        of: Reference,
+        named: String,
+        path: String,
+        released: () -> Boolean,
+    ): JsonElement {
+        val ref = (output?.get("ref") as? JsonPrimitive)?.content ?: return JsonNull
+        val rows = output.getValue("rows").jsonPrimitive.int
+        if (rows == 0) return JsonNull
+        if (rows > 1) {
+            throw ValueException("$named is to be one value, and the step $path answered $rows rows", FailureCode.OWN)
+        }
+        val gone = "$named cannot be read: the rows of the step $path are no longer kept"
+        if (released()) throw ValueException(gone, FailureCode.OWN)
+        val bytes =
+            try {
+                staging.get(ref)
+            } catch (_: NoSuchFileException) {
+                throw ValueException(gone, FailureCode.OWN)
+            } catch (e: Exception) {
+                throw StagingFailed(e)
+            }
+        // Another try would read the same. Bytes that are no set can also ask the decoder for any amount of memory.
+        if (sum(bytes) != output["sha256"]?.jsonPrimitive?.content) {
+            throw ValueException("$named cannot be read: what is stored of the step $path is broken", FailureCode.OWN)
+        }
+        val table = ArrowTables.decode(listOf(bytes))
+        val value = table.rows.single()[table.columns.indexOfFirst { it.name == of.field }]
+        // A column may have a time with a zone, which an expression never gives.
+        return Values.json((value as? OffsetDateTime)?.let(ValueType::utc) ?: value, named)
+    }
+
+    private fun sum(bytes: ByteArray): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
     /** The columns the manifest declares, in its order. */
     private fun declared(

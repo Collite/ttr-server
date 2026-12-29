@@ -38,6 +38,7 @@ import org.tatrman.automation.outlivesItsWait
 import org.tatrman.automation.config.BundleGitConfig
 import java.nio.file.Files
 import java.nio.file.Path
+import java.sql.SQLException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -281,7 +282,13 @@ class RefreshSpec :
         }
 
         "an eviction that fails is reported, and the next one happens" {
-            for (thrown in listOf(IllegalStateException("away"), OutOfMemoryError("Java heap space"), Unreportable())) {
+            val lost = SQLException("away", "08006")
+            for (thrown in listOf(
+                IllegalStateException("away"),
+                lost,
+                OutOfMemoryError("Java heap space"),
+                Unreportable(),
+            )) {
                 var passes = 0
                 val bundles =
                     mockk<Bundles> {
@@ -295,8 +302,10 @@ class RefreshSpec :
                     }
                     (passes >= 3) shouldBe true
                     logged.of(Bundles::class.java) shouldBe
-                        listOf("automation: idle previews could not be evicted; the next pass tries again")
-                            .filter { thrown !is Unreportable }
+                        listOf(
+                            "automation: idle previews could not be evicted; the next pass tries again" +
+                                if (thrown === lost) ": java.sql.SQLException sqlstate=08006" else "",
+                        ).filter { thrown !is Unreportable }
                 }
             }
         }

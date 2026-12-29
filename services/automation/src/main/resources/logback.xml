@@ -44,4 +44,6 @@
     <logger name="Exposed" level="INFO"/>
     <logger name="org.flywaydb" level="INFO"/>
     <logger name="com.zaxxer.hikari" level="INFO"/>
+    <!-- The service writes its own line for the same failure. -->
+    <logger name="com.zaxxer.hikari.pool.ProxyConnection" level="ERROR"/>
 </configuration>

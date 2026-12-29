@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import java.sql.SQLException
+import org.tatrman.automation.byLackOfMemory
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -8,14 +10,12 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.runner.BoundValue
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.UUID
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -47,10 +47,12 @@ class ValuesSpec :
             }
         }
 
-        "a return that reads one value of a set is refused, and so is what the manifest does not declare" {
-            piece("trailing_names") { it.replace("\"blocks\": \"b_\"", "\"blocks\": \"a_.block_id\"") }
-                .lacks()
-                .last() shouldBe "it reads a_.block_id from a set, and no step reads a set yet"
+        "a return may read one value of a set; a set as a whole and what the manifest does not declare are refused" {
+            piece("trailing_names") { it.replace("\"blocks\": \"b_\"", "\"blocks\": \"a_.block_id\"") }.lacks() shouldBe
+                listOf(
+                    "a step of the kind call cannot be performed yet",
+                    "it reads the set a_ as a whole, and a step can only read one value of a set yet",
+                )
             piece("answer_only") { it.replace("\"request.message\"", "\"request.other\"") }.lacks() shouldBe
                 listOf("it reads request.other, which the manifest does not declare as a single value")
             piece(
@@ -78,6 +80,12 @@ class ValuesSpec :
             evaluate("current_setting('autoload_known_extensions')") shouldBe "false"
             evaluate("current_setting('lock_configuration')") shouldBe "true"
             evaluate("current_setting('TimeZone')") shouldBe "\"UTC\""
+        }
+
+        "an expression that finds no memory is no fault of the workflow" {
+            val sql = "(SELECT max(t) FROM (SELECT DISTINCT md5(range::VARCHAR) AS t FROM range(3000000)))"
+            val small = listOf("SET memory_limit = '8MB'", "SET temp_directory = ''")
+            shouldThrow<SQLException> { Expressions.evaluate(sql, emptyMap(), small) }.byLackOfMemory() shouldBe true
         }
 
         "a float is written as a number, and one that is none fails" {
@@ -115,17 +123,6 @@ class ValuesSpec :
                 .message shouldBe "it is beyond what a float holds"
             shouldThrow<ValueException> { ValueType.FLOAT.bound(JsonPrimitive("a")) }.message shouldBe "it is no number"
             ValueType.FLOAT.bound(JsonNull) shouldBe null
-        }
-
-        "a step of a called workflow does not take the run's request for its own" {
-            val piece = piece("pass_values")
-            val step = piece.steps.first { it.name == "amount" }
-            ValuePerformers.of(step.kind).perform(piece, step, StepCall(UUID.randomUUID(), "fetch/amount", 1)) shouldBe
-                StepAnswer.Failed(
-                    "a step of a called workflow cannot read values yet",
-                    FailureCode.OWN,
-                    JsonObject(mapOf("inputs" to JsonObject(emptyMap()))),
-                )
         }
 
         "an answer keeps its type, and a time is in UTC" {

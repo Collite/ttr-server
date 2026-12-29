@@ -220,6 +220,22 @@ class LlmGatewaySpec :
             }
         }
 
+        "a question is not sent again when its time ends while it waits for that" {
+            StandInGateway().use { gateway ->
+                gateway.answers(503, "")
+                gateway.answers(503, "")
+                val second = 1_000_000_000L
+                // Asked, sent, answered with time left for the pause, and after the pause a millisecond late.
+                val times = ArrayDeque(listOf(0L, 0L, 0L, second + 1_000_000))
+                val config = LlmConfig.of(gateway.url, "ttrk-key", "orders-1")!!
+                val client = LlmGateway(config, now = { times.removeFirstOrNull() ?: (second * 2) })
+                shouldThrow<LlmFailure> {
+                    runBlocking { client.ask(question(sends = 3), RUN, Duration.ofSeconds(1)) }
+                }.code shouldBe LlmGateway.LATE
+                gateway.asked shouldHaveSize 1
+            }
+        }
+
         "no answer, and a gateway that is not there" {
             for (begun in listOf(false, true)) {
                 StandInGateway().use { gateway ->
@@ -271,7 +287,7 @@ class LlmGatewaySpec :
                 StandInGateway().use { gateway ->
                     gateway.says(first)
                     // The same name in two records is no field twice, nor is one inside a text.
-                    gateway.says("""{"rows": [$record, {"text": "\"kind\": {\"kind\", ", "kind": "hold"}]}""")
+                    gateway.says("""{"rows": [$record, {"text": "\"kind: a\" {\"kind\", ", "kind": "hold"}]}""")
                     withClue(first) { gateway.ask(split()).let { it.sends to it.records.size } shouldBe (2 to 2) }
                 }
             }

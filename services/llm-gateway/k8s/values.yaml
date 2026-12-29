@@ -102,6 +102,15 @@ keySeed:
   deadlineSeconds: 600
   # One entry per caller team: the governance team id and the vault secret that holds its key, e.g.
   #   - { team: golem, vaultKey: ttrk-golem }
+  # An entry has these two fields and may give its key limits of its own; any other field is refused, so a misspelled
+  # limit is not taken for none:
+  #   - { team: automation, vaultKey: ttrk-automation, budgetUsd: 20, rpmLimit: 60 }
+  # budgetUsd is US dollars a month, rpmLimit requests a minute (a whole number). Both are numbers above 0 or the chart
+  # does not render: in the gateway's table 0 means no limit. The gateway takes the smaller of the team's number and the
+  # key's. Requests are counted per key. A key's budget is compared with what its whole team has spent in the month, and
+  # it stops a call only in a team whose budget is `hard`. A limit named here is written at every sync; one that is not
+  # named is left as it is. So taking the line away does not take the limit away (clear the column by hand), and a
+  # rotated key, which gets a row of its own, has only what is named here.
   teams: []
   revokeStale: true
   # The gateway's own database (the Postgres target its LLM_GATEWAY_DB_* env names), written as its owner role.

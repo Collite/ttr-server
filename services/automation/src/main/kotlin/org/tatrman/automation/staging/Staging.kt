@@ -10,6 +10,7 @@ import org.tatrman.automation.protocol.IslandExecution
 import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.Table
+import java.nio.file.NoSuchFileException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -23,6 +24,7 @@ interface StagingStore : AutoCloseable {
         bytes: ByteArray,
     ): Boolean
 
+    /** A [NoSuchFileException] when the store answers that there is nothing; anything else is a failure of the store. */
     fun get(path: String): ByteArray
 
     fun delete(path: String)

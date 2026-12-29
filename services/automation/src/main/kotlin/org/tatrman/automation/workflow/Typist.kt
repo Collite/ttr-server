@@ -162,6 +162,8 @@ class Typist(
     internal inner class Session(
         private val recipe: String,
         private val run: UUID,
+        /** Told of each text that the evaluation holds from now on; it throws when that is too much. */
+        private val holds: (List<Any?>) -> Unit,
         /** What is left of the evaluation's time. */
         private val left: () -> Duration,
     ) {
@@ -187,7 +189,10 @@ class Typist(
                 val question =
                     LlmQuestion(call.llmCall.name, ask.text.model, prompt, shape, ask.text.sends ?: defaultSends)
                 return try {
-                    gateway.ask(question, run, minOf(ask.text.timeout ?: rest, rest)).also { answer = it }
+                    gateway.ask(question, run, minOf(ask.text.timeout ?: rest, rest)).also {
+                        answer = it
+                        holds(it.records.flatMap { record -> record.values } + it.content)
+                    }
                 } catch (e: LlmFailure) {
                     failed = e.code
                     throw e
@@ -221,6 +226,7 @@ class Typist(
                         .distinct()
                         .map { Question(ask, it) }
                 }
+            holds(questions.map { it.prompt })
             coroutineScope {
                 val places = Semaphore(callsAtOnce)
                 questions.map { question -> async { places.withPermit { question.put() } } }.awaitAll()

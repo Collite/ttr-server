@@ -4,10 +4,15 @@ package org.tatrman.automation.workflow
 import org.cibseven.bpm.engine.OptimisticLockingException
 import org.cibseven.bpm.engine.ProcessEngineException
 import org.cibseven.bpm.engine.ProcessEngineServices
+import org.cibseven.bpm.engine.impl.ProcessEngineImpl
 import org.cibseven.bpm.engine.impl.cfg.StandaloneProcessEngineConfiguration
 import org.cibseven.bpm.engine.impl.cfg.TransactionState
 import org.cibseven.bpm.engine.impl.context.Context
 import org.cibseven.bpm.engine.impl.jobexecutor.DefaultJobExecutor
+import org.cibseven.bpm.engine.impl.interceptor.CommandExecutor
+import org.cibseven.bpm.engine.impl.jobexecutor.ExecuteJobHelper
+import org.cibseven.bpm.engine.impl.jobexecutor.ExecuteJobsRunnable
+import org.cibseven.bpm.engine.impl.jobexecutor.JobFailureCollector
 import org.cibseven.bpm.engine.impl.persistence.deploy.Deployer
 import org.cibseven.bpm.engine.impl.persistence.deploy.cache.BpmnModelInstanceCache
 import org.cibseven.bpm.engine.impl.persistence.deploy.cache.CacheFactory
@@ -21,6 +26,8 @@ import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.HeldFiles
 import org.tatrman.automation.bundle.WorkflowFileCheck
 import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.query
+import org.tatrman.automation.sqlState
 import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Duration
@@ -38,7 +45,9 @@ import javax.sql.DataSource
  * 4. the drain: [DrainingJobExecutor] and [handBack];
  * 5. [WholeDefinitions]: a process definition is used only when it is loaded to the end;
  * 6. [WrittenDefinitions]: and only when its file is one the compiler writes, wherever it comes from;
- * 7. [held]: the file that a process key stands for, from the engine's own tables.
+ * 7. [held]: the file that a process key stands for, from the engine's own tables;
+ * 8. a job that waits for the place of a large evaluation: [waits] and [wake], by SQL on `act_ru_job`, [HandBacks], and
+ *    that the engine has finished with a job when [ExecuteJobsRunnable.executeJob] returns.
  *
  * [locks] is a small pool of its own. A step's thread already holds a connection of the engine's pool; were it to wait
  * there for a second one, enough such threads would stop each other for good.
@@ -48,7 +57,10 @@ internal class EngineInternals(
     private val replica: String,
     private val lockTime: Duration,
     private val renewEvery: Duration,
-) : AutoCloseable {
+    /** Tells the engine that there is a job to take. */
+    private val jobAdded: () -> Unit = {},
+) : WaitingJobs,
+    AutoCloseable {
     private val log = LoggerFactory.getLogger(EngineInternals::class.java)
 
     /** How many calls run under each job's lock: more than one when a step came back here while its first call went on. */
@@ -119,6 +131,63 @@ internal class EngineInternals(
         }
     }
 
+    /**
+     * The exception that hands the job back is not enough: [hold] has renewed the lock, by which the engine takes the job
+     * for another's and leaves it locked until the lock lapses. That is also what is left when the database is away. It is
+     * freed together with the time from which it is due: one that is due at once would be taken again at once.
+     *
+     * Not while an earlier entry into the same step still works here: the lock is that one's, and without it another
+     * replica would begin the step beside it.
+     */
+    override fun waits(
+        job: String,
+        pause: Duration,
+    ) {
+        if (inFlight.containsKey(job)) return
+        quietly(job, "freed") { c ->
+            c.exec(
+                "UPDATE act_ru_job SET lock_owner_ = NULL, lock_exp_time_ = NULL, duedate_ = ? " +
+                    "WHERE id_ = ? AND lock_owner_ = ?",
+                Timestamp(System.currentTimeMillis() + pause.toMillis()),
+                job,
+                replica,
+            )
+        }
+    }
+
+    override fun wake(job: String): Woken =
+        quietly(job, "offered again") { c ->
+            // One that the engine offers to nobody any more has gone too.
+            val woken =
+                c.exec(
+                    "UPDATE act_ru_job SET duedate_ = ? WHERE id_ = ? AND lock_owner_ IS NULL AND retries_ > 0",
+                    Timestamp(System.currentTimeMillis()),
+                    job,
+                )
+            val owner = "SELECT 1 FROM act_ru_job WHERE id_ = ? AND lock_owner_ = ?"
+            when {
+                woken == 1 -> Woken.YES.also { jobAdded() }
+                c.query(owner, job, replica) { }.isNotEmpty() -> Woken.OURS
+                else -> Woken.GONE
+            }
+        } ?: Woken.UNKNOWN
+
+    private fun <T> quietly(
+        job: String,
+        what: String,
+        work: (Connection) -> T,
+    ): T? =
+        try {
+            locks.connection.use { c ->
+                c.autoCommit = true
+                work(c)
+            }
+        } catch (e: Throwable) {
+            // An Error too: it would stand in the way of the step's own end.
+            log.warn("the job {} could not be {}: {}{}", job, what, e.javaClass.simpleName, e.code())
+            null
+        }
+
     private fun renewQuietly(job: String) {
         try {
             if (renew(job, Duration.ZERO)) {
@@ -128,9 +197,11 @@ internal class EngineInternals(
             }
         } catch (e: Throwable) {
             // An Error too: the locks of the other steps are renewed all the same.
-            log.warn("the lock of job {} could not be renewed: {}", job, e.javaClass.simpleName)
+            log.warn("the lock of job {} could not be renewed: {}{}", job, e.javaClass.simpleName, e.code())
         }
     }
+
+    private fun Throwable.code() = sqlState()?.let { " sqlstate=$it" }.orEmpty()
 
     /** False when the lock is another's, or has less than [margin] left. */
     private fun renew(
@@ -190,7 +261,10 @@ internal class EngineInternals(
  * The engine's own stop goes on with the runs it has: it executes the jobs already queued, and a thread that ends a step
  * enters the run's next one. This one lets the steps in flight end and nothing else.
  */
-internal class DrainingJobExecutor : DefaultJobExecutor() {
+internal class DrainingJobExecutor(
+    /** The engine has finished with a job, its handling of a failure included. It throws nothing. */
+    private val left: (String) -> Unit = {},
+) : DefaultJobExecutor() {
     /** From the end of the start to the beginning of the stop. */
     @Volatile
     private var acquiring = false
@@ -200,6 +274,24 @@ internal class DrainingJobExecutor : DefaultJobExecutor() {
         super.start()
         acquiring = true
     }
+
+    override fun getExecuteJobsRunnable(
+        jobIds: List<String>,
+        processEngine: ProcessEngineImpl,
+    ): Runnable =
+        object : ExecuteJobsRunnable(jobIds, processEngine) {
+            override fun executeJob(
+                nextJobId: String,
+                commandExecutor: CommandExecutor,
+                jobFailureCollector: JobFailureCollector,
+            ) {
+                try {
+                    super.executeJob(nextJobId, commandExecutor, jobFailureCollector)
+                } finally {
+                    left(nextJobId)
+                }
+            }
+        }
 
     /**
      * False when no job is acquired any more though it should be: an Error ends the engine's one thread for it, and the
@@ -234,6 +326,32 @@ internal class DrainingJobExecutor : DefaultJobExecutor() {
 
     private companion object {
         val log: Logger = LoggerFactory.getLogger(DrainingJobExecutor::class.java)
+    }
+}
+
+/**
+ * The engine warns of every job that ends with an exception. One that waits for its turn comes back many times, and the
+ * place has said so once; every other conflict over a job is still told.
+ */
+internal class HandBacks(
+    private val engine: ExecuteJobHelper.ExceptionLoggingHandler,
+) : ExecuteJobHelper.ExceptionLoggingHandler {
+    override fun exceptionWhileExecutingJob(
+        job: String?,
+        exception: Throwable?,
+    ) {
+        if (generateSequence(exception) { it.cause }.take(10).none { it is PlaceTaken }) {
+            engine.exceptionWhileExecutingJob(job, exception)
+        }
+    }
+
+    companion object {
+        /** The engine has one for the whole process. */
+        @Synchronized
+        fun keepOutOfTheLog() {
+            val now = ExecuteJobHelper.LOGGING_HANDLER
+            if (now !is HandBacks) ExecuteJobHelper.LOGGING_HANDLER = HandBacks(now)
+        }
     }
 }
 

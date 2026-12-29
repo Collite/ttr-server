@@ -286,8 +286,14 @@ data class WorkflowConfig(
     val longestStep: Duration = Duration.ofSeconds(120),
     /** How long the database may leave a statement without an answer before its connection is given up as dead. */
     val databaseSilence: Duration = longestStep.plusSeconds(30),
+    /** A decision whose parts hold at most so many bytes together in the heap is small, and is made beside any other. */
+    val smallBytes: Long = 2L shl 20,
+    /** What the parts of one decision may hold in the heap, in percent of the largest heap. More fails the step. */
+    val maxHeldShare: Int = 55,
 ) {
     init {
+        require(smallBytes >= 0) { "automation.decide.smallBytes must not be negative" }
+        require(maxHeldShare in 1..100) { "automation.decide.maxHeldShare is a percentage from 1 to 100" }
         require(longestStep > Duration.ZERO) { "automation.engine.longestStepSeconds must be positive" }
         require(databaseSilence >= Duration.ofSeconds(1)) { "a database may be silent for a second at least" }
         require(replica.isNotBlank()) { "automation.engine.replica must not be blank" }
@@ -329,6 +335,8 @@ data class WorkflowConfig(
                         d.defaultDeadline
                     },
                 longestStep = Duration.ofSeconds(long("engine.longestStepSeconds", d.longestStep.seconds)),
+                smallBytes = long("decide.smallBytes", d.smallBytes),
+                maxHeldShare = long("decide.maxHeldShare", d.maxHeldShare.toLong()).toInt(),
             )
         }
 

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+// One value of a set as an argument, as a key, in an expression, in a branch and in what is returned.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow one_of_a_set {
+    request: order_asked
+    result:  one_given
+
+    blocks := call read_missing_lines(order_number: request.order)
+    block  := call read_order_block(block_id: blocks.block_id)
+    let kind := coalesce(block.block_type, "none")
+    if block.block_type = "stock" { verdict := decide still_blocked(block_id: blocks.block_id) }
+    return { block: blocks.block_id, kind: kind, route: verdict.route }
+}
