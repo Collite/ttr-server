@@ -68,7 +68,7 @@ internal enum class ValueType(
                 BOOLEAN -> value.boolean
                 TEXT -> content
                 DATE -> LocalDate.parse(content)
-                TIME -> OffsetDateTime.parse(content).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime()
+                TIME -> utc(OffsetDateTime.parse(content))
             }
         } catch (e: ValueException) {
             throw e
@@ -86,6 +86,8 @@ internal enum class ValueType(
         }
 
     companion object {
+        fun utc(time: OffsetDateTime): LocalDateTime = time.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime()
+
         /**
          * Null for a schema that is not one of a single value. With [floats], a number that does not say how many digits
          * it has is a float.
@@ -113,13 +115,13 @@ internal class Reference(
     val text: String,
 ) {
     private val source = text.substringBefore('.')
-    private val field = text.substringAfter('.', source)
+    val field = text.substringAfter('.', source)
     private val ofRequest = source == REQUEST
 
     /** A step's name is there once in a workflow. */
     private val step: WorkflowStep? = if (ofRequest) null else piece.steps.firstOrNull { it.name == source }
 
-    /** The step whose journal row holds the value; null for a field of the request. */
+    /** The step whose journal row holds the value, as the manifest names it; null for a field of the request. */
     val path: String? = step?.path
 
     /** True when the step answers a set. A text reads one value of it by this same reference. */
@@ -158,39 +160,111 @@ internal class Reference(
     }
 }
 
-/** The values that references name, for a run: fields of its request, and outputs of its steps from the journal. */
+/**
+ * The values that references name, for a run: fields of a request, outputs of its steps from the journal, and one value of
+ * a set. Nothing of it is kept: a run's key, an output and a staged set do not change once they are there.
+ */
 internal object RunValues {
     /** A step that did not run has no row, and its values are null. */
     fun read(
         c: Connection,
         run: UUID,
+        place: Place,
         references: Collection<Reference>,
     ): Map<Reference, JsonElement> {
-        val paths = references.mapNotNull { it.path }.distinct()
-        val request =
-            c
-                .query("SELECT key::text FROM automation.runs WHERE id = ?", run) { json(it.getString(1)) }
-                .single()
-        val outputs =
-            paths
-                .flatMap { path ->
-                    c.query(
-                        // What became of a write is read by its step's name, as its outputs are.
-                        "SELECT (coalesce(output, '{}') || CASE WHEN effect IS NULL THEN '{}' ELSE " +
-                            "jsonb_build_object('effect', effect, 'refusedBy', effect_detail -> 'refusedBy', " +
-                            "'reason', effect_detail -> 'reason') END)::text " +
-                            "FROM automation.effects WHERE run_id = ? AND step_path = ?",
-                        run,
-                        path,
-                    ) { path to json(it.getString(1)) }
-                }.toMap()
-        return references.associateWith { ref ->
-            if (ref.type == null) throw ValueException("the manifest declares no value ${ref.text}", FailureCode.OWN)
-            ref.read(if (ref.path == null) request else outputs[ref.path])
-        }
+        val reader = Reader(c, run)
+        return references.associateWith { reader.read(place, it) }
     }
 
-    private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
+    /** What the step that runs the workflow of [place] gives it, and beside it why a value cannot be read. */
+    class Given(
+        val inputs: JsonObject,
+        val unread: JsonObject,
+    )
+
+    /** For the record of that step alone. The step inside that reads such a value says it by its own failure. */
+    fun given(
+        c: Connection,
+        run: UUID,
+        caller: Place.Caller,
+    ): Given {
+        val reader = Reader(c, run)
+        val inputs = mutableMapOf<String, JsonElement>()
+        val unread = mutableMapOf<String, JsonElement>()
+        for ((name, input) in caller.step.input.orEmpty()) {
+            try {
+                inputs[name] = reader.read(caller.place, Reference(caller.place.piece, input.ref))
+            } catch (e: ValueException) {
+                unread[name] = JsonPrimitive(e.message)
+            } catch (_: StagingFailed) {
+                unread[name] = JsonPrimitive("the staging store did not answer")
+            }
+        }
+        return Given(JsonObject(inputs), JsonObject(unread))
+    }
+
+    private class Reader(
+        private val c: Connection,
+        private val run: UUID,
+    ) {
+        private val outputs = mutableMapOf<String, JsonObject?>()
+        private val key by lazy {
+            c.query("SELECT key::text FROM automation.runs WHERE id = ?", run) { json(it.getString(1)) }.single()
+        }
+        private val released by lazy {
+            c
+                .query("SELECT staging_released_at IS NOT NULL FROM automation.runs WHERE id = ?", run) {
+                    it.getBoolean(1)
+                }.single()
+        }
+
+        /** [named] is how a message names the value, by what the callers' texts say of it. */
+        fun read(
+            place: Place,
+            of: Reference,
+            named: String = of.text,
+        ): JsonElement {
+            if (place.inRound) throw ValueException("a step of a loop cannot read values yet", FailureCode.OWN)
+            if (of.type == null) throw ValueException("the manifest declares no value ${of.text}", FailureCode.OWN)
+            if (of.path == null) return ofRequest(place, of, named)
+            val path = place.at(of.path)
+            val output = outputs.getOrPut(path) { output(path) }
+            if (!of.ofSet) return of.read(output)
+            return StagedSets.one(checkNotNull(place.sets), output, of, named, path) { released }
+        }
+
+        /** In a workflow that another one runs, the request is what that one's step gives it, read where that step stands. */
+        private fun ofRequest(
+            place: Place,
+            of: Reference,
+            named: String,
+        ): JsonElement {
+            val caller = place.caller ?: return of.read(key)
+            val given = caller.step.input?.get(of.field) ?: return JsonNull
+            return read(
+                caller.place,
+                Reference(caller.place.piece, given.ref),
+                "${named.removeSuffix(
+                    ",",
+                )}, which the step ${caller.place.at(checkNotNull(caller.step.path))} gives as ${given.ref},",
+            )
+        }
+
+        private fun output(path: String): JsonObject? =
+            c
+                .query(
+                    // What became of a write is read by its step's name, as its outputs are.
+                    "SELECT (coalesce(output, '{}') || CASE WHEN effect IS NULL THEN '{}' ELSE " +
+                        "jsonb_build_object('effect', effect, 'refusedBy', effect_detail -> 'refusedBy', " +
+                        "'reason', effect_detail -> 'reason') END)::text " +
+                        "FROM automation.effects WHERE run_id = ? AND step_path = ?",
+                    run,
+                    path,
+                ) { json(it.getString(1)) }
+                .singleOrNull()
+
+        private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
+    }
 }
 
 /** A value of the database as JSON has it. */

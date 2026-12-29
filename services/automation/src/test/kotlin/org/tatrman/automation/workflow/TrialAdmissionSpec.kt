@@ -208,7 +208,7 @@ class TrialAdmissionSpec :
         "a piece that the preview does not have is unknown, and so is one of another kind" {
             val without =
                 bundle { dir ->
-                    for (gone in listOf("line_fits", "decide_line", "decide_lines")) {
+                    for (gone in listOf("line_fits", "decide_line", "decide_lines", "lines_inside")) {
                         dir.resolve("automation/$gone").toFile().deleteRecursively()
                     }
                 }.preview()

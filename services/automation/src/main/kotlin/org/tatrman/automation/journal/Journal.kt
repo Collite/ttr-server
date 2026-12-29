@@ -25,6 +25,9 @@ import javax.sql.DataSource
 const val OUTCOME_OK = "ok"
 const val OUTCOME_FAILED = "failed"
 
+/** The workflow ends here, without a failure and without a value. */
+const val OUTCOME_END = "end"
+
 /** What the journal decides when a step is entered. */
 sealed interface Entry {
     /** Perform the step; "started" is committed. */

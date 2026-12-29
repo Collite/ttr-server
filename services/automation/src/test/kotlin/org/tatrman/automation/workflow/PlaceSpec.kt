@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.tatrman.automation.bundle.ManifestColumn
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.runner.ArrowTables
+import org.tatrman.automation.runner.Table
+import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.automation.staging.StagingStore
+import java.nio.file.Files
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.util.UUID
+
+/** What a name of a workflow's text means where the workflow stands, and one value of a set. */
+class PlaceSpec :
+    StringSpec({
+        val bundle = WorkflowBundles.load(WorkflowBundles.compiledNow())
+        val block = bundle.pieces.getValue("words_passed").let { Reference(it, "block.block_type") }
+
+        fun place(
+            root: String,
+            path: String,
+        ) = Place.of(bundle, root, path, null)
+
+        "a step of the run's own workflow stands where the manifest has it" {
+            val place = place("two_blocks", "one")
+            place.piece.name shouldBe "two_blocks"
+            place.caller shouldBe null
+            place.at("one") shouldBe "one"
+        }
+
+        "a step of a called workflow stands under each step that runs one, and the workflow is the called one" {
+            for ((path, name) in listOf(
+                "one/if_1" to "checked_block",
+                "other/said/block" to "block_words",
+                "other/said/ttr_return_1" to "block_words",
+            )) {
+                val place = place("two_blocks", path)
+                place.piece.name shouldBe name
+                place.at(path.substringAfterLast('/')) shouldBe path
+            }
+            place("two_blocks", "other/said/block").caller!!.let {
+                it.step.name shouldBe "said"
+                it.place.caller!!
+                    .step.name shouldBe "other"
+            }
+        }
+
+        fun staged(
+            type: String,
+            vararg values: Any?,
+        ): Pair<StagingStore, JsonObject> {
+            val store = LocalStagingStore(Files.createTempDirectory("place"))
+            val table =
+                Table(
+                    listOf(ManifestColumn("remark", "text"), ManifestColumn("block_type", type)),
+                    values.map { listOf("r", it) },
+                )
+            store.putIfAbsent("runs/a.arrow", ArrowTables.encode(table))
+            return store to
+                JsonObject(mapOf("ref" to JsonPrimitive("runs/a.arrow"), "rows" to JsonPrimitive(values.size)))
+        }
+
+        fun one(
+            set: Pair<StagingStore, JsonObject?>,
+            released: Boolean = false,
+        ) = StagedSets.one(set.first, set.second, block, "said.block", "a/block") { released }
+
+        "the one value of a set comes as its type is written in JSON" {
+            for ((type, value, json) in listOf(
+                Triple("text", "stock", "\"stock\""),
+                Triple("int", 9007199254740993L, "9007199254740993"),
+                Triple("decimal", "12.50".toBigDecimal(), "12.50"),
+                Triple("float", 0.1, "0.1"),
+                Triple("bool", true, "true"),
+                Triple("date", LocalDate.parse("2026-02-28"), "\"2026-02-28\""),
+                Triple(
+                    "timestamp",
+                    LocalDateTime.parse("2026-02-28T22:30:00.123456"),
+                    "\"2026-02-28T22:30:00.123456Z\"",
+                ),
+                Triple("timestamptz", OffsetDateTime.parse("2026-02-28T22:30:00Z"), "\"2026-02-28T22:30:00Z\""),
+                Triple("text", null, "null"),
+            )) {
+                one(staged(type, value)).toString() shouldBe json
+            }
+        }
+
+        "no row is null, as is a step that did not run; several are a failure that names the reference and the number" {
+            one(staged("text")) shouldBe JsonNull
+            one(staged("text").first to null) shouldBe JsonNull
+            shouldThrow<ValueException> { one(staged("text", "a", "b", "c")) }.message shouldBe
+                "said.block is to be one value, and the step a/block answered 3 rows"
+        }
+
+        "a set that is no longer kept is a failure, and a store that does not answer is none of the step's" {
+            shouldThrow<ValueException> { one(staged("text", "a"), released = true) }.message shouldBe
+                "said.block cannot be read: the rows of the step a/block are no longer kept"
+            val (store, set) = staged("text", "a")
+            val away =
+                object : StagingStore by store {
+                    override fun get(path: String): ByteArray = error("away")
+                }
+            shouldThrow<StagingFailed> { one(away to set) }
+        }
+
+        "a set is named by the step's path in the run" {
+            val (store, _) = staged("text")
+            val step =
+                bundle.pieces
+                    .getValue("block_words")
+                    .steps
+                    .first()
+            val run = UUID.randomUUID()
+            val columns = listOf(ManifestColumn("block_type", "text"), ManifestColumn("remark", "text"))
+            val refs =
+                listOf("one" to "payment", "other" to "stock").map { (at, type) ->
+                    StagedSets
+                        .stage(store, step, run, "$at/said/block", 1, Table(columns, listOf(listOf(type, null))))
+                        .text("ref")
+                }
+            refs shouldBe listOf("runs/$run/steps/one/said/block.1.arrow", "runs/$run/steps/other/said/block.1.arrow")
+        }
+
+        "a step that runs another workflow lacks nothing, unless it hands on a set as a whole" {
+            val piece = bundle.pieces.getValue("words_passed")
+            val step = piece.steps.first { it.kind == "do" }
+            ValuePerformers.lacks(piece, step) shouldBe null
+            val whole = step.copy(input = step.input!!.mapValues { it.value.copy(ref = "block", set = true) })
+            ValuePerformers.lacks(piece, whole) shouldBe
+                "it reads the set block as a whole, and a step can only read one value of a set yet"
+        }
+    })
+
+private fun JsonObject.text(name: String) = (getValue(name) as JsonPrimitive).content

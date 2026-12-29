@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.tatrman.automation.journal.CalledRows
 import org.tatrman.automation.journal.Cause
 import org.tatrman.automation.journal.LockedRun
 import org.tatrman.automation.journal.OUTCOME_OK
@@ -85,15 +86,18 @@ class Sealing(
         returned: ((Connection) -> JsonObject)? = null,
     ) {
         onRun { c ->
+            // Before the run is locked, for a value may be one of a staged set, and a cancel must not wait for a store. What
+            // a run returns does not change any more. That it could not be read counts only when it is asked for.
+            val read = returned?.let { runCatching { it(c) } }
             val state = lockRun(c, run)
             if (state.sealed) return@onRun
             val cause = state.ending ?: Cause.DEADLINE
             endOpenWrites(c, run, cause, if (state.late || kind == Cause.DEADLINE.kind) "deadline" else "no_answer")
             var failure = failure(steps(c, run), kind, step, state, message)
             var values = JsonObject(emptyMap())
-            if (failure == null && returned != null) {
+            if (failure == null && read != null) {
                 try {
-                    values = returned(c)
+                    values = read.getOrThrow()
                 } catch (e: ValueException) {
                     failure = Failure(step, STEP, storable(FailureTexts.read(e.message.orEmpty(), e.code)))
                 }
@@ -120,20 +124,28 @@ class Sealing(
         /** The step's own kind of failure; null for the plain one. */
         val kind: String?,
         val code: FailureCode,
+        /** Of a step that runs a workflow: the path of what failed in that one. */
+        val failedAt: String?,
     )
 
     /**
      * The reason the workflow names is refined from the ledger. A cancel wins over everything. A step that was held ends the
      * run by what held it, and a run past its deadline is never done. No text from outside is in it ([FailureTexts]).
+     * A failure inside a called workflow is named by where it was and as it was there, a `fail` of a text among them.
      */
     private fun failure(
         steps: List<StepRow>,
-        kind: String?,
-        step: String?,
+        end: String?,
+        at: String?,
         run: LockedRun,
         message: String?,
     ): Failure? {
-        val row = steps.firstOrNull { it.path == step }
+        val named = steps.firstOrNull { it.path == at }
+        val inside = named?.failedAt?.takeIf { end == STEP }
+        val step = inside ?: at
+        val kind = if (inside != null && named.kind == FAIL) FAIL else end
+        // An end of the called workflow has no row, and the step that runs it has its words.
+        val row = steps.firstOrNull { it.path == step } ?: named
         val cause =
             when {
                 run.cancelled -> Cause.CANCEL
@@ -147,7 +159,7 @@ class Sealing(
         return when (cause) {
             Cause.CANCEL -> Failure(held, cause.kind, "the run was cancelled")
             Cause.DEADLINE -> {
-                val broken = steps.lastOrNull { it.error != null && it.outcome != OUTCOME_OK }
+                val broken = steps.lastOrNull { it.error != null && it.outcome != OUTCOME_OK && it.failedAt == null }
                 val code =
                     broken
                         ?.code
@@ -172,7 +184,8 @@ class Sealing(
         run: UUID,
     ): List<StepRow> =
         c.query(
-            "SELECT step_path, outcome, held_by, error, failure_kind, failure_code FROM automation.effects " +
+            "SELECT step_path, outcome, held_by, error, failure_kind, failure_code, " +
+                "effect_detail ->> '${CalledRows.FAILED_AT}' FROM automation.effects " +
                 "WHERE run_id = ? ORDER BY started_at, step_path",
             run,
         ) {
@@ -183,6 +196,7 @@ class Sealing(
                 it.getString(4),
                 it.getString(5),
                 FailureCode.stored(it.getString(6)),
+                it.getString(7),
             )
         }
 
@@ -297,6 +311,7 @@ class Sealing(
 
     private companion object {
         const val STEP = "step"
+        const val FAIL = "fail"
 
         /** The status of a run that reached its end with candidates that got no route. */
         const val PARTIAL = "partial"

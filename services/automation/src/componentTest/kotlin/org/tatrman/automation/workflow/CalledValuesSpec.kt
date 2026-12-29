@@ -34,12 +34,14 @@ import org.tatrman.automation.runner.StandInDoor
 import org.tatrman.automation.runner.StandInDoor.Meets
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.automation.staging.StagingStore
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -71,6 +73,7 @@ class CalledValuesSpec :
         fun served(
             door: Door,
             wrap: (Performers) -> Performers = { it },
+            storeOf: (StagingStore) -> StagingStore = { it },
             block: (BundleReplica) -> Unit,
         ) {
             ledger(
@@ -81,7 +84,7 @@ class CalledValuesSpec :
                 "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
                     "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
             )
-            val staging = LocalStagingStore(Files.createTempDirectory("called-values"))
+            val staging = storeOf(LocalStagingStore(Files.createTempDirectory("called-values")))
             val routes = mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main"))
             val performers =
                 ServicePerformers(
@@ -510,6 +513,23 @@ class CalledValuesSpec :
                         )
                     door.queries.size shouldBe 1
                 }
+            }
+        }
+
+        "a store that does not answer when only a step's record reads it: the record says so, and the run goes on" {
+            // The two values for the return, and then the same for the record.
+            val reads = AtomicInteger()
+            val away = { own: StagingStore ->
+                object : StagingStore by own {
+                    override fun get(path: String) =
+                        if (reads.incrementAndGet() > 2) error("$HOST is away") else own.get(path)
+                }
+            }
+            served(WholeDoor { listOf(listOf("payment", null)) }, storeOf = away) { b ->
+                val run = b.ask("words_passed", """{"block": 7}""")
+                b.result(run).getValue("returned") shouldBe json("""{"kind": "payment", "note": null}""")
+                val silent = "the staging store did not answer"
+                b.record(run, "said").getValue("unread") shouldBe json("""{"kind": "$silent", "note": "$silent"}""")
             }
         }
 

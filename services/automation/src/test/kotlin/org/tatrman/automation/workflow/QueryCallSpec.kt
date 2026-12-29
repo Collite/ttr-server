@@ -74,7 +74,7 @@ class QueryCallSpec :
             maxBytes: Long = 1_000_000,
             inputs: Map<String, BoundValue> = order,
         ) = QueryCall(door, routes, BoundedStagingStore(local, maxBytes), 100)
-            .send(bundle, operation, step, scope, inputs, attempt, Duration.ofSeconds(7))
+            .send(bundle, operation, step, checkNotNull(step.path), scope, inputs, attempt, Duration.ofSeconds(7))
 
         fun Sent.message() = ((this as Sent.Final).answer as StepAnswer.Failed).message
 
@@ -132,7 +132,7 @@ class QueryCallSpec :
                 setOf("hero/erp"),
                 BoundedStagingStore(store(failure), maxBytes),
                 100,
-            ).send(bundle, operation, step, scope, order, 1, Duration.ofSeconds(7))
+            ).send(bundle, operation, step, checkNotNull(step.path), scope, order, 1, Duration.ofSeconds(7))
             val refused = (sent(IOException("redis.internal: no space")) as Sent.Final).answer as StepAnswer.Failed
             refused.code shouldBe FailureCode.of("staging-failed")
             refused.message shouldContain "redis.internal"
@@ -169,7 +169,16 @@ class QueryCallSpec :
                 val table = Table(listOf(ManifestColumn("weight", type)), listOf(listOf(value)))
                 val sent =
                     QueryCall(Asked { answer(table) }, setOf("hero/erp"), local, 100)
-                        .send(floats, operation, weighed, scope, order, 20 + type.length, Duration.ofSeconds(7))
+                        .send(
+                            floats,
+                            operation,
+                            weighed,
+                            checkNotNull(weighed.path),
+                            scope,
+                            order,
+                            20 + type.length,
+                            Duration.ofSeconds(7),
+                        )
                 withClue(type) {
                     if (type == "text") {
                         sent.message() shouldBe
@@ -270,7 +279,16 @@ class QueryCallSpec :
                 val door = QueryDoor(query, mapOf("hero/erp" to "hero_world"), tokens)
                 val named = RunIdentity(caller, RunAsRef.Named("decider"), "decider", credential = "DECIDER")
                 return QueryCall(door, setOf("hero/erp"), local, 100)
-                    .send(bundle, operation, step, CallScope(run, "hero", named), order, 1, Duration.ofSeconds(7))
+                    .send(
+                        bundle,
+                        operation,
+                        step,
+                        checkNotNull(step.path),
+                        CallScope(run, "hero", named),
+                        order,
+                        1,
+                        Duration.ofSeconds(7),
+                    )
             }
             asked(ConnectException("idp.internal")) shouldBe
                 Sent.Again(
@@ -319,7 +337,16 @@ class QueryCallSpec :
                     val door = QueryDoor(query, mapOf("hero/erp" to "hero_world"), tokens)
                     val sent =
                         QueryCall(door, setOf("hero/erp"), local, 100)
-                            .send(bundle, operation, step, scoped, order, 1, Duration.ofSeconds(7))
+                            .send(
+                                bundle,
+                                operation,
+                                step,
+                                checkNotNull(step.path),
+                                scoped,
+                                order,
+                                1,
+                                Duration.ofSeconds(7),
+                            )
                     val said = "the step blocks was not answered: identity-"
                     withClue(status) {
                         sent shouldBe
@@ -357,6 +384,7 @@ class QueryCallSpec :
                         bundle,
                         operation,
                         step,
+                        checkNotNull(step.path),
                         CallScope(run, "hero", named),
                         order,
                         1,
