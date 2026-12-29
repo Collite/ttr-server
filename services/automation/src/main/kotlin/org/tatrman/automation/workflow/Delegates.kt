@@ -51,14 +51,15 @@ internal class TtrStep(
         val process = processOf(execution)
         val run = runOf(execution)
         val step = checkNotNull(workflows.step(run, process, name)) { "process $process has no step $name" }
+        val path = pathOf(execution, name)
         val answer =
             try {
                 internals.hold(Context.getCommandContext().currentJob?.id) {
-                    perform(run, pathOf(execution, name), step, execution.processInstanceId)
+                    perform(run, path, step, execution.processInstanceId)
                 }
             } catch (e: Exception) {
                 // The engine reports every failure; the database's code stands only here.
-                if (e.sqlState() != null) log.warn("run {}: the step {} broke{}", run, name, e.databaseError())
+                if (e.sqlState() != null) log.warn("run {}: the step {} broke{}", run, path, e.databaseError())
                 throw e
             }
                 ?: throw OptimisticLockingException(
