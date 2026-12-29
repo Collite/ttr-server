@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.RecipeDecision
+import org.tatrman.automation.bundle.RecipePiece
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.journal.VerdictTable
 import org.tatrman.automation.journal.VerdictWrite
@@ -79,36 +80,63 @@ class DecideStep(
             val run = started(c, call.run)
             val time = minOf(timeout, run.rest)
             val scope = RunScopes.read(c, call.run, bundle)
-            val answer = decided(c, bundle, place, step, call, run.at, time, scope)
-            if (table == null) return answer
-            // A dry run's decisions are in its result and its protocol; the model's table has what real runs decided.
-            if (run.dry) return answer.kept()
-            val rows = answer.verdicts()?.rows.orEmpty()
-            // Only an entry before this one can have left rows.
-            if (rows.isEmpty() && call.attempt == 1) return answer.kept()
-            val write =
-                VerdictWrite(
-                    bundle,
-                    named.name,
-                    recipe.recipe,
-                    bundle.pieces
-                        .getValue(named.name)
-                        .manifest.fingerprints.values,
-                    scope,
-                    call.path,
-                    call.attempt,
-                    run.at,
-                    rows,
-                )
-            val kept = table.replace(write, time.minusNanos(System.nanoTime() - begun))
-            val said = JsonObject(answer.evaluation.orEmpty() + (KEPT to kept.record))
-            // What failed the decision is what the caller is told; that its rows were not written stands beside it.
-            if (kept.failure == null || answer is StepAnswer.Failed) return answer.kept(said)
-            kept.failure.copy(evaluation = said)
+            val (answer, inputs) = decided(c, bundle, place, step, call, run.at, time, scope)
+
+            fun rest() = time.minusNanos(System.nanoTime() - begun)
+            val ended = tabled(bundle, recipe, named.name, call, run, scope, answer, ::rest)
+            if (inputs == null) return ended
+            // Last, and for half of the time that is left: a slow store takes none from what the step is for.
+            val within = rest().dividedBy(2).coerceAtLeast(Duration.ofMillis(1))
+            val ref = "runs/${call.run}/steps/${call.path}.${call.attempt}.inputs.jsonl"
+            ended.saying(INPUTS, inputs.stage(staging, ref, within))
         } catch (e: ValueException) {
             StepAnswer.Failed(checkNotNull(e.message), e.code)
         }
     }
+
+    /** [answer] once its rows are in the model's verdict table, where the ledger does not keep them. */
+    private fun tabled(
+        bundle: Bundle,
+        recipe: RecipePiece,
+        name: String,
+        call: StepCall,
+        run: Started,
+        scope: CallScope,
+        answer: StepAnswer,
+        rest: () -> Duration,
+    ): StepAnswer {
+        if (table == null) return answer
+        // A dry run's decisions are in its result and its protocol; the model's table has what real runs decided.
+        if (run.dry) return answer.kept()
+        val rows = answer.verdicts()?.rows.orEmpty()
+        // Only an entry before this one can have left rows.
+        if (rows.isEmpty() && call.attempt == 1) return answer.kept()
+        val write =
+            VerdictWrite(
+                bundle,
+                name,
+                recipe.recipe,
+                bundle.pieces
+                    .getValue(name)
+                    .manifest.fingerprints.values,
+                scope,
+                call.path,
+                call.attempt,
+                run.at,
+                rows,
+            )
+        val kept = table.replace(write, rest())
+        val said = JsonObject(answer.evaluation.orEmpty() + (KEPT to kept.record))
+        // What failed the decision is what the caller is told; that its rows were not written stands beside it.
+        if (kept.failure == null || answer is StepAnswer.Failed) return answer.kept(said)
+        return kept.failure.copy(evaluation = said)
+    }
+
+    /** What the decision came to, and the rows it was made from where its record has none. */
+    private data class Outcome(
+        val answer: StepAnswer,
+        val inputs: BatchInputs? = null,
+    )
 
     private fun decided(
         c: Connection,
@@ -119,11 +147,11 @@ class DecideStep(
         asOf: Instant,
         time: Duration,
         scope: CallScope,
-    ): StepAnswer {
+    ): Outcome {
         val named = checkNotNull(step.recipe)
         return try {
             val key = key(c, place, step, call)
-            if (key?.values?.any { it.value == null } == true) return nobody(named.name, key, null)
+            if (key?.values?.any { it.value == null } == true) return Outcome(nobody(named.name, key, null))
             val ask =
                 DecisionAsk(
                     named.name,
@@ -136,11 +164,12 @@ class DecideStep(
                     asOf,
                     time,
                 )
-            answer(place, step, call, ask, decisions.decide(ask, call.large, call.sized))
+            val decided = decisions.decide(ask, call.large, call.sized)
+            Outcome(answer(place, step, call, ask, decided), decided.inputs)
         } catch (e: ValueException) {
-            StepAnswer.Failed(checkNotNull(e.message), e.code)
+            Outcome(StepAnswer.Failed(checkNotNull(e.message), e.code))
         } catch (e: NotDecided) {
-            StepAnswer.Failed(checkNotNull(e.message), e.code, e.record)
+            Outcome(StepAnswer.Failed(checkNotNull(e.message), e.code, e.record))
         }
     }
 
@@ -158,6 +187,19 @@ class DecideStep(
             is StepAnswer.Failed -> copy(evaluation = said, verdicts = verdicts?.copy(inLedger = false))
             else -> this
         }
+
+    /** The same answer, whose entry in the protocol also has [what]. */
+    private fun StepAnswer.saying(
+        name: String,
+        what: JsonObject,
+    ): StepAnswer {
+        val said = JsonObject(evaluation.orEmpty() + (name to what))
+        return when (this) {
+            is StepAnswer.Done -> copy(evaluation = said)
+            is StepAnswer.Failed -> copy(evaluation = said)
+            else -> this
+        }
+    }
 
     private fun answer(
         place: Place,
@@ -253,5 +295,8 @@ class DecideStep(
 
         /** What the protocol says of the rows in the verdict table. */
         private const val KEPT = "verdictTable"
+
+        /** What it says of the rows a decision without a key was made from. */
+        internal const val INPUTS = "inputsRef"
     }
 }
