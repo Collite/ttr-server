@@ -53,6 +53,8 @@ class CallerSpec :
             object : HealthSources {
                 override fun dbReachable() = true
 
+                override fun working() = true
+
                 override fun abandoned() = 0L
 
                 override fun served(): ServedBundle? = null

@@ -62,7 +62,7 @@ require the bearer. `{id}` is a run UUID.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | Liveness: `{"status":"UP"}`. |
+| GET | `/health` | Liveness: `{"status":"UP"}`. `503 DOWN` when the workflow engine can take up no job any more, which only a restart of the service repairs ([when memory runs out](#when-memory-runs-out)); not while the service starts or stops. |
 | GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`. |
 | GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused` (by either switch; without the ledger, by the installation's own). |
 | GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run; `workflows` has what must be approved for [each deployment of a workflow](#what-must-be-approved). `previews` has the caller's own [previews](#a-trial-on-a-preview), and `"previewsIncomplete": true` stands beside it only when the preview authority gave no answer about one of them in time: ask again. `?bundle=<id>` describes a loaded preview bundle. |
@@ -300,6 +300,19 @@ other run. A call still in flight then is not cut off: its answer changes nothin
 kept in the run's protocol, section `addendum`, as a `late_answer`. The effect in the result stays as it was sealed, also when
 the late answer says that the write was done.
 
+<a id="when-memory-runs-out"></a>
+**When memory runs out in a step.** The step fails at once and is not entered again, now or after a restart: the next entry would need
+as much. The message is `the service ran out of memory while it performed the step`, and the run ends by that step. A write that was
+sent and not answered is `done_not_confirmed`; one that never left has no entry in `effects`. A step that already had its end, and a run
+that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again when its lock has
+run out.
+
+The service's own periodic work goes on after any error: the renewal of locks, the look for due deadlines, the upkeep, the poll of
+the repository and the eviction of previews report a failed pass, and the next one comes. The engine's one thread that takes up jobs
+cannot be started again in the same process. When an error has ended it, the log has one line at `ERROR`, and `/health` answers `503` until the
+service is restarted; Kubernetes does that after three failed probes, which the chart asks every 15 seconds by default. The runs
+go on where they were.
+
 **Two replicas in one step.** The lock of a step can lapse while its replica lives, after a long pause or a cut to the database;
 another replica then enters the step too. A send that was refused, failed or never left says nothing of the other replica's send:
 the replica that sent last ends the step, and the protocol has what the other one met, as `other_entry`. The first end stands.
@@ -371,6 +384,7 @@ service is updated to it is told as `step-broken`.
 | `procedure_request_invalid` | the call carried what a procedure call cannot have |
 | `procedure_shape` | the call or its answer does not fit the procedure |
 | `query_failed` | the query service failed and gave no reason |
+| `query_unavailable` | the query service ran out of memory |
 | `rel_conversion_failed` | the statement fits the model, but an expression or a value in it could not be converted |
 | `role_source_unavailable` | the roles of the identity could not be read |
 | `row_writes_principal` | the run's identity may not write rows |
@@ -555,7 +569,7 @@ Of every call:
 
 - **How often it is sent.** `retry` counts the sends of the step, `calls.defaultRetry` where nothing says it, and `none` is one
   send. A read that got no answer is sent again: `query`, a service behind it or the identity provider was not reached (HTTP 429,
-  every 5xx and a redirect too, which is never followed; its other errors are final), a worker was lost or none is there, or `query` gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
+  every 5xx and a redirect too, which is never followed; its other errors are final), a worker was lost or none is there, `query` ran out of memory (`query_unavailable`), or it gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
 - **How long it takes.** The step's time-out covers all sends of one entry into it, and a send gets no more than what is left of
   the run's time. Between two
   sends it waits 200 ms, then twice as long each time. So a second send helps after a quick loss, such as a dead worker; a
@@ -798,6 +812,8 @@ changes its type. Drop or rename the table then.
 - **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
   is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
   refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
+- **When memory runs out while the rows are being written**, [the step fails](#when-memory-runs-out) and the protocol says nothing of
+  the table: the rows may be there, as a copy of a decision that the journal does not have.
 - **The table is a copy of the journal.** The run's result and `automation.ops` say whether a decision of a run stands. The rows are
   written before the step ends, so a run that was sealed in between, or whose step failed after it, can have rows of a decision that its
   result does not have. Nothing takes them back; when the step is entered again, its new rows replace them.
@@ -829,9 +845,9 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   `AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES`. The other services have no environment variable for it: there it is set in the
   configuration file, or for a JVM service as a system property (`-Dgrpc.max-message-size-bytes=…` in `JAVA_TOOL_OPTIONS`). In
   `worker-polars` the key is `grpc.max-message-bytes`.
-- **A lower limit in `translate` or `validate` is not told as a size.** `query` then answers `translator_unavailable` or
-  `validator_unavailable`, and a write of verdicts is sent again until the step's time is over. With one limit everywhere this does not
-  happen: the request to `query` is the largest message of the write.
+- **A lower limit in `translate` or `validate` is told in the same way.** `query` answers `detector_unavailable`,
+  `translator_unavailable` or `validator_unavailable` with the size in the message, and the step ends at once. Only the call of a
+  procedure is sent again, as often as its `retry` says. Nothing of a write has run then. A `query` from before this version gives no size, and the step is sent again until its time is over.
 - **It costs memory.** Each of the services holds a whole message, often more than once, for each answer that is under way.
   - **The default holds a recipe like the sample.** The charts set no heap, so it is a quarter of the pod's memory limit: 256 MiB of
     1 GiB. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written

@@ -33,6 +33,7 @@ import org.tatrman.worker.mssql.connection.ConnectionPoolManager
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.sql.Timestamp
 import java.sql.Types
 import java.time.Instant
@@ -295,25 +296,10 @@ class ExecutePipeline(
                     )
                     return@flow
                 }
-                // Always log the SQL the worker was about to run (when unparse succeeded)
-                // alongside connection_id and bind count. Operators were previously seeing
-                // "Invalid object name 'db.dbo.X'" with no way to know the full SQL.
                 if (sql != null) {
-                    log.warn(
-                        "Worker pipeline failed for connection_id={} (bindings={}) sql=[{}] : {}",
-                        request.connectionId,
-                        bindCount,
-                        sql,
-                        t.message,
-                        t,
-                    )
+                    logFailure("Worker pipeline failed", request, t, sql, bindCount)
                 } else {
-                    log.warn(
-                        "Worker pipeline failed before SQL was produced for connection_id={} : {}",
-                        request.connectionId,
-                        t.message,
-                        t,
-                    )
+                    logFailure("Worker pipeline failed before SQL was produced", request, t)
                 }
                 emit(
                     errorBatch(
@@ -409,6 +395,48 @@ class ExecutePipeline(
             correlationId = request.context.correlationId,
         )
 
+    /**
+     * The log of a run that failed. The warning names the run and the error, by its class, its SQLSTATE and SQL Server's
+     * error number. The driver's exception carries these two, also when another exception wraps it. The statement and the
+     * error's message can hold values, so they and the exception, whose trace repeats the message, are at DEBUG.
+     */
+    private fun logFailure(
+        what: String,
+        request: ExecuteRequest,
+        failure: Throwable,
+        sql: String? = null,
+        bindings: Int = 0,
+    ) {
+        val correlationId = request.context.correlationId.ifEmpty { "(empty)" }
+        // Causes can go round in a circle.
+        val causes = generateSequence(failure) { it.cause }.take(MAX_CAUSES)
+        val error =
+            causes.filterIsInstance<SQLException>().firstOrNull { !it.sqlState.isNullOrEmpty() || it.errorCode != 0 }
+        val state = error?.sqlState?.ifEmpty { null }
+        val number = error?.errorCode?.takeIf { it != 0 }
+        log.warn(
+            "{} for connection_id={}{} correlation_id={} : {} sqlstate={} error={}",
+            what,
+            request.connectionId,
+            sql?.let { " (bindings=$bindings, sql of ${it.length} chars)" }.orEmpty(),
+            correlationId,
+            failure.javaClass.name,
+            state ?: "(none)",
+            number ?: "(none)",
+        )
+        if (log.isDebugEnabled) {
+            log.debug(
+                "{} for connection_id={} correlation_id={}{} : {}",
+                what,
+                request.connectionId,
+                correlationId,
+                sql?.let { " sql=[$it]" }.orEmpty(),
+                failure.message,
+                failure,
+            )
+        }
+    }
+
     private fun errorBatch(
         code: String,
         message: String,
@@ -449,6 +477,9 @@ class ExecutePipeline(
 
     companion object {
         private val log = LoggerFactory.getLogger(ExecutePipeline::class.java)
+
+        /** How far the log searches an error's causes for the database's code. */
+        private const val MAX_CAUSES = 20
 
         /** How this worker names itself in `ExecutionReceipt.engine_label` (`<id>@<connection>`). */
         const val ENGINE_ID = "worker-mssql"

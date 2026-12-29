@@ -33,6 +33,7 @@ class RowOutcomeHoldsSpec :
                 Triple("failed", "translator_unavailable", true),
                 Triple("failed", "validator_unavailable", true),
                 Triple("failed", "role_source_unavailable", true),
+                Triple("failed", "query_unavailable", true),
                 Triple("failed", "query_failed", true),
                 Triple("failed", "no_worker_for_connection", true),
                 Triple("failed", "no_stateful_worker_available", true),

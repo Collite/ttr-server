@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.tatrman.automation.workflow.FailureCode
+import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.automation.workflow.StepAnswer
 import java.sql.Connection
 import java.util.UUID
@@ -135,6 +136,21 @@ internal data class Row(
      */
     fun unconfirmed(inFlight: String): JsonObject? =
         lost?.let { Journal.why(told ?: if (it < attempt) RESTART else inFlight) }
+
+    /**
+     * The answer of an entry that ended without one because the memory ran out: the step fails, and is not entered again.
+     * [own] is the number of the entry's last send. What was sent and not answered may have run. What became of the entry's
+     * own sends is in the row by now, so one that nobody spoke of ended with another process.
+     */
+    fun outOfMemory(
+        write: Boolean,
+        own: Int,
+    ): StepAnswer {
+        val failed = StepAnswer.Failed(FailureTexts.OUT_OF_MEMORY, FailureCode.OWN)
+        if (!write) return failed
+        if (lost == null) return StepAnswer.NotSent(failed.message, failed.code, own = own)
+        return StepAnswer.Wrote(Journal.NOT_CONFIRMED, Journal.why(whyUnconfirmed), failure = failed, own = own)
+    }
 
     private companion object {
         const val RESTART = "restart"

@@ -16,6 +16,7 @@ import org.tatrman.plan.v1.QualifiedName
 import org.tatrman.plan.v1.Warning
 import org.tatrman.query.v1.CacheStatus
 import org.tatrman.query.v1.CompileResponse
+import org.tatrman.query.v1.ErReadScope
 import org.tatrman.query.v1.GetStatusRequest
 import org.tatrman.query.v1.GetStatusResponse
 import org.tatrman.query.v1.QueryServiceGrpcKt
@@ -65,6 +66,9 @@ import org.tatrman.query.fingerprint.PredictedFingerprintComputer
 import org.tatrman.query.retry.RetryOutcome
 import org.tatrman.query.retry.RetryPolicy
 import java.time.Instant
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -152,13 +156,16 @@ class QueryServiceImpl(
             flow {
                 activeRuns.incrementAndGet()
                 val started = System.currentTimeMillis()
+                val dispatched = AtomicBoolean()
                 try {
-                    withOneModel(context) { model -> emitAll(answer(request, context, bearer, started, model)) }
+                    withOneModel(context) { model ->
+                        emitAll(answer(request, context, bearer, started, model, dispatched))
+                    }
                         ?: emit(errorBatch(TRANSLATOR_UNAVAILABLE, MODEL_CHANGED, context))
                 } catch (t: Throwable) {
                     if (t is kotlinx.coroutines.CancellationException) throw t
                     log.warn("Query Run failed: {}", t.message, t)
-                    emit(errorBatch("query_failed", t.message ?: "Unhandled Query error.", context))
+                    emit(failed(t, dispatched, "Unhandled Query error.", context))
                 } finally {
                     activeRuns.decrementAndGet()
                 }
@@ -199,6 +206,7 @@ class QueryServiceImpl(
         bearer: String?,
         started: Long,
         model: QuestionModel,
+        dispatched: AtomicBoolean,
     ): Flow<ResultBatch> {
         val window = request.rowWindow
         val signedReadContext by lazy { scopedReadAccess?.identity(bearer, context) }
@@ -294,17 +302,16 @@ class QueryServiceImpl(
                                         SchemaCode.DB,
                                         context,
                                         model,
-                                    )
-                                        ?: run {
-                                            emit(
-                                                errorBatch(
-                                                    TRANSLATOR_UNAVAILABLE,
-                                                    "Failed to parse DB path",
-                                                    context,
-                                                ),
-                                            )
-                                            return@flow
-                                        }
+                                    ).orElse {
+                                        emit(
+                                            errorBatch(
+                                                TRANSLATOR_UNAVAILABLE,
+                                                it.said("Failed to parse DB path"),
+                                                context,
+                                            ),
+                                        )
+                                        return@flow
+                                    }
                                 dbParsed.messagesList
                                     .firstOrNull { it.severity == Severity.ERROR }
                                     ?.let { first ->
@@ -356,7 +363,7 @@ class QueryServiceImpl(
                     if (effectiveSchemaLabel ==
                         SCHEMA_ER
                     ) {
-                        runCatching { ErReads.inspect(erPlan) }.getOrNull()
+                        readsOf(erPlan)
                     } else {
                         null
                     }
@@ -452,6 +459,7 @@ class QueryServiceImpl(
             // (contracts §1.3 (b)); the query service remembers it so the LAST batch — the one a
             // consumer may read alone — names the worker too.
             var dispatchTarget = ""
+            dispatched.set(true)
             dispatcher.dispatch(dispatchReq).collect { batch ->
                 rowsStreamed += batch.batchRowCount
                 if (batch.receipt.dispatchTarget.isNotEmpty()) {
@@ -526,7 +534,7 @@ class QueryServiceImpl(
         window: RowWindow,
     ): ValidateResponse? {
         val erValidatedResult =
-            retry.execute("validator.validate.pass_1") {
+            ask("validator.validate.pass_1") {
                 validator.validate(
                     ValidateRequest
                         .newBuilder()
@@ -541,7 +549,7 @@ class QueryServiceImpl(
             is RetryOutcome.Failure -> {
                 emit(
                     errorBatch(
-                        "validator_unavailable",
+                        VALIDATOR_UNAVAILABLE,
                         erValidatedResult.cause.message ?: "validator unreachable",
                         context,
                     ),
@@ -560,11 +568,11 @@ class QueryServiceImpl(
         context: PipelineContext,
         model: QuestionModel,
     ): ParseResponse? {
-        val dbParsed = translateToDbPlain(erPlan, context, model)
-        if (dbParsed == null) {
-            emit(errorBatch(TRANSLATOR_UNAVAILABLE, "Failed to translate to DB", context))
-            return null
-        }
+        val dbParsed =
+            translateToDbPlain(erPlan, context, model).orElse {
+                emit(errorBatch(TRANSLATOR_UNAVAILABLE, it.said("Failed to translate to DB"), context))
+                return null
+            }
         dbParsed.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let { first ->
             emit(translatorRefusal(first, context))
             return null
@@ -601,7 +609,7 @@ class QueryServiceImpl(
         window: RowWindow,
     ): ValidateResponse? {
         val dbValidatedResult =
-            retry.execute("validator.validate.pass_2") {
+            ask("validator.validate.pass_2") {
                 validator.validate(
                     ValidateRequest
                         .newBuilder()
@@ -616,7 +624,7 @@ class QueryServiceImpl(
             is RetryOutcome.Failure -> {
                 emit(
                     errorBatch(
-                        "validator_unavailable",
+                        VALIDATOR_UNAVAILABLE,
                         dbValidatedResult.cause.message ?: "validator unreachable",
                         context,
                     ),
@@ -630,56 +638,56 @@ class QueryServiceImpl(
         erPlan: PlanNode,
         context: PipelineContext,
         window: RowWindow,
-    ): ValidateResponse? {
-        val erValidatedResult =
-            retry.execute("validator.validate.pass_1") {
-                validator.validate(
-                    ValidateRequest
-                        .newBuilder()
-                        .setPlan(erPlan)
-                        .setContext(context)
-                        .setOptions(validationOptions(window))
-                        .build(),
-                )
-            }
-        return when (erValidatedResult) {
-            is RetryOutcome.Success -> erValidatedResult.value
-            is RetryOutcome.Failure -> null
+    ): RetryOutcome<ValidateResponse> =
+        ask("validator.validate.pass_1") {
+            validator.validate(
+                ValidateRequest
+                    .newBuilder()
+                    .setPlan(erPlan)
+                    .setContext(context)
+                    .setOptions(validationOptions(window))
+                    .build(),
+            )
         }
-    }
 
     private suspend fun validateDbPlanCompile(
         dbPlan: PlanNode,
         context: PipelineContext,
         window: RowWindow,
-    ): ValidateResponse? {
-        val dbValidatedResult =
-            retry.execute("validator.validate.pass_2") {
-                validator.validate(
-                    ValidateRequest
-                        .newBuilder()
-                        .setPlan(dbPlan)
-                        .setContext(context)
-                        .setOptions(validationOptions(window))
-                        .build(),
-                )
-            }
-        return when (dbValidatedResult) {
-            is RetryOutcome.Success -> dbValidatedResult.value
-            is RetryOutcome.Failure -> null
+    ): RetryOutcome<ValidateResponse> =
+        ask("validator.validate.pass_2") {
+            validator.validate(
+                ValidateRequest
+                    .newBuilder()
+                    .setPlan(dbPlan)
+                    .setContext(context)
+                    .setOptions(validationOptions(window))
+                    .build(),
+            )
         }
-    }
+
+    /**
+     * One question to Translate or Validate, with its retries. A lack of query's own memory is none of their failures: it
+     * goes on as it came, to where the answer is made.
+     */
+    private suspend fun <T> ask(
+        operation: String,
+        block: suspend () -> T,
+    ): RetryOutcome<T> =
+        retry.execute(operation, block).also {
+            if (it is RetryOutcome.Failure && it.cause.isLackOfMemory()) throw it.cause
+        }
 
     /**
      * One call to ParseToRelNode. Every one a question makes goes through here, so that [model] sees each answer
-     * before anything in it is read. That is outside [retry]: a repeated call can be answered by another model too.
+     * before anything in it is read. That is outside [ask]: a repeated call can be answered by another model too.
      */
     private suspend fun parseStep(
         operation: String,
         request: ParseRequest,
         model: QuestionModel,
     ): RetryOutcome<ParseResponse> =
-        retry.execute(operation) { translator.parse(request) }.also {
+        ask(operation) { translator.parse(request) }.also {
             if (it is RetryOutcome.Success) model.saw(it.value.modelIdentity)
         }
 
@@ -687,37 +695,93 @@ class QueryServiceImpl(
         erPlan: PlanNode,
         context: PipelineContext,
         model: QuestionModel,
-    ): ParseResponse? {
+    ): RetryOutcome<ParseResponse> {
         val erPlanBytes = String(erPlan.toByteArray(), Charsets.ISO_8859_1)
-        val dbParseResult =
-            parseStep(
-                "translator.parse_to_rel.target_db_from_rel_node",
-                ParseRequest
-                    .newBuilder()
-                    .setSource(erPlanBytes)
-                    .setSourceLanguage(Language.REL_NODE)
-                    .setTargetSchema(SchemaCode.DB)
-                    .setContext(context)
-                    .build(),
-                model,
-            )
-        return when (dbParseResult) {
-            is RetryOutcome.Success -> dbParseResult.value
-            is RetryOutcome.Failure -> null
-        }
+        return parseStep(
+            "translator.parse_to_rel.target_db_from_rel_node",
+            ParseRequest
+                .newBuilder()
+                .setSource(erPlanBytes)
+                .setSourceLanguage(Language.REL_NODE)
+                .setTargetSchema(SchemaCode.DB)
+                .setContext(context)
+                .build(),
+            model,
+        )
     }
 
     override suspend fun compile(request: RunRequest): CompileResponse {
         val context = ensureCorrelationId(request.context)
-        return withOneModel(context) { model -> compileOnce(request, context, model) } ?: modelChanged(context)
+        return try {
+            withOneModel(context) { model -> compileOnce(request, context, model) } ?: modelChanged(context)
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException || !t.isLackOfMemory()) throw t
+            log.warn("Query Compile ran out of memory", t)
+            unavailable(QUERY_UNAVAILABLE, OUT_OF_MEMORY, context)
+        }
     }
 
     private fun modelChanged(context: PipelineContext): CompileResponse =
+        unavailable(TRANSLATOR_UNAVAILABLE, MODEL_CHANGED, context)
+
+    private fun unavailable(
+        code: String,
+        message: String,
+        context: PipelineContext,
+    ): CompileResponse =
         CompileResponse
             .newBuilder()
             .setContext(context)
-            .addMessages(errorMessage(TRANSLATOR_UNAVAILABLE, MODEL_CHANGED))
+            .addMessages(errorMessage(code, message))
             .build()
+
+    /**
+     * The answer to a request that ended with [t]. Its own lack of memory is told as that, and as nothing having run, as long
+     * as the request has not gone on to dispatch.
+     */
+    private fun failed(
+        t: Throwable,
+        dispatched: AtomicBoolean,
+        otherwise: String,
+        context: PipelineContext,
+    ): ResultBatch =
+        if (!dispatched.get() && t.isLackOfMemory()) {
+            errorBatch(QUERY_UNAVAILABLE, OUT_OF_MEMORY, context)
+        } else {
+            errorBatch("query_failed", t.message ?: otherwise, context)
+        }
+
+    /** Null when the reads of [plan] cannot be told. A lack of memory says nothing of the plan, and is no answer here. */
+    private fun readsOf(plan: PlanNode): ErReadScope? =
+        try {
+            ErReads.inspect(plan)
+        } catch (t: Throwable) {
+            if (t.isLackOfMemory()) throw t
+            null
+        }
+
+    /** Also when a library gave an exception of its own for it. */
+    private fun Throwable.isLackOfMemory(): Boolean {
+        // Causes can form a ring: none is looked at twice.
+        val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+        return generateSequence(this) { it.cause }.takeWhile(seen::add).any { it is OutOfMemoryError }
+    }
+
+    /**
+     * What an answer says of this failure: [otherwise], but a refusal for a message's size in the exception's own words,
+     * which begin with the status. The same question meets it again, and the caller can tell only by them.
+     */
+    private fun RetryOutcome.Failure.said(otherwise: String): String {
+        val status = Status.fromThrowable(cause)
+        val forSize = status.code == Status.Code.RESOURCE_EXHAUSTED && OVER_LIMIT in status.description.orEmpty()
+        return cause.message?.takeIf { forSize } ?: otherwise
+    }
+
+    private inline fun <T> RetryOutcome<T>.orElse(failed: (RetryOutcome.Failure) -> Nothing): T =
+        when (this) {
+            is RetryOutcome.Success -> value
+            is RetryOutcome.Failure -> failed(this)
+        }
 
     /** One try at [compile]: all its calls to Translate must be answered from one [model]. */
     private suspend fun compileOnce(
@@ -759,11 +823,13 @@ class QueryServiceImpl(
                             SchemaCode.DB,
                             context,
                             model,
-                        ) ?: return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(errorMessage(TRANSLATOR_UNAVAILABLE, "Failed to parse DB path"))
-                            .build()
+                        ).orElse {
+                            return unavailable(
+                                TRANSLATOR_UNAVAILABLE,
+                                it.said("Failed to parse DB path"),
+                                context,
+                            )
+                        }
                     }
                 if (dbParsed != null && dbParsed.messagesList.any { it.severity == Severity.ERROR }) {
                     return CompileResponse
@@ -776,15 +842,13 @@ class QueryServiceImpl(
 
                 val dbValidated =
                     validateDbPlanCompile(windowed(compiled.physicalPlan, window), context, window)
-                        ?: return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(
-                                errorMessage(
-                                    "validator_unavailable",
-                                    "Failed to validate DB path",
-                                ),
-                            ).build()
+                        .orElse {
+                            return unavailable(
+                                VALIDATOR_UNAVAILABLE,
+                                it.said("Failed to validate DB path"),
+                                context,
+                            )
+                        }
                 if (dbValidated.refused()) return dbValidated.refusalResponse(context, resolution.detectionMessages)
                 if (request.hasAllowedErReads()) {
                     return CompileResponse
@@ -814,15 +878,14 @@ class QueryServiceImpl(
             SchemaCode.SCHEMA_CODE_UNSPECIFIED,
             -> {
                 val erParsed =
-                    parseErFirst(request, context, model) ?: return CompileResponse
-                        .newBuilder()
-                        .setContext(context)
-                        .addMessages(
-                            errorMessage(
+                    parseErFirst(request, context, model)
+                        .orElse {
+                            return unavailable(
                                 TRANSLATOR_UNAVAILABLE,
-                                "Failed to parse ER path",
-                            ),
-                        ).build()
+                                it.said("Failed to parse ER path"),
+                                context,
+                            )
+                        }
 
                 if (erParsed.messagesList.any { it.severity == Severity.ERROR }) {
                     return CompileResponse
@@ -834,17 +897,15 @@ class QueryServiceImpl(
 
                 val erValidated =
                     validateErPlanCompile(windowed(erParsed.plan, window), context, window)
-                        ?: return CompileResponse
-                            .newBuilder()
-                            .setContext(context)
-                            .addMessages(
-                                errorMessage(
-                                    "validator_unavailable",
-                                    "Failed to validate ER plan",
-                                ),
-                            ).build()
+                        .orElse {
+                            return unavailable(
+                                VALIDATOR_UNAVAILABLE,
+                                it.said("Failed to validate ER plan"),
+                                context,
+                            )
+                        }
                 if (erValidated.refused()) return erValidated.refusalResponse(context, resolution.detectionMessages)
-                val erReads = runCatching { ErReads.inspect(erValidated.plan) }.getOrNull()
+                val erReads = readsOf(erValidated.plan)
                 if (request.hasAllowedErReads() &&
                     (erReads == null || !request.allowedErReads.objectsList.containsAll(erReads.objectsList))
                 ) {
@@ -857,15 +918,14 @@ class QueryServiceImpl(
                 }
 
                 val dbParsed =
-                    translateToDbPlain(erValidated.plan, context, model) ?: return CompileResponse
-                        .newBuilder()
-                        .setContext(context)
-                        .addMessages(
-                            errorMessage(
+                    translateToDbPlain(erValidated.plan, context, model)
+                        .orElse {
+                            return unavailable(
                                 TRANSLATOR_UNAVAILABLE,
-                                "Failed to translate to DB",
-                            ),
-                        ).build()
+                                it.said("Failed to translate to DB"),
+                                context,
+                            )
+                        }
 
                 if (dbParsed.messagesList.any { it.severity == Severity.ERROR }) {
                     return CompileResponse
@@ -876,15 +936,14 @@ class QueryServiceImpl(
                 }
 
                 val dbValidated =
-                    validateDbPlanCompile(dbParsed.plan, context, window) ?: return CompileResponse
-                        .newBuilder()
-                        .setContext(context)
-                        .addMessages(
-                            errorMessage(
-                                "validator_unavailable",
-                                "Failed to validate DB plan",
-                            ),
-                        ).build()
+                    validateDbPlanCompile(dbParsed.plan, context, window)
+                        .orElse {
+                            return unavailable(
+                                VALIDATOR_UNAVAILABLE,
+                                it.said("Failed to validate DB plan"),
+                                context,
+                            )
+                        }
                 if (dbValidated.refused()) return dbValidated.refusalResponse(context, resolution.detectionMessages)
 
                 return CompileResponse
@@ -915,25 +974,19 @@ class QueryServiceImpl(
         targetSchema: SchemaCode,
         context: PipelineContext,
         model: QuestionModel,
-    ): ParseResponse? {
-        val result =
-            parseStep(
-                "translator.parse_single",
-                ParseRequest
-                    .newBuilder()
-                    .setSource(source)
-                    .setSourceLanguage(sourceLanguage)
-                    .setSourceSchema(sourceSchema)
-                    .setTargetSchema(targetSchema)
-                    .setContext(context)
-                    .build(),
-                model,
-            )
-        return when (result) {
-            is RetryOutcome.Success -> result.value
-            is RetryOutcome.Failure -> null
-        }
-    }
+    ): RetryOutcome<ParseResponse> =
+        parseStep(
+            "translator.parse_single",
+            ParseRequest
+                .newBuilder()
+                .setSource(source)
+                .setSourceLanguage(sourceLanguage)
+                .setSourceSchema(sourceSchema)
+                .setTargetSchema(targetSchema)
+                .setContext(context)
+                .build(),
+            model,
+        )
 
     /**
      * The ER half of a compile. Its plan is not cached, neither here nor in [parseEr]: it is rebuilt on each request,
@@ -943,15 +996,8 @@ class QueryServiceImpl(
         request: RunRequest,
         context: PipelineContext,
         model: QuestionModel,
-    ): ParseResponse? {
-        val erParseResult = parseStep("translator.parse_to_rel.target_er", erParseRequest(request, context), model)
-        val erParsed =
-            when (erParseResult) {
-                is RetryOutcome.Success -> erParseResult.value
-                is RetryOutcome.Failure -> return null
-            }
-        return erParsed
-    }
+    ): RetryOutcome<ParseResponse> =
+        parseStep("translator.parse_to_rel.target_er", erParseRequest(request, context), model)
 
     /**
      * The first call of the two-pass parse: the ER half (target ER). LQ (contract L-8) — with
@@ -1399,6 +1445,7 @@ class QueryServiceImpl(
         flow {
             activeRuns.incrementAndGet()
             val context = ensureCorrelationId(request.context)
+            val dispatched = AtomicBoolean()
             try {
                 // Only the compile is tried again; a write is dispatched once.
                 val compiled =
@@ -1414,20 +1461,19 @@ class QueryServiceImpl(
                     return@flow
                 }
                 // No execute retry: the worker's commit may already have happened.
-                emitAll(
-                    dispatcher.dispatch(
-                        DispatchRequest
-                            .newBuilder()
-                            .setPlan(compiled.plan)
-                            .setContext(compiled.context)
-                            .setConnectionId(worlds.connectionOf(request.world).orEmpty())
-                            .setOptions(request.executionOptions)
-                            .build(),
-                    ),
-                )
+                val dispatch =
+                    DispatchRequest
+                        .newBuilder()
+                        .setPlan(compiled.plan)
+                        .setContext(compiled.context)
+                        .setConnectionId(worlds.connectionOf(request.world).orEmpty())
+                        .setOptions(request.executionOptions)
+                        .build()
+                dispatched.set(true)
+                emitAll(dispatcher.dispatch(dispatch))
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
-                emit(errorBatch("query_failed", t.message ?: "row write failed", context))
+                emit(failed(t, dispatched, "row write failed", context))
             } finally {
                 activeRuns.decrementAndGet()
             }
@@ -1467,6 +1513,7 @@ class QueryServiceImpl(
         flow {
             activeRuns.incrementAndGet()
             val context = ensureCorrelationId(request.context)
+            var dispatched = false
             try {
                 val compiled =
                     withOneModel(context) { model -> compileProcedure(request, call, context, model) }
@@ -1475,17 +1522,21 @@ class QueryServiceImpl(
                     emit(compiled.refusalBatch())
                     return@flow
                 }
-                emitAll(
-                    dispatcher.dispatch(
-                        DispatchRequest
-                            .newBuilder()
-                            .setPlan(compiled.plan)
-                            .setContext(compiled.context)
-                            .setConnectionId(worlds.connectionOf(request.world).orEmpty())
-                            .setOptions(request.executionOptions)
-                            .build(),
-                    ),
-                )
+                val dispatch =
+                    DispatchRequest
+                        .newBuilder()
+                        .setPlan(compiled.plan)
+                        .setContext(compiled.context)
+                        .setConnectionId(worlds.connectionOf(request.world).orEmpty())
+                        .setOptions(request.executionOptions)
+                        .build()
+                dispatched = true
+                emitAll(dispatcher.dispatch(dispatch))
+            } catch (t: Throwable) {
+                // A message says that nothing of the call stayed; once it has gone on, only a status is true.
+                if (t is kotlinx.coroutines.CancellationException || dispatched || !t.isLackOfMemory()) throw t
+                log.warn("Query ran out of memory before a procedure call was dispatched", t)
+                emit(errorBatch(QUERY_UNAVAILABLE, OUT_OF_MEMORY, context))
             } finally {
                 activeRuns.decrementAndGet()
             }
@@ -1535,7 +1586,7 @@ class QueryServiceImpl(
 
         val parsed =
             parseSingle(request.source, Language.REL_NODE, SchemaCode.DB, SchemaCode.DB, context, model)
-                ?: return refuse(TRANSLATOR_UNAVAILABLE, "procedure_call translation unavailable")
+                .orElse { return refuse(TRANSLATOR_UNAVAILABLE, it.said("procedure_call translation unavailable")) }
         response.addAllMessages(parsed.messagesList)
         if (parsed.messagesList.any { it.severity == Severity.ERROR }) return response.build()
         if (parsed.plan != call) return changedBy("translate")
@@ -1547,7 +1598,7 @@ class QueryServiceImpl(
         val validated =
             when (
                 val result =
-                    retry.execute("validator.procedure_call") {
+                    ask("validator.procedure_call") {
                         validator.validate(
                             ValidateRequest
                                 .newBuilder()
@@ -1562,7 +1613,7 @@ class QueryServiceImpl(
                 is RetryOutcome.Failure -> {
                     val status = Status.fromThrowable(result.cause)
                     if (status.code == Status.Code.PERMISSION_DENIED) throw status.asException()
-                    return refuse("validator_unavailable", "procedure_call validation unavailable")
+                    return refuse(VALIDATOR_UNAVAILABLE, result.said("procedure_call validation unavailable"))
                 }
             }
         response.addAllMessages(validated.messagesList)
@@ -1603,7 +1654,7 @@ class QueryServiceImpl(
         for (schema in listOf(SchemaCode.ER, SchemaCode.DB)) {
             val parsed =
                 parseSingle(planSource, Language.REL_NODE, request.sourceSchema, schema, workingContext, model)
-                    ?: return refuse(TRANSLATOR_UNAVAILABLE, "row_writes translation unavailable")
+                    .orElse { return refuse(TRANSLATOR_UNAVAILABLE, it.said("row_writes translation unavailable")) }
             response.addAllMessages(parsed.messagesList)
             if (parsed.messagesList.any { it.severity == Severity.ERROR }) return response.build()
             if ((scopedReadAccess?.classify(parsed.plan, connectionId) ?: ScopedAccess.UNRELATED) !=
@@ -1615,7 +1666,7 @@ class QueryServiceImpl(
             val validated =
                 when (
                     val result =
-                        retry.execute("validator.row_writes") {
+                        ask("validator.row_writes") {
                             validator.validate(
                                 ValidateRequest
                                     .newBuilder()
@@ -1629,8 +1680,8 @@ class QueryServiceImpl(
                 ) {
                     is RetryOutcome.Success -> result.value
                     is RetryOutcome.Failure -> return refuse(
-                        "validator_unavailable",
-                        "row_writes validation unavailable",
+                        VALIDATOR_UNAVAILABLE,
+                        result.said("row_writes validation unavailable"),
                     )
                 }
             response.addAllMessages(validated.messagesList)
@@ -1672,7 +1723,7 @@ class QueryServiceImpl(
             return SchemaResolution(fallback, emptyList(), isError = false)
         }
         val detectResp =
-            retry.execute("translator.detect_schema") {
+            ask("translator.detect_schema") {
                 translatorDetect.detect(
                     DetectSchemaRequest
                         .newBuilder()
@@ -1720,6 +1771,12 @@ class QueryServiceImpl(
         /** Codes that end in `_unavailable` tell a caller to ask again. */
         private const val TRANSLATOR_UNAVAILABLE = "translator_unavailable"
         private const val DETECTOR_UNAVAILABLE = "detector_unavailable"
+        private const val VALIDATOR_UNAVAILABLE = "validator_unavailable"
+        private const val QUERY_UNAVAILABLE = "query_unavailable"
+        private const val OUT_OF_MEMORY = "the query service ran out of memory"
+
+        /** The gRPC library's words, on either side of a call, for a message over the limit. */
+        private const val OVER_LIMIT = "gRPC message exceeds maximum size"
 
         /** Translate or validate gave back another plan than the procedure call query sent. */
         private const val PROCEDURE_PLAN_CHANGED = "procedure_plan_changed"
