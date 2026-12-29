@@ -54,17 +54,23 @@ internal class TypingAsk(
     private val free = call.fields.firstOrNull { it.of == FREE }?.name
     private val closed = call.fields.firstOrNull { it.of == CLOSED }?.name
 
+    /** How many rows have a text, known before any prompt is made. */
+    val withText: Int = rows.rows.count(::hasText)
+
     /** Of each row the prompt with its values; null for one without a text, which nobody is asked about. */
-    val prompts: List<String?> =
+    val prompts: List<String?> by lazy {
         rows.rows.map { row ->
+            if (!hasText(row)) return@map null
             val values = call.input.params.associate { it.name to text(row, it.column) }
-            if (texts.isNotEmpty() && texts.all { values[it.name].isNullOrBlank() }) return@map null
             // In one pass: a value that looks like a parameter stays what it is.
             PARAMETER.replace(text.prompt) { found ->
                 val name = found.groupValues[1]
                 if (name in values) values[name].orEmpty() else found.value
             }
         }
+    }
+
+    private fun hasText(row: List<Any?>) = texts.isEmpty() || texts.any { !text(row, it.column).isNullOrBlank() }
 
     /** The relation that the decision reads, and per candidate what each text was taken for. */
     fun typed(answers: Map<String, LlmAnswer>): Typed {
@@ -106,7 +112,8 @@ internal class TypingAsk(
         private val PARAMETER = Regex("\\{([\\p{L}_][\\p{L}\\p{N}_]*)\\}")
         private val TEXTS = setOf("text", "varchar", "nvarchar", "char", "string")
 
-        fun clean(text: String) = text.filter { it != NUL }
+        /** A text may be large: it is copied only when something has to go. */
+        fun clean(text: String) = if (NUL in text) text.filter { it != NUL } else text
     }
 }
 
@@ -167,7 +174,7 @@ class Typist(
         private var questions: List<Question> = emptyList()
 
         suspend fun type(of: List<TypingAsk>): List<Typed> {
-            val rows = of.sumOf { ask -> ask.prompts.count { it != null } }
+            val rows = of.sumOf { it.withText }
             if (rows > maxCalls) {
                 throw ValueException(
                     "the recipe $recipe would ask an LLM about $rows texts, and one step may ask about $maxCalls",

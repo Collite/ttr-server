@@ -52,7 +52,10 @@ class LlmShape(
         if (root !is JsonObject) throw NoFit("it is no JSON object")
         if (!rows) return listOf(record(root))
         val list = root.takeIf { it.keys == setOf(ROWS) }?.get(ROWS) as? JsonArray
-        return (list ?: throw NoFit("it is no object with the list $ROWS alone")).map(::record)
+        if (list == null) throw NoFit("it is no object with the list $ROWS alone")
+        // The text that was asked about would be missing from what is decided, and nobody would see it.
+        if (list.isEmpty()) throw NoFit("its list $ROWS is empty")
+        return list.map(::record)
     }
 
     private fun record(element: JsonElement): Map<String, String> {

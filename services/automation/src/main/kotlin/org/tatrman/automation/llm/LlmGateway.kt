@@ -4,6 +4,7 @@ package org.tatrman.automation.llm
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -137,11 +138,14 @@ class LlmGateway(
         if (fresh) request.header("X-Gateway-Cache", "refresh")
         val response =
             try {
-                http
-                    .sendAsync(
-                        request.POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-                        HttpResponse.BodyHandlers.ofString(),
-                    ).await()
+                // The client's own limit ends with the headers; a body that never ends is under this one.
+                withTimeoutOrNull(rest.toMillis()) {
+                    http
+                        .sendAsync(
+                            request.POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                            HttpResponse.BodyHandlers.ofString(),
+                        ).await()
+                } ?: return Sent.Again(failure(UNREACHABLE, question, "no answer came in its time"))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {

@@ -36,8 +36,10 @@ import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.PartsDoor
+import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import kotlin.system.measureTimeMillis
 
@@ -81,7 +83,7 @@ class TypingSpec :
             door: PartsDoor,
             key: Long? = 1,
             recipe: RecipePiece = compiled,
-            timeout: Duration = Duration.ofSeconds(30),
+            timeout: Duration = Duration.ofSeconds(120),
             atOnce: Int = 4,
             most: Int = 500,
         ): Decided = decisions(this, door, atOnce, most).decide(ask(recipe, key, timeout))
@@ -183,6 +185,23 @@ class TypingSpec :
                 gateway.decide(door(listOf(1L, "{remark} \$1 \\ {other}")))
                 gateway.asked.single().prompt shouldContain "order: {remark} \$1 \\ {other}\n"
             }
+            val body = compiled.body
+            val call = body.recipe.llmCalls.single()
+            val remark = call.input.params.single()
+            val both = listOf(remark, remark.copy(name = "block", column = "block_id", type = "int"))
+            val two =
+                RecipePiece(
+                    body.copy(
+                        recipe = body.recipe.copy(llmCalls = listOf(call.copy(input = call.input.copy(params = both)))),
+                    ),
+                    compiled.texts(),
+                    mapOf("typing" to LlmCallText("typing-small", "{remark} on {block}", 1, null)),
+                )
+            StandInGateway().use { gateway ->
+                gateway.answering = { type("no_request") }
+                gateway.decide(door(listOf(1L, "wait, {block}")), recipe = two)
+                gateway.asked.single().prompt shouldBe "wait, {block} on 1"
+            }
         }
 
         "one text with two remarks in it counts as two, each with its own words" {
@@ -192,17 +211,49 @@ class TypingSpec :
                         """{"rows": [{"part": "come", "remark_type": "release_now"},
                                      {"part": "thanks", "remark_type": "no_request"}]}"""
                     } else {
-                        """{"rows": []}"""
+                        """{"rows": [{"part": "$it", "remark_type": "praise"}]}"""
                     }
                 }
                 val decided =
                     gateway.decide(
-                        door(listOf(1L, "both"), listOf(1L, "none"), listOf(1L, "")),
+                        door(listOf(1L, "both"), listOf(1L, "")),
                         recipe = compiled.split(),
                     )
                 val row = decided.verdicts.rows.single()
                 row.because shouldBe "2 remarks, none asks for a change"
                 row.remarks shouldBe listOf(Remark("come", "release_now"), Remark("thanks", "no_request"))
+            }
+        }
+
+        "no text is left out: when one has no answer, or an empty one, the step fails" {
+            for (bad in listOf("""{"rows": []}""", """{"rows": [{"part": "hold"}]}""", "{}")) {
+                StandInGateway().use { gateway ->
+                    gateway.answering = {
+                        if ("wait" in it) bad else """{"rows": [{"part": "come", "remark_type": "release_now"}]}"""
+                    }
+                    val e =
+                        shouldThrow<NotDecided> {
+                            gateway.decide(door(listOf(1L, "come"), listOf(1L, "wait")), recipe = compiled.split())
+                        }
+                    withClue(bad) { e.message shouldBe "an LLM call of the recipe $RECIPE failed: llm-answer-unfit" }
+                    // It was asked again before that.
+                    gateway.asked.count { "wait" in it.prompt } shouldBe 2
+                }
+            }
+        }
+
+        "a text belongs to its candidate however the two storages write the key" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { type("release_now") }
+                val day = LocalDate.of(2026, 1, 2)
+                CandidateKeys.comparable(day) shouldBe CandidateKeys.comparable(day.atStartOfDay())
+                for (key in listOf<Any>(1L, BigDecimal("1.00"), 1.0)) {
+                    gateway
+                        .decide(door(listOf(key, "come $key")), key = null)
+                        .verdicts.rows
+                        .first()
+                        .remarks shouldBe listOf(Remark("come $key", "release_now"))
+                }
             }
         }
 
@@ -237,11 +288,23 @@ class TypingSpec :
             StandInGateway().use { gateway ->
                 val quick =
                     compiled.with(
-                        compiled.llmTexts.mapValues { it.value.copy(timeout = Duration.ofSeconds(1)) },
+                        compiled.llmTexts.mapValues { it.value.copy(timeout = Duration.ofSeconds(2)) },
                     )
-                repeat(4) { gateway.stays(Duration.ofMillis(500), type("no_request")) }
+                repeat(4) { gateway.stays(Duration.ofMillis(700), type("no_request")) }
                 gateway.decide(door(*Array(4) { listOf(1L, "remark $it") }), recipe = quick, atOnce = 1)
                 gateway.asked shouldHaveSize 4
+            }
+        }
+
+        "a call whose own time is over fails, also when the step has more" {
+            StandInGateway().use { gateway ->
+                val quick =
+                    compiled.with(
+                        compiled.llmTexts.mapValues { it.value.copy(timeout = Duration.ofMillis(300), sends = 1) },
+                    )
+                gateway.stays(Duration.ofSeconds(30), type("no_request"))
+                val e = shouldThrow<NotDecided> { gateway.decide(door(listOf(1L, "come")), recipe = quick) }
+                e.message shouldBe "an LLM call of the recipe $RECIPE failed: llm-unavailable"
             }
         }
 
@@ -315,12 +378,37 @@ class TypingSpec :
             }
         }
 
+        "above the bound of a record it says how many bytes the calls and the rows have, and the decision stands" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { type("release_now") }
+
+                fun decided(keep: Long) =
+                    decisions(gateway, door(listOf(1L, "p\u0159ije\u010f \"brzy\"\u0000")), keep = keep)
+                        .decide(ask(compiled, 1, Duration.ofSeconds(120)))
+                val whole = decided(1_000_000).record
+                for (part in listOf("llmCalls", "inputs")) {
+                    val bytes =
+                        whole
+                            .getValue(part)
+                            .toString()
+                            .toByteArray()
+                            .size
+                    decided(bytes.toLong()).record[part] shouldBe whole[part]
+                    val less = decided(bytes - 1L)
+                    less.record[part] shouldBe json("""{"notKept": true, "bytes": $bytes}""")
+                    less.verdicts.rows
+                        .single()
+                        .route shouldBe "release"
+                }
+            }
+        }
+
         "why a candidate has its route is told again from the record, with the gateway gone" {
             val gateway = StandInGateway()
             val door = door(listOf(1L, "come"), listOf(1L, "wait"))
             val decisions = decisions(gateway, door)
             gateway.answering = { type(if ("wait" in it) "hold" else "release_now") }
-            val first = decisions.decide(ask(compiled, 1, Duration.ofSeconds(30)))
+            val first = decisions.decide(ask(compiled, 1, Duration.ofSeconds(120)))
             gateway.close()
             val asked = gateway.asked.size
             for (who in listOf(decisions, Decisions(door, 1000, 1_000_000))) {

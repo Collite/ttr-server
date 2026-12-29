@@ -51,6 +51,8 @@ class StandInGateway : AutoCloseable {
         val body: String,
         val headers: List<Pair<String, String>> = emptyList(),
         val after: Duration = Duration.ZERO,
+        /** Whether the headers come at once and only the body after so long. */
+        val begun: Boolean = false,
     )
 
     private val replies = ConcurrentLinkedQueue<Reply>()
@@ -78,10 +80,11 @@ class StandInGateway : AutoCloseable {
                         asked += question
                         val reply =
                             replies.poll() ?: Reply(200, content(checkNotNull(answering).invoke(question.prompt)))
-                        Thread.sleep(reply.after)
+                        if (!reply.begun) Thread.sleep(reply.after)
                         reply.headers.forEach { (name, value) -> exchange.responseHeaders.add(name, value) }
                         val bytes = reply.body.toByteArray()
                         exchange.sendResponseHeaders(reply.status, bytes.size.toLong().takeIf { it > 0 } ?: -1)
+                        if (reply.begun) Thread.sleep(reply.after)
                         exchange.responseBody.write(bytes)
                     } finally {
                         under.decrementAndGet()
@@ -107,12 +110,13 @@ class StandInGateway : AutoCloseable {
         replies += Reply(status, body, headers.toList())
     }
 
-    /** An answer that comes only [after] so long. */
+    /** An answer that comes only [after] so long; when it has [begun], its headers come at once. */
     fun stays(
         after: Duration,
         content: String = "{}",
+        begun: Boolean = false,
     ) {
-        replies += Reply(200, content(content), after = after)
+        replies += Reply(200, content(content), after = after, begun = begun)
     }
 
     private fun content(text: String): String =

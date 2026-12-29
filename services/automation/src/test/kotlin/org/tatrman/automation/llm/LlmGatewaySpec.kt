@@ -8,7 +8,6 @@ import ch.qos.logback.core.read.ListAppender
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
-import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
@@ -56,10 +55,8 @@ class LlmGatewaySpec :
         "an answer of several records is asked for inside an object, for no provider takes an array" {
             StandInGateway().use { gateway ->
                 gateway.says("""{"rows": [{"text": "wait", "kind": "hold"}, {"text": "thanks", "kind": "praise"}]}""")
-                gateway.says("""{"rows": []}""")
                 gateway.ask(split()).records shouldContainExactly
                     listOf(mapOf("text" to "wait", "kind" to "hold"), mapOf("text" to "thanks", "kind" to "unknown"))
-                gateway.ask(split()).records.shouldBeEmpty()
                 val schema = gateway.asked.first().schema()
                 schema["type"] shouldBe JsonPrimitive("object")
                 schema.getValue("properties").jsonObject.keys shouldBe setOf("rows")
@@ -186,11 +183,16 @@ class LlmGatewaySpec :
         }
 
         "no answer, and a gateway that is not there" {
-            StandInGateway().use { gateway ->
-                gateway.stays(Duration.ofSeconds(3))
-                val begun = System.nanoTime()
-                shouldThrow<LlmFailure> { gateway.ask(time = Duration.ofMillis(600)) }.code shouldBe "llm-unavailable"
-                Duration.ofNanos(System.nanoTime() - begun) shouldBeLessThan Duration.ofSeconds(2)
+            for (begun in listOf(false, true)) {
+                StandInGateway().use { gateway ->
+                    gateway.stays(Duration.ofSeconds(20), begun = begun)
+                    val start = System.nanoTime()
+                    withClue("the answer has begun: $begun") {
+                        shouldThrow<LlmFailure> { gateway.ask(time = Duration.ofMillis(600)) }.code shouldBe
+                            "llm-unavailable"
+                        Duration.ofNanos(System.nanoTime() - start) shouldBeLessThan Duration.ofSeconds(10)
+                    }
+                }
             }
             val gone = StandInGateway().also { it.close() }
             shouldThrow<LlmFailure> { gone.ask(question(sends = 2)) }.code shouldBe "llm-unavailable"

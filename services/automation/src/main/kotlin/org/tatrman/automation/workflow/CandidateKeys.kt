@@ -5,6 +5,7 @@ import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.Table
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -44,6 +45,7 @@ internal object CandidateKeys {
             is Number -> BigDecimal(value.toString()).stripTrailingZeros()
             is OffsetDateTime -> value.toInstant()
             is LocalDateTime -> value.toInstant(ZoneOffset.UTC)
+            is LocalDate -> value.atStartOfDay().toInstant(ZoneOffset.UTC)
             is Instant -> value
             is String -> value.trimEnd(' ')
             else -> value
