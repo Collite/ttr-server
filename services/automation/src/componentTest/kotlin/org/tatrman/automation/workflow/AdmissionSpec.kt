@@ -925,12 +925,9 @@ class AdmissionSpec :
                 refused.status.value to refused.code() shouldBe (501 to "workflow_not_supported")
                 rows("SELECT count(*) FROM automation.runs") { it.getInt(1) } shouldBe listOf(0)
 
-                val asked = ask(plain.copy(key = """{"route": "keep", "because": "the order is not paid"}"""))
-                withClue(asked.bodyAsText()) { asked.status.value shouldBe 202 }
-                val result =
+                suspend fun sealed(place: String): JsonObject =
                     withTimeout(20_000) {
-                        val read =
-                            suspend { client.get(asked.headers["Location"]!!) { bearerAuth(plain.token) }.json() }
+                        val read = suspend { client.get(place) { bearerAuth(plain.token) }.json() }
                         var now = read()
                         while (now.text("status") == "running") {
                             delay(50)
@@ -938,6 +935,12 @@ class AdmissionSpec :
                         }
                         now
                     }
+
+                val values = plain.copy(key = """{"route": "keep", "because": "the order is not paid"}""")
+                val asked = ask(values)
+                withClue(asked.bodyAsText()) { asked.status.value shouldBe 202 }
+                val place = asked.headers["Location"]!!
+                val result = sealed(place)
                 result.text("status") shouldBe "done"
                 result.getValue("returned") shouldBe
                     JsonObject(
@@ -946,6 +949,26 @@ class AdmissionSpec :
                             "message" to JsonPrimitive("the order is not paid"),
                         ),
                     )
+
+                // Only a dry run is a golden case.
+                client.get("$place/case") { bearerAuth(plain.token) }.code() shouldBe "case_not_available"
+                val dry = ask(values.copy(id = "r-dry", more = """, "dryRun": true""")).headers["Location"]!!
+                val end = sealed(dry)
+                val case = client.get("$dry/case") { bearerAuth(plain.token) }
+                withClue(case.bodyAsText()) {
+                    case.status.value shouldBe 200
+                    case
+                        .json()
+                        .getValue("request")
+                        .jsonObject
+                        .text("requestId") shouldBe "r-dry"
+                    case.json().getValue("responses") shouldBe JsonObject(emptyMap())
+                    case
+                        .json()
+                        .getValue("result")
+                        .jsonObject
+                        .getValue("returned") shouldBe end.getValue("returned")
+                }
             }
         }
 
