@@ -65,7 +65,9 @@ outside this repo could notice is in.
   run until now. The called workflow has as its request what the `do` gives it, and its `return` is what the `do` gives. A
   failure inside is told with its path, `answer/ttr_fail_1`. A step that reads one column of a set gets null for no row and the
   value for one row, and fails for more. A set as a whole is still not read. More in the
-  [reference](docs/reference/units/automation.md#a-workflow-that-runs-another).
+  [reference](docs/reference/units/automation.md#a-workflow-that-runs-another). **Update with all replicas stopped (`Recreate`)**: a
+  replica of an older version cannot perform such a workflow and would fail its run. Before going back to an older version, let these
+  runs end.
 - **`automation`: a dry run passes over a user its deployment does not take.** Under a named identity without `user: gates_writes` it was
   `422 user_not_accepted`; it still is when the run is not dry.
 - **`automation`: the descriptor's `workflows` have each deployment's own properties**: `runAs`, `user`, `deadline`, `enabled`,
