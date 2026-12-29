@@ -29,6 +29,7 @@ import org.tatrman.automation.workflow.SingleRecipe
 import org.tatrman.automation.workflow.ValueException
 import org.tatrman.automation.workflow.Verdicts
 import java.sql.Connection
+import java.sql.SQLException
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -87,8 +88,9 @@ class Sealing(
     ) {
         onRun { c ->
             // Before the run is locked, for a value may be one of a staged set, and a cancel must not wait for a store. What
-            // a run returns does not change any more. That it could not be read counts only when it is asked for.
-            val read = returned?.let { runCatching { it(c) } }
+            // a run returns does not change any more. That it could not be read counts only when it is asked for, but after an
+            // error of the database nothing more can be done on this connection, and the next error would hide it.
+            val read = returned?.let { runCatching { it(c) }.onFailure { e -> if (e is SQLException) throw e } }
             val state = lockRun(c, run)
             if (state.sealed) return@onRun
             val cause = state.ending ?: Cause.DEADLINE

@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import io.kotest.assertions.withClue
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
@@ -45,6 +46,7 @@ import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Files
 import java.nio.file.Path
+import java.sql.SQLException
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -443,6 +445,22 @@ class CalledValuesSpec :
                     Sealing(b.rig.db).seal(run, kind, step)
                     withClue(kind) { b.result(run).failure() shouldBe said }
                 }
+            }
+        }
+
+        "an error of the database while the values of a return are read is told as it is" {
+            served(WholeDoor { listOf(listOf("payment", null)) }) { b ->
+                val run = b.ask("words_passed", """{"block": 7}""")
+                b.result(run)
+                b.rig.execute("UPDATE automation.runs SET sealed_at = NULL, result = NULL WHERE id = ?", run)
+                val e =
+                    shouldThrow<SQLException> {
+                        Sealing(b.rig.db).seal(run, null, null) { c ->
+                            c.exec("SELECT * FROM automation.not_there")
+                            JsonObject(emptyMap())
+                        }
+                    }
+                e.message.orEmpty() shouldContain "not_there"
             }
         }
 
