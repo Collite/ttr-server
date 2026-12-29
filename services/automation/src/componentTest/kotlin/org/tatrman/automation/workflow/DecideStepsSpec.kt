@@ -60,7 +60,7 @@ class DecideStepsSpec :
             door: PartsDoor,
             store: StagingStore = staging,
         ): Performers {
-            val decide = DecideStep(Decisions(door, 1_000, 1_000_000), store, Duration.ofSeconds(60))
+            val decide = DecideStep(Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE), store, Duration.ofSeconds(60))
             return ServicePerformers(QueryCall(door, emptySet(), store, 100), CallDefaults(), decide)
         }
 
@@ -234,7 +234,7 @@ class DecideStepsSpec :
         "a key that names no candidate fails the step by its own kind, also a key without a value" {
             val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
             served(door) { b ->
-                val why = WhyNot(b.rig.db, b.bundles::bundle, Decisions(door, 1_000, 1_000_000), Duration.ofSeconds(20))
+                val why = WhyNot(b.rig.db, b.bundles::bundle, Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE), Duration.ofSeconds(20))
                 // Of a key without a value nothing was read, so there are no rows to explain it from.
                 val told = mapOf("9" to "candidate_unknown", "null" to "inputs_not_kept")
                 for ((id, key) in listOf("9" to "9", "none" to "null")) {

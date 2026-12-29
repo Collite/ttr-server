@@ -84,7 +84,7 @@ class SingleRecipeSpec :
         fun decisions(
             door: PartsDoor,
             keep: Long = 1_000_000,
-        ) = Decisions(door, 1_000, keep)
+        ) = Decisions(door, 1_000, keep, Long.MAX_VALUE)
 
         fun replica(
             door: PartsDoor,

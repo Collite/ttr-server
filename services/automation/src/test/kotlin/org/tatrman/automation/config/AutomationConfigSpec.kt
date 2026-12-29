@@ -114,7 +114,7 @@ class AutomationConfigSpec :
             load(required).calls shouldBe CallsConfig()
             load(required + "\nautomation.calls.defaultRetry = 5").calls.defaultRetry shouldBe 5
             load(required + "\nautomation.decide.smallBytes = 0").workflow.smallBytes shouldBe 0
-            load(required + "\nautomation.decide.maxHeldShare = 50").workflow.maxHeldShare shouldBe 50
+            load(required + "\nautomation.decide.maxHeldShare = 50").workflow.maxHeldBytes(1_000) shouldBe 500
             load(required + "\nautomation.engine.replica = \"\"").workflow.replica.isNotBlank() shouldBe true
             for ((bad, message) in listOf(
                 "engine.threads = 0" to "automation.engine.threads must be in 1..256",

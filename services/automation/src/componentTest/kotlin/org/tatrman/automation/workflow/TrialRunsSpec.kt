@@ -117,11 +117,11 @@ class TrialRunsSpec :
 
         fun deciding(door: Door): Performers {
             val staging = LocalStagingStore(Files.createTempDirectory("trial-runs"))
-            val decide = DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60))
+            val decide = DecideStep(Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE), staging, Duration.ofSeconds(60))
             return ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
         }
 
-        fun unused() = Decisions(PartsDoor(BLOCKS to emptyList()), 1_000, 1_000_000)
+        fun unused() = Decisions(PartsDoor(BLOCKS to emptyList()), 1_000, 1_000_000, Long.MAX_VALUE)
 
         /** Refreshes the preview as maya. */
         fun BundleReplica.preview(): Bundle =

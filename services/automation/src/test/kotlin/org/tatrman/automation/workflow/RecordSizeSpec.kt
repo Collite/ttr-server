@@ -185,12 +185,12 @@ private class Sized(
         val key = mapOf("block_id" to BoundValue("INTEGER", 1L))
         val start = Instant.parse("2026-01-02T03:04:05Z")
         val time = Duration.ofSeconds(120)
-        return Decisions(PartsDoor(blocks to ofBlocks, invoices to ofInvoices), 100_000, keep, maxRecordValues = values)
+        return Decisions(PartsDoor(blocks to ofBlocks, invoices to ofInvoices), 100_000, keep, Long.MAX_VALUE, maxRecordValues = values)
             .decide(DecisionAsk(RECIPE, "sha256:f", piece, run, "verdict", bundle.modelFp, key, start, time))
     }
 
     fun again(record: JsonObject): Decided =
-        Decisions(PartsDoor(), 0, Long.MAX_VALUE).again(RECIPE, piece, record, Duration.ofSeconds(120))!!
+        Decisions(PartsDoor(), 0, Long.MAX_VALUE, Long.MAX_VALUE).again(RECIPE, piece, record, Duration.ofSeconds(120))!!
 }
 
 private const val RECIPE = "release_payment_block"

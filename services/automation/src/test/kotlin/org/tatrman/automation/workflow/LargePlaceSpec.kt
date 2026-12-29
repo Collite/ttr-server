@@ -49,20 +49,22 @@ class LargePlaceSpec :
         var time = 0L
         val jobs = Jobs()
 
-        fun place(): LargePlace {
+        fun place(maxSeen: Int = 10): LargePlace {
             time = 0
             jobs.freed.clear()
             jobs.woken.clear()
             jobs.answers.clear()
             jobs.meanwhile = {}
-            return LargePlace(jobs, 1_000, pause) { time }
+            return LargePlace(jobs, 1_000, pause, { time }, maxSeen)
         }
 
         fun of(
             recipe: String,
             keyed: Boolean = false,
             model: String = "m1",
-        ) = Evaluated(recipe, listOf("f1", model), keyed)
+            who: String = "ada",
+            world: String = "hero",
+        ) = Evaluated(recipe, listOf("f1", model), keyed, Evaluated.Reader(world, who))
 
         fun LargePlace.refused(
             job: String,
@@ -130,6 +132,50 @@ class LargePlaceSpec :
             place.refused("c", of("lines", keyed = false))
             place.refused("d", of("lines", keyed = true, model = "m2"))
             place.refused("e", of("other", keyed = true))
+        }
+
+        "small is known for who reads, and in which world" {
+            val place = place()
+            place.enter("a", RUN, of("lines")).sized(10)
+            place.enter("l", RUN, of("orders"))
+            place.enter("b", RUN, of("lines"))
+            place.refused("c", of("lines", who = "bob"))
+            place.refused("d", of("lines", world = "other"))
+        }
+
+        "one that was large once needs the place from then on, however small it is later" {
+            val place = place()
+            place.enter("a", RUN, of("lines")).run {
+                sized(5_000)
+                end()
+            }
+            place.enter("b", RUN, of("lines")).run {
+                large shouldBe true
+                sized(10)
+                end()
+            }
+            place.enter("c", RUN, of("lines")).run {
+                large shouldBe true
+                // Nor does one take the mark away that ends before its size is known.
+                end()
+            }
+            place.enter("d", RUN, of("lines")).run {
+                sized(10)
+                end()
+            }
+            place.enter("l", RUN, of("orders"))
+            place.refused("e", of("lines"))
+        }
+
+        "so many are remembered, and the one that was not asked for the longest is forgotten: it needs the place" {
+            val place = place(maxSeen = 2)
+            for (recipe in listOf("one", "two")) place.enter(recipe, RUN, of(recipe)).sized(10)
+            place.enter("again", RUN, of("one"))
+            place.enter("three", RUN, of("three")).sized(10)
+            place.enter("l", RUN, of("orders"))
+            place.enter("a", RUN, of("one"))
+            place.enter("b", RUN, of("three"))
+            place.refused("c", of("two"))
         }
 
         "one that was small and is large now ends its work, and needs the place from then on" {

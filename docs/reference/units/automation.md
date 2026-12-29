@@ -793,8 +793,12 @@ refused with every setting.
 A decision holds all its rows in memory, so each replica makes one large decision at a time.
 
 - **What is large.** A `decide` whose parts hold more than `decide.smallBytes` together in the heap. The size is known only after the reads,
-  so the service goes by the last time: the same recipe, unchanged and in an unchanged model, with a key or without one. One that this
-  process has not made yet counts as large. A small one is made beside any other.
+  so the service goes by what it has seen: the same recipe, unchanged and in an unchanged model, with a key or without one, and with the
+  rows of the same principal in the same world. One that this process has not made yet counts as large, and one that was large once stays
+  so until the process ends. A small one is made beside any other. What an LLM answers does not count here, unless the decision fails
+  because it holds too much.
+- **What it remembers.** 10,000 such cases in each process; the one that was not used for the longest goes first. One that is forgotten
+  counts as not made yet, so its next decision may have to wait. With more people and recipes than that, small decisions wait more often.
 - **How long it has the place.** From before its first read until its verdicts are written and the step has its end. One that turns out
   small gives the place back after its reads. A large one that [asks an LLM](#what-an-llm-is-asked) keeps it while it waits for the answers,
   up to the step's own time of 120 seconds by default, and the other large ones wait as long.

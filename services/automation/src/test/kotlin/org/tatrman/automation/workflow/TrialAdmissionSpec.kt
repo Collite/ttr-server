@@ -79,7 +79,7 @@ class TrialAdmissionSpec :
             ServicePerformers(
                 QueryCall(door, emptySet(), staging, 100),
                 CallDefaults(),
-                DecideStep(Decisions(door, 1000, 1_000_000), staging, Duration.ofSeconds(20)),
+                DecideStep(Decisions(door, 1000, 1_000_000, Long.MAX_VALUE), staging, Duration.ofSeconds(20)),
             )
 
         class Trials(

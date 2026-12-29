@@ -98,7 +98,7 @@ class TypingSpec :
             most: Int = 500,
             keep: Long = 1_000_000,
             held: Long = Long.MAX_VALUE,
-        ) = Decisions(door, 1000, keep, held, typist = Typist(gateway.client, atOnce, most, 3))
+        ) = Decisions(door, 1000, keep, Long.MAX_VALUE, held, typist = Typist(gateway.client, atOnce, most, 3))
 
         fun StandInGateway.decide(
             door: Door,
@@ -509,6 +509,7 @@ class TypingSpec :
                     door(listOf(1L, "come")),
                     1000,
                     1_000_000,
+                    Long.MAX_VALUE,
                     now = { clock },
                     typist = Typist(client, 4, 500, 3),
                 )
@@ -536,6 +537,7 @@ class TypingSpec :
                         door(listOf(1L, "come")),
                         1000,
                         1_000_000,
+                        Long.MAX_VALUE,
                         now = { System.nanoTime() + if (over.get()) limit.toNanos() else 0 },
                         typist = Typist(gateway.client, 4, 500, 3),
                     )
@@ -561,6 +563,7 @@ class TypingSpec :
                         texts,
                         1000,
                         1_000_000,
+                        Long.MAX_VALUE,
                         now = { if (over.get()) start + limit.toNanos() + 1_000_000 else start },
                         typist = Typist(gateway.client, 1, 500, 3),
                     )
@@ -671,7 +674,7 @@ class TypingSpec :
             }
         }
 
-        "what an LLM was asked and has answered counts as held, and is told once more" {
+        "what an LLM was asked and has answered counts as held, and is told only when it is too much" {
             val long = "x".repeat(100_000)
             val sizes = mutableListOf<Long>()
 
@@ -683,12 +686,15 @@ class TypingSpec :
                         .decide(asked) { sizes += it }
                 }
             decided(Long.MAX_VALUE)
+            sizes.single() shouldBeLessThan 1_000
+            sizes.clear()
+            // Two answers, each with its 100,000 letters in the text and in the record: the second goes over.
+            shouldThrow<NotDecided> { decided(350_000) }
             sizes shouldHaveSize 2
-            sizes[0] shouldBeLessThan 1_000
-            // Two answers, each with its 100,000 letters.
-            sizes[1] shouldBeGreaterThan 200_000
-            decided(sizes[1])
-            val failed = shouldThrow<NotDecided> { decided(sizes[1] - 1) }
+            val whole = sizes[1]
+            whole shouldBeGreaterThan 400_000
+            decided(whole)
+            val failed = shouldThrow<NotDecided> { decided(whole - 1) }
             failed.message shouldContain "reads more than one decision may hold in memory"
             failed.code shouldBe FailureCode.OWN
         }
@@ -725,7 +731,7 @@ class TypingSpec :
             val first = decisions.decide(ask(compiled, 1, Duration.ofSeconds(120)))
             gateway.close()
             val asked = gateway.asked.size
-            for (who in listOf(decisions, Decisions(door, 1000, 1_000_000))) {
+            for (who in listOf(decisions, Decisions(door, 1000, 1_000_000, Long.MAX_VALUE))) {
                 val again = who.again(RECIPE, compiled, json("${first.record}").jsonObject, Duration.ofSeconds(30))!!
                 again.explained shouldBe first.explained
                 // What was asked and read is in the first record, and is not kept once more.
@@ -843,6 +849,7 @@ internal object LargeTexts {
                     door(*Array(HEAP_MIB) { listOf(1L, text) }),
                     1000,
                     1000,
+                    Long.MAX_VALUE,
                     typist = Typist(gateway.client, 4, 500, 1),
                 ).decide(
                     DecisionAsk(

@@ -67,10 +67,13 @@ class LargeMessagesSpec :
             }
         }
 
-        "parts that hold no more than they may are read each time" {
-            val lines = said("texts")
-            withClue(lines.joinToString("\n")) {
-                lines.filter { it.startsWith("ROUND ") } shouldBe List(ROUNDS) { "ROUND $it 39996 rows" }
+        // In "messages" one part comes in several, and these beside all its rows are more than the heap: each goes in its turn.
+        for ((shape, rows) in mapOf("texts" to 39_996, "messages" to 9_800)) {
+            "parts of $shape that hold no more than they may are read each time" {
+                val lines = said(shape)
+                withClue(lines.joinToString("\n")) {
+                    lines.filter { it.startsWith("ROUND ") } shouldBe List(ROUNDS) { "ROUND $it $rows rows" }
+                }
             }
         }
     })
@@ -80,23 +83,26 @@ private const val HEAP_MIB = 448
 /** More than the service allows by default: so the messages have no room beside all rows. */
 private const val SHARE = 70
 private const val ROUNDS = 6
-private const val PARTS = 4
+private const val MESSAGES = 7
 
 /** The process: what its rounds say. */
 object FourLargeParts {
     @JvmStatic
     fun main(args: Array<String>) {
         val (columns, row) = shape(args[0])
-        val message = message(columns, row)
+        val several = args[0] == "messages"
+        val parts = if (several) 1 else 4
+        val messages = if (several) MESSAGES else 1
+        val message = message(columns, if (several) 1_400 else 9_999, row)
         println("message ${message.remaining()}")
         repeat(ROUNDS) { round ->
-            val door = door(message)
+            val door = door(message, parts, messages)
             val held = HeldRows(Runtime.getRuntime().maxMemory() / 100 * SHARE)
             val said =
                 try {
                     val read = read(columns, held)
-                    val parts = runBlocking(Dispatchers.IO) { List(PARTS) { async { door.read(read) } }.awaitAll() }
-                    "${parts.sumOf { it.table.rows.size }} rows"
+                    val read = runBlocking(Dispatchers.IO) { List(parts) { async { door.read(read) } }.awaitAll() }
+                    "${read.sumOf { it.table.rows.size }} rows"
                 } catch (e: Throwable) {
                     generateSequence(e) { it.cause }.joinToString(" <- ") { it.javaClass.simpleName }
                 }
@@ -108,15 +114,15 @@ object FourLargeParts {
     /** Beside the heap, as in another process: what a read has of it is its own copy. By itself, or [main] keeps what it is made of. */
     private fun message(
         columns: List<ManifestColumn>,
+        rows: Int,
         row: (Int) -> List<Any?>,
     ): ByteBuffer {
-        val stream = ArrowTables.encode(Table(columns, List(9_999, row)))
+        val stream = ArrowTables.encode(Table(columns, List(rows, row)))
         val bytes =
             ResultBatch
                 .newBuilder()
-                .setBatchRowCount(
-                    9_999,
-                ).setArrowIpc(ByteString.copyFrom(stream))
+                .setBatchRowCount(rows.toLong())
+                .setArrowIpc(ByteString.copyFrom(stream))
                 .build()
                 .toByteArray()
         return ByteBuffer.allocateDirect(bytes.size).put(bytes).flip()
@@ -129,21 +135,30 @@ object FourLargeParts {
                 val first = LocalDate.of(2026, 1, 2)
                 List(810) { ManifestColumn("d$it", "date") } to { i -> List(810) { first.plusDays(i % 300L) } }
             }
+            "messages" ->
+                listOf(ManifestColumn("id", "int"), ManifestColumn("note", "text")) to
+                    { i -> listOf(i + 1_000L, "x".repeat(23_600)) }
             else ->
                 listOf(ManifestColumn("id", "int"), ManifestColumn("note", "text")) to
                     { i -> listOf(i + 1_000L, "ž" + "x".repeat(3_300)) }
         }
 
     /** All parts have come before the first is made into rows. */
-    private fun door(message: ByteBuffer): Door {
+    private fun door(
+        message: ByteBuffer,
+        parts: Int,
+        messages: Int,
+    ): Door {
         val there = AtomicInteger()
         val all = CompletableDeferred<Unit>()
         val query =
             object : QueryRun {
                 override fun run(request: RunRequest): Flow<ResultBatch> =
                     flow {
-                        emit(ResultBatch.parseFrom(CodedInputStream.newInstance(message.duplicate())))
-                        if (there.incrementAndGet() == PARTS) all.complete(Unit)
+                        repeat(messages) {
+                            emit(ResultBatch.parseFrom(CodedInputStream.newInstance(message.duplicate())))
+                        }
+                        if (there.incrementAndGet() == parts) all.complete(Unit)
                         all.await()
                     }
 

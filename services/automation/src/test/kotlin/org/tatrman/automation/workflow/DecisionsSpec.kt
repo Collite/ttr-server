@@ -468,7 +468,7 @@ class DecisionsSpec :
                         val first = decide(door, recipe, mapOf(name to key))
                         val reads = door.asked.size
                         val again =
-                            Decisions(door, 1000, 1_000_000)
+                            Decisions(door, 1000, 1_000_000, Long.MAX_VALUE)
                                 .again(recipe, piece, first.kept(), AMPLE)!!
                         again.verdicts shouldBe first.verdicts
                         again.record.getValue("explain") shouldBe first.record.getValue("explain")
@@ -515,7 +515,7 @@ class DecisionsSpec :
             for (key in 1L..2L) {
                 val first = decide(whole, "still_blocked", mapOf("block_id" to key)) { it.typed() }
                 val changed = piece.with(piece.body.copy(recipe = piece.recipe.typed()), null)
-                val again = Decisions(whole, 1000, 1_000_000).again("still_blocked", changed, first.kept(), TIME)!!
+                val again = Decisions(whole, 1000, 1_000_000, Long.MAX_VALUE).again("still_blocked", changed, first.kept(), TIME)!!
                 again.verdicts shouldBe first.verdicts
                 val (columns, rows) = RecordedDecision("still_blocked", changed, first.kept()).inputs!!.values.single()
                 val read =
@@ -536,7 +536,7 @@ class DecisionsSpec :
             val first = decide(door, "still_blocked", mapOf("block_id" to 1L), statement = timed)
             first.said() shouldBe listOf("1 active: at ${start.toEpochMilli()}")
             val again =
-                Decisions(door, 1000, 1_000_000)
+                Decisions(door, 1000, 1_000_000, Long.MAX_VALUE)
                     .again("still_blocked", piece.with(piece.body, timed), first.kept(), TIME)!!
             again.verdicts shouldBe first.verdicts
             again.record.getValue("asOf") shouldBe first.record.getValue("asOf")
@@ -592,7 +592,7 @@ class DecisionsSpec :
                             .candidate,
                     ) shouldBe true
                     kept.isOf(first.kept().getValue("key").jsonObject) shouldBe true
-                    val again = Decisions(door, 1000, 1_000_000).again("still_blocked", typed, first.kept(), TIME)!!
+                    val again = Decisions(door, 1000, 1_000_000, Long.MAX_VALUE).again("still_blocked", typed, first.kept(), TIME)!!
                     again.verdicts shouldBe first.verdicts
                 }
             }

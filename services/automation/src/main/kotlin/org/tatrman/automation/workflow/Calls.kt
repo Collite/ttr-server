@@ -65,10 +65,27 @@ class ServicePerformers(
 
         override fun counts(kind: String) = kind == WorkflowStep.CALL
 
-        override fun evaluates(step: WorkflowStep) =
-            step.recipe?.takeIf { step.kind == WorkflowStep.DECIDE }?.let {
-                Evaluated(it.name, listOf(it.fingerprint, bundle.modelFp), keyed = !step.key.isNullOrEmpty())
-            }
+        override fun evaluates(
+            run: UUID,
+            step: WorkflowStep,
+        ): Evaluated? {
+            val recipe = step.recipe?.takeIf { step.kind == WorkflowStep.DECIDE } ?: return null
+            val reader =
+                try {
+                    RunScopes.read(EngineInternals.connection(), run, bundle).let {
+                        Evaluated.Reader(it.world, it.identity.principal)
+                    }
+                } catch (_: ValueException) {
+                    // It reads nothing: its step fails by the same words.
+                    return null
+                }
+            return Evaluated(
+                recipe.name,
+                listOf(recipe.fingerprint, bundle.modelFp),
+                keyed = !step.key.isNullOrEmpty(),
+                reader,
+            )
+        }
 
         override fun lacks(
             piece: LoadedPiece,

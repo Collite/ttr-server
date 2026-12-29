@@ -106,7 +106,7 @@ class Decisions(
     /** The size up to which the rows a decision was given are kept with it. */
     private val maxRecordBytes: Long,
     /** What the parts of one decision may hold in the heap, in bytes. */
-    private val maxHeldBytes: Long = Long.MAX_VALUE,
+    private val maxHeldBytes: Long,
     /** The clock that a decision's time is measured by, in nanoseconds. */
     private val now: () -> Long = System::nanoTime,
     /**
@@ -125,7 +125,8 @@ class Decisions(
     /**
      * [large]: it may be, and reads its parts one after the other, each when the message of the one before has gone. The
      * messages of several, beside the rows, are more than the heap is sure to hold. [sized] is told what it holds in the
-     * heap, as soon as its parts have come, again after an LLM's answers, and when it is stopped because that is too much.
+     * heap, as soon as its parts have come, and when it is stopped because that is too much. What an LLM answers counts
+     * only for the second.
      */
     fun decide(
         ask: DecisionAsk,
@@ -320,7 +321,7 @@ class Decisions(
                     ) { Duration.ofNanos(end - now()) }
                     .also { typing = it }
             return try {
-                runBlocking { session.type(asks) }.also { sized(held.bytes) }
+                runBlocking { session.type(asks) }
             } catch (e: LlmFailure) {
                 cause = e.message
                 if (over()) throw late()
