@@ -615,4 +615,5 @@ private val WORLD =
     def deployment notices { recipe: notify_block, run_as: caller }
     def deployment before { recipe: block_before, run_as: caller }
     def deployment line { workflow: decide_line, run_as: caller }
+    def deployment inside { workflow: lines_inside, run_as: caller }
     """

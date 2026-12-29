@@ -48,6 +48,7 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -227,7 +228,7 @@ class CalledValuesSpec :
 
         "a request that is admitted as any other gets the words of the called workflow" {
             // Nothing asks a language model yet, so here the step for a comment decides as the one for a payment.
-            val recipes = """"name": "(release_\\w+_block)",\\s*"fingerprint": "([^"]+)"""".toRegex()
+            val recipes = """"name": "(release_\w+_block)",\s*"fingerprint": "([^"]+)"""".toRegex()
             dir.resolve(WorkflowBundles.manifest("release_blocked_order")).let { file ->
                 val text = file.readText()
                 val prints = recipes.findAll(text).associate { it.groupValues[1] to it.groupValues[2] }
@@ -662,7 +663,8 @@ class CalledValuesSpec :
                 WholeDoor { if (it.label == "blocks") listOf(listOf(5L, 2L)) else listOf(listOf("payment", null)) }
             served(door, storeOf = away) { b ->
                 val run = b.ask("one_of_a_set", """{"order": 3}""")
-                b.result(run).text("status") shouldBe "done"
+                // The engine comes back to the step when its lock has run out, after half a minute.
+                b.rig.sealed(run, Duration.ofSeconds(90)).text("status") shouldBe "done"
                 // The read of the set was entered twice, and what it asks for with the value left once.
                 door.queries.map { it.label } shouldContainExactly listOf("blocks", "block")
             }
@@ -691,13 +693,13 @@ class CalledValuesSpec :
             val door =
                 WholeDoor {
                     reading.countDown()
-                    go.await()
+                    go.await(1, TimeUnit.MINUTES)
                     listOf(listOf("payment", null))
                 }
             served(door) { b ->
                 try {
                     val run = b.ask("two_blocks", """{"first": 1, "second": 2}""")
-                    reading.await()
+                    withClue("the called workflow reads") { reading.await(20, TimeUnit.SECONDS) shouldBe true }
                     b.rig.execute("DELETE FROM automation.effects WHERE run_id = ? AND kind = 'do'", run)
                     go.countDown()
                     b.result(run).getValue("returned") shouldBe

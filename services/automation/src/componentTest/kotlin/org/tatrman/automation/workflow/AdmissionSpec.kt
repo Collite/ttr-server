@@ -822,6 +822,13 @@ class AdmissionSpec :
         }
 
         "the service as it is built admits a workflow all of whose steps it can carry out, and no other" {
+            dir.world {
+                it.replace(
+                    "    def deployment ask_a ",
+                    "    def grant { who: role.order_desk, workflow: ask_first, as: identity.automation_decider }\n" +
+                        "    def deployment ask_a ",
+                )
+            }
             served(ValuePerformers) { r ->
                 for ((asked, step) in listOf(blocked to "block", plain.copy(workflow = "release_order") to "blocks")) {
                     val answer = ask(asked)
@@ -925,7 +932,8 @@ class AdmissionSpec :
                 val asked = ask(plain.copy(key = """{"route": "keep", "because": "the order is not paid"}"""))
                 withClue(asked.bodyAsText()) { asked.status.value shouldBe 202 }
                 val result =
-                    withTimeout(20_000) {
+                    // The first expression of a process loads DuckDB's library, which takes long on a busy machine.
+                    withTimeout(90_000) {
                         val read =
                             suspend { client.get(asked.headers["Location"]!!) { bearerAuth(plain.token) }.json() }
                         var now = read()
