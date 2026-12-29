@@ -6,6 +6,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -20,13 +21,13 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleSource
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBundles
-import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.runner.CallOutcome
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorCall
@@ -57,11 +58,18 @@ import kotlin.io.path.writeText
 class CalledValuesSpec :
     StringSpec({
         lateinit var dir: Path
+        lateinit var gateway: StandInGateway
+        lateinit var typist: Typist
         beforeEach {
+            gateway = StandInGateway().apply { answering = { """{"remark_type": "hold"}""" } }
+            typist = Typist(gateway.client, 4, 500, 3)
             WorkflowRig.reset()
             dir = WorkflowBundles.compiledNow()
         }
-        afterEach { dir.toFile().deleteRecursively() }
+        afterEach {
+            gateway.close()
+            dir.toFile().deleteRecursively()
+        }
 
         fun ledger(sql: String) = LedgerTestDb.ready().getDataSource().readCommitted { it.exec(sql) }
 
@@ -81,13 +89,14 @@ class CalledValuesSpec :
         fun performers(
             door: Door,
             storeOf: (StagingStore) -> StagingStore = { it },
+            typist: Typist? = null,
         ): Performers {
             val staging = storeOf(LocalStagingStore(Files.createTempDirectory("called-values")))
             val routes = mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main"))
             return ServicePerformers(
                 QueryCall(door, setOf("hero/erp"), staging, 100),
                 CallDefaults(),
-                DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60)),
+                DecideStep(Decisions(door, 1_000, 1_000_000, typist = typist), staging, Duration.ofSeconds(60)),
                 ProcedureCall(door, routes),
             )
         }
@@ -96,6 +105,7 @@ class CalledValuesSpec :
             door: Door,
             wrap: (Performers) -> Performers = { it },
             storeOf: (StagingStore) -> StagingStore = { it },
+            typist: Typist? = null,
             block: (BundleReplica) -> Unit,
         ) {
             ledger(
@@ -107,7 +117,7 @@ class CalledValuesSpec :
                     "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
             )
             try {
-                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, wrap(performers(door, storeOf))).use {
+                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, wrap(performers(door, storeOf, typist))).use {
                     it.refresh()
                     it.rig.engine.start()
                     block(it)
@@ -172,23 +182,6 @@ class CalledValuesSpec :
             "UPDATE automation.runs SET deadline = clock_timestamp() - interval ''1 second'' WHERE id = NEW.run_id"
 
         "a block of each type runs from its request to the words of the workflow they share" {
-            /** The recipe for a comment asks a language model, which nothing can do yet: here the step has its verdict. */
-            fun Performers.withComment(): Performers =
-                object : Performers by this {
-                    override fun within(bundle: Bundle) = this@withComment.within(bundle).withComment()
-
-                    override fun of(kind: String): Performer {
-                        val own = this@withComment.of(kind)
-                        return Performer { piece, step, call ->
-                            if (step.kind == WorkflowStep.DECIDE && step.name == "comment") {
-                                val said = "the customer asks to wait"
-                                StepAnswer.Done(json("""{"block_id": 7, "route": "keep", "because": "$said"}"""))
-                            } else {
-                                own.perform(piece, step, call)
-                            }
-                        }
-                    }
-                }
             val cases =
                 mapOf(
                     "comment" to ("not resolved" to "the customer asks to wait"),
@@ -206,9 +199,11 @@ class CalledValuesSpec :
                             INVOICES to listOf(listOf(7L, 3L, 100L, "90.00".toBigDecimal())),
                             STOCK_BLOCKS to listOf(listOf(7L, 10L, "active", null)),
                             MISSING to emptyList(),
+                            COMMENT_BLOCKS to listOf(listOf(7L, 10L, "active")),
+                            REMARKS to listOf(listOf(7L, "please wait for my call")),
                         ),
                     ) { listOf(listOf(type, null)) }
-                served(door, { it.withComment() }) { b ->
+                served(door, typist = typist) { b ->
                     val run = b.ask("release_blocked_order", """{"order": 10, "block": 7}""")
                     val result = b.result(run)
                     withClue("$type: $result") {
@@ -226,28 +221,21 @@ class CalledValuesSpec :
             }
         }
 
-        "a request that is admitted as any other gets the words of the called workflow" {
-            // Nothing asks a language model yet, so here the step for a comment decides as the one for a payment.
-            val recipes = """"name": "(release_\w+_block)",\s*"fingerprint": "([^"]+)"""".toRegex()
-            dir.resolve(WorkflowBundles.manifest("release_blocked_order")).let { file ->
-                val text = file.readText()
-                val prints = recipes.findAll(text).associate { it.groupValues[1] to it.groupValues[2] }
-                file.writeText(
-                    text
-                        .replace("release_comment_block", "release_payment_block")
-                        .replace(prints.getValue("release_comment_block"), prints.getValue("release_payment_block")),
-                )
-            }
+        "a request that is admitted as any other, and whose step asks an LLM, gets the words of the called workflow" {
             dir.resolve("model/worlds/hero.ttrm").let {
                 val chat = """keycloak_client: "chat", delivery: poll, may_impersonate: true"""
                 val desk = "def client chat { $chat, user_roles: [role.order_desk] }"
                 it.writeText(it.readText().trimEnd().removeSuffix("}") + "$desk\n}\n")
             }
             val door =
-                WholeDoor(PartsDoor(STOCK_BLOCKS to listOf(listOf(7L, 10L, "active", null)), MISSING to emptyList())) {
-                    listOf(listOf("stock", null))
-                }
-            val performers = performers(door)
+                WholeDoor(
+                    PartsDoor(
+                        COMMENT_BLOCKS to listOf(listOf(7L, 10L, "active")),
+                        REMARKS to listOf(listOf(7L, "come quickly")),
+                    ),
+                ) { listOf(listOf("comment", null)) }
+            gateway.answering = { """{"remark_type": "release_now"}""" }
+            val performers = performers(door, typist = typist)
             TestRealm().use { realm ->
                 val verifier =
                     CallerVerifier(JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), issuer = TestRealm.ISSUER))
@@ -272,8 +260,9 @@ class CalledValuesSpec :
                         }
                     withClue("$result") {
                         result.getValue("returned") shouldBe
-                            json("""{"outcome": "resolved", "message": "every line is in stock"}""")
+                            json("""{"outcome": "resolved", "message": "1 remarks, none asks for a change"}""")
                     }
+                    gateway.asked.single().prompt shouldContain "come quickly"
                 }
             }
         }
@@ -748,6 +737,8 @@ private const val DESK = "hartland-order-desk"
 
 private val BLOCKS = listOf("block_id", "order_number", "state")
 private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
+private val COMMENT_BLOCKS = listOf("block_id", "order_number", "state")
+private val REMARKS = listOf("block_id", "remark")
 private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")
 private val STOCK_BLOCKS = listOf("block_id", "order_number", "state", "substitute_agreed")
 private val MISSING = listOf("block_id", "line_id", "short_quantity")
