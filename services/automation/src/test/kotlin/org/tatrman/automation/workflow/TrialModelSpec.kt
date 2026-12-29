@@ -3,6 +3,7 @@ package org.tatrman.automation.workflow
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.api.RequestRefused
@@ -17,8 +18,7 @@ import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
-import org.tatrman.automation.llm.LlmConfig
-import org.tatrman.automation.llm.LlmGateway
+import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.mcp.identity.HttpJwksKeySource
@@ -93,8 +93,9 @@ class TrialModelSpec :
 
         val staging = LocalStagingStore(Files.createTempDirectory("trial-model"))
         val door = PartsDoor()
-        // Nothing listens there: an admission asks no LLM.
-        val typist = Typist(LlmGateway(LlmConfig.of("http://127.0.0.1:1", "k", "c")!!), 1, 1, 1)
+        val gateway = StandInGateway()
+        afterSpec { gateway.close() }
+        val typist = Typist(gateway.client, 1, 1, 1)
         val performers =
             ServicePerformers(
                 QueryCall(door, emptySet(), staging, 100),
@@ -108,10 +109,11 @@ class TrialModelSpec :
             serving: Bundle = main,
             unapproved: Set<String> = setOf(CHANGED),
             of: String = """"recipe": "$RECIPE", "key": {}""",
+            on: String = """"slot": "$SLOT", """,
         ): Admitted {
             val approvals = ApprovalReader { kind, _, fingerprint -> kind != "llm_call" || fingerprint !in unapproved }
             val request =
-                RunRequest.parse("""{$of, "requestId": "r", "slot": "$SLOT", "dryRun": true}""")
+                RunRequest.parse("""{$of, "requestId": "r", $on"dryRun": true}""")
             val client =
                 ServedAdmission({ serving }, performers, approvals, verifier) { _, _ ->
                     PreviewAccess(preview.copy(id = PREVIEW, branch = SLOT), PROOF) {}
@@ -124,24 +126,34 @@ class TrialModelSpec :
             serving: Bundle = main,
             unapproved: Set<String> = setOf(CHANGED),
             of: String = """"recipe": "$RECIPE", "key": {}""",
-        ) = shouldThrow<RequestRefused> { admit(preview, serving, unapproved, of) }.let { refused ->
-            listOf(refused.code.code) +
-                listOf("kind", "name", "fingerprint").map {
-                    refused.detail
-                        ?.get(it)
-                        ?.jsonPrimitive
-                        ?.content
-                }
+            on: String = """"slot": "$SLOT", """,
+        ): List<String?> {
+            val refused = shouldThrow<RequestRefused> { admit(preview, serving, unapproved, of, on) }
+            // Nothing is read and nobody is asked before it.
+            door.asked.shouldBeEmpty()
+            gateway.asked.shouldBeEmpty()
+            val detail = checkNotNull(refused.detail)
+            return listOf(refused.code.code, refused.message) +
+                listOf("kind", "name", "fingerprint").map { detail.getValue(it).jsonPrimitive.content }
         }
 
-        val notApproved = listOf("not_approved", "llm_call", served.name, CHANGED)
+        fun notApproved(
+            fingerprint: String = CHANGED,
+            call: String = served.name,
+        ) = listOf(
+            "not_approved",
+            "the llm_call $call asks a model that no approved call of the served bundle asks",
+            "llm_call",
+            call,
+            fingerprint,
+        )
 
         "another prompt to the model that is asked already needs no approval" {
             admit(changed(SMALL)).workflow.bundle shouldBe PREVIEW
         }
 
         "a call that is changed to another model needs its approval, and is named" {
-            refused(changed(LARGE)) shouldBe notApproved
+            refused(changed(LARGE)) shouldBe notApproved()
         }
 
         "a call to another model that is approved is tried" {
@@ -149,27 +161,57 @@ class TrialModelSpec :
         }
 
         "a model that is asked by a call without an approval is not one that may be asked" {
-            refused(changed(SMALL), unapproved = setOf(CHANGED, served.fingerprint)) shouldBe notApproved
+            refused(changed(SMALL), unapproved = setOf(CHANGED, served.fingerprint)) shouldBe notApproved()
         }
 
         "a call that the served bundle does not have needs its approval" {
-            refused(changed(SMALL, of = silent), serving = silent) shouldBe notApproved
+            refused(changed(SMALL, of = silent), serving = silent) shouldBe notApproved()
+        }
+
+        "a call that the served bundle has and nothing there uses needs its approval" {
+            refused(main, silent, setOf(served.fingerprint)) shouldBe notApproved(served.fingerprint)
+            admit(main, silent).workflow.bundle shouldBe PREVIEW
+        }
+
+        "a new call may go to the model of the one that is served, and to no other" {
+            fun new(model: String) = main.with(main.pieces.getValue(RECIPE).asking(model, CHANGED, call = "a_new_call"))
+            admit(new(SMALL)).workflow.bundle shouldBe PREVIEW
+            refused(new(LARGE)) shouldBe notApproved(call = "a_new_call")
+        }
+
+        "a call whose model nothing names needs its approval" {
+            val piece = main.pieces.getValue(RECIPE).asking(SMALL, CHANGED)
+            val unnamed = main.with(LoadedPiece(piece.manifest, piece.bpmn, piece.recipe!!.with(emptyMap())))
+            refused(unnamed) shouldBe notApproved()
+            admit(unnamed, unapproved = emptySet()).workflow.bundle shouldBe PREVIEW
+        }
+
+        "a dry run of what is served asks for the approval of its call, as before" {
+            admit(changed(LARGE), on = "").workflow.bundle shouldBe main.id
+            refused(changed(LARGE), unapproved = setOf(served.fingerprint), on = "") shouldBe
+                listOf(
+                    "not_approved",
+                    "the llm_call ${served.name} is not approved as it is served",
+                    "llm_call",
+                    served.name,
+                    served.fingerprint,
+                )
         }
 
         "a call may go to the model of another call that is served and approved" {
             val other = main.pieces.getValue(RECIPE).asking(LARGE, OTHER, call = "another_call", name = "another")
             val serving = main.with(other)
             admit(changed(LARGE, of = serving), serving).workflow.bundle shouldBe PREVIEW
-            refused(changed(LARGE, of = serving), serving, setOf(CHANGED, OTHER)) shouldBe notApproved
+            refused(changed(LARGE, of = serving), serving, setOf(CHANGED, OTHER)) shouldBe notApproved()
         }
 
         "a model that only the preview asks elsewhere, in a call with an approval, does not count" {
             val other = main.pieces.getValue(RECIPE).asking(LARGE, OTHER, call = "another_call", name = "another")
-            refused(changed(LARGE).with(other)) shouldBe notApproved
+            refused(changed(LARGE).with(other)) shouldBe notApproved()
         }
 
         "the call of a recipe that a workflow runs is asked for too" {
-            refused(changed(LARGE), of = """"workflow": "decide_typed", "key": {"block": 1}""") shouldBe notApproved
+            refused(changed(LARGE), of = """"workflow": "decide_typed", "key": {"block": 1}""") shouldBe notApproved()
             admit(changed(SMALL), of = """"workflow": "decide_typed", "key": {"block": 1}""").workflow.bundle shouldBe
                 PREVIEW
         }

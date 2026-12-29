@@ -48,6 +48,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.system.measureTimeMillis
 
 /** A compiled recipe that has an LLM type a customer's remarks, with a stand-in for the door and one for the gateway. */
@@ -477,6 +480,53 @@ class TypingSpec :
                         e.message shouldBe "the recipe $RECIPE was not decided within 4000 ms"
                     }
                 took shouldBeLessThan 60_000
+            }
+        }
+
+        "when the time is over during a call, the step says so every time" {
+            StandInGateway().use { gateway ->
+                gateway.answering = {
+                    Thread.sleep(20_000)
+                    "no"
+                }
+                // The call and the step end together, so what is said of it must not hang on a millisecond.
+                val told = ConcurrentLinkedQueue<String?>()
+                Executors.newFixedThreadPool(4).use { threads ->
+                    repeat(120) {
+                        threads.submit {
+                            val decided =
+                                runCatching {
+                                    gateway.decide(door(listOf(1L, "come")), timeout = Duration.ofMillis(400))
+                                }
+                            told += decided.exceptionOrNull()?.message
+                        }
+                    }
+                }
+                told shouldHaveSize 120
+                told.toSet() shouldBe setOf("the recipe $RECIPE was not decided within 400 ms")
+            }
+        }
+
+        "an answer that comes when the step's time is over is not used" {
+            StandInGateway().use { gateway ->
+                val over = AtomicBoolean()
+                gateway.answering = {
+                    over.set(true)
+                    type("release_now")
+                }
+                val limit = Duration.ofSeconds(120)
+                // The step's clock alone is past its end; the call still gets its answer.
+                val late =
+                    Decisions(
+                        door(listOf(1L, "come")),
+                        1000,
+                        1_000_000,
+                        now = { System.nanoTime() + if (over.get()) limit.toNanos() else 0 },
+                        typist = Typist(gateway.client, 4, 500, 3),
+                    )
+                val e = shouldThrow<NotDecided> { late.decide(ask(compiled, 1, limit)) }
+                e.message shouldBe "the recipe $RECIPE was not decided within 120000 ms"
+                gateway.asked shouldHaveSize 1
             }
         }
 

@@ -271,7 +271,7 @@ class LlmGatewaySpec :
                 StandInGateway().use { gateway ->
                     gateway.says(first)
                     // The same name in two records is no field twice, nor is one inside a text.
-                    gateway.says("""{"rows": [$record, {"text": "\"kind\": {\"kind\", ", "kind": "hold"}]}""")
+                    gateway.says("""{"rows": [$record, {"text": "\"kind: a\" {\"kind\", ", "kind": "hold"}]}""")
                     withClue(first) { gateway.ask(split()).let { it.sends to it.records.size } shouldBe (2 to 2) }
                 }
             }
