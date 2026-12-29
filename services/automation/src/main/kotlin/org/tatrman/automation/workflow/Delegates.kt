@@ -12,13 +12,12 @@ import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity
 import org.cibseven.bpm.engine.variable.VariableMap
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.byLackOfMemory
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.Entry
 import org.tatrman.automation.journal.Journal
 import java.time.Duration
-import java.util.Collections
-import java.util.IdentityHashMap
 import java.util.UUID
 
 /** The run an execution belongs to: every process of a run carries the run's id as its business key. */
@@ -131,13 +130,6 @@ internal class TtrStep(
 
     private companion object {
         val log: Logger = LoggerFactory.getLogger(TtrStep::class.java)
-
-        /** The database's driver, for one, gives an exception of its own when the memory runs out while it reads rows. */
-        fun Exception.byLackOfMemory(): Boolean {
-            // Causes can form a ring: none is looked at twice.
-            val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
-            return generateSequence<Throwable>(this) { it.cause }.takeWhile(seen::add).any { it is OutOfMemoryError }
-        }
     }
 }
 

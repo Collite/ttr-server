@@ -15,6 +15,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.byLackOfMemory
 import java.io.IOException
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -149,6 +150,8 @@ class LlmGateway(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
+                // No lost answer: the step ends with it, and asks nobody again.
+                if (e.byLackOfMemory()) throw e
                 return Sent.Again(failure(UNREACHABLE, question, "no answer came: ${e.javaClass.simpleName}"))
             }
         val status = response.statusCode()

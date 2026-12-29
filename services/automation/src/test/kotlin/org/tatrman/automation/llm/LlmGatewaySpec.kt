@@ -15,13 +15,21 @@ import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.byLackOfMemory
+import java.io.IOException
+import java.net.http.HttpClient
+import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 
 /** What the gateway is asked and what becomes of its answers, against a gateway that gives the answers it is told to. */
 class LlmGatewaySpec :
@@ -179,6 +187,22 @@ class LlmGatewaySpec :
                         gateway.asked shouldHaveSize 1
                     }
                 }
+            }
+        }
+
+        "when the memory runs out during a call it is told as that, and nobody is asked again" {
+            val error = OutOfMemoryError("Java heap space")
+            for (thrown in listOf(error, IOException("the answer broke off", error))) {
+                val http =
+                    mockk<HttpClient> {
+                        every { sendAsync(any(), any<HttpResponse.BodyHandler<String>>()) } returns
+                            CompletableFuture.failedFuture(thrown)
+                    }
+                val gateway = LlmGateway(LlmConfig.of("http://127.0.0.1:1", "ttrk-key", "orders-1")!!, http)
+                shouldThrow<Throwable> {
+                    gateway.ask(question(sends = 3), UUID.randomUUID(), Duration.ofSeconds(30))
+                }.byLackOfMemory() shouldBe true
+                verify(exactly = 1) { http.sendAsync(any(), any<HttpResponse.BodyHandler<String>>()) }
             }
         }
 
