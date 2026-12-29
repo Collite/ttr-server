@@ -100,6 +100,20 @@ class ConfigLoadingSpec :
             governance.keys.none { it.team == "studio-a5s" } shouldBe true
         }
 
+        "packaged governance gives automation its own hard monthly budget and rate limit" {
+            val governance = ConfigLoader.loadFromResources().governance
+            governance.teams.filter { it.id == "automation" } shouldBe
+                listOf(
+                    Team(
+                        id = "automation",
+                        costCenterPrefix = "automation/",
+                        budget = BudgetDef("automation-monthly", 100.0, "hard"),
+                        rateLimit = RateLimitDef("automation-rl", 300),
+                    ),
+                )
+            governance.keys.none { it.team == "automation" } shouldBe true
+        }
+
         // ── rejection rules ─────────────────────────────────────────────────────────────────────────
         "rejects duplicate model ids" {
             errorsContain(validate(chat("dup", "a"), chat("dup", "b")), "duplicate model id: dup")
