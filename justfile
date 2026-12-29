@@ -185,6 +185,9 @@ test-component:
 test-component-workflow:
     ./gradlew :services:automation:componentTest -PcomponentPart=workflow --continue
 
+# Thrown away again: the whole tier under the name that the temporary CI job asks for.
+test-component-all: test-component
+
 # Part 2: every other component spec, of `automation` and of the other modules.
 test-component-rest:
     ./gradlew componentTest -PcomponentPart=rest --continue

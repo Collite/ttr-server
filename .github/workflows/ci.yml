@@ -285,6 +285,15 @@ jobs:
       cases: ${{ steps.cases.outputs.cases }}
     steps: *component_steps
 
+  # Thrown away again: the whole tier at the same commit, to compare the names of its cases with the two parts'.
+  component-test-all:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions: *component_permissions
+    env:
+      COMPONENT_PART: all
+    steps: *component_steps
+
   component-test:
     needs: [component-test-workflow, component-test-rest]
     if: always()
