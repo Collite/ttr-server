@@ -242,6 +242,19 @@ class TrialModelSpec :
             refused(changed(LARGE, of = serving), serving, setOf(CHANGED, OTHER)) shouldBe notApproved()
         }
 
+        "a call as it is served needs its approval, also when an approved one asks the same model" {
+            val other = main.pieces.getValue(RECIPE).asking(SMALL, OTHER, call = "another_call", name = "another")
+            val serving = main.with(other)
+            refused(serving, serving, setOf(served.fingerprint)) shouldBe
+                listOf(
+                    "not_approved",
+                    "the llm_call ${served.name} is not approved as it is served",
+                    "llm_call",
+                    served.name,
+                    served.fingerprint,
+                )
+        }
+
         "a model that only the preview asks elsewhere, in a call with an approval, does not count" {
             val other = main.pieces.getValue(RECIPE).asking(LARGE, OTHER, call = "another_call", name = "another")
             refused(changed(LARGE).with(other)) shouldBe notApproved()
