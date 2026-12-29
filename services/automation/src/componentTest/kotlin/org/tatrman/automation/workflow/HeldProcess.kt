@@ -4,6 +4,7 @@ package org.tatrman.automation.workflow
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.OwnTemporaryFiles
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.journal.Pause
 import shared.libs.db.common.DatabaseConnection
@@ -35,6 +36,7 @@ class HeldProcess(
         process =
             ProcessBuilder(
                 File(System.getProperty("java.home"), "bin/java").path,
+                OwnTemporaryFiles.option,
                 "-Xmx512m",
                 "-cp",
                 System.getProperty("java.class.path"),
