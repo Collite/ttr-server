@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import org.slf4j.LoggerFactory
+import org.tatrman.grounding.v1.GroundResponse
+import org.tatrman.grounding.v1.GroundingResult
 import org.tatrman.plan.v1.ColumnRef
 import org.tatrman.plan.v1.ColumnValue
 import org.tatrman.plan.v1.Expression
@@ -128,6 +130,18 @@ class PayloadValuesTest :
                     .setReceipt(ExecutionReceipt.newBuilder().setStatement("VALUES ('Zanzibar')"))
                     .build(),
             ) shouldBe "receipt { statement: <masked> }"
+        }
+
+        "the SQL text of a grounding result is masked, and the caller's message stays whole" {
+            val answer =
+                GroundResponse
+                    .newBuilder()
+                    .setResult(GroundingResult.newBuilder().setSqlPreview("city = 'Zanzibar'").setConfidence(1f))
+                    .build()
+
+            formatPayload(answer) shouldBe "result { sql_preview: <masked> confidence: 1.0 }"
+            formatPayload(answer, showValues = true) shouldContain "sql_preview: \"city = \\'Zanzibar\\'\""
+            answer.result.sqlPreview shouldBe "city = 'Zanzibar'"
         }
 
         "the translator's answer has its bindings masked by name and type" {

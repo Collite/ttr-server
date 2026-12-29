@@ -22,6 +22,7 @@ import com.google.protobuf.UnknownFieldSet
  *   literals inside. A statement's text stays readable, and so does a literal somebody wrote into it;
  * - what a translator wrote: its `output`, which is a plan or a statement with the plan's literals in it, the same
  *   statement in a receipt, and the plan in text of a stage;
+ * - the SQL text of a grounding result, its `sql_preview`;
  * - the content of a bytes field, of which the length is shown;
  * - a field this library's wire does not have, of which only the number is known.
  *
@@ -158,6 +159,7 @@ internal class PayloadRenderer(
             "org.tatrman.translate.v1.UnparseResponse", "org.tatrman.translate.v1.TranslateResponse" ->
                 name == "output"
             "org.tatrman.worker.v1.ExecutionReceipt" -> name == "statement"
+            "org.tatrman.grounding.v1.GroundingResult" -> name == "sql_preview"
             else -> name == "source" && isNoStatement(message)
         }
     }
