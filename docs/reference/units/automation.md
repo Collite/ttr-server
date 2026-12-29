@@ -297,8 +297,8 @@ run out.
 The service's own periodic work goes on after any error: the renewal of locks, the upkeep, the poll of the repository and the
 eviction of previews report a failed pass, and the next one comes. The engine's one thread that takes up jobs cannot be started
 again in the same process. When an error has ended it, the log has one line at `ERROR`, and `/health` answers `503` until the
-service is restarted; with the chart's probe Kubernetes does that after three failed probes, 30 to 45 seconds. The runs go on
-where they were.
+service is restarted; Kubernetes does that after three failed probes, which the chart asks every 15 seconds by default. The runs
+go on where they were.
 
 **Two replicas in one step.** The lock of a step can lapse while its replica lives, after a long pause or a cut to the database;
 another replica then enters the step too. A send that was refused, failed or never left says nothing of the other replica's send:
