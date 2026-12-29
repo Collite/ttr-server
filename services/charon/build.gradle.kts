@@ -12,6 +12,10 @@ plugins {
     alias(libs.plugins.jib)
 }
 
+val osArch = System.getProperty("os.arch").lowercase()
+val isArm64 = osArch.contains("aarch64") || osArch.contains("arm64")
+val isCi = System.getenv("CI") != null
+
 // CH-P1.T7 (CH-D4/D7): the server builds Kotlin service images with Jib (release-image.yml
 // `./gradlew :path:jib`), the platform precedent — the platform's installDist + Dockerfile is
 // dropped. Image named `charon` (CH-D7 ratified). Arrow's netty allocator needs the NIO
@@ -20,6 +24,23 @@ plugins {
 jib {
     from {
         image = "ghcr.io/collite/eclipse-temurin:21-jre" // mirror of the Docker official image (mirror-base-images.yml)
+        platforms {
+            if (isCi) {
+                platform {
+                    architecture = "arm64"
+                    os = "linux"
+                }
+                platform {
+                    architecture = "amd64"
+                    os = "linux"
+                }
+            } else {
+                platform {
+                    architecture = if (isArm64) "arm64" else "amd64"
+                    os = "linux"
+                }
+            }
+        }
     }
     to {
         image = "charon:dev"
