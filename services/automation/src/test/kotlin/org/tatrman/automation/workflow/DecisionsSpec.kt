@@ -353,7 +353,12 @@ class DecisionsSpec :
             fun over(most: Long): Decided {
                 told.clear()
                 val door = PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to invoices)
-                return decide(door, "release_payment_block", most = most, sized = { bytes, all -> told += bytes to all })
+                return decide(door, "release_payment_block", most = most, sized = {
+                    bytes,
+                    all,
+                    ->
+                    told += bytes to all
+                })
             }
             over(first + second).verdicts.rows.size shouldBe 100
             told shouldBe listOf(first + second to true)
