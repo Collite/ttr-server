@@ -382,7 +382,7 @@ class RunCaseSpec :
             }
         }
 
-        "a run that failed by something else than the piece's own word has no case, although every question was answered" {
+        "a run that failed by something else than the piece's own word has no case, though all steps were answered" {
             val own = staging
 
             fun BundleReplica.none(
