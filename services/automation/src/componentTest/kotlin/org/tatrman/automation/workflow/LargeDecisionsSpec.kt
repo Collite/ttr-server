@@ -215,14 +215,17 @@ class LargeDecisionsSpec :
             large(counted) {
                 it.request("r1", workflow = "lines")
                 await("the first is made") { begun.firstOrNull() }
-                val second = it.request("r2", workflow = "lines")
-                it.waits(1)
-                taken.removeIf { run -> run == second }
-                // Its pause is 5 s; the engine looks for jobs each second at least.
+                val from = System.nanoTime()
+                // More than the engine asks for at once: with fewer it looks less and less often by itself.
+                val others = (2..5).map { n -> it.request("r$n", workflow = "lines") }
+                it.waits(others.size)
                 Thread.sleep(4_000)
-                withClue("so often was it taken in 4 s") { (taken.count { run -> run == second } <= 1) shouldBe true }
+                val times = others.map { run -> taken.count { it == run } }
+                // Once when it came, and once more for each pause of 5 s since.
+                val allowed = 1 + (System.nanoTime() - from) / 5_000_000_000
+                withClue("so often was each taken: $times") { times.all { n -> n <= allowed } shouldBe true }
                 gate.countDown()
-                it.sealed(second).text("status") shouldBe "done"
+                others.forEach { run -> it.sealed(run).text("status") shouldBe "done" }
             }
         }
 
