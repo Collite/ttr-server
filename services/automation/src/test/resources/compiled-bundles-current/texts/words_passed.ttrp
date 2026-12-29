@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// One value of a set goes into a workflow that has no step, and the run ends right after it.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow words_passed {
+    request: block_asked
+    result:  words_given
+
+    block := call read_order_block(block_id: request.block)
+    said  := do pass_words(kind: block.block_type, note: block.remark)
+    return { kind: said.kind, note: said.note }
+}

@@ -428,6 +428,16 @@ class SingleRecipeSpec :
                 b.sealed(ofWorkflow)
                 val (_, there) = b.why(door, ofWorkflow, """{"line_id": 2}""", "verdict")
                 there.getValue("explain") shouldBe why.getValue("explain")
+                // One step deeper: the decision is in the workflow that the asked one runs.
+                val inside =
+                    b.rig.runs
+                        .request(caller, """{"workflow": "line_inside", "requestId": "three", "key": {"line": 2}}""")
+                        .id
+                b.sealed(inside)
+                b.why(door, inside, """{"line_id": 2}""", "seen/verdict").let { (status, deeper) ->
+                    status to deeper["explain"] shouldBe ("200" to why.getValue("explain"))
+                }
+                b.why(door, inside, """{"line_id": 2}""", "seen").first shouldBe "404 step_unknown"
             }
         }
 
@@ -596,6 +606,7 @@ private val WORLD =
     """
     def grant { who: role.order_desk, recipe: *, as: caller }
     def grant { who: role.order_desk, workflow: decide_line, as: caller }
+    def grant { who: role.order_desk, workflow: line_inside, as: caller }
     def grant { who: role.order_desk, workflow: decide_state, as: caller }
     def deployment states { workflow: decide_state, run_as: caller }
     def deployment state { recipe: still_blocked, run_as: caller }
@@ -604,4 +615,5 @@ private val WORLD =
     def deployment notices { recipe: notify_block, run_as: caller }
     def deployment before { recipe: block_before, run_as: caller }
     def deployment line { workflow: decide_line, run_as: caller }
+    def deployment inside { workflow: line_inside, run_as: caller }
     """

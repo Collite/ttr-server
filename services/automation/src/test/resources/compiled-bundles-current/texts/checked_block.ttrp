@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// Fails by its text, or runs another workflow, which is not given the note.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow checked_block {
+    request: words_asked
+    result:  words_given
+
+    if request.block < 0 { fail "no block has a number below zero" }
+    said := do block_words(block: request.block)
+    return { kind: said.kind, note: request.note }
+}

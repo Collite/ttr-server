@@ -63,7 +63,7 @@ class QueryCall(
     private val door: Door,
     /** `<world>/<storage>` of every route the door has. */
     private val routes: Set<String>,
-    private val staging: StagingStore,
+    internal val staging: StagingStore,
     private val maxRows: Int,
 ) {
     /** [inputs] have the names of the operation's request. */
@@ -71,12 +71,13 @@ class QueryCall(
         bundle: Bundle,
         operation: AutomationOperation,
         step: WorkflowStep,
+        /** Where the step stands in the run. */
+        path: String,
         scope: CallScope,
         inputs: Map<String, BoundValue>,
         attempt: Int,
         rest: Duration,
     ): Sent {
-        val path = checkNotNull(step.path)
         return try {
             inputs.forEach { (name, value) -> exactAtDoor(name, value) }
             val query = ModelQueries.named(bundle, checkNotNull(operation.query) { "it names no query" })
@@ -97,7 +98,7 @@ class QueryCall(
                         ),
                     )
                 }
-            Sent.Final(staged(step, scope.run, attempt, answer))
+            Sent.Final(staged(step, path, scope.run, attempt, answer))
         } catch (e: ValueException) {
             failed("the step $path: ${e.message}", e.code)
         } catch (e: StagingRefused) {
@@ -132,6 +133,7 @@ class QueryCall(
 
     private fun staged(
         step: WorkflowStep,
+        path: String,
         run: UUID,
         attempt: Int,
         answer: QueryAnswer,
@@ -142,7 +144,7 @@ class QueryCall(
                 FailureCode.OWN,
             )
         }
-        val set = StagedSets.stage(staging, step, run, attempt, answer.table)
+        val set = StagedSets.stage(staging, step, run, path, attempt, answer.table)
         return StepAnswer.Done(set, JsonObject(mapOf("rows" to set.getValue("rows"))))
     }
 

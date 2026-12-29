@@ -14,12 +14,12 @@ import org.tatrman.automation.runner.BoundValue
 import java.sql.Connection
 import java.util.UUID
 
-/** What the service can carry out: `let`, `if` and `switch` over single values, and the ends of a workflow. */
+/** What the service can carry out: `let`, `if` and `switch` over single values, a `do`, and the ends of a workflow. */
 object ValuePerformers : Performers {
     override fun of(kind: String): Performer =
         when (kind) {
-            WorkflowStep.LET -> Performer { piece, s, call -> perform(piece, s, call) { let(s, it) } }
-            in WorkflowStep.BRANCHING -> Performer { piece, s, call -> perform(piece, s, call) { branch(s, it) } }
+            WorkflowStep.LET -> Performer { place, s, call -> perform(place, s, call) { let(s, it) } }
+            in WorkflowStep.BRANCHING -> Performer { place, s, call -> perform(place, s, call) { branch(s, it) } }
             else -> NotBuilt.of(kind)
         }
 
@@ -27,10 +27,8 @@ object ValuePerformers : Performers {
         piece: LoadedPiece,
         step: WorkflowStep,
     ): String? {
-        if (step.kind != WorkflowStep.LET && step.kind !in WorkflowStep.BRANCHING + WorkflowStep.ENDS) {
-            return NotBuilt.lacks(piece, step)
-        }
-        return unreadable(piece, step)
+        val own = step.kind in WorkflowStep.BRANCHING + WorkflowStep.ENDS + WorkflowStep.LET + WorkflowStep.DO
+        return if (own) unreadable(piece, step) else NotBuilt.lacks(piece, step)
     }
 
     /** What the step reads and no step can be given yet; null when there is nothing. */
@@ -41,36 +39,28 @@ object ValuePerformers : Performers {
         step.input
             ?.values
             ?.firstOrNull { it.set }
-            ?.let { return "it reads the set ${it.ref}, and no step reads a set yet" }
+            ?.let { return "it reads the set ${it.ref} as a whole, and a step can only read one value of a set yet" }
         val references =
             step.input
                 ?.values
                 ?.map { it.ref }
                 .orEmpty() + step.value?.values.orEmpty() + step.key?.values.orEmpty()
-        return references.map { Reference(piece, it) }.firstNotNullOfOrNull {
-            when {
-                it.ofSet -> "it reads ${it.text} from a set, and no step reads a set yet"
-                it.type == null -> "it reads ${it.text}, which the manifest does not declare as a single value"
-                else -> null
-            }
+        return references.map { Reference(piece, it) }.firstOrNull { it.type == null }?.let {
+            "it reads ${it.text}, which the manifest does not declare as a single value"
         }
     }
 
     /** The answer, and for the protocol the inputs and the value, as far as it came. */
     private fun perform(
-        piece: LoadedPiece,
+        place: Place,
         step: WorkflowStep,
         call: StepCall,
         output: (JsonElement) -> JsonObject,
     ): StepAnswer {
         var inputs: Map<String, JsonElement> = emptyMap()
         return try {
-            // What "request" names inside a called workflow is not the request of the run.
-            if ('/' in call.path) {
-                throw ValueException("a step of a called workflow cannot read values yet", FailureCode.OWN)
-            }
-            val references = step.input.orEmpty().mapValues { (_, input) -> Reference(piece, input.ref) }
-            val values = RunValues.read(EngineInternals.connection(), call.run, references.values)
+            val references = step.input.orEmpty().mapValues { (_, input) -> Reference(place.piece, input.ref) }
+            val values = RunValues.read(EngineInternals.connection(), call.run, place, references.values)
             inputs = references.mapValues { (_, reference) -> values.getValue(reference) }
             val bound = references.mapValues { (name, reference) -> bound(reference, inputs.getValue(name)) }
             val value =
@@ -140,13 +130,13 @@ internal object Returns {
     fun of(
         c: Connection,
         run: UUID,
-        piece: LoadedPiece,
+        place: Place,
         step: WorkflowStep,
     ): JsonObject {
-        val references = step.value.orEmpty().mapValues { (_, text) -> Reference(piece, text) }
-        val values = RunValues.read(c, run, references.values)
+        val references = step.value.orEmpty().mapValues { (_, text) -> Reference(place.piece, text) }
+        val values = RunValues.read(c, run, place, references.values)
         val returned = JsonObject(references.mapValues { (_, reference) -> values.getValue(reference) })
-        val result = checkNotNull(piece.manifest.workflow).result
+        val result = checkNotNull(place.piece.manifest.workflow).result
         val missing =
             RequestKey.required(result).filter { (returned[it] ?: JsonNull) == JsonNull }
         if (missing.isNotEmpty()) {

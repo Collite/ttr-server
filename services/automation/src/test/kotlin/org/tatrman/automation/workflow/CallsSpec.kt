@@ -119,7 +119,7 @@ class CallsSpec :
                 "a call of the operation gone (unknown) cannot be made yet"
             lacks { it.replace("\"write\": false", "\"write\": true") } shouldBe "a query that writes cannot be made"
             lacks { it.replaceFirst("\"set\": false", "\"set\": true") } shouldBe
-                "it reads the set request.order, and no step reads a set yet"
+                "it reads the set request.order as a whole, and a step can only read one value of a set yet"
         }
 
         "a call of a procedure that writes can be made; each other call says what is missing" {
@@ -237,7 +237,8 @@ class CallsSpec :
             lacks("decide_typed", bundle = WorkflowBundles.load(templated), typist = typist) shouldBe
                 "the recipe release_comment_block asks an LLM for an answer from a list of templates, " +
                 "and none can be read yet"
-            lacks("decide_given") shouldBe "the recipe missing_given is given a set, and no step reads a set yet"
+            lacks("decide_given") shouldBe
+                "the recipe missing_given is given a set as a whole, and a step can only read one value of a set yet"
             lacks("decide_state", decides = false) shouldBe "nothing says where its verdicts go"
             val table = VerdictTable(NoDoor, { _, _ -> true }, emptySet(), 1)
             val older =
