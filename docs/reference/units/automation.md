@@ -809,6 +809,8 @@ A decision holds all its rows in memory, so each replica makes one large decisio
   time goes on. The waiting ones get the place in the order in which they first asked. A cancel ends such a run at its next offer, about
   seven seconds later. With several replicas, a free one takes a decision that a busy one gave back only after 5 to 20 seconds, because
   the busy one often takes it again first and gives it back once more.
+- **What else takes the place.** A question "[why not](#why-not)" and a [golden case](#a-run-as-a-golden-case), when they load more than 1 MiB of
+  kept rows. They get it only when it is free and nobody waits for it; otherwise they are answered `503 why_busy`.
 - **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come.
   A number or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more.
   What an LLM was asked and has answered counts as well. A decision over that fails and is not tried again, and the message names the
@@ -1050,8 +1052,8 @@ decision that was made, and not one on the data of today.
 | `404 step_unknown` | the run has no decision at this path |
 | `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer. The role is asked first; a run that has not ended does not expire |
-| `503 why_busy` | the replica answers another such question at this moment; `Retry-After` says when to ask again |
-| `409 inputs_not_kept` | the rows were not kept: they were larger than `staging.maxOutputBytes`, or by a key more than 500,000 values, the staging store did not take them, or the decision had no key and was made by a version that did not keep them. So it is too for a decision that read nothing: its key had no value, or the step was held, by the deadline, a cancel or the pause, before it began |
+| `503 why_busy` | the replica answers another such question at this moment, or [a golden case](#a-run-as-a-golden-case); or the rows are more than 1 MiB as they are stored, and the [place of a large decision](#large-decisions) is taken. `Retry-After` says when to ask again; a large decision can take minutes |
+| `409 inputs_not_kept` | the rows were not kept: they were larger than `staging.maxOutputBytes`, or by a key more than 500,000 values; the staging store did not take them, or the service had no memory left to write them; or the decision had no key and was made by a version that did not keep them. So it is too for a decision that read nothing: its key had no value, or the step was held, by the deadline, a cancel or the pause, before it began |
 | `410 staging-released` | the decision had no key, and its rows [are no longer there](#how-long-staged-rows-are-kept) |
 | `503 connector-unavailable` | the decision had no key, and the staging store cannot be reached. The rows may still be there: ask again, after `Retry-After` |
 
@@ -1064,10 +1066,12 @@ check the same piece again without a database:
 {
   "piece": {"kind": "workflow", "name": "try_block", "fingerprint": "sha256:…"},
   "request": {"requestId": "7f3a", "workflow": "try_block", "key": {"block": 7}, "dryRun": true},
+  "asOf": "2026-03-02T09:15:00.123456Z",
   "responses": {
     "blocks": {"rows": [{"block_id": 7, "block_type": "payment"}]},
     "verdict": {"reads": {"p_4f798033": [{"block_id": 7, "order_number": 10, "state": "active"}]}},
-    "release": {"outcome": null}
+    "release": {"outcome": null},
+    "lines": {"reads": {"p_5b1c2f0a": [{"line_id": 1, "quantity": 5}]}, "afterSkippedWrite": true}
   },
   "result": {
     "status": "done", "returned": {"route": "active", "because": "the block is active"},
@@ -1081,15 +1085,23 @@ check the same piece again without a database:
 - **`responses`** has an entry for each step that asked somebody: a `call` that read has its `rows`; a `decide` has the rows of each part it
   `reads`; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
   A step that only computes has none. A row has its values by the names of the columns, each written as in the protocol.
+  Rows that were read after a write was skipped have `"afterSkippedWrite": true` beside them: with the write done they might have been others.
+- **`asOf`** is when the run started. Its decisions took this as the time, and a check of the case has to do so too.
 - **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects. A run that failed because its
   candidates were refused, or because there was none, has a case too.
-- **Who reads it.** Who may read the run, and of [a trial](#a-trial-on-a-preview) its person alone. **It holds live data**: where it is kept, and who
-  reads it there, is up to whoever keeps it.
+- **A run that was stopped has none**: one that was cancelled, ran out of its time or was ended by the pause. A case holds what the
+  piece decides.
+- **Who reads it.** Who may ask [why not](#why-not): a caller with a role in `ops.roles`, and of [a trial](#a-trial-on-a-preview) also its person, with
+  their token. The client that made the request reads the result and not the case, which has rows as the deployment's identity read
+  them. **It holds live data**: where it is kept, and who reads it there, is up to whoever keeps it.
+- **One at a time.** A replica makes one case or answers one "why not" at a time, and needs the place of a large decision too when the
+  rows of the run are together more than 1 MiB as they are stored.
 
 | Status, code | When |
 |---|---|
-| `404 request_unknown` | the run is not this client's, or nobody has made it |
-| `409 case_not_available` | the run has not ended, was not a dry one, or is a [direct call](#a-direct-call); a step of it has no answer, because it failed or was not performed; a decision of it [asked an LLM](#what-an-llm-is-asked), whose answers a case does not have yet; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
+| `403 identity`, `404 request_unknown` | as for [why not](#why-not) |
+| `503 why_busy` | another case is made or another question answered at this moment, or the place of a large decision is taken; with `Retry-After` |
+| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or was cancelled, ran out of its time or was ended by the pause; a step of it has no answer, because it failed or was not performed; a decision of it [asked an LLM](#what-an-llm-is-asked), whose answers a case does not have yet; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
 | `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not) |
 | `410 staging-released` | what a step read [is no longer there](#how-long-staged-rows-are-kept) |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer |

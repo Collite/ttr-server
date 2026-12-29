@@ -397,7 +397,8 @@ class TrialRunsSpec :
                     .cancel(chat, RunRef.ByRun("$run"), old)
                     .cancelled shouldBe true
                 val trial = a.ask(WRITES, KEY, id = "two")
-                val why = WhyNot(a.rig.db, a.bundles::bundle, unused(), Duration.ofSeconds(20), nowhere)
+                val why =
+                    WhyNot(a.rig.db, a.bundles::bundle, unused(), Duration.ofSeconds(20), nowhere, KeptRows { null })
                 val own = PreviewPerson(TestRealm.ISSUER, "sub-maya")
                 listOf(
                     why.isTrialOf(trial, "chat", own),

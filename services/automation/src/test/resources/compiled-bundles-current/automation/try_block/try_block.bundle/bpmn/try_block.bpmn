@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <definitions targetNamespace="http://tatrman.org/ttr-w" xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <process camunda:historyTimeToLive="P30D" id="wf_try_block_d5dfeb4bd8b2" isExecutable="true">
+  <process camunda:historyTimeToLive="P30D" id="wf_try_block_3d24e0fdd17f" isExecutable="true">
     <startEvent id="ttr_begin" />
     <sequenceFlow id="ttr_f_begin" sourceRef="ttr_begin" targetRef="ttr_steps" />
     <subProcess id="ttr_steps">
@@ -30,25 +30,10 @@
       <sequenceFlow id="verdict__gate_end" sourceRef="verdict__gate" targetRef="ttr_end">
         <conditionExpression xsi:type="tFormalExpression">${ttr_verdict_outcome == 'end'}</conditionExpression>
       </sequenceFlow>
-      <sequenceFlow id="verdict__gate_ok" sourceRef="verdict__gate" targetRef="lines" />
+      <sequenceFlow id="verdict__gate_ok" sourceRef="verdict__gate" targetRef="release" />
       <endEvent id="verdict__failed">
         <extensionElements>
           <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'verdict')}" />
-        </extensionElements>
-      </endEvent>
-      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="lines" />
-      <sequenceFlow id="lines__gate_in" sourceRef="lines" targetRef="lines__gate" />
-      <exclusiveGateway default="lines__gate_ok" id="lines__gate" />
-      <sequenceFlow id="lines__gate_failed" sourceRef="lines__gate" targetRef="lines__failed">
-        <conditionExpression xsi:type="tFormalExpression">${ttr_lines_outcome == 'failed'}</conditionExpression>
-      </sequenceFlow>
-      <sequenceFlow id="lines__gate_end" sourceRef="lines__gate" targetRef="ttr_end">
-        <conditionExpression xsi:type="tFormalExpression">${ttr_lines_outcome == 'end'}</conditionExpression>
-      </sequenceFlow>
-      <sequenceFlow id="lines__gate_ok" sourceRef="lines__gate" targetRef="release" />
-      <endEvent id="lines__failed">
-        <extensionElements>
-          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'lines')}" />
         </extensionElements>
       </endEvent>
       <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="release" />
@@ -60,10 +45,25 @@
       <sequenceFlow id="release__gate_end" sourceRef="release__gate" targetRef="ttr_end">
         <conditionExpression xsi:type="tFormalExpression">${ttr_release_outcome == 'end'}</conditionExpression>
       </sequenceFlow>
-      <sequenceFlow id="release__gate_ok" sourceRef="release__gate" targetRef="said" />
+      <sequenceFlow id="release__gate_ok" sourceRef="release__gate" targetRef="lines" />
       <endEvent id="release__failed">
         <extensionElements>
           <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'release')}" />
+        </extensionElements>
+      </endEvent>
+      <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="lines" />
+      <sequenceFlow id="lines__gate_in" sourceRef="lines" targetRef="lines__gate" />
+      <exclusiveGateway default="lines__gate_ok" id="lines__gate" />
+      <sequenceFlow id="lines__gate_failed" sourceRef="lines__gate" targetRef="lines__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_lines_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="lines__gate_end" sourceRef="lines__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_lines_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="lines__gate_ok" sourceRef="lines__gate" targetRef="said" />
+      <endEvent id="lines__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'lines')}" />
         </extensionElements>
       </endEvent>
       <serviceTask camunda:asyncBefore="true" camunda:delegateExpression="${ttrStep}" id="said" />

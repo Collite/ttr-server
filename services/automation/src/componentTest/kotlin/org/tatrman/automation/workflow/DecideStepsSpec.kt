@@ -241,6 +241,7 @@ class DecideStepsSpec :
                         Decisions(door, 1_000, 1_000_000),
                         Duration.ofSeconds(20),
                         staging,
+                        KeptRows { null },
                     )
                 // Of a key without a value nothing was read, so there are no rows to explain it from.
                 val told = mapOf("9" to "candidate_unknown", "null" to "inputs_not_kept")

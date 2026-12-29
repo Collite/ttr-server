@@ -138,6 +138,22 @@ class BatchInputsSpec :
             }
         }
 
+        "a memory that runs out while they are kept ends nothing" {
+            val parts = mapOf("p" to Table(listOf(ManifestColumn("id", "int")), listOf(listOf(1L))))
+            for (put in listOf(
+                { throw OutOfMemoryError("Java heap space") },
+                { throw IOException("the client broke", OutOfMemoryError("Java heap space")) },
+            )) {
+                val said = BatchInputs(parts, 1_000).stage(stored(put), ref(), long)
+                said.getValue("notKept") shouldBe JsonPrimitive(true)
+                said.text("why") shouldBe "the service had no memory left for them"
+            }
+            // Also while their text is made, before the store is asked.
+            val broken = Table(listOf(ManifestColumn("id", "int")), Breaking())
+            val said = BatchInputs(mapOf("p" to broken), 1_000).stage(stored { error("not reached") }, ref(), long)
+            said.text("why") shouldBe "the service had no memory left for them"
+        }
+
         "rows with a value that no text has are not kept, and that fails nothing" {
             val parts = mapOf("p" to Table(listOf(ManifestColumn("id", "int")), listOf(listOf(5))))
             val said = BatchInputs(parts, 1_000).stage(staging, ref(), long)
@@ -269,3 +285,12 @@ class BatchInputsSpec :
 private const val HOST = "store.internal"
 
 private fun JsonObject.text(name: String) = (getValue(name) as JsonPrimitive).content
+
+/** One row that is there to be counted, and for which there is no memory when it is written. */
+private class Breaking : AbstractList<List<Any?>>() {
+    private var reads = 0
+    override val size = 1
+
+    override fun get(index: Int): List<Any?> =
+        if (reads++ == 0) listOf(1L) else throw OutOfMemoryError("Java heap space")
+}

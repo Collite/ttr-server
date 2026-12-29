@@ -7,26 +7,26 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.tatrman.automation.identity.caller
 import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.workflow.RunCases
-import org.tatrman.automation.workflow.RunRef
-import org.tatrman.automation.workflow.WorkflowRuns
 
-/** A dry run as a golden case, for who may read the run ([requestRoutes]) and as long as its protocol is answered. */
+/**
+ * A dry run as a golden case. It holds the rows that the run was given, so it is for [readers] and not for who made the
+ * request. It is answered as long as the protocol is.
+ */
 fun Route.caseRoutes(
-    runs: WorkflowRuns,
     cases: RunCases,
     protocol: ProtocolRecorder,
+    readers: DecisionReaders,
 ) {
-    get("/automation/requests/{runId}/case") {
-        val caller = call.caller()
-        val ref = RunRef.ByRun(call.parameters["runId"].orEmpty())
-        val run = withContext(Dispatchers.IO) { runs.read(caller, ref, call.onBehalfOf()).id }
+    get("/automation/requests/{id}/case") {
+        val run = call.runId()
+        readers.require(call, run, cases::isTrialOf)
         if (protocol.isGetExpired(run)) {
             throw AutomationException(ErrorCode.PROTOCOL_EXPIRED, "the protocol is outside the historical read window")
         }
+        val case = withContext(Dispatchers.IO) { cases.of(run) } ?: throw protocolNotAvailable()
         // As text: the JSON plugin would pass the decimals through Double.
-        call.respondText(withContext(Dispatchers.IO) { cases.of(run) }, ContentType.Application.Json)
+        call.respondText(case, ContentType.Application.Json)
     }
 }

@@ -925,7 +925,7 @@ class AdmissionSpec :
                     .call()
             }
             WorkflowBundles.load(dir).approveAll()
-            started("""automation.bundle.git.url = "${dir.toUri()}"""") {
+            started("automation.bundle.git.url = \"${dir.toUri()}\"\nautomation.ops.roles = [\"$OPS\"]") {
                 withTimeout(30_000) {
                     while (rows("SELECT 1 FROM automation.served_bundles") { it.getInt(1) }.isEmpty()) delay(50)
                 }
@@ -959,11 +959,16 @@ class AdmissionSpec :
                         ),
                     )
 
-                // Only a dry run is a golden case.
-                client.get("$place/case") { bearerAuth(plain.token) }.code() shouldBe "case_not_available"
+                // Only a dry run is a golden case. This deployment's runs all are dry, and that one's are not.
+                val wet = ask(plain.copy(workflow = "answer_only", key = TEXTS, id = "r-wet")).headers["Location"]!!
+                sealed(wet)
+                val operator = realm.person("olga", listOf(OPS))
+                client.get("$wet/case") { bearerAuth(operator) }.code() shouldBe "case_not_available"
+                // Who made the request reads its result, and not its case.
+                client.get("$place/case") { bearerAuth(plain.token) }.code() shouldBe "identity"
                 val dry = ask(values.copy(id = "r-dry", more = """, "dryRun": true""")).headers["Location"]!!
                 val end = sealed(dry)
-                val case = client.get("$dry/case") { bearerAuth(plain.token) }
+                val case = client.get("$dry/case") { bearerAuth(operator) }
                 withClue(case.bodyAsText()) {
                     case.status.value shouldBe 200
                     case
@@ -1142,6 +1147,7 @@ class AdmissionSpec :
 /** How many statements wait for the table of the runs. */
 private const val WAITING =
     "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'automation.runs'::regclass"
+private const val OPS = "hartland-ops"
 private const val TEXTS = """{"outcome": "a", "message": "b"}"""
 private const val ORDER = """{"order": 1}"""
 private val NOT_A_PERSON = JsonObject(mapOf("reason" to JsonPrimitive("not_a_person")))

@@ -24,6 +24,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.MutableClock
+import org.tatrman.automation.api.DecisionReaders
 import org.tatrman.automation.api.ON_BEHALF_OF
 import org.tatrman.automation.api.caseRoutes
 import org.tatrman.automation.api.installAutomationErrors
@@ -52,6 +53,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -67,6 +69,7 @@ class RunCaseSpec :
             CallerVerifier(JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), issuer = TestRealm.ISSUER))
         val chat = checkNotNull(Caller.of(realm.service("chat", listOf(DESK))))
         val maya = realm.person("maya", listOf(DESK, Changes.REFRESHER))
+        val operator = realm.person("olga", listOf(OPS))
 
         lateinit var dir: Path
         lateinit var staging: StagingStore
@@ -90,10 +93,11 @@ class RunCaseSpec :
 
         fun served(
             parts: PartsDoor = parts(),
+            keep: Long = 1_000_000,
             block: (BundleReplica) -> Unit,
         ) {
             val door = Answering(parts)
-            val decide = DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60))
+            val decide = DecideStep(Decisions(door, 1_000, keep), staging, Duration.ofSeconds(60))
             val performers =
                 ServicePerformers(
                     QueryCall(door, setOf("hero/erp"), staging, 100),
@@ -135,12 +139,13 @@ class RunCaseSpec :
         val clock = MutableClock(Instant.now())
         beforeEach { clock.now = Instant.now() }
 
-        /** The status with the code, the body and the `Retry-After`. */
+        /** The status with the code, the body and the `Retry-After`; an operator asks unless it is somebody else. */
         fun BundleReplica.case(
             run: Any,
-            token: String = chat.token,
+            token: String = operator,
             user: String? = null,
             most: Long = 1_000_000,
+            rows: KeptRows = KeptRows { null },
         ): Triple<String, String, String?> {
             lateinit var answer: Triple<String, String, String?>
             testApplication {
@@ -155,7 +160,10 @@ class RunCaseSpec :
                     routing {
                         authenticate(
                             AUTOMATION_AUTH,
-                        ) { caseRoutes(rig.runs, RunCases(rig.db, staging, most), protocol) }
+                        ) {
+                            val readers = DecisionReaders(setOf(OPS), verifier)
+                            caseRoutes(RunCases(rig.db, staging, most, rows), protocol, readers)
+                        }
                     }
                 }
                 val got =
@@ -186,7 +194,7 @@ class RunCaseSpec :
                 val case = json(text)
                 withClue(text) {
                     status shouldBe "200"
-                    case.jsonObject.keys shouldBe setOf("piece", "request", "responses", "result")
+                    case.jsonObject.keys shouldBe setOf("piece", "request", "asOf", "responses", "result")
                     case.at("piece") shouldBe
                         json(
                             """{"kind": "workflow", "name": "try_block", "fingerprint": "${
@@ -198,7 +206,18 @@ class RunCaseSpec :
                             """{"requestId": "one", "workflow": "try_block", "key": {"block": 7}, "origin": "a spec",
                                 "dryRun": true}""",
                         )
-                    case.at("responses").jsonObject.keys shouldBe setOf("blocks", "verdict", "lines", "release")
+                    // As the decisions had it.
+                    val started =
+                        b.rig
+                            .rows("SELECT started_at FROM automation.runs WHERE id = ?", run) {
+                                it.getObject(1, OffsetDateTime::class.java).toInstant()
+                            }.single()
+                    case.at("asOf") shouldBe json("\"$started\"")
+                    b.rig
+                        .protocol(run)
+                        .mapNotNull { it["asOf"] }
+                        .distinct() shouldBe listOf(case.at("asOf"))
+                    case.at("responses").jsonObject.keys shouldBe setOf("blocks", "verdict", "release", "lines")
                     case.at("responses", "blocks") shouldBe
                         json(
                             """{"rows": [{"block_id": 1, "block_type": "payment"},
@@ -220,6 +239,13 @@ class RunCaseSpec :
                             json("""[{"line_id": 1, "low": 6, "high": 9}]"""),
                         )
                     case.at("responses", "release") shouldBe json("""{"outcome": null}""")
+                    // The write before it was not sent.
+                    case.at("responses", "lines", "afterSkippedWrite") shouldBe json("true")
+                    listOf(
+                        "blocks",
+                        "verdict",
+                    ).map { "afterSkippedWrite" in case.at("responses", it).jsonObject } shouldBe
+                        listOf(false, false)
                     case.at("result").jsonObject.keys shouldBe
                         setOf("status", "returned", "decisions", "refused", "effects", "failure")
                     case.at("result").jsonObject.forEach { (name, value) -> value shouldBe sealed.getValue(name) }
@@ -309,6 +335,84 @@ class RunCaseSpec :
             }
         }
 
+        "a run that was cancelled, ran out of its time or was paused has no case, although its rows are there" {
+            val parts = parts()
+            served(parts) { b ->
+                for (key in listOf("""{"block_id": 7}""", "{}")) {
+                    for ((how, stop) in mapOf<String, (UUID) -> Unit>(
+                        "was cancelled" to { b.rig.runs.cancel(chat, RunRef.ByRun("$it")) },
+                        "ran out of its time" to { b.rig.expire(it) },
+                    )) {
+                        val at = CountDownLatch(1)
+                        val go = CountDownLatch(1)
+                        parts.onRead = {
+                            at.countDown()
+                            go.await(30, TimeUnit.SECONDS)
+                        }
+                        val run = b.ask(STATE, key, id = "$how $key".filter { it.isLetterOrDigit() })
+                        try {
+                            at.await(30, TimeUnit.SECONDS) shouldBe true
+                            stop(run)
+                        } finally {
+                            go.countDown()
+                        }
+                        val failure = b.sealed(run).getValue("failure").jsonObject
+                        withClue("$how $key: $failure") {
+                            // The step itself has its answer: only the run's end tells.
+                            b.rig.journal(run).single() shouldContain " ok "
+                            val (status, text) = b.case(run)
+                            status shouldBe "409 case_not_available"
+                            text shouldContain how
+                        }
+                    }
+                }
+                parts.onRead = {}
+                val paused = b.done(STATE, """{"block_id": 7}""", id = "paused")
+                b.case(paused).first shouldBe "200"
+                b.rig.execute(
+                    "UPDATE automation.runs SET result = jsonb_set(result, '{failure}', " +
+                        "'{\"step\": null, \"kind\": \"paused\", \"message\": \"paused\"}') WHERE id = ?",
+                    paused,
+                )
+                b.case(paused).let { (status, text) ->
+                    status shouldBe "409 case_not_available"
+                    text shouldContain "the pause"
+                }
+            }
+        }
+
+        "one case is made at a time, and one over many rows needs the place of a large evaluation too" {
+            val long = "x".repeat(600_000)
+            val door =
+                PartsDoor(BLOCKS to listOf(listOf(7L, 10L, long + long), listOf(8L, 20L, "active")))
+            served(door, keep = 4_000_000) { b ->
+                val few = b.done(STATE, """{"block_id": 8}""", id = "few")
+                val asked = mutableListOf<String>()
+                var closed = 0
+                val rows =
+                    KeptRows {
+                        asked += it
+                        AutoCloseable { closed++ }
+                    }
+                b.case(few, rows = rows).first shouldBe "200"
+                asked shouldBe emptyList()
+                for ((id, key) in listOf("key" to """{"block_id": 7}""", "all" to "{}")) {
+                    val run = b.done(STATE, key, id = id)
+                    b.case(run, most = 4_000_000).let { (status, _, again) ->
+                        status to again shouldBe ("503 why_busy" to "1")
+                    }
+                    b.case(run, most = 4_000_000, rows = rows).first shouldBe "200"
+                    asked.last() shouldContain "$run"
+                }
+                asked.size to closed shouldBe (2 to 2)
+                // While somebody has a question of that kind, nobody else gets an answer.
+                rows.alone { b.case(few, rows = rows) }.let { (status, _, again) ->
+                    status to again shouldBe ("503 why_busy" to "1")
+                }
+                b.case(few, rows = rows).first shouldBe "200"
+            }
+        }
+
         "a case larger than a staged output may be is told by its size, which is that of its text" {
             served { b ->
                 val run = b.done()
@@ -377,14 +481,28 @@ class RunCaseSpec :
             }
         }
 
-        "a case is for who may read the run: another client has none, and a trial's is its person's alone" {
+        "a case is for who may ask why: an operator, and of a trial its person, but not the client that asked" {
             served { b ->
                 val run = b.done()
                 val shy = realm.service("shy", listOf(DESK))
                 val unknown = "404 request_unknown"
-                b.case(run, token = shy).first shouldBe unknown
-                b.case(UUID.randomUUID()).first shouldBe unknown
-                b.case("nothing").first shouldBe unknown
+                val refused = "403 identity"
+                b.case(run).first shouldBe "200"
+                // The same for a run that is not there, and for one without any rows.
+                for (token in listOf(chat.token, shy, maya)) {
+                    listOf(run, UUID.randomUUID())
+                        .map {
+                            b.case(it, token = token).let { (a, text) ->
+                                a to text
+                            }
+                        }.toSet()
+                        .let {
+                            it.single().first shouldBe refused
+                        }
+                }
+                b.case(run, token = chat.token, user = maya).first shouldBe unknown
+                b.case(UUID.randomUUID()).first shouldBe refused
+                b.case("nothing").first shouldBe "400 bad-request"
                 runBlocking { b.bundles.refresh(SLOT, checkNotNull(Caller.of(maya))) }
                 val trial = b.ask(more = """$DRY, "slot": "$SLOT"""", id = "trial", user = maya)
                 await("the trial is sealed") {
@@ -392,10 +510,12 @@ class RunCaseSpec :
                         .read(chat, RunRef.ByRun("$trial"), maya)
                         .result
                 }
-                b.case(trial).first shouldBe unknown
-                b.case(trial, user = realm.person("karel", listOf(DESK))).first shouldBe unknown
-                val (status, text) = b.case(trial, user = maya)
+                b.case(trial, token = chat.token).first shouldBe refused
+                b.case(trial, token = shy, user = maya).first shouldBe unknown
+                b.case(trial, token = chat.token, user = realm.person("karel", listOf(DESK))).first shouldBe unknown
+                val (status, text) = b.case(trial, token = chat.token, user = maya)
                 status shouldBe "200"
+                b.case(trial).second shouldBe text
                 json(text).at("request") shouldBe
                     json(
                         """{"requestId": "trial", "workflow": "try_block", "key": {"block": 7}, "slot": "$SLOT",
@@ -427,6 +547,8 @@ private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 /** Stands for what the installation has set up, and no caller may read. */
 private const val HOST = "store.internal"
 private const val DESK = "hartland-order-desk"
+private const val OPS = "hartland-ops"
+private val BLOCKS = listOf("block_id", "order_number", "state")
 private const val SLOT = "model/maya/1"
 private const val DRY = """, "dryRun": true"""
 private const val TRY = """"workflow": "try_block""""

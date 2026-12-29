@@ -66,8 +66,8 @@ internal class LargePlace(
 ) {
     private val small = HashSet<Evaluated>()
 
-    /** Who has the place; null when it is free. */
-    private var holder: Holder? = null
+    /** Who has the place, in words for the log; null when it is free. */
+    private var holder: String? = null
 
     /** Each with the time it last asked, in the order of the first asking. */
     private val waiting = LinkedHashMap<String, Long>()
@@ -90,12 +90,15 @@ internal class LargePlace(
     ): Turn {
         val asked =
             synchronized(this) {
-                // One that does not ask any more has another end; the others must not wait for it.
-                waiting.values.removeIf { now() - it > pause.toNanos() * PAUSES_TO_BE_GONE }
+                forget()
                 val free = holder == null && (woken == job || waiting.isEmpty() || waiting.keys.first() == job)
                 when {
                     what in small -> Asked(Turn(what, holds = false))
-                    free -> Asked(Turn(what, holds = true)).also { holder = Holder(what.recipe, run) }
+                    free ->
+                        Asked(Turn(what, holds = true)).also {
+                            holder =
+                                "the large one of the recipe ${what.recipe} in the run $run"
+                        }
                     else -> Asked(null, waiting.put(job, now()) == null, waiting.size, holder)
                 }.also {
                     if (it.turn != null) {
@@ -116,14 +119,38 @@ internal class LargePlace(
                 "the decision of the recipe {} in the run {} waits for {}; {} wait(s)",
                 what.recipe,
                 run,
-                asked.holder?.let { "the large one of the recipe ${it.recipe} in the run ${it.run}" }
-                    ?: "those before it",
+                asked.holder ?: "those before it",
                 asked.waiting,
             )
         }
         synchronized(this) { leaving += job }
         throw PlaceTaken("the recipe ${what.recipe} waits for the place of a large evaluation")
     }
+
+    /**
+     * The place for [what] a request asks, which has no job and so nothing that could wait: null when it is taken, and
+     * when a job waits for it. It leaves nothing behind, and says nothing of any recipe's size. Closed, more than once
+     * does no harm, it offers the place to the first job.
+     */
+    fun tryEnter(what: String): AutoCloseable? {
+        synchronized(this) {
+            forget()
+            if (holder != null || waiting.isNotEmpty()) return null
+            holder = what
+        }
+        var holds = true
+        return AutoCloseable {
+            synchronized(this) {
+                if (!holds) return@AutoCloseable
+                holds = false
+                holder = null
+            }
+            passOn()
+        }
+    }
+
+    /** One that does not ask any more has another end; the others must not wait for it. */
+    private fun forget() = waiting.values.removeIf { now() - it > pause.toNanos() * PAUSES_TO_BE_GONE }
 
     /** The engine has finished with [job], whatever its end. */
     fun left(job: String) {
@@ -138,12 +165,7 @@ internal class LargePlace(
         val turn: Turn?,
         val first: Boolean = false,
         val waiting: Int = 0,
-        val holder: Holder? = null,
-    )
-
-    private class Holder(
-        val recipe: String,
-        val run: UUID,
+        val holder: String? = null,
     )
 
     /** Offers the first job that can be offered. When none can, each comes again by itself after its pause. */

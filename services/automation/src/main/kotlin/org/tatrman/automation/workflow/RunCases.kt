@@ -7,43 +7,65 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
+import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.journal.Cause
 import org.tatrman.automation.journal.OUTCOME_OK
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.ledger.ENGINE_RUN_KINDS
 import org.tatrman.automation.ledger.RUN_KIND_WORKFLOW
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.staging.StagingStore
 import java.sql.Connection
+import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import javax.sql.DataSource
 
 /**
- * A dry run as a golden case: the piece, the request, for each step that read something the rows it was given, and what came
- * of it. Everything is what the run itself has kept; nothing is read again.
+ * A dry run as a golden case: the piece, the request, when it was, for each step that read something the rows it was given,
+ * and what came of it. Everything is what the run itself has kept; nothing is read again. The rows are loaded one step after
+ * the other.
  */
 class RunCases(
     private val db: DataSource,
     private val staging: StagingStore,
     /** The size of the largest case, as text. */
     private val maxBytes: Long,
+    private val rows: KeptRows,
 ) {
-    /** The case as JSON. Whether the caller may read the [run] is asked before this. */
-    fun of(run: UUID): String {
-        val stored = db.readCommitted { c -> stored(c, run) }
+    /** Whether [run] is a trial that [client] asked for and whose preview is [person]'s. */
+    fun isTrialOf(
+        run: UUID,
+        client: String,
+        person: PreviewPerson,
+    ) = db.isTrialOf(run, client, person)
+
+    /** The case as JSON, null when there is no such run of the engine. Whether the caller may read it is asked before this. */
+    fun of(run: UUID): String? = rows.alone { room -> case(run, room) }
+
+    private fun case(
+        run: UUID,
+        room: KeptRows.Room,
+    ): String? {
+        val stored = db.readCommitted { c -> stored(c, run) } ?: return null
         if (stored.released && stored.answers.any { it is Answer.Set || it is Answer.Batch }) {
             throw StagedSets.released()
         }
+        room.over(stored.answers.sumOf { it.bytes }, "the golden case of the run $run")
         val text = Text(maxBytes)
         text.fields {
             field("piece") { add(stored.piece) }
             field("request") { add(stored.request) }
-            field("responses") { fields { stored.answers.forEach { field(it.path) { answer(it) } } } }
+            field("asOf") { add(JsonPrimitive(stored.at.toString())) }
+            field("responses") { fields { stored.answers.forEach { field(it.path) { answer(run, it) } } } }
             field("result") { add(stored.result) }
         }
         return text.whole() ?: unavailable("its case has ${text.bytes} bytes, and at most $maxBytes are given")
@@ -52,6 +74,12 @@ class RunCases(
     /** What one step was answered. */
     private sealed interface Answer {
         val path: String
+
+        /** What its rows take where they are kept. */
+        val bytes: Long get() = 0
+
+        /** Whether a write before it was skipped: what it read may not be what it would have been. */
+        val afterSkippedWrite: Boolean get() = false
 
         /** A write that was skipped: nobody knows what would have become of it. */
         class Skipped(
@@ -62,24 +90,34 @@ class RunCases(
         class Set(
             override val path: String,
             val reference: JsonObject,
-        ) : Answer
+            override val afterSkippedWrite: Boolean,
+        ) : Answer {
+            override val bytes = StepRecords.bytes(reference)
+        }
 
-        /** The rows of a decision by a key. */
+        /** The rows of a decision by a key, which are in its entry of the protocol. */
         class Keyed(
             override val path: String,
-            val inputs: JsonObject,
+            val seq: Long,
+            override val bytes: Long,
+            override val afterSkippedWrite: Boolean,
         ) : Answer
 
         /** The rows of a decision about every candidate. */
         class Batch(
             override val path: String,
             val reference: JsonObject,
-        ) : Answer
+            override val afterSkippedWrite: Boolean,
+        ) : Answer {
+            override val bytes = StepRecords.bytes(reference)
+        }
     }
 
     private class Stored(
         val piece: JsonObject,
         val request: JsonObject,
+        /** When the run started, which its decisions had as the time. */
+        val at: Instant,
         val answers: List<Answer>,
         val result: JsonObject,
         val released: Boolean,
@@ -88,16 +126,18 @@ class RunCases(
     private fun stored(
         c: Connection,
         run: UUID,
-    ): Stored =
+    ): Stored? =
         c
             .query(
-                "SELECT kind, recipe, workflow, workflow_fp, dry_run, result::text, staging_released_at IS NOT NULL " +
-                    "FROM automation.runs WHERE id = ?",
+                "SELECT kind, recipe, workflow, workflow_fp, dry_run, result::text, staging_released_at IS NOT NULL, " +
+                    "started_at FROM automation.runs " +
+                    "WHERE id = ? AND kind IN (${ENGINE_RUN_KINDS.joinToString { "'$it'" }})",
                 run,
             ) { row ->
                 if (row.getString(1) != RUN_KIND_WORKFLOW) unavailable("it is a direct call")
-                val result = row.getString(6) ?: unavailable("it has not ended")
+                val result = row.getString(6)?.let(::json) ?: unavailable("it has not ended")
                 if (!row.getBoolean(5)) unavailable("it was not a dry one")
+                stopped(result)
                 Stored(
                     buildJsonObject {
                         put("kind", if (row.getString(3) == SingleRecipe.WORKFLOW) "recipe" else "workflow")
@@ -105,11 +145,21 @@ class RunCases(
                         put("fingerprint", row.getString(4))
                     },
                     request(c, run),
+                    row.getObject(8, OffsetDateTime::class.java).toInstant(),
                     answers(c, run),
-                    json(result).let { all -> JsonObject(RESULT.filter { it in all }.associateWith(all::getValue)) },
+                    JsonObject(RESULT.filter { it in result }.associateWith(result::getValue)),
                     row.getBoolean(7),
                 )
-            }.single()
+            }.singleOrNull()
+
+    /** A case holds what the piece decides, and not that somebody or the clock ended the run. */
+    private fun stopped(result: JsonObject) {
+        when (((result["failure"] as? JsonObject)?.get("kind") as? JsonPrimitive)?.contentOrNull) {
+            Cause.CANCEL.kind -> unavailable("it was cancelled")
+            Cause.DEADLINE.kind -> unavailable("it ran out of its time")
+            Cause.PAUSE.kind -> unavailable("the pause of the service ended it")
+        }
+    }
 
     private fun request(
         c: Connection,
@@ -125,8 +175,9 @@ class RunCases(
     private fun answers(
         c: Connection,
         run: UUID,
-    ): List<Answer> =
-        c
+    ): List<Answer> {
+        val after = StepRecords.afterSkippedWrite(c, run)
+        return c
             .query(
                 "SELECT step_path, kind, write, effect, outcome, output::text FROM automation.effects " +
                     "WHERE run_id = ? AND kind IN ('${WorkflowStep.CALL}', '${WorkflowStep.DECIDE}') " +
@@ -137,11 +188,12 @@ class RunCases(
                 val ok = row.getString(5) == OUTCOME_OK
                 val output = row.getString(6)?.let(::json)
                 when {
-                    row.getString(2) == WorkflowStep.DECIDE -> decision(c, run, path, ok)
+                    row.getString(2) == WorkflowStep.DECIDE -> decision(c, run, path, ok, path in after)
                     row.getBoolean(3) -> if (row.getString(4) == SKIPPED) Answer.Skipped(path) else unanswered(path)
-                    else -> if (ok && output != null) Answer.Set(path, output) else unanswered(path)
+                    else -> if (ok && output != null) Answer.Set(path, output, path in after) else unanswered(path)
                 }
             }
+    }
 
     /** Also of one that ended in a refusal: its rows are there, and the refusal is what the case expects. */
     private fun decision(
@@ -149,47 +201,65 @@ class RunCases(
         run: UUID,
         path: String,
         ok: Boolean,
+        after: Boolean,
     ): Answer {
-        val record = StepRecords.decision(c, run, path) ?: unanswered(path)
+        val decision = StepRecords.decision(c, run, path) ?: unanswered(path)
         // Without the answers the case would look whole and not be: what an LLM typed stands among the rows that were read.
-        if ("llmCalls" in record) unavailable("the step $path asked an LLM, and a case does not have such answers yet")
-        StepRecords.inputs(record)?.let { return Answer.Keyed(path, it) }
-        StepRecords.staged(record)?.let { return Answer.Batch(path, it) }
-        if (!ok && "inputs" !in record && DecideStep.INPUTS !in record) unanswered(path)
+        if (decision.askedLlm) unavailable("the step $path asked an LLM, and a case does not have such answers yet")
+        decision.inputBytes?.let { return Answer.Keyed(path, decision.seq, it, after) }
+        decision.staged?.let { return Answer.Batch(path, it, after) }
+        if (!ok && !decision.hadInputs) unanswered(path)
         throw RequestRefused(
             RequestErrorCode.INPUTS_NOT_KEPT,
             "the rows that the decision of the step $path was made from were not kept",
         )
     }
 
-    private fun Text.answer(answer: Answer) =
-        when (answer) {
-            is Answer.Skipped -> add(NOBODY_KNOWS)
-            is Answer.Set -> {
-                val set = ArrowTables.decode(listOf(StagedSets.read(staging, answer.reference)))
-                val names = set.columns.map { it.name }
-                fields {
-                    field("rows") { rows(names, set.rows.asSequence().map { it.map(Decisions::recorded) }) }
-                }
+    private fun Text.answer(
+        run: UUID,
+        answer: Answer,
+    ) = when (answer) {
+        is Answer.Skipped -> add(NOBODY_KNOWS)
+        is Answer.Set -> {
+            val set = ArrowTables.decode(listOf(StagedSets.read(staging, answer.reference)))
+            val names = set.columns.map { it.name }
+            fields {
+                field("rows") { rows(names, set.rows.asSequence().map { it.map(Decisions::recorded) }) }
+                after(answer)
             }
-            is Answer.Keyed ->
-                reads {
-                    answer.inputs.forEach { (name, part) ->
-                        val rows = part.jsonObject.getValue("rows").jsonArray
-                        field(name) { rows(columns(part.jsonObject), rows.asSequence().map { it.jsonArray }) }
-                    }
-                }
-            is Answer.Batch -> {
-                val bytes = StagedSets.read(staging, answer.reference)
-                reads {
-                    BatchInputs.parts(
-                        bytes,
-                    ) { head, rows -> field(BatchInputs.name(head)) { rows(columns(head), rows) } }
+        }
+        is Answer.Keyed -> {
+            val inputs =
+                db.readCommitted { c -> StepRecords.inputs(c, run, answer.seq) } ?: throw StagedSets.released()
+            reads(answer) {
+                inputs.forEach { (name, part) ->
+                    val rows = part.jsonObject.getValue("rows").jsonArray
+                    field(name) { rows(columns(part.jsonObject), rows.asSequence().map { it.jsonArray }) }
                 }
             }
         }
+        is Answer.Batch -> {
+            val bytes = StagedSets.read(staging, answer.reference)
+            reads(answer) {
+                BatchInputs.parts(
+                    bytes,
+                ) { head, rows -> field(BatchInputs.name(head)) { rows(columns(head), rows) } }
+            }
+        }
+    }
 
-    private fun Text.reads(parts: Text.Fields.() -> Unit) = fields { field("reads") { fields(parts) } }
+    private fun Text.reads(
+        answer: Answer,
+        parts: Text.Fields.() -> Unit,
+    ) = fields {
+        field("reads") { fields(parts) }
+        after(answer)
+    }
+
+    /** As the protocol has it: only where it is so. */
+    private fun Text.Fields.after(answer: Answer) {
+        if (answer.afterSkippedWrite) field("afterSkippedWrite") { raw("true") }
+    }
 
     private fun columns(part: JsonObject): List<String> = RecordedDecision.columns(part).map { it.name }
 

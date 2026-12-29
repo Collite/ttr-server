@@ -9,7 +9,7 @@
   },
   "name": "try_block",
   "fingerprints": {
-    "text": "sha256:b07e7ed0a2ad9385e1bcea5162d2c3ce96d286e381363e0b7fad2f4672d673d1",
+    "text": "sha256:38e75819ea9420c11f0c42d84c5a4aca5a4b96210c0d034772597d1e5f8e3349",
     "values": "sha256:e37ee194e86ad2c77a26daf6ce5ad04148a5e818aea99dd66ad69e65a4f97c7a",
     "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
   },
@@ -38,7 +38,7 @@
   "files": [
     {
       "path": "bpmn/try_block.bpmn",
-      "sha256": "sha256:ba4f479c439928885535d5cc76a8e0569305f94d139b5d42a28ec1f1df241b56"
+      "sha256": "sha256:f07683883507a2f7c01f55f8e3ca25216628b376011fdb006aa121f67d539894"
     }
   ],
   "tests": [],
@@ -77,9 +77,9 @@
     "llm": "closed_static_list",
     "bpmn": {
       "file": "bpmn/try_block.bpmn",
-      "sha256": "sha256:ba4f479c439928885535d5cc76a8e0569305f94d139b5d42a28ec1f1df241b56",
+      "sha256": "sha256:f07683883507a2f7c01f55f8e3ca25216628b376011fdb006aa121f67d539894",
       "binding": 1,
-      "processKey": "wf_try_block_d5dfeb4bd8b2"
+      "processKey": "wf_try_block_3d24e0fdd17f"
     },
     "steps": [
       {
@@ -163,6 +163,42 @@
         }
       },
       {
+        "kind": "call",
+        "name": "release",
+        "path": "release",
+        "operation": "release_order_block",
+        "write": true,
+        "retryable": true,
+        "in": {
+          "block_id": {
+            "ref": "request.block",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "result_code"
+            ],
+            "properties": {
+              "result_code": {
+                "type": "integer"
+              }
+            }
+          },
+          "set": false
+        },
+        "timeout": {
+          "amount": 30,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
         "kind": "decide",
         "name": "lines",
         "path": "lines",
@@ -205,42 +241,6 @@
           },
           "set": true
         }
-      },
-      {
-        "kind": "call",
-        "name": "release",
-        "path": "release",
-        "operation": "release_order_block",
-        "write": true,
-        "retryable": true,
-        "in": {
-          "block_id": {
-            "ref": "request.block",
-            "set": false
-          }
-        },
-        "out": {
-          "schema": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "result_code"
-            ],
-            "properties": {
-              "result_code": {
-                "type": "integer"
-              }
-            }
-          },
-          "set": false
-        },
-        "timeout": {
-          "amount": 30,
-          "unit": "seconds"
-        },
-        "approval": "none",
-        "taint": "none",
-        "mode": "sync"
       },
       {
         "kind": "let",

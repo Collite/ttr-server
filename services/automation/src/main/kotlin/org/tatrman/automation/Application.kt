@@ -17,6 +17,7 @@ import org.tatrman.automation.api.HealthSources
 import org.tatrman.automation.api.ServedBundle
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.DescriptorSources
+import org.tatrman.automation.api.DecisionReaders
 import org.tatrman.automation.api.caseRoutes
 import org.tatrman.automation.api.descriptorRoutes
 import org.tatrman.automation.api.directCallsClosed
@@ -67,6 +68,7 @@ import org.tatrman.automation.workflow.QueryCall
 import org.tatrman.automation.workflow.ServedAdmission
 import org.tatrman.automation.workflow.ServedWorkflows
 import org.tatrman.automation.workflow.ServicePerformers
+import org.tatrman.automation.workflow.KeptRows
 import org.tatrman.automation.workflow.RunCases
 import org.tatrman.automation.workflow.WhyNot
 import org.tatrman.automation.workflow.WorkflowEngine
@@ -402,6 +404,10 @@ fun Application.module(
     // Before the database closes; a pass in hand ends first.
     monitor.subscribe(ApplicationStopping) { runBlocking(Dispatchers.Default) { upkeep.cancelAndJoin() } }
 
+    // One for both routes: what either loads is in the same memory.
+    val keptRows = KeptRows(workflowEngine::tryLargePlace)
+    val decisionReaders = DecisionReaders(automation.ops.roles, callers)
+
     install(StatusPages) {
         installAutomationErrors()
         installRequestErrors()
@@ -423,18 +429,18 @@ fun Application.module(
                     decisions,
                     automation.workflow.longestStep,
                     staging,
+                    keptRows,
                 ),
                 ProtocolRecorder(ledger),
-                automation.ops.roles,
-                callers,
+                decisionReaders,
             )
             devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
             queryRoutes(queryStep, served, ledger, pause::holds)
             requestRoutes(workflowRuns, pause::holds)
             caseRoutes(
-                workflowRuns,
-                RunCases(db.getDataSource(), staging, automation.staging.maxOutputBytes),
+                RunCases(db.getDataSource(), staging, automation.staging.maxOutputBytes, keptRows),
                 ProtocolRecorder(ledger),
+                decisionReaders,
             )
             directRoutes(directCalls, automation.auth.audience, automation.rawEnabled, pause::holds)
             pauseRoutes(pause, automation.ops.pauseRoles)

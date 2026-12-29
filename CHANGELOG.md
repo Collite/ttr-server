@@ -124,8 +124,10 @@ outside this repo could notice is in.
   of a trial. **Before going back to an older version**, let the runs that are under way end, and withdraw the stored trials, as the
   [reference](docs/reference/units/automation.md#going-back-to-a-version-without-trials) says: an older version does not know trials.
 - **`automation`: a dry run can be read as a golden case.** `GET /automation/requests/{runId}/case` answers a dry run of a workflow or a
-  recipe, a trial included, with the request, the rows that each step was given, and the result. A skipped write has
-  `"outcome": null`. For a run without a case it is the new code `409 case_not_available`. More in the
+  recipe, a trial included, with the request, when the run was, the rows that each step was given, and the result. A skipped write has
+  `"outcome": null`. It is for who may ask "why not", and not for the client that made the request. For a run without a case it is the new
+  code `409 case_not_available`. A replica makes one case or answers one "why not" at a time, else `503 why_busy`; over more than 1 MiB
+  of kept rows either also needs the place of a large decision. More in the
   [reference](docs/reference/units/automation.md#a-run-as-a-golden-case).
 - **`automation`: a decision about every candidate keeps the rows it was made from**, in the staging store and up to
   `staging.maxOutputBytes`, so that `…/why` answers for each of its candidates; until now that was `409 inputs_not_kept`, as it still is

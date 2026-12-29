@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
-import org.tatrman.automation.bundle.PreviewPerson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -14,6 +13,7 @@ import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
@@ -21,7 +21,6 @@ import org.tatrman.automation.staging.StagingStore
 import java.sql.SQLException
 import java.time.Duration
 import java.util.UUID
-import java.util.concurrent.Semaphore
 import javax.sql.DataSource
 
 /**
@@ -36,28 +35,14 @@ class WhyNot(
     /** The longest one evaluation may take. */
     private val timeout: Duration,
     private val staging: StagingStore,
+    private val rows: KeptRows,
 ) {
     /** Whether [run] is a trial that [client] asked for and whose preview is [person]'s. */
     fun isTrialOf(
         run: UUID,
         client: String,
         person: PreviewPerson,
-    ): Boolean =
-        db.readCommitted { c ->
-            c
-                .query(
-                    "SELECT EXISTS (SELECT 1 FROM automation.runs WHERE id = ? AND kind = 'workflow' AND client = ? " +
-                        "AND slot IS NOT NULL AND slot_issuer = ? AND slot_subject = ?)",
-                    run,
-                    client,
-                    person.issuer,
-                    person.subject,
-                ) { it.getBoolean(1) }
-                .single()
-        }
-
-    /** The kept rows of one answer are in memory several times, so that there is one at a time. */
-    private val place = Semaphore(1)
+    ) = db.isTrialOf(run, client, person)
 
     /** Null when there is no such workflow run. [key] is the candidate's, as JSON. */
     fun of(
@@ -66,24 +51,20 @@ class WhyNot(
         key: String,
     ): JsonObject? {
         val asked = parsed(key)
-        // Nobody waits here: it is a request's thread.
-        if (!place.tryAcquire()) refuse(RequestErrorCode.WHY_BUSY, "another such question is being answered; ask again")
-        try {
-            return answer(run, path, asked)
-        } finally {
-            place.release()
-        }
+        return rows.alone { room -> answer(run, path, asked, room) }
     }
 
     private fun answer(
         run: UUID,
         path: String,
         asked: JsonObject,
+        room: KeptRows.Room,
     ): JsonObject? {
-        val (pinned, released, record) = db.readCommitted { c -> stored(c, run, path) } ?: return null
-        if (record == null) refuse(RequestErrorCode.STEP_UNKNOWN, "the run has no decision at this step")
+        val (pinned, released, decision) = db.readCommitted { c -> stored(c, run, path) } ?: return null
+        if (decision == null) refuse(RequestErrorCode.STEP_UNKNOWN, "the run has no decision at this step")
+        val record = decision.record
         // One asked with an empty key read nothing: no rows were kept.
-        val batch = StepRecords.staged(record)
+        val batch = decision.staged
         if ("key" !in record && batch == null) notKept()
         val name = record.getValue("recipe").let { (it as JsonPrimitive).content }
         val recipe =
@@ -92,11 +73,14 @@ class WhyNot(
                 ?.pieces
                 ?.get(name)
                 ?.recipe ?: notKept()
+        if (batch == null && !RecordedDecision(name, recipe, record).isOf(asked)) unknown()
+        if (batch != null && released) throw StagedSets.released()
+        room.over(decision.keptBytes ?: notKept(), "the question why, of the step $path in the run $run")
         val kept =
             if (batch == null) {
-                RecordedDecision(name, recipe, record).also { if (!it.isOf(asked)) unknown() }
+                val inputs = db.readCommitted { c -> StepRecords.inputs(c, run, decision.seq) } ?: notKept()
+                RecordedDecision(name, recipe, JsonObject(record + ("inputs" to inputs)))
             } else {
-                if (released) throw StagedSets.released()
                 RecordedDecision(name, recipe, record, BatchInputs.tables(StagedSets.read(staging, batch)))
             }
         val candidate = if (batch == null) kept.key else kept.candidate(asked) ?: unknown()
@@ -127,7 +111,7 @@ class WhyNot(
     private data class Stored(
         val bundle: String?,
         val released: Boolean,
-        val record: JsonObject?,
+        val decision: StepRecords.Decision?,
     )
 
     /** Null when there is no such run. */
@@ -144,7 +128,7 @@ class WhyNot(
                     run,
                 ) { Stored(it.getString(1), it.getBoolean(2), null) }
                 .singleOrNull() ?: return null
-        return if (NUL in path) stored else stored.copy(record = StepRecords.decision(c, run, path))
+        return if (NUL in path) stored else stored.copy(decision = StepRecords.decision(c, run, path))
     }
 
     private fun parsed(key: String): JsonObject {

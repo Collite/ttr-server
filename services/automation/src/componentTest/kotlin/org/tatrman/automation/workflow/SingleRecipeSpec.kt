@@ -29,6 +29,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
+import org.tatrman.automation.api.DecisionReaders
 import org.tatrman.automation.api.whyRoutes
 import org.tatrman.automation.MutableClock
 import org.tatrman.automation.bundle.ApprovalReader
@@ -340,6 +341,7 @@ class SingleRecipeSpec :
             key: String?,
             path: String = "decide",
             token: String = operator,
+            rows: KeptRows = KeptRows { null },
         ): Pair<String, JsonObject> {
             lateinit var answer: Pair<String, JsonObject>
             testApplication {
@@ -351,11 +353,11 @@ class SingleRecipeSpec :
                         installRequestErrors()
                     }
                     val protocol = ProtocolRecorder(Ledger(Duration.ofMinutes(30), clock, window))
-                    val why = WhyNot(rig.db, bundles::bundle, decisions(door), Duration.ofSeconds(20), staging)
+                    val why = WhyNot(rig.db, bundles::bundle, decisions(door), Duration.ofSeconds(20), staging, rows)
                     routing {
                         authenticate(
                             AUTOMATION_AUTH,
-                        ) { whyRoutes(why, protocol, setOf("hartland-ops"), verifier) }
+                        ) { whyRoutes(why, protocol, DecisionReaders(setOf("hartland-ops"), verifier)) }
                     }
                 }
                 val got =
@@ -652,6 +654,31 @@ class SingleRecipeSpec :
                 // The step's end by the run's seal says nothing of a recipe.
                 b.entry(run, "payload - 'recipe' - 'inputs' - 'key'")
                 state() shouldBe "not_active"
+            }
+        }
+
+        "why: rows of more than one MiB need the place of a large evaluation, in the protocol and in the store" {
+            val long = "x".repeat(700_000)
+            val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, long + long), listOf(2L, 20L, "active")))
+            served(door, keep = 4_000_000) { b ->
+                val asked = mutableListOf<String>()
+                for ((id, key) in listOf("one" to """{"block_id": 1}""", "all" to "{}")) {
+                    val (run, _) = b.decided("still_blocked", key, id)
+                    val busy = KeptRows { null }
+                    b.why(door, run, """{"block_id": 1}""", rows = busy).first shouldBe "503 why_busy"
+                    retryAfter shouldBe "1"
+                    var closed = 0
+                    val free =
+                        KeptRows {
+                            asked += it
+                            AutoCloseable { closed++ }
+                        }
+                    b.why(door, run, """{"block_id": 1}""", rows = free).first shouldBe "200"
+                    asked.last() shouldContain "$run"
+                    closed shouldBe 1
+                }
+                val (few, _) = b.decided("still_blocked", """{"block_id": 2}""", "few")
+                b.why(door, few, """{"block_id": 2}""").first shouldBe "200"
             }
         }
 

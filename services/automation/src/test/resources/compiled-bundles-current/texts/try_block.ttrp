@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Everything a recorded run can hold: a read, a decision by a key, one over all lines, and a write.
+// Everything a recorded run can hold: a read, a decision by a key, a write, and one over all lines after it.
 uses world "hartland.worlds.hero"
 import hartland.*
 import hartland.automation.*
@@ -10,8 +10,8 @@ workflow try_block {
 
     blocks  := call read_blocks_of_order(order_number: request.block)
     verdict := decide still_blocked(block_id: request.block)
-    lines   := decide line_fits()
     release := call release_order_block(block_id: request.block)
+    lines   := decide line_fits()
     let said := coalesce(verdict.because, "nothing")
     return { route: verdict.route, because: said }
 }
