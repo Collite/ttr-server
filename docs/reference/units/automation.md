@@ -807,13 +807,14 @@ changes its type. Drop or rename the table then.
   `grpc.max-message-size-bytes`, 32 MiB unless you change it: see [The size of a message](#the-size-of-a-message).
   - **A `decide` may fill half of it.** Before its first send the service measures the request that would replace the rows of the
     step, which deletes and inserts each of them. When it is over half of the limit, the step fails before anything is sent, and the
-    message names both sizes. So no verdicts are stored that a later entry of the step could not replace.
+    message names both sizes. So no verdicts are stored that a later entry of the step could not replace for their size.
   - **That is 16 MiB, or about 1,670 bytes a candidate at 9,999 candidates.** With the 13 columns of the sample recipe
     `release_stock_block` and short reasons a candidate takes about 870 bytes, 580 for the new row and 290 for the deleted one, so
     all 9,999 go in 8.5 MiB. Longer reasons and more columns take more. A letter outside ASCII, as `ž`, takes four bytes.
   - The rows that an earlier entry left can be more than this one gives. The real request is measured too, before each send, against
     the whole limit: over it nothing is sent, and the step fails with the size named.
-  - The answer is smaller than the request: 45 % of it for a recipe like the sample, and up to 99 % for one with 200 integer columns.
+  - The answer is about 45 % of the request for a recipe like the sample, and about 99 % for one with 200 integer columns. With more
+    columns than that it can be the larger one, by an eighth at most, so a `decide` under the half still has room.
   - A `decide` that gives `query.maxLimit` rows (10,000) or more fails before anything is sent. In a table with `mode: all` one
     candidate can have several rows.
 - **How long it takes.** With `query`, `dispatch` and `worker-postgres` on one machine, a request with 1,000 new rows took 2.2 s, and one
