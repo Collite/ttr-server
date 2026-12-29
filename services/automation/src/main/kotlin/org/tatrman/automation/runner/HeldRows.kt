@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -20,6 +22,7 @@ class HeldRows(
     private val most: Long,
 ) {
     private val count = AtomicLong()
+    private val turn = Mutex()
 
     val bytes: Long get() = count.get()
 
@@ -27,6 +30,12 @@ class HeldRows(
         val now = count.addAndGet(row.sumOf(::weight))
         if (now > most) throw TooMuchHeld(now, most)
     }
+
+    /**
+     * The reads that share the count become rows one after the other. So while the rows grow, the messages go; together the
+     * rows would grow beside every message.
+     */
+    suspend fun <T> oneAtATime(read: suspend () -> T): T = turn.withLock { read() }
 
     internal companion object {
         /** Its place in the row. */

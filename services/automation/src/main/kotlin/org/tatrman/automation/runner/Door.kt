@@ -2,6 +2,7 @@
 package org.tatrman.automation.runner
 
 import com.auth0.jwt.JWT
+import com.google.protobuf.ByteString
 import io.grpc.ConnectivityState
 import io.grpc.ManagedChannelBuilder
 import io.grpc.Status
@@ -368,7 +369,7 @@ class QueryDoor(
                     if (name !in read.bindings) refuse("parameter-unbound", "unbound recipe parameter $name")
                     "{$name}"
                 }
-            val streams = mutableListOf<ByteArray>()
+            val messages = ArrayDeque<ByteString>()
             val warnings = linkedSetOf<String>()
             var rows = 0L
             var bytes = 0L
@@ -413,15 +414,14 @@ class QueryDoor(
                     warnings += batch.noticesList.map { it.code }
                     rows += batch.batchRowCount
                     if (rows > read.readCeiling) refuse("read-ceiling", "door exceeded the requested read ceiling")
-                    if (!batch.arrowIpc.isEmpty) {
-                        streams += batch.arrowIpc.toByteArray()
-                    }
+                    if (!batch.arrowIpc.isEmpty) messages += batch.arrowIpc
                 }
             }
-            val table =
-                withContext(Dispatchers.IO) {
-                    ArrowTables.decode(streams, read.columns, read.held)
-                }
+            // Each message goes when it has become rows: both together are more than the heap is sure to hold.
+            val streams = generateSequence { messages.removeFirstOrNull()?.newInput() }
+
+            suspend fun decoded() = withContext(Dispatchers.IO) { ArrowTables.decode(streams, read.columns, read.held) }
+            val table = if (read.held == null) decoded() else read.held.oneAtATime { decoded() }
             if (table.rows.size > read.readCeiling) refuse("read-ceiling", "door exceeded the requested read ceiling")
             return ReadResult(table, warnings)
         } catch (e: AutomationException) {
