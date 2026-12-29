@@ -256,6 +256,8 @@ jobs:
         with:
           name: component-test-cases-${{ env.COMPONENT_PART }}
           path: component-cases.txt
+          # A second attempt of the job uploads under the same name, which is refused without this.
+          overwrite: true
           retention-days: 7
           if-no-files-found: ignore
 
@@ -266,6 +268,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: component-test-reports-${{ env.COMPONENT_PART }}
+          overwrite: true
           path: |
             **/build/reports/tests/componentTest/
             **/build/test-results/componentTest/
