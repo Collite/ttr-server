@@ -47,9 +47,11 @@ import org.tatrman.automation.bundle.PreviewBundleSource
 import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowBundles.rewrite
+import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.mcp.identity.HttpJwksKeySource
@@ -59,6 +61,8 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -93,7 +97,15 @@ class TrialRunsSpec :
             name: String,
             performers: Performers,
             approved: (String) -> Boolean = { true },
-        ) = BundleReplica(name, { WorkflowBundles.checkout(main) }, performers, changes, verifier) { bundles ->
+            smallBytes: Long = WorkflowConfig(name).smallBytes,
+        ) = BundleReplica(
+            name,
+            { WorkflowBundles.checkout(main) },
+            performers,
+            changes,
+            verifier,
+            smallBytes,
+        ) { bundles ->
             ServedAdmission(
                 { bundles.served },
                 performers,
@@ -103,7 +115,7 @@ class TrialRunsSpec :
             )
         }
 
-        fun deciding(door: PartsDoor): Performers {
+        fun deciding(door: Door): Performers {
             val staging = LocalStagingStore(Files.createTempDirectory("trial-runs"))
             val decide = DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60))
             return ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
@@ -197,6 +209,53 @@ class TrialRunsSpec :
                             "true",
                         ),
                     )
+            }
+        }
+
+        "a trial by a person who sees few rows does not let large decisions of others go beside each other" {
+            for (dir in listOf(main, changed)) {
+                dir.resolve(WORLDS).let {
+                    it.writeText(
+                        it
+                            .readText()
+                            .replace("recipe: *, as: identity.automation_decider", "recipe: *, as: on_behalf_of")
+                            .replace(
+                                "recipe: still_blocked, run_as: identity.automation_decider",
+                                "recipe: still_blocked, run_as: on_behalf_of",
+                            ),
+                    )
+                }
+            }
+            val few = PartsDoor(BLOCKS to listOf(listOf(2L, 20L, "removed")))
+            val many = PartsDoor(BLOCKS to List(100) { listOf(it + 1L, 20L, "removed") })
+            val gate = CountDownLatch(1)
+            many.onRead = { check(gate.await(60, TimeUnit.SECONDS)) { "the spec never opened the gate" } }
+            val door =
+                Door { read -> (if (read.identity.principal == "maya") few else many).read(read) }
+            replica("r0", deciding(door), smallBytes = 1_000).use { a ->
+                try {
+                    a.refresh()
+                    a.preview()
+                    a.rig.engine.start()
+                    a.sealed(a.ask(STATE, "{}")).text("status") shouldBe "done"
+                    val others = (1..2).map { a.ask(STATE, "{}", more = "", user = karel, id = "karel $it") }
+                    await("the first of them reads") { many.asked.takeIf { it.isNotEmpty() } }
+                    // The other one has gone back to the engine, and does not read beside it.
+                    await("the second waits for the first") {
+                        check(many.asked.size == 1) { "both read at once" }
+                        a.rig
+                            .rows(
+                                "SELECT count(*) FROM engine.act_ru_job " +
+                                    "WHERE type_ = 'message' AND lock_owner_ IS NULL AND duedate_ IS NOT NULL",
+                            ) { it.getInt(1) }
+                            .single()
+                            .takeIf { it == 1 }
+                    }
+                    gate.countDown()
+                    others.forEach { a.sealed(it).text("status") shouldBe "done" }
+                } finally {
+                    gate.countDown()
+                }
             }
         }
 
