@@ -494,6 +494,41 @@ class LargeDecisionsSpec :
             }
         }
 
+        "a job taken again while its decision is being made goes back, and stays locked for the one that works" {
+            val gate = gate()
+            val lines = decision { gate.held().let { StepAnswer.Done() } }
+            short(served("lines" to lines)) {
+                try {
+                    Logged(Level.INFO).use { logged ->
+                        val run = it.request("r1", workflow = "lines")
+                        await("it is made") { begun.firstOrNull() }
+                        // What is left of a lock that lapsed while the database was silent.
+                        it.execute(
+                            "UPDATE engine.act_ru_job SET lock_owner_ = NULL, lock_exp_time_ = NULL " +
+                                "WHERE type_ = 'message'",
+                        ) shouldBe 1
+                        await("the second entry finds the place taken") {
+                            logged.of("org.tatrman.automation.workflow.LargePlace").firstOrNull()
+                        } shouldContain
+                            "in the run $run waits for the large one of the recipe demo.orders.lines in the run $run"
+                        // Longer than the way back, and shorter than the pause after it.
+                        Thread.sleep(2_000)
+                        it.rows(
+                            "SELECT lock_owner_, lock_exp_time_ > now() FROM engine.act_ru_job WHERE type_ = 'message'",
+                        ) { r ->
+                            r.getString(1) to r.getBoolean(2)
+                        } shouldBe listOf("replica-0" to true)
+                        gate.countDown()
+                        it.sealed(run).text("status") shouldBe "done"
+                        begun shouldContainExactly listOf(run)
+                        it.journal(run) shouldContainExactly listOf("pick finished ok - 1")
+                    }
+                } finally {
+                    gate.countDown()
+                }
+            }
+        }
+
         "a replica stops while several wait: another one makes them, each once" {
             val gate = gate()
             val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
