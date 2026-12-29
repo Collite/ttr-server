@@ -1107,7 +1107,8 @@ Compile the named pieces again, commit them with the model, and refresh. The fir
 the second is that of the library in the service. When the model has not changed, compile with the service's version: two
 versions may write a fingerprint differently.
 
-A bundle that is stored is not compared again, neither at a restart nor for the runs that began with it.
+A bundle that is stored is not compared again, neither at a restart nor for the runs that began with it. Where its model has two LLM
+calls of one name, the recipe's own must be among them, by its fingerprint; without it the bundle does not load.
 
 #### The forms of a process file
 
