@@ -56,7 +56,7 @@ class ProcedureCall(
     internal fun perform(
         bundle: Bundle,
         operation: AutomationOperation,
-        piece: LoadedPiece,
+        place: Place,
         step: WorkflowStep,
         call: StepCall,
         retry: Int,
@@ -68,11 +68,8 @@ class ProcedureCall(
         // A value that cannot be read must not look like a write that may have happened: it is said by the send.
         val prepared =
             runCatching {
-                if ('/' in call.path) {
-                    throw ValueException("a step of a called workflow cannot read values yet", FailureCode.OWN)
-                }
-                val references = step.input.orEmpty().mapValues { (_, input) -> Reference(piece, input.ref) }
-                val values = RunValues.read(c, call.run, references.values)
+                val references = step.input.orEmpty().mapValues { (_, input) -> Reference(place.piece, input.ref) }
+                val values = RunValues.read(c, call.run, place, references.values)
                 inputs = references.mapValues { (_, reference) -> values.getValue(reference) }
                 val given =
                     references.map { (name, reference) ->
@@ -90,7 +87,7 @@ class ProcedureCall(
                 procedure = checkNotNull(operation.procedure) { "it names no procedure" },
                 code = operation.codeOut(),
                 outcomes = Outcomes(operation.returns, operation.onError),
-                answered = Answered(piece, step, operation.codeOut()),
+                answered = Answered(place.piece, step, operation.codeOut()),
             )
         val sends = Sends(retry, limit, repeatable = step.retryable == true && key != null, write = true)
         return send(target, prepared, call, key, sends).saying("inputs", JsonObject(inputs))

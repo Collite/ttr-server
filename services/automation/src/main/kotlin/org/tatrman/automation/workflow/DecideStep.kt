@@ -39,14 +39,14 @@ class DecideStep(
         val name = step.recipe?.name
         val recipe = bundle.pieces[name]?.recipe?.recipe
         return when {
-            step.given.orEmpty().isNotEmpty() -> "the recipe $name is given a set, and no step reads a set yet"
+            step.given.orEmpty().isNotEmpty() -> wholeSet(name)
             // One that is not served has no approval either, and the refusal says so.
             recipe == null -> null
             recipe.llmCalls.isNotEmpty() && !decisions.asksLlm ->
                 "the recipe $name asks an LLM, and no LLM gateway is set up"
             recipe.llmCalls.any { !it.readable } ->
                 "the recipe $name asks an LLM for an answer from a list of templates, and none can be read yet"
-            recipe.given.isNotEmpty() -> "the recipe $name is given a set, and no step reads a set yet"
+            recipe.given.isNotEmpty() -> wholeSet(name)
             recipe.decision.ruleSets.isEmpty() ->
                 "the recipe $name decides by a switch of its own, and only a rule set can be performed yet"
             recipe.decision.engine != RecipeDecision.DUCKDB ->
@@ -62,9 +62,12 @@ class DecideStep(
         }
     }
 
+    private fun wholeSet(recipe: String?) =
+        "the recipe $recipe is given a set as a whole, and a step can only read one value of a set yet"
+
     internal fun perform(
         bundle: Bundle,
-        piece: LoadedPiece,
+        place: Place,
         step: WorkflowStep,
         call: StepCall,
     ): StepAnswer {
@@ -76,7 +79,7 @@ class DecideStep(
             val run = started(c, call.run)
             val time = minOf(timeout, run.rest)
             val scope = RunScopes.read(c, call.run, bundle)
-            val answer = decided(c, bundle, piece, step, call, run.at, time, scope)
+            val answer = decided(c, bundle, place, step, call, run.at, time, scope)
             if (table == null) return answer
             // A dry run's decisions are in its result and its protocol; the model's table has what real runs decided.
             if (run.dry) return answer.kept()
@@ -110,7 +113,7 @@ class DecideStep(
     private fun decided(
         c: Connection,
         bundle: Bundle,
-        piece: LoadedPiece,
+        place: Place,
         step: WorkflowStep,
         call: StepCall,
         asOf: Instant,
@@ -119,7 +122,7 @@ class DecideStep(
     ): StepAnswer {
         val named = checkNotNull(step.recipe)
         return try {
-            val key = key(c, piece, step, call)
+            val key = key(c, place, step, call)
             if (key?.values?.any { it.value == null } == true) return nobody(named.name, key, null)
             val ask =
                 DecisionAsk(
@@ -133,7 +136,7 @@ class DecideStep(
                     asOf,
                     time,
                 )
-            answer(piece, step, call, ask, decisions.decide(ask))
+            answer(place, step, call, ask, decisions.decide(ask))
         } catch (e: ValueException) {
             StepAnswer.Failed(checkNotNull(e.message), e.code)
         } catch (e: NotDecided) {
@@ -157,7 +160,7 @@ class DecideStep(
         }
 
     private fun answer(
-        piece: LoadedPiece,
+        place: Place,
         step: WorkflowStep,
         call: StepCall,
         ask: DecisionAsk,
@@ -175,15 +178,15 @@ class DecideStep(
             )
         }
         // Nobody reads a set of a recipe that was asked for by itself, so none is staged, however many verdicts there are.
-        if (SingleRecipe.runs(piece)) return StepAnswer.Done(null, decided.record, verdicts)
+        if (SingleRecipe.runs(place.piece)) return StepAnswer.Done(null, decided.record, verdicts)
         val set = step.out?.get("set").toString() == "true"
         if (!set) return StepAnswer.Done(verdicts.only(declared(step)), decided.record, verdicts)
         return try {
-            val staged = StagedSets.stage(staging, step, call.run, call.attempt, decided.table)
+            val staged = StagedSets.stage(staging, step, call.run, call.path, call.attempt, decided.table)
             StepAnswer.Done(staged, decided.record, verdicts)
         } catch (e: StagingRefused) {
             StepAnswer.Failed(
-                "the verdicts of the step ${step.path} cannot be staged: ${e.whole}",
+                "the verdicts of the step ${call.path} cannot be staged: ${e.whole}",
                 if (e.tooLarge) FailureCode.OWN else FailureCode.of(FailureTexts.STAGING_FAILED),
                 decided.record,
             )
@@ -209,17 +212,13 @@ class DecideStep(
 
     private fun key(
         c: Connection,
-        piece: LoadedPiece,
+        place: Place,
         step: WorkflowStep,
         call: StepCall,
     ): Map<String, BoundValue>? {
         if (step.key.isNullOrEmpty()) return null
-        // What "request" names inside a called workflow is not the request of the run.
-        if ('/' in call.path) {
-            throw ValueException("a step of a called workflow cannot read values yet", FailureCode.OWN)
-        }
-        val references = step.key.mapValues { (_, text) -> Reference(piece, text) }
-        val values = RunValues.read(c, call.run, references.values)
+        val references = step.key.mapValues { (_, text) -> Reference(place.piece, text) }
+        val values = RunValues.read(c, call.run, place, references.values)
         return references.mapValues { (_, reference) -> ValuePerformers.bound(reference, values.getValue(reference)) }
     }
 

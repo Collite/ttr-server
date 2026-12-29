@@ -1,0 +1,164 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "words_passed",
+  "fingerprints": {
+    "text": "sha256:f61f6135c2f559f9f4b81d3c64bcece8d925cb302a6c844e2ec0d3108d624daa",
+    "values": "sha256:df706301c0c7dd2590e9c8cd938b6d3d2f0c48a13ea6572e64a10b39b1886413",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_order_block",
+      "fingerprint": "sha256:18465c4a8e66734dd7c58bbb907c82e9f0ade90dfab56f6a2dfeada5c9445728"
+    },
+    {
+      "kind": "workflow",
+      "name": "pass_words",
+      "fingerprint": "sha256:2a308b269621b1d83afd4d28c1d11849967c0baa2e8aaa39b1b2f07c33f078e5"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/words_passed.bpmn",
+      "sha256": "sha256:cfeb92b8c8488943278a3ddf1a8da8456d806a228fbad6bef32bbe836508e7cf"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/words_passed.bpmn",
+      "sha256": "sha256:cfeb92b8c8488943278a3ddf1a8da8456d806a228fbad6bef32bbe836508e7cf",
+      "binding": 1,
+      "processKey": "wf_words_passed_be57717faf67"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "block",
+        "path": "block",
+        "operation": "read_order_block",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "block_id": {
+            "ref": "request.block",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_type"
+            ],
+            "properties": {
+              "block_type": {
+                "type": "string"
+              },
+              "remark": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "do",
+        "name": "said",
+        "path": "said",
+        "workflow": {
+          "name": "pass_words",
+          "fingerprint": "sha256:2a308b269621b1d83afd4d28c1d11849967c0baa2e8aaa39b1b2f07c33f078e5",
+          "processKey": "wf_pass_words_b475034c56f0"
+        },
+        "in": {
+          "kind": {
+            "ref": "block.block_type",
+            "set": false
+          },
+          "note": {
+            "ref": "block.remark",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "kind": "said.kind",
+          "note": "said.note"
+        }
+      }
+    ]
+  }
+}

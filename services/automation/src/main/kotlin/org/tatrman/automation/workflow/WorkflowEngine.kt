@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.delivery.Sealing
+import org.tatrman.automation.journal.CalledRows
 import org.tatrman.automation.journal.Journal
 import org.tatrman.automation.journal.Pause
 import java.sql.Connection
@@ -44,6 +45,7 @@ class WorkflowEngine(
     private val locks = pool(db, "engine-locks", 2, sessionSql, config.lockRenew)
     private val internals = EngineInternals(locks, config.replica, config.lockTime, config.lockRenew)
     private val sealing = Sealing(service, EngineInternals::starting)
+    private val calledRows = CalledRows(service, config.replica, EngineInternals::starting)
     private val drained = AtomicBoolean()
 
     private val executor =
@@ -85,8 +87,8 @@ class WorkflowEngine(
             beans =
                 mapOf<Any, Any>(
                     "ttrStep" to TtrStep(workflows, Journal(service, config.replica, pause), internals),
-                    "ttrRuns" to TtrRuns(workflows, sealing),
-                    "ttrRound" to TtrRound(sealing),
+                    "ttrRuns" to TtrRuns(workflows, sealing, calledRows),
+                    "ttrRound" to TtrRound(sealing, calledRows),
                 )
         }
 

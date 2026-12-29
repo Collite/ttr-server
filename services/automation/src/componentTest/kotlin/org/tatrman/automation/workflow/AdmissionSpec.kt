@@ -822,22 +822,28 @@ class AdmissionSpec :
         }
 
         "the service as it is built admits a workflow all of whose steps it can carry out, and no other" {
+            dir.world {
+                it.replace(
+                    "    def deployment ask_a ",
+                    "    def grant { who: role.order_desk, workflow: ask_first, as: identity.automation_decider }\n" +
+                        "    def deployment ask_a ",
+                )
+            }
             served(ValuePerformers) { r ->
                 for ((asked, step) in listOf(blocked to "block", plain.copy(workflow = "release_order") to "blocks")) {
                     val answer = ask(asked)
                     answer.status.value to answer.code() shouldBe (501 to "workflow_not_supported")
                     answer.detail().text("step") shouldBe step
                 }
-                // The other workflow would run; the step that runs it is what cannot be carried out.
-                val first = ask(plain.copy(workflow = "ask_first", key = TEXTS, more = """, "deployment": "ask_a""""))
-                first.detail().text("step") shouldBe "answer"
                 r.nothingStarted()
                 ask(plain).status.value shouldBe 202
                 ask(plain.copy(id = "r-2", workflow = "answer_only", key = TEXTS)).status.value shouldBe 202
+                val runs = plain.copy(workflow = "ask_first", key = TEXTS, more = """, "deployment": "ask_a"""")
+                ask(runs.copy(id = "r-3")).status.value shouldBe 202
             }
         }
 
-        "a step that reads a set, or one value of a set, is refused before the run, also when the set can be read" {
+        "a step that reads a set as a whole is refused before the run, and one that reads one value of it is not" {
             val reads =
                 object : Performers by ValuePerformers {
                     override fun within(bundle: Bundle) = this
@@ -851,12 +857,10 @@ class AdmissionSpec :
                 val whole = ask(Ask(chat, workflow = "trailing_names", key = ORDER, more = PLAIN_NAMES))
                 whole.status.value to whole.code() shouldBe (501 to "workflow_not_supported")
                 whole.detail().text("step") shouldBe "b_"
-                whole.detail().text("lacks") shouldBe "it reads the set a_, and no step reads a set yet"
-                val one = ask(blocked)
-                one.status.value to one.code() shouldBe (501 to "workflow_not_supported")
-                one.detail().text("step") shouldBe "by_type"
-                one.detail().text("lacks") shouldBe "it reads block.block_type from a set, and no step reads a set yet"
+                whole.detail().text("lacks") shouldBe
+                    "it reads the set a_ as a whole, and a step can only read one value of a set yet"
                 r.nothingStarted()
+                ask(blocked).status.value shouldBe 202
             }
         }
 
@@ -928,7 +932,8 @@ class AdmissionSpec :
                 val asked = ask(plain.copy(key = """{"route": "keep", "because": "the order is not paid"}"""))
                 withClue(asked.bodyAsText()) { asked.status.value shouldBe 202 }
                 val result =
-                    withTimeout(20_000) {
+                    // The first expression of a process loads DuckDB's library, which takes long on a busy machine.
+                    withTimeout(90_000) {
                         val read =
                             suspend { client.get(asked.headers["Location"]!!) { bearerAuth(plain.token) }.json() }
                         var now = read()

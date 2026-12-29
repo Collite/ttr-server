@@ -118,9 +118,10 @@ class ServedWorkflowsSpec :
                 gate.countDown()
                 a.rig.sealed(first).text("status") shouldBe "done"
                 a.rig.sealed(second).text("status") shouldBe "done"
-                a.steps(first).map { it.substringBefore(' ') } shouldContainExactly listOf("read_type", "answer/read_a")
+                a.steps(first).map { it.substringBefore(' ') } shouldContainExactly
+                    listOf("read_type", "answer", "answer/read_a")
                 a.steps(second).map { it.substringBefore(' ') } shouldContainExactly
-                    listOf("read_type", "answer/read_a", "answer/read_b")
+                    listOf("read_type", "answer", "answer/read_a", "answer/read_b")
                 a.pinned(second) shouldBe a.bundles.served?.id
             }
         }
