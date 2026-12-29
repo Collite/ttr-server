@@ -16,6 +16,9 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`llm-gateway`: a team `automation`, for the LLM calls of the `automation` service.** A key can be issued for it. Its
+  cost centre begins with `automation/`. It has a budget of 20 USD a month, which is hard: once it is used up, a call is
+  answered `429` with `x-gateway-reason: budget_exceeded`. Its limit is 120 requests a minute. No key comes with it.
 - **`worker-postgres`, `worker-mssql`: the warning for a failed statement names the run and the error.** It has the connection id,
   the number of parameters, the statement's length, the correlation id, the error's class and the database's code (SQLSTATE, for
   SQL Server its error number too). The statement, the database's message and the exception are at DEBUG, where they can hold
