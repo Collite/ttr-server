@@ -14,6 +14,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.databaseError
 
 /**
  * The error codes of the run API (AU contracts §1, plus the legacy A-AG-10 three, §6's `connector-face`, §7's
@@ -165,7 +166,13 @@ fun StatusPagesConfig.installAutomationErrors() {
     exception<ContentTransformationException> { call, _ -> call.unsupportedMediaType() }
     status(HttpStatusCode.UnsupportedMediaType) { call, _ -> call.unsupportedMediaType() }
     exception<Throwable> { call, e ->
-        log.error("unhandled failure on {} {}", call.request.local.method.value, call.request.local.uri, e)
+        log.error(
+            "unhandled failure on {} {}{}",
+            call.request.local.method.value,
+            call.request.local.uri,
+            e.databaseError(),
+            e,
+        )
         val internal = AutomationException(ErrorCode.INTERNAL, "the automation service failed; see its log")
         call.respond(internal.code.status, internal.envelope())
     }

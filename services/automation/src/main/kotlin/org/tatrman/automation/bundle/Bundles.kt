@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.config.PreviewsConfig
+import org.tatrman.automation.databaseError
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.pause
@@ -197,7 +198,12 @@ class Bundles(
                 refreshFailed = true
                 refused = slot.bundleId to clock.instant().plus(TRY_AGAIN)
                 refreshed(NOT_FOLLOWED)
-                log.error("automation: {} is served by the other replicas and does not load here", slot.bundleId, e)
+                log.error(
+                    "automation: {} is served by the other replicas and does not load here{}",
+                    slot.bundleId,
+                    e.databaseError(),
+                    e,
+                )
             }
         }
     }
@@ -429,7 +435,7 @@ class Bundles(
             throw e
         } catch (e: Exception) {
             if (kind == BundleKind.SERVED) refreshFailed = true
-            log.error("automation: refresh of {} failed", target, e)
+            log.error("automation: refresh of {} failed{}", target, e.databaseError(), e)
             refreshed(ErrorCode.INTERNAL.code)
             throw e
         }

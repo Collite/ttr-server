@@ -16,6 +16,7 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`, `lex-matcher`: the log line for a broken database connection names its SQLState.**
 - **`llm-gateway`: a team `automation`, for the LLM calls of the `automation` service.** A key can be issued for it. Its
   cost centre begins with `automation/`. It has a budget of 100 USD a month, which is hard: once it is used up, a call is
   answered `429` with `x-gateway-reason: budget_exceeded`. Its limit is 300 requests a minute. Both numbers are the most

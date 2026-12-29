@@ -31,6 +31,9 @@ class Logged : AutoCloseable {
     fun ofDeadlines(): List<String> =
         events.filter { it.loggerName.endsWith(".DeadlineThreads") }.map { it.formattedMessage }
 
+    /** Of the steps of a workflow only. */
+    fun ofSteps(): List<String> = events.filter { it.loggerName.endsWith(".TtrStep") }.map { it.formattedMessage }
+
     fun of(source: Class<*>): List<String> = events.filter { it.loggerName == source.name }.map { it.formattedMessage }
 
     override fun close() {

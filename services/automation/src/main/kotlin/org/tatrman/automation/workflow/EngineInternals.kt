@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.HeldFiles
 import org.tatrman.automation.bundle.WorkflowFileCheck
 import org.tatrman.automation.journal.exec
+import org.tatrman.automation.sqlState
 import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Duration
@@ -128,7 +129,8 @@ internal class EngineInternals(
             }
         } catch (e: Throwable) {
             // An Error too: the locks of the other steps are renewed all the same.
-            log.warn("the lock of job {} could not be renewed: {}", job, e.javaClass.simpleName)
+            val state = e.sqlState()?.let { " sqlstate=$it" }.orEmpty()
+            log.warn("the lock of job {} could not be renewed: {}{}", job, e.javaClass.simpleName, state)
         }
     }
 

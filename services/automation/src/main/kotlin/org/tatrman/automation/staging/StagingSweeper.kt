@@ -3,6 +3,7 @@ package org.tatrman.automation.staging
 
 import kotlinx.coroutines.*
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.databaseError
 import org.tatrman.automation.ledger.StagingRetention
 
 /** A task of the upkeep; its shutdown joins the current pass. */
@@ -21,7 +22,7 @@ class StagingSweeper(
                         withContext(Dispatchers.IO) { retention.sweep(id, store::deleteRun) }
                     }
                 } catch (e: Exception) {
-                    log.warn("staging cleanup failed for run {}; the next pass will retry", id, e)
+                    log.warn("staging cleanup failed for run {}; the next pass will retry{}", id, e.databaseError(), e)
                 }
             }
         }

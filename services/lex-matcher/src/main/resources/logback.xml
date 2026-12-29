@@ -25,6 +25,10 @@
     <!-- HikariCP is noisy at DEBUG (per-connection add/close, pool housekeeping). Pin to INFO so
          the pool only logs startup/shutdown and problems, not under the app's DEBUG output. -->
     <logger name="com.zaxxer.hikari" level="INFO"/>
+    <!-- The service writes its own line for the same failure. -->
+    <logger name="com.zaxxer.hikari.pool.ProxyConnection" level="ERROR"/>
+    <!-- Exposed logs every statement at DEBUG. -->
+    <logger name="Exposed" level="INFO"/>
     <!-- gRPC's shaded transport logs every HTTP/2 frame at DEBUG, headers and their values included. -->
     <logger name="io.grpc.netty.shaded" level="INFO"/>
 </configuration>
