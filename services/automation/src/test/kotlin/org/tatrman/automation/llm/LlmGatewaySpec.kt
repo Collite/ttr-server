@@ -5,7 +5,6 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
-import com.sun.net.httpserver.HttpServer
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
@@ -19,26 +18,17 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
-import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.time.Duration
 import java.util.UUID
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
 
 /** What the gateway is asked and what becomes of its answers, against a gateway that gives the answers it is told to. */
 class LlmGatewaySpec :
     StringSpec({
         "a call is asked as the gateway takes it, with nobody's name" {
-            Gateway().use { gateway ->
+            StandInGateway().use { gateway ->
                 gateway.says("""{"remark_type": "hold"}""")
                 val answer = gateway.ask()
                 answer.records shouldContainExactly listOf(mapOf("remark_type" to "hold"))
@@ -64,7 +54,7 @@ class LlmGatewaySpec :
         }
 
         "an answer of several records is asked for inside an object, for no provider takes an array" {
-            Gateway().use { gateway ->
+            StandInGateway().use { gateway ->
                 gateway.says("""{"rows": [{"text": "wait", "kind": "hold"}, {"text": "thanks", "kind": "praise"}]}""")
                 gateway.says("""{"rows": []}""")
                 gateway.ask(split()).records shouldContainExactly
@@ -77,7 +67,7 @@ class LlmGatewaySpec :
         }
 
         "an item that is not in its list, and a null, are unknown" {
-            Gateway().use { gateway ->
+            StandInGateway().use { gateway ->
                 for (given in listOf("\"praise\"", "null", "\"Hold\"", "\"\"", "\"unknown\"")) {
                     gateway.says("""{"remark_type": $given}""")
                     withClue(given) { gateway.ask().records shouldBe listOf(mapOf("remark_type" to "unknown")) }
@@ -98,7 +88,7 @@ class LlmGatewaySpec :
                     """{"remark_type": {"a": 1}}""",
                 )
             for (first in unfit) {
-                Gateway().use { gateway ->
+                StandInGateway().use { gateway ->
                     gateway.says(first)
                     gateway.says("""{"remark_type": "hold"}""")
                     withClue(first) {
@@ -110,7 +100,7 @@ class LlmGatewaySpec :
         }
 
         "an answer that never fits fails, and an operator reads whose it was and what may be the cause" {
-            Gateway().use { gateway ->
+            StandInGateway().use { gateway ->
                 repeat(2) { gateway.says(MARKED, "X-Gateway-Model" to "opus", "X-Gateway-Provider" to "anthropic") }
                 val e = shouldThrow<LlmFailure> { gateway.ask(question(sends = 2)) }
                 e.code shouldBe "llm-answer-unfit"
@@ -128,7 +118,7 @@ class LlmGatewaySpec :
                 """{"finish_reason": "stop", "message": {"content": null, "refusal": "$MARKED"}}""" to "refused",
                 """{"message": {}}""" to "no text",
             )) {
-                Gateway().use { gateway ->
+                StandInGateway().use { gateway ->
                     gateway.answers(200, """{"choices": [$choice]}""")
                     val e = shouldThrow<LlmFailure> { gateway.ask(question(sends = 1)) }
                     e.message shouldContain why
@@ -138,7 +128,7 @@ class LlmGatewaySpec :
         }
 
         "a limit is waited for as long as the gateway says" {
-            Gateway().use { gateway ->
+            StandInGateway().use { gateway ->
                 gateway.answers(429, "{}", "Retry-After" to "1")
                 gateway.says("""{"remark_type": "hold"}""")
                 val begun = System.nanoTime()
@@ -151,7 +141,7 @@ class LlmGatewaySpec :
 
         "a limit that lasts longer than the time that is left is not waited for" {
             for (after in listOf("30", "9223372036854775807")) {
-                Gateway().use { gateway ->
+                StandInGateway().use { gateway ->
                     gateway.answers(429, "{}", "Retry-After" to after)
                     val begun = System.nanoTime()
                     shouldThrow<LlmFailure> { gateway.ask(time = Duration.ofSeconds(5)) }.code shouldBe "llm-busy"
@@ -162,7 +152,7 @@ class LlmGatewaySpec :
         }
 
         "an error of the gateway is asked again, up to the sends there are" {
-            Gateway().use { gateway ->
+            StandInGateway().use { gateway ->
                 gateway.answers(503, MARKED)
                 gateway.answers(500, MARKED)
                 gateway.says("""{"remark_type": "hold"}""")
@@ -183,7 +173,7 @@ class LlmGatewaySpec :
                 401 to emptyArray(),
                 302 to arrayOf("Location" to "/elsewhere"),
             )) {
-                Gateway().use { gateway ->
+                StandInGateway().use { gateway ->
                     gateway.answers(status, MARKED, *headers)
                     val e = shouldThrow<LlmFailure> { gateway.ask() }
                     withClue("$status") {
@@ -196,18 +186,18 @@ class LlmGatewaySpec :
         }
 
         "no answer, and a gateway that is not there" {
-            Gateway().use { gateway ->
+            StandInGateway().use { gateway ->
                 gateway.stays(Duration.ofSeconds(3))
                 val begun = System.nanoTime()
                 shouldThrow<LlmFailure> { gateway.ask(time = Duration.ofMillis(600)) }.code shouldBe "llm-unavailable"
                 Duration.ofNanos(System.nanoTime() - begun) shouldBeLessThan Duration.ofSeconds(2)
             }
-            val gone = Gateway().also { it.close() }
+            val gone = StandInGateway().also { it.close() }
             shouldThrow<LlmFailure> { gone.ask(question(sends = 2)) }.code shouldBe "llm-unavailable"
         }
 
         "another model's answer is kept, and told once for each pair of names" {
-            Gateway().use { gateway ->
+            StandInGateway().use { gateway ->
                 repeat(3) { gateway.says("""{"remark_type": "hold"}""", "X-Gateway-Model" to "gpt-small-7") }
                 gateway.says("""{"remark_type": "hold"}""", "X-Gateway-Model" to "gpt-large-1")
                 gateway.answers(
@@ -233,7 +223,7 @@ class LlmGatewaySpec :
         }
 
         "no text of a prompt or an answer is logged, at any level" {
-            Gateway().use { gateway ->
+            StandInGateway().use { gateway ->
                 gateway.says("""{"$MARKED": "$MARKED"}""")
                 gateway.answers(500, MARKED)
                 gateway.says("""{"remark_type": "$MARKED"}""")
@@ -291,6 +281,11 @@ private fun split() =
 
 private fun schema(text: String) = Json.parseToJsonElement(text).jsonObject
 
+private fun StandInGateway.ask(
+    question: LlmQuestion = question(),
+    time: Duration = Duration.ofSeconds(30),
+): LlmAnswer = runBlocking { client.ask(question, RUN, time) }
+
 /** Everything that is logged while [work] runs. */
 private fun logged(work: () -> Unit): List<ILoggingEvent> {
     val root = LoggerFactory.getLogger("org.tatrman.automation") as Logger
@@ -305,100 +300,4 @@ private fun logged(work: () -> Unit): List<ILoggingEvent> {
         root.level = before
     }
     return seen.list.toList()
-}
-
-/** A gateway that gives its answers in the order they were set, and keeps what it was asked. */
-private class Gateway : AutoCloseable {
-    class Asked(
-        val path: String,
-        val headers: Map<String, String?>,
-        val body: String,
-    ) {
-        fun schema(): JsonObject =
-            listOf(
-                "response_format",
-                "json_schema",
-                "schema",
-            ).fold(Json.parseToJsonElement(body).jsonObject) { at, name ->
-                at.getValue(name).jsonObject
-            }
-    }
-
-    private class Reply(
-        val status: Int,
-        val body: String,
-        val headers: List<Pair<String, String>>,
-        val after: Duration = Duration.ZERO,
-    )
-
-    private val replies = ConcurrentLinkedQueue<Reply>()
-    val asked = CopyOnWriteArrayList<Asked>()
-    private val threads = Executors.newCachedThreadPool()
-    private val server =
-        HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0).also { server ->
-            server.executor = threads
-            server.createContext("/") { exchange ->
-                exchange.use {
-                    val headers = SEEN.associateWith { exchange.requestHeaders.getFirst(it) }
-                    asked += Asked(exchange.requestURI.path, headers, exchange.requestBody.readBytes().decodeToString())
-                    val reply = checkNotNull(replies.poll()) { "no answer is left" }
-                    Thread.sleep(reply.after)
-                    reply.headers.forEach { (name, value) -> exchange.responseHeaders.add(name, value) }
-                    val bytes = reply.body.toByteArray()
-                    exchange.sendResponseHeaders(reply.status, bytes.size.toLong().takeIf { it > 0 } ?: -1)
-                    exchange.responseBody.write(bytes)
-                }
-            }
-            server.start()
-        }
-    private val gateway =
-        LlmGateway(LlmConfig.of("http://127.0.0.1:${server.address.port}", "ttrk-key", "orders-1")!!)
-
-    fun says(
-        content: String,
-        vararg headers: Pair<String, String>,
-    ) = answers(
-        200,
-        buildJsonObject {
-            put(
-                "choices",
-                buildJsonArray { add(buildJsonObject { put("message", buildJsonObject { put("content", content) }) }) },
-            )
-        }.toString(),
-        *headers,
-    )
-
-    fun answers(
-        status: Int,
-        body: String,
-        vararg headers: Pair<String, String>,
-    ) {
-        replies += Reply(status, body, headers.toList())
-    }
-
-    fun stays(after: Duration) {
-        replies += Reply(200, "{}", emptyList(), after)
-    }
-
-    fun ask(
-        question: LlmQuestion = question(),
-        time: Duration = Duration.ofSeconds(30),
-    ): LlmAnswer = runBlocking { gateway.ask(question, RUN, time) }
-
-    override fun close() {
-        server.stop(0)
-        threads.shutdownNow()
-    }
-
-    private companion object {
-        val SEEN =
-            listOf(
-                "authorization",
-                "x-cost-center",
-                "x-turn-ref",
-                "x-call-purpose",
-                "x-gateway-cache",
-                "x-end-user-subject",
-            )
-    }
 }

@@ -32,6 +32,8 @@ data class VerdictRow(
     val because: String?,
     val values: JsonObject,
     val refused: Refusal? = null,
+    /** What an LLM took the candidate's texts for; null when the recipe asks none. */
+    val remarks: List<Remark>? = null,
 ) {
     /** One text per candidate, whatever its numbers are written as. */
     val hash: String by lazy {
@@ -113,6 +115,7 @@ data class Verdicts(
             put("route", row.route)
             put("because", row.because)
             put("values", row.values)
+            row.remarks?.let { all -> put("remarks", JsonArray(all.map { it.json() })) }
         }
 
     private fun refusal(row: VerdictRow): JsonObject =

@@ -57,6 +57,8 @@ import org.tatrman.automation.workflow.AdmissionRefusals
 import org.tatrman.automation.workflow.CallDefaults
 import org.tatrman.automation.workflow.DecideStep
 import org.tatrman.automation.workflow.Decisions
+import org.tatrman.automation.workflow.Typist
+import org.tatrman.automation.llm.LlmGateway
 import org.tatrman.automation.workflow.DirectCalls
 import org.tatrman.automation.workflow.Performers
 import org.tatrman.automation.workflow.ProcedureCall
@@ -274,7 +276,17 @@ fun Application.module(
             automation.door.writeRoutes,
             automation.door.procedureRoutes,
         )
-    val decisions = Decisions(door, automation.query.maxLimit, automation.staging.maxOutputBytes)
+    val typist =
+        automation.llm?.let {
+            Typist(
+                LlmGateway(it),
+                it.callsAtOnce,
+                it.maxCallsPerStep,
+                automation.calls.defaultRetry,
+            )
+        }
+    val decisions =
+        Decisions(door, automation.query.maxLimit, automation.staging.maxOutputBytes, typist = typist)
     val performers =
         ServicePerformers(
             QueryCall(
