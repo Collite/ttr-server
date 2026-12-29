@@ -264,7 +264,12 @@ class CalledValuesSpec :
                         b.rig.runs
                             .request(chat, body, realm.person("maya", listOf(DESK)))
                             .id
-                    val result = b.result(run)
+                    val result =
+                        await("the run is sealed") {
+                            b.rig.runs
+                                .read(chat, RunRef.ByRun("$run"))
+                                .result
+                        }
                     withClue("$result") {
                         result.getValue("returned") shouldBe
                             json("""{"outcome": "resolved", "message": "every line is in stock"}""")
