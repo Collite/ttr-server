@@ -925,7 +925,8 @@ class AdmissionSpec :
                     .call()
             }
             WorkflowBundles.load(dir).approveAll()
-            started("automation.bundle.git.url = \"${dir.toUri()}\"\nautomation.ops.roles = [\"$OPS\"]") {
+            val ops = "automation.ops.roles = [\"$OPS\"]\nautomation.auth.audience = \"${TestRealm.AUDIENCE}\""
+            started("automation.bundle.git.url = \"${dir.toUri()}\"\n$ops") {
                 withTimeout(30_000) {
                     while (rows("SELECT 1 FROM automation.served_bundles") { it.getInt(1) }.isEmpty()) delay(50)
                 }

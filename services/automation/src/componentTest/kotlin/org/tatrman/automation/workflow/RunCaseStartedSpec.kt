@@ -14,6 +14,8 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -25,8 +27,10 @@ import kotlinx.serialization.json.jsonObject
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.PersonIdent
 import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.bundle.ApprovalFps
+import org.tatrman.automation.bundle.ApprovalRecord
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBundles
@@ -46,6 +50,7 @@ import org.tatrman.worker.v1.ResultBatch
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.time.Instant
+import java.util.UUID
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -113,7 +118,12 @@ class RunCaseStartedSpec :
             val approver = Approver({ bundle }, LedgerBundles(), Instant::now)
             val piece = bundle.pieces.getValue("still_blocked").manifest
             val fps = ApprovalFps(piece.fingerprints.text, piece.fingerprints.values)
-            for (kind in listOf(piece.kind, "values")) approver.approve(piece.kind, piece.name, fps, kind, "olga")
+            approver.approve(piece.kind, piece.name, fps, "values", "olga")
+            // Its approval asks for a golden case, and this is how the first one is made: so the row alone.
+            val approved = "${UUID.randomUUID()}"
+            LedgerBundles().approve(
+                ApprovalRecord(approved, piece.kind, piece.name, piece.kind, fps, "olga", "${Instant.now()}"),
+            )
             for (use in piece.uses.filter { it.kind == "rule_set" }) {
                 approver.approve(use.kind, use.name, ApprovalFps(fp = use.fingerprint), use.kind, "olga")
             }
@@ -127,7 +137,9 @@ class RunCaseStartedSpec :
                 automation.door.routes = "hero/erp_db=erp"
                 automation.auth.jwksUrl = "${realm.jwksUrl}"
                 automation.auth.issuer = "${TestRealm.ISSUER}"
+                automation.auth.audience = "${TestRealm.AUDIENCE}"
                 automation.ops.roles = ["$OPS"]
+                automation.pgSchemas = "hero=case_hero"
                 automation.verdicts.sink = direct
                 automation.staging.path = "${own.resolve("staging")}"
                 automation.bundle.git.url = "${dir.toUri()}"
@@ -163,6 +175,7 @@ class RunCaseStartedSpec :
                     val asked =
                         this.client.post("/automation/requests") {
                             bearerAuth(client)
+                            contentType(ContentType.Application.Json)
                             setBody("""{"recipe": "still_blocked", "requestId": "one", "key": {}, "dryRun": true}""")
                         }
                     withClue(asked.bodyAsText()) { asked.status.value shouldBe 202 }
@@ -204,6 +217,7 @@ class RunCaseStartedSpec :
             } finally {
                 // The service has closed the pool it made; the other specs go on with theirs.
                 Database.connect(LedgerTestDb.ready().getDataSource())
+                transaction { exec("DROP SCHEMA IF EXISTS case_hero CASCADE") }
             }
         }
     })
