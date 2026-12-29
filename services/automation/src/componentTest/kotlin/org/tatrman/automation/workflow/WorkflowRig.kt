@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.mcp.identity.Verification
+import org.tatrman.automation.identity.CallerVerifier
 import com.typesafe.config.Config
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
@@ -121,6 +123,9 @@ class EveryClient(
 
 fun RunRequest.body(): String = Json.encodeToString(RunRequest.serializer(), this)
 
+/** Knows no token. */
+val NO_REALM = CallerVerifier { Verification.Invalid("unknown") }
+
 /** The service's own classes on the specs' PostgreSQL, with the settings that ship unless a spec says otherwise. */
 class WorkflowRig(
     val workflows: Workflows,
@@ -131,9 +136,10 @@ class WorkflowRig(
     val service: DataSource = db,
     admission: Admission = EveryClient(workflows),
     val pause: Pause = Pause(service),
+    callers: CallerVerifier = NO_REALM,
 ) : AutoCloseable {
     val engine = WorkflowEngine(engineDb, service, workflows, config, pause)
-    val runs = WorkflowRuns(admission, engine, db, Duration.ofMinutes(2))
+    val runs = WorkflowRuns(admission, engine, db, Duration.ofMinutes(2), callers)
 
     fun request(
         id: String,

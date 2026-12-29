@@ -92,7 +92,7 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/raw/procedure` | Call a procedure that no model names: `{world, connection, procedure, args, outs?, code?, returns?, onError?, idempotency?, requestId}`. Not there with `raw.enabled = false`. |
 
 A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used. The run of a direct call is
-[its caller's alone](#a-direct-call).
+[its caller's alone](#a-direct-call), and [a trial](#a-trial-on-a-preview) is its person's alone.
 
 A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query` or a `procedure` that writes, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
 
@@ -853,9 +853,13 @@ A person can try a workflow or a recipe of [their own preview](#who-refreshes-wh
 - **The result** has two more fields, `slot` and `bundleId`.
 - **Only that person reads it.** The result, by run id or by request id, the cancel and [why not](#why-not) are answered to the client that
   asked, with the person's own token in `X-Ttr-On-Behalf-Of` again. Without it, or with somebody else's, the answer is the `404` of
-  a request nobody made; with a token that no longer verifies it is `401`. An operator reads the protocol and `why` as of every run.
+  a request nobody made; with a token that no longer verifies it is `401`, for a run that is not there too. For a run that is no
+  trial the header is not looked at. An operator reads the protocol and `why` as of every run.
 - **The request id** also belongs to the person: the same id from somebody else of the client is `409 request_id_conflict`.
   `slot` and `bundleId` are part of its content too.
+
+**Before going back to a version without trials**, let the trials that are under way end, and withdraw the stored trials: such a version
+does not know them.
 
 ### Why not
 

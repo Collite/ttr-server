@@ -61,12 +61,12 @@ private fun RoutingCall.requestId(): RunRef? =
         ?.let(RunRef::ByRequest)
 
 private suspend fun RoutingCall.respondFound(
-    ask: (Caller, RunRef) -> RunView,
+    ask: (Caller, RunRef, String?) -> RunView,
     ref: RunRef?,
 ) {
     val caller = caller()
     if (ref == null) throw AutomationException(ErrorCode.BAD_REQUEST, "the query must name one requestId")
-    respondRun(HttpStatusCode.OK, withContext(Dispatchers.IO) { ask(caller, ref) })
+    respondRun(HttpStatusCode.OK, withContext(Dispatchers.IO) { ask(caller, ref, onBehalfOf()) })
 }
 
 /** As text: the JSON plugin would pass the numbers of the request's key through Double. */

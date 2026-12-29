@@ -339,6 +339,7 @@ fun Application.module(
             workflowEngine,
             db.getDataSource(),
             automation.workflow.defaultDeadline,
+            callers,
             automation.version,
         )
     val directCalls =

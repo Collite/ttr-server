@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.identity.CallerVerifier
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -211,6 +212,7 @@ class BundleReplica(
     performers: Performers = answering(),
     /** The Changes there are; without them this replica has no previews. */
     changes: Changes? = null,
+    callers: CallerVerifier = NO_REALM,
     admissionOf: (Bundles) -> Admission = { EveryClient(ServedWorkflows(it, performers)) },
 ) : AutoCloseable {
     /** The commit the next refresh finds. */
@@ -235,6 +237,7 @@ class BundleReplica(
             ServedWorkflows(bundles, performers),
             WorkflowConfig(name),
             admission = admissionOf(bundles),
+            callers = callers,
         ).also { engine = it.engine }
 
     fun refresh() = runBlocking { bundles.refresh() }.bundle

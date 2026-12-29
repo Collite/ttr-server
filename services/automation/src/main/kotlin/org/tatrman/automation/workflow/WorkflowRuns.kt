@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.identity.CallerVerifier
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -68,6 +69,7 @@ class WorkflowRuns(
     private val engine: WorkflowEngine,
     private val db: DataSource,
     private val defaultDeadline: Duration,
+    private val callers: CallerVerifier,
     /** The release of this service. */
     private val version: String = "dev",
 ) {
@@ -144,26 +146,31 @@ class WorkflowRuns(
         return AdmissionRefusals.Asked(text("requestId"), text("workflow") ?: text("recipe"))
     }
 
+    /** [onBehalfOf] is the token of the person who asks through [caller]; only a trial's reader needs one. */
     fun read(
         caller: Caller,
         ref: RunRef,
+        onBehalfOf: String? = null,
     ): RunView {
         val client = caller.requireClient()
-        return db.readCommitted { c -> view(c, find(c, caller, client, ref)) }
+        val reader = TrialReader(onBehalfOf, callers)
+        return db.readCommitted { c -> view(c, find(c, caller, client, ref, reader)) }
     }
 
     /**
      * Asks for the run's end. Once this has returned no write of the run starts: the mark is set under the lock that the gate
      * takes before each. The engine is not called; the run ends at its next step, or at its seal. A run that has ended stays
-     * as it is, and that somebody asked is kept beside its result.
+     * as it is, and that somebody asked is kept beside its result. Who may cancel a run is who may [read] it.
      */
     fun cancel(
         caller: Caller,
         ref: RunRef,
+        onBehalfOf: String? = null,
     ): RunView {
         val client = caller.requireClient()
+        val reader = TrialReader(onBehalfOf, callers)
         return db.readCommitted { c ->
-            val run = find(c, caller, client, ref)
+            val run = find(c, caller, client, ref, reader)
             val state = lockRun(c, run)
             when {
                 state.sealed -> note(c, run, "addendum", "clock_timestamp()", caller) { put("what", "cancel") }
@@ -208,14 +215,15 @@ class WorkflowRuns(
     }
 
     /**
-     * The run of this client, and of every other kind than a workflow's the run of this caller; to anybody else it is as
-     * unknown as one that nobody made.
+     * The run of this client, of every other kind than a workflow's the run of this caller, and a trial only with its person
+     * as the [reader]; to anybody else it is as unknown as one that nobody made.
      */
     private fun find(
         c: Connection,
         caller: Caller,
         client: String,
         ref: RunRef,
+        reader: TrialReader,
     ): UUID {
         val (column, id) =
             when (ref) {
@@ -232,13 +240,16 @@ class WorkflowRuns(
             c
                 .query(
                     "SELECT id FROM automation.runs WHERE $column = ? AND client = ? " +
-                        "AND kind IN $ENGINE_RUN_KINDS_SQL AND (kind = '$RUN_KIND_WORKFLOW' OR caller_principal = ?)",
+                        "AND kind IN $ENGINE_RUN_KINDS_SQL AND (kind = '$RUN_KIND_WORKFLOW' OR caller_principal = ?) " +
+                        "AND (slot IS NULL OR (slot_issuer = ? AND slot_subject = ?))",
                     it,
                     client,
                     caller.principal,
+                    reader.person?.issuer,
+                    reader.person?.subject,
                 ) { row -> row.getObject(1, UUID::class.java) }
                 .singleOrNull()
-        } ?: throw RequestRefused(RequestErrorCode.REQUEST_UNKNOWN, "no such request of this client")
+        } ?: reader.refuse()
     }
 
     private fun view(

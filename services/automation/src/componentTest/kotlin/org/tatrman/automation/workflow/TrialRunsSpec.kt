@@ -1,6 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.identity.AutomationBearerProvider
+import org.tatrman.automation.identity.AUTOMATION_AUTH
+import org.tatrman.automation.api.requestRoutes
+import org.tatrman.automation.api.installRequestErrors
+import org.tatrman.automation.api.installAutomationErrors
+import org.tatrman.automation.api.ON_BEHALF_OF
+import io.ktor.server.testing.testApplication
+import io.ktor.server.routing.routing
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.auth.authenticate
+import io.ktor.server.auth.Authentication
+import io.ktor.server.application.install
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.http.HttpMethod
+import io.ktor.client.request.request
+import io.ktor.client.request.header
+import io.ktor.client.request.bearerAuth
+import io.kotest.matchers.string.shouldStartWith
+import java.time.Instant
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
@@ -73,7 +93,7 @@ class TrialRunsSpec :
             name: String,
             performers: Performers,
             approved: (String) -> Boolean = { true },
-        ) = BundleReplica(name, { WorkflowBundles.checkout(main) }, performers, changes) { bundles ->
+        ) = BundleReplica(name, { WorkflowBundles.checkout(main) }, performers, changes, verifier) { bundles ->
             ServedAdmission(
                 { bundles.served },
                 performers,
@@ -88,6 +108,8 @@ class TrialRunsSpec :
             val decide = DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60))
             return ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
         }
+
+        fun unused() = Decisions(PartsDoor(BLOCKS to emptyList()), 1_000, 1_000_000)
 
         /** Refreshes the preview as maya. */
         fun BundleReplica.preview(): Bundle =
@@ -286,6 +308,125 @@ class TrialRunsSpec :
             replica("r1", BundleReplica.answering(), { it != "values write_release" }).use { a ->
                 a.bundles.follow()
                 shouldThrow<RequestRefused> { a.ask(WRITES, KEY, id = "two") }.code.code shouldBe "not_approved"
+            }
+        }
+
+        "a trial is read and cancelled by its person alone, on every replica, and to anybody else it is not there" {
+            replica("r0", BundleReplica.answering()).use { a ->
+                replica("r1", BundleReplica.answering()).use { b ->
+                    a.refresh()
+                    a.preview()
+                    // No engine works: the run stays as it is.
+                    val run = a.ask(WRITES, KEY)
+                    val shy = checkNotNull(Caller.of(realm.service("shy", listOf(DESK))))
+                    val renamed = realm.person("maya", listOf(DESK), subject = "sub-another-maya")
+                    val old = realm.person("maya", listOf(DESK), expiresAt = Instant.now().minusSeconds(600))
+                    val asks = listOf<(Caller, RunRef, String?) -> RunView>(b.rig.runs::read, b.rig.runs::cancel)
+                    val there = listOf(RunRef.ByRun("$run"), RunRef.ByRequest("one"))
+                    val nowhere = listOf(RunRef.ByRun("${UUID.randomUUID()}"), RunRef.ByRequest("nothing"))
+                    // Nobody's token, another person's, one of the same name, the service's own, and another client.
+                    val strangers =
+                        listOf(chat to null, chat to karel, chat to renamed, chat to chat.token, shy to maya)
+                    for (ask in asks) {
+                        fun refusal(
+                            caller: Caller,
+                            ref: RunRef,
+                            user: String?,
+                        ) = when (val e = shouldThrow<RuntimeException> { ask(caller, ref, user) }) {
+                            is RequestRefused -> "${e.code.code} ${e.message} ${e.detail}"
+                            is AutomationException -> "${e.code} ${e.message} ${e.detail}"
+                            else -> throw e
+                        }
+                        for ((caller, user) in strangers) {
+                            (there + nowhere).map { refusal(caller, it, user) }.toSet() shouldBe
+                                setOf("request_unknown no such request of this client null")
+                        }
+                        (there + nowhere).map { refusal(chat, it, old) }.toSet().single() shouldStartWith
+                            "${ErrorCode.UNAUTHENTICATED} the user's token is not valid"
+                    }
+                    for (ref in there) {
+                        // None of the refused cancels has left a mark.
+                        b.rig.runs
+                            .read(chat, ref, maya)
+                            .let { it.id to it.cancelled } shouldBe (run to false)
+                    }
+                    b.rig.runs
+                        .cancel(chat, there.first(), maya)
+                        .cancelled shouldBe true
+                    a.rig.runs
+                        .read(chat, there.last(), maya)
+                        .cancelled shouldBe true
+                }
+            }
+        }
+
+        "a run on main is read by its client whatever the header has, and it is nobody's trial" {
+            replica("r0", BundleReplica.answering()).use { a ->
+                a.refresh()
+                a.preview()
+                val run = a.ask(WRITES, KEY, more = "", user = null)
+                val old = realm.person("maya", listOf(DESK), expiresAt = Instant.now().minusSeconds(600))
+                for (user in listOf(null, maya, karel, chat.token, old, "no token")) {
+                    a.rig.runs
+                        .read(chat, RunRef.ByRun("$run"), user)
+                        .id shouldBe run
+                    a.rig.runs
+                        .read(chat, RunRef.ByRequest("one"), user)
+                        .id shouldBe run
+                }
+                a.rig.runs
+                    .cancel(chat, RunRef.ByRun("$run"), old)
+                    .cancelled shouldBe true
+                val trial = a.ask(WRITES, KEY, id = "two")
+                val why = WhyNot(a.rig.db, a.bundles::bundle, unused(), Duration.ofSeconds(20))
+                val own = PreviewPerson(TestRealm.ISSUER, "sub-maya")
+                listOf(
+                    why.isTrialOf(trial, "chat", own),
+                    why.isTrialOf(run, "chat", own),
+                    why.isTrialOf(trial, "shy", own),
+                    why.isTrialOf(trial, "chat", PreviewPerson(TestRealm.ISSUER, "sub-karel")),
+                    why.isTrialOf(trial, "chat", PreviewPerson("https://other.example/realm", "sub-maya")),
+                ) shouldBe listOf(true, false, false, false, false)
+            }
+        }
+
+        "the routes of a request take the person's token for a trial" {
+            replica("r0", BundleReplica.answering()).use { a ->
+                a.refresh()
+                a.preview()
+                val run = a.ask(WRITES, KEY)
+                testApplication {
+                    application {
+                        install(ContentNegotiation) { json() }
+                        install(Authentication) { AutomationBearerProvider.register(this, verifier) }
+                        install(StatusPages) {
+                            installAutomationErrors()
+                            installRequestErrors()
+                        }
+                        routing { authenticate(AUTOMATION_AUTH) { requestRoutes(a.rig.runs) { false } } }
+                    }
+
+                    suspend fun statuses(user: String?) =
+                        listOf(
+                            HttpMethod.Get to "/$run",
+                            HttpMethod.Get to "?requestId=one",
+                            HttpMethod.Post to "/$run/cancel",
+                            HttpMethod.Post to "/cancel?requestId=one",
+                        ).map { (how, path) ->
+                            client
+                                .request("/automation/requests$path") {
+                                    method = how
+                                    bearerAuth(chat.token)
+                                    user?.let { header(ON_BEHALF_OF, it) }
+                                }.status.value
+                        }
+                    statuses(null) shouldBe List(4) { 404 }
+                    statuses(karel) shouldBe List(4) { 404 }
+                    statuses(maya) shouldBe List(4) { 200 }
+                    // Withdrawn, as before going back to a version without trials.
+                    a.rig.execute("UPDATE automation.runs SET client = 'withdrawn ' || client WHERE slot IS NOT NULL")
+                    statuses(maya) shouldBe List(4) { 404 }
+                }
             }
         }
     })
