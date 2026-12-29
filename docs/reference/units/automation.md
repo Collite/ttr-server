@@ -267,9 +267,9 @@ under a named identity without `user: gates_writes`: the token is still checked 
 others. No deployment runs without a grant, one as its caller included.
 
 **The approvals.** Asked of are the workflow, the deployment, and everything the workflow uses, at any depth: a workflow and
-a recipe on their text and on their values, a rule set and a shared context on their fingerprint. An LLM call cannot be
-approved yet, so a workflow that uses one is refused. Any change of a deployment's property needs a new approval,
-and so does its move to another world. [What must be approved](#what-must-be-approved) can be read beforehand.
+a recipe on their text and on their values, a rule set, a shared context and an LLM call on their fingerprint. The fingerprint
+of an LLM call covers its prompt, its model, its form and the lists it answers from. Any change of a deployment's property needs
+a new approval, and so does its move to another world. [What must be approved](#what-must-be-approved) can be read beforehand.
 
 **What is kept.** Each refusal of a caller whose token verified leaves a row in `automation.admission_refusals`: the time, the
 client, the caller, the code, and the request id and the name asked for as far as they could be read. It is deleted after
@@ -454,8 +454,7 @@ fingerprint shows no value, but it confirms a guess of one.
 
 For development, `scripts/approve-all.sh` approves what the descriptor names, each approval once. A piece that is not
 served as its user names it is listed and not sent, and the script ends with 1; `--dry-run` does the same without sending
-anything. Two kinds of piece are sent, refused and listed, and the script ends with 1: an LLM call, which cannot be
-approved yet, and a recipe without a golden case (`409 golden-required`).
+anything. A recipe without a golden case is sent, refused (`409 golden-required`) and listed, and the script ends with 1.
 
 ### The cancel
 
@@ -679,8 +678,8 @@ A call that is let in leaves its run, as every other, and a [protocol](#the-prot
 ### Decisions
 
 A `decide` performs a recipe of the commit: for one candidate, named by its key, or for every candidate the recipe finds. This
-version performs recipes that decide by a rule set. A recipe with a `switch` of its own, with an LLM call or with a set that is
-handed to it is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
+version performs recipes that decide by a rule set, also over texts that [an LLM has read](#what-an-llm-is-asked). A recipe with a
+`switch` of its own or with a set that is handed to it is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
 
 - **What it reads, and as whom.** Each part of the decision is read once, through `query`, as the identity the run was admitted
   with, at most four at a time. With a key, a part is read for that candidate only where that cannot change the answer: not when a context
@@ -705,6 +704,35 @@ handed to it is not admitted. Where its verdicts are kept is said by `verdicts.s
   with its statement's file and checksum and what it was given, the parameters, and why each row of the table fired. For a key it has also why the others did not, and the rows that
   were read. Rows larger than `staging.maxOutputBytes` are not kept; the protocol then has their size.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
+
+#### What an LLM is asked
+
+A recipe can have an LLM say what a text means, such as what a customer's remark asks for. The model's answer is one of the items
+that the `def llm_call` lists; the rule set decides over the items, not the LLM. It needs a gateway: without `llm.gatewayUrl` a
+workflow or a recipe that asks an LLM is refused when it is asked for. A call that answers from a list of templates is
+refused with every setting.
+
+- **What is asked.** One question for each row of a candidate, with the row's values in the prompt. The same prompt is sent once and
+  its answer counts for every row that has it. A row whose texts are all empty is not sent: it is `unknown`, and gives no record where
+  one text can have several. A step with more rows to ask about than `llm.maxCallsPerStep` fails before its first call.
+- **What is sent.** `POST` to the gateway's chat completions with the call's `model`, the prompt as one message and the
+  form of the answer as a strict `json_schema`; no other parameter of the model, so its provider's defaults hold. The headers are the key, `X-Cost-Center`, `X-Turn-Ref` with the run's id and
+  `X-Call-Purpose: automation`. No person is named. The texts are sent as they were read, with whatever a customer wrote in them.
+  **The model has to be one whose provider the gateway passes the form on to**; otherwise nothing holds the answer to it.
+- **What fits.** An item that is not in its list, or a `null` for it, is `unknown`. Everything else has to have the form: no field
+  less or more, no text around it, not cut off. Where one text can have several records there is at least one.
+- **When it is asked again.** After an answer that does not fit, past the gateway's cache; after `429`, not before the time that the
+  gateway names; and after `5xx` or no answer. `retry` of the call counts every send, or `calls.defaultRetry` where it says nothing, and its
+  `timeout` covers them all, without the wait until one of the `llm.callsAtOnce` places is free.
+- **All or none.** When one question ends without an answer that fits, the step fails with its [code](#workflow-runs) and nothing is
+  decided. No text is left out of a decision.
+- **What the result has.** Each entry of `decisions` has `remarks`, a list of `{text, type}` in the order of the rows: the text, or the part of
+  it that the LLM named, and the item. What a call does not have is left out. The client reads the texts too.
+- **What is kept.** The protocol's `llmCalls` has every prompt, the answer, the model that was asked for and the one that answered, and how
+  often it was sent, up to `staging.maxOutputBytes`. No text is in the service's log. **The gateway can keep the prompts and answers
+  as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
+- **Entered again.** A step that is entered again before it ended asks again, and may get other answers. What is decided is what
+  its last entry read.
 
 ### The verdict table
 
@@ -1124,6 +1152,10 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
+| `AUTOMATION_LLM_GATEWAY_URL` (`llm.gatewayUrl`) | unset | The LLM gateway that [recipes ask](#what-an-llm-is-asked). Unset: a workflow or a recipe that asks an LLM is refused. With it the next two are required, or the service does not start. |
+| `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |
+| `AUTOMATION_LLM_COMPLETIONS_PATH` (`llm.completionsPath`) | `/v1/chat/completions` | The path of the gateway's chat completions. |
+| `AUTOMATION_LLM_CALLS_AT_ONCE` / `_MAX_CALLS_PER_STEP` (`llm.callsAtOnce` / `maxCallsPerStep`) | `4` / `500` | The questions under way together for one step, and the most rows one step may ask about. |
 | `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). Any other value stops the start. |
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |

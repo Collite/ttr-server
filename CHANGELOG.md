@@ -93,6 +93,13 @@ outside this repo could notice is in.
   cannot read it. It needs a preview authority that answers a question without a `person`. A field of its answer that the
   service does not know no longer fails the refresh. **The person whose preview it is now sees and uses it without a refresh
   role**; until now that asked one too. More in the [reference](docs/reference/units/automation.md#who-refreshes-what).
+- **`automation`: a recipe can ask an LLM what a text means.** A recipe with an LLM call was refused; it is now performed, through an
+  OpenAI-compatible gateway. The answer is one of the items the call lists, and the rule set decides over them. **Set
+  `AUTOMATION_LLM_GATEWAY_URL`, `AUTOMATION_LLM_GATEWAY_KEY` and `AUTOMATION_LLM_COST_CENTER`** (in the chart `llm.*`, the key by a
+  secret); without them such a recipe is still refused. Every LLM call needs an approval of its own, with the new kind `llm_call`. The result's `decisions` have the
+  `remarks`, each text with what it was taken for, and the protocol has every prompt and answer. New codes of a failed step are
+  `llm-unavailable`, `llm-busy`, `llm-refused` and `llm-answer-unfit`. More in the
+  [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
 - **`automation`: a workflow can write, by a stored procedure.** A `call` of an operation of the kind `procedure` is no longer answered
   `501` when it writes. It goes through `query`, where the policy decides; the result's `effects` say what became of it. **Set
   `AUTOMATION_DOOR_PROCEDURE_ROUTES`** (in the chart `door.procedureRoutes`) for each database that is written to: without an entry
