@@ -77,7 +77,7 @@ class WhyRoutesSpec :
                     install(Authentication) { AutomationBearerProvider.register(this, verifier) }
                     routing {
                         authenticate(AUTOMATION_AUTH) {
-                            whyRoutes(why, ProtocolRecorder(ledger), setOf("ops"), verifier)
+                            whyRoutes(why, ProtocolRecorder(ledger), DecisionReaders(setOf("ops"), verifier))
                         }
                     }
                 }

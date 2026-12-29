@@ -197,6 +197,7 @@ class ErrorEnvelopeSpec :
                 ErrorCode.PREVIEWS_FULL,
                 ErrorCode.CHANGE_HEAD_CHANGED,
                 ErrorCode.CHANGE_AUTHORITY_UNAVAILABLE,
+                ErrorCode.CONNECTOR_UNAVAILABLE,
                 ErrorCode.DISABLED,
                 ErrorCode.RECIPE_STALE,
                 ErrorCode.PROGRAM_STALE,
@@ -239,7 +240,6 @@ class ErrorEnvelopeSpec :
             setOf(
                 ErrorCode.SUPERSEDED,
                 ErrorCode.IDENTITY_NOT_RESUMABLE,
-                ErrorCode.CONNECTOR_UNAVAILABLE,
                 ErrorCode.ENGINE,
                 ErrorCode.ENGINE_UNREACHABLE,
                 ErrorCode.ANSWER_UNMATCHED,

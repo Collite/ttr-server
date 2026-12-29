@@ -109,6 +109,8 @@ class TrialRunsSpec :
             return ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
         }
 
+        val nowhere = LocalStagingStore(Files.createTempDirectory("trial-runs-none"))
+
         fun unused() = Decisions(PartsDoor(BLOCKS to emptyList()), 1_000, 1_000_000)
 
         /** Refreshes the preview as maya. */
@@ -156,6 +158,23 @@ class TrialRunsSpec :
                     b.rig.protocol(trial, "request").single().let {
                         listOf(it.text("slot"), it.text("user")) shouldBe listOf(SLOT, "maya")
                     }
+                }
+            }
+        }
+
+        "a trial that runs out of memory in a step fails, and its result still says which commit was tried" {
+            val door = PartsDoor(BLOCKS to listOf(listOf(2L, 20L, "removed")))
+            door.onRead = { throw OutOfMemoryError("Java heap space") }
+            replica("r0", deciding(door)).use { a ->
+                a.refresh()
+                val preview = a.preview()
+                a.rig.engine.start()
+                val result = a.sealed(a.ask(STATE, """{"block_id": 2}"""))
+                withClue("$result") {
+                    result.text("status") shouldBe "failed"
+                    result.getValue("failure").jsonObject.text("message") shouldBe
+                        "the service ran out of memory while it performed the step"
+                    result.text("slot") to result.text("bundleId") shouldBe (SLOT to preview.id)
                 }
             }
         }
@@ -383,7 +402,8 @@ class TrialRunsSpec :
                     .cancel(chat, RunRef.ByRun("$run"), old)
                     .cancelled shouldBe true
                 val trial = a.ask(WRITES, KEY, id = "two")
-                val why = WhyNot(a.rig.db, a.bundles::bundle, unused(), Duration.ofSeconds(20))
+                val why =
+                    WhyNot(a.rig.db, a.bundles::bundle, unused(), Duration.ofSeconds(20), nowhere, KeptRows { null })
                 val own = PreviewPerson(TestRealm.ISSUER, "sub-maya")
                 listOf(
                     why.isTrialOf(trial, "chat", own),

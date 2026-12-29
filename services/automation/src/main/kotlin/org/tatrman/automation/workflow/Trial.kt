@@ -14,6 +14,11 @@ import org.tatrman.automation.bundle.PreviewAccess
 import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.bundle.previewPerson
 import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.journal.query
+import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.ledger.RUN_KIND_WORKFLOW
+import java.util.UUID
+import javax.sql.DataSource
 
 /** The preview at a slot, for the one person it is of; null for everybody else, and when there is none. */
 fun interface PreviewSlots {
@@ -71,6 +76,25 @@ class TrialReader(
         throw RequestRefused(RequestErrorCode.REQUEST_UNKNOWN, "no such request of this client")
     }
 }
+
+/** Whether [run] is a trial that [client] asked for and whose preview is [person]'s. */
+fun DataSource.isTrialOf(
+    run: UUID,
+    client: String,
+    person: PreviewPerson,
+): Boolean =
+    readCommitted { c ->
+        c
+            .query(
+                "SELECT EXISTS (SELECT 1 FROM automation.runs WHERE id = ? AND kind = '$RUN_KIND_WORKFLOW' " +
+                    "AND client = ? AND slot IS NOT NULL AND slot_issuer = ? AND slot_subject = ?)",
+                run,
+                client,
+                person.issuer,
+                person.subject,
+            ) { it.getBoolean(1) }
+            .single()
+    }
 
 /** One answer for a slot that is not there and for somebody else's: nothing tells that a preview is there. */
 internal fun slotUnknown(): Nothing =
