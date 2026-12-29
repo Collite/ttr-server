@@ -247,7 +247,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `422 user_required` | the deployment runs `on_behalf_of`, and there is no user |
 | `422 user_not_accepted` | there is a user, the run is not dry, and the deployment runs as a named identity without `user: gates_writes`. In a dry run the user is passed over |
 | `403 no_grant` | no `def grant` on the workflow, or on the recipe (or `*` of the same), matches the caller with the deployment's `run_as` as its `as` |
-| `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint`. In a trial it is not asked of what the preview changed |
+| `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint`. In a trial it is not asked of what the preview changed, except of an LLM call that [asks another model](#a-trial-on-a-preview) |
 | `422 key_invalid` | the key does not fit the workflow's declared request, or has only some of a recipe's key columns, or another name; `detail.problems` lists why. A decimal with more digits than its declaration allows does not fit (*Decimals* below) |
 | `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port), or the client's `delivery` is `poll` |
 | `503 bundle_not_loaded` | the replica serves no bundle (answered before the client is looked up), or the files of the one it serves are gone; with `Retry-After` |
@@ -267,7 +267,8 @@ under a named identity without `user: gates_writes`: the token is still checked 
 others. No deployment runs without a grant, one as its caller included.
 
 **The approvals.** Asked of are the workflow, the deployment, and everything the workflow uses, at any depth: a workflow and
-a recipe on their text and on their values, a rule set, a shared context and an LLM call on their fingerprint. The fingerprint
+a recipe on their text and on their values, a rule set, a shared context and an LLM call on their fingerprint. Every LLM call that a
+recipe makes needs its approval, as the recipe's own list of calls has it (for a trial see [there](#a-trial-on-a-preview)). The fingerprint
 of an LLM call covers its prompt, its model, its form and the lists it answers from. Any change of a deployment's property needs
 a new approval, and so does its move to another world. [What must be approved](#what-must-be-approved) can be read beforehand.
 
@@ -302,7 +303,8 @@ the late answer says that the write was done.
 
 <a id="when-memory-runs-out"></a>
 **When memory runs out in a step.** The step fails at once and is not entered again, now or after a restart: the next entry would need
-as much. The message is `the service ran out of memory while it performed the step`, and the run ends by that step. A write that was
+as much. The message is `the service ran out of memory while it performed the step`, and the run ends by that step. The same holds for a
+`return`. A write that was
 sent and not answered is `done_not_confirmed`; one that never left has no entry in `effects`. A step that already had its end, and a run
 that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again
 when its lock has run out. In rare cases the database's own driver ends the process instead; the runs go on after its restart.
@@ -525,9 +527,13 @@ When the ledger cannot be read, no write leaves and a request fails as at any fa
 ### Values between steps
 
 A step reads single values: fields of the request, and what earlier steps gave, from the journal. A field that the request
-does not have and a value of a step that did not run are null. A step that reads a set of rows, or one value of a set, cannot
-be carried out yet, and its workflow is not admitted.
+does not have and a value of a step that did not run are null.
 
+- **One value of a set.** A step may read one column of a set of rows as a single value, `block.block_type` for one. No row gives
+  null, and one row gives its value. **More than one row fails the step that reads it**: the message names the value, the step that
+  answered the set and the number of rows. The rows are read from the staging store at that moment. When they are no longer kept
+  (`retention.stagingHours`), or what is stored is broken, the step fails at once. When the store does not answer, the step is tried again until the run's deadline. A set as a whole cannot be read by a step yet, and a workflow that
+  does so is not admitted.
 - **`let`, `if`, `switch`.** The expression is the SQL the compiler wrote, evaluated in a DuckDB database of its own, in memory,
   that reaches no file. An `if` without a true answer takes its `else`. A `switch` takes the first case with the same value, else its
   `else`; null is equal to no case.
@@ -549,6 +555,25 @@ be carried out yet, and its workflow is not admitted.
 The branch a step took is kept with its answer, so a step that is entered again takes the same one. The run's protocol has the
 `inputs` and the `value` of each step.
 
+### A workflow that runs another
+
+A `do` runs another workflow of the same bundle as a part of the run, and that one may run others in turn. A `do` inside a loop is
+not carried out yet, as no loop is.
+
+- **The path.** A step of the called workflow stands under the step that runs it: `answer/message` is the step `message` of the
+  workflow that the step `answer` runs. Results, failures, the protocol, `why` and `automation.effects` all name it so. In the address of
+  `why` the `/` is written `%2F`. A workflow that runs twice in one run has each step twice, with rows, sets and keys of its own.
+- **The request.** Inside, `request` has what the `do` gives in `in`, and nothing else of the run's own request. A field
+  the `do` does not give is null, also where the called workflow requires it. A value is read when a step inside reads it, so a
+  value that cannot be read fails that step, not the `do`.
+- **What it gives.** The fields of the called workflow's `return` are the outputs of the `do`. When the called workflow ends without a
+  `return`, the outputs are null.
+- **When it fails, the run ends there,** as at any failed step. `failure` in the result names the step inside, with its own kind and message:
+  `answer/ttr_fail_1` with the kind `fail`, or `answer/ttr_return_1` when a required field of the called `return` has no value.
+- **The deadline, the cancel and the pause** are the run's, and hold inside as they do outside.
+- **In the protocol** the `do` has an entry when it ends, with the `inputs` it gave. `unread` has the ones that could not be read, each
+  with the reason, and `failedAt` the path of what failed inside.
+
 ### Calls
 
 A `call` performs an operation of the model. This version makes the calls of operations of the kind `query`, and of the kind
@@ -561,8 +586,8 @@ Of a query:
   roles they had when the run was asked for, and with the row security of whom it runs as. The world must route exactly
   one storage beside the service's own. A query that is not in SQL cannot be called. Nor can an operation whose name two
   packages have: the workflow is not admitted, and the warnings of the load name both.
-- **The answer is a set.** It is staged as one file, and the journal keeps its reference and its number of rows. No later step
-  can read a set yet. An answer with more than `query.maxLimit` rows, or larger than `staging.maxOutputBytes`, fails the
+- **The answer is a set.** It is staged as one file, and the journal keeps its reference and its number of rows. A later step
+  can read [one value of it](#values-between-steps). An answer with more than `query.maxLimit` rows, or larger than `staging.maxOutputBytes`, fails the
   step, which names itself and the limit; a set is never cut. So does an answer without a declared column.
 - **Numbers.** `query` takes a number as a 64-bit float. A decimal that this would change fails the step.
 
@@ -712,7 +737,7 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   step fails with the kind `refused_candidate`. A key that names no candidate fails it with `no_candidate`. In a table with
   `mode: all` a candidate that no row matches has no verdict, and is not refused.
 - **What comes of it.** With a key the steps after it read `route`, `because` and the values. Without one the verdicts are a set, and
-  no later step can read a set yet. `decisions` in the result names each verdict; for more than 500 candidates it has
+  a later step can read [one value of it](#values-between-steps). `decisions` in the result names each verdict; for more than 500 candidates it has
   numbers per route, and `refused` numbers per reason.
 - **What is kept.** A row per verdict: with `verdicts.sink: door`, the default, in the model's verdict table, and with `direct` in
   `automation.verdict_rows`. The service never removes the rows of a run. The protocol has the reads, each
@@ -736,8 +761,9 @@ refused with every setting.
   protocol counts it.
 - **A candidate without any row of a text** has no remark, and a rule of the form "every remark is …" holds for it. Let the rule set
   say what follows when there is none.
-- **A dry run and a trial ask as well.** The calls are real, and are paid for. In a [trial](#a-trial-on-a-preview) a prompt or a model that the
-  preview changed gets the texts of real customers before anybody has approved it.
+- **A dry run and a trial ask as well.** The calls are real, and are paid for. In a [trial](#a-trial-on-a-preview) a prompt that the
+  preview changed gets the texts of real customers before anybody has approved it, but only at a model that an approved call of the
+  served bundle asks already.
 - **A text can try to steer its own type**, for it stands in the prompt. The answer stays within the list, but the item can be the one
   that the text asks for. What may follow from an item is for the rule set to say.
 - **What is sent.** `POST` to the gateway's chat completions with the call's `model`, the prompt as one message and the
@@ -946,6 +972,12 @@ A person can try a workflow or a recipe of [their own preview](#who-refreshes-wh
 - **No approval is asked of a piece the preview changed or added.** A piece that a workflow or a recipe of the served bundle uses
   too, as it is there, needs its approval as in every run, and so does the deployment. A rule set or a context that is served, but
   that nothing served uses, is asked for none when the preview begins to use it.
+- **An LLM call may only go to a model that is asked already,** for a trial does send live texts. A call that the preview changed or added,
+  or that nothing served uses, needs no approval when a served and approved call asks the same model; the prompt may be another. Otherwise
+  the call needs its own approval, and without it the answer is `409 not_approved`, before anything is read or sent. So does a call whose
+  model cannot be told. The names of the models are compared as the model repository writes them.
+  **A first call to a new model cannot be approved on a preview.** It comes to the served branch first, where it is refused until it is
+  approved. After that the model can be tried.
 - **The run stays with the bundle the preview had.** A later refresh of the preview does not change it. A caller that wants to try
   exactly what it looked at sends that bundle's id as `bundleId`, and gets `409 preview_moved` when the preview has another one.
 - **The result** has two more fields, `slot` and `bundleId`.
@@ -1021,7 +1053,7 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
 | `admission` | who was let in, by which grant, and to which settings |
 | `cancel` | who asked for the cancel of the running run, and when |
 | `pins` | what the run is performed from |
-| `step` | each step's end; for a `let`, an `if`, a `switch`, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
+| `step` | each step's end; for a `let`, an `if`, a `switch`, a `do`, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
 | `result` | the result, as the client reads it |
 | `addendum` | what came after the end: a `late_answer`, a cancel |
 
@@ -1087,6 +1119,8 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | `binding` is not 1 | the agreement between the process file and this service |
 | the processes of the file are not those the manifest names | the process of the workflow, and one per loop |
 | the steps and the file do not agree | a step without a name, twice or of an unknown kind; a step without its activity or with one of another kind, a loop without its closing task, a `return` or `fail` without its end event; an activity that is no step, a waiting task that belongs to no asynchronous call, any other kind of task |
+| a piece that the manifest names does not stand in its `uses`, or stands there with several fingerprints | see [the pieces a manifest uses](#the-pieces-a-manifest-uses) |
+| a used piece, a parameter, or what an operation is asked with or answers is not the one the piece was compiled with, or is not in the model | the same |
 | two clients with one `keycloak_client`, or two deployments of one name | also in two worlds |
 | a deployment's `deadline` is not above zero | or in a unit the service does not know |
 | a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |
@@ -1101,6 +1135,34 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | the name of a step or a branch is not one of the language | letters that an id in XML can hold, digits and `_`, no digit first, no `__` in it, at most 64 characters; it is not `request` and does not begin with `ttr` |
 | a workflow's process has the key `ttr_recipe` or `ttr_direct` | they are the service's own, for a recipe asked for by itself and for a direct call |
 | the engine refuses the process file | |
+
+#### The pieces a manifest uses
+
+`uses` in a manifest names the pieces that a workflow or a recipe needs, each with its fingerprint. When a commit is loaded for
+the first time, as the served one or as a preview, the service compares:
+
+- **The list is complete.** The operations, recipes and workflows of the steps, a recipe's rule sets, shared contexts and LLM
+  calls, and the lists an LLM call answers from stand in `uses`, each with one fingerprint.
+- **What the model defines** has the fingerprint that the service computes from the model of the same commit: an operation, an LLM
+  call, a closed list, a template list. So has `fingerprints.values`: for a workflow its operations and the columns they are asked
+  with and answer, for a recipe the type and the value of its parameters.
+- **A used recipe or workflow** that is in the commit has the text fingerprint of its own manifest.
+
+The compiler makes the text fingerprints of a workflow, a recipe, a rule set and a shared context. Let the checks of the model's
+repository build the bundles again and compare them with the committed ones.
+
+A finding names the bundle and what differs, and ends with what to do:
+
+```
+bundle release_blocked_order: its operation release_order_block is not the one it was compiled with; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.2)
+```
+
+Compile the named pieces again, commit them with the model, and refresh. The first version is the compiler's, from the manifest;
+the second is that of the library in the service. When the model has not changed, compile with the service's version: two
+versions may write a fingerprint differently.
+
+A bundle that is stored is not compared again, neither at a restart nor for the runs that began with it. Where its model has two LLM
+calls of one name, the recipe's own must be among them, by its fingerprint; without it the bundle does not load.
 
 #### The forms of a process file
 

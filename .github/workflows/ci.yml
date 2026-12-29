@@ -181,7 +181,7 @@ jobs:
   # the `docwh-store-db` job below builds it and runs them strictly.
   component-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
       packages: read

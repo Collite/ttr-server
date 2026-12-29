@@ -15,6 +15,8 @@ import org.slf4j.LoggerFactory
 import org.tatrman.automation.byLackOfMemory
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.delivery.Sealing
+import org.tatrman.automation.journal.CalledEnd
+import org.tatrman.automation.journal.CalledRows
 import org.tatrman.automation.journal.Entry
 import org.tatrman.automation.journal.Journal
 import java.time.Duration
@@ -159,33 +161,79 @@ internal class TtrStep(
     }
 }
 
+/** The engine's own variable, on every round of a loop and on nothing the round calls. */
+private const val ROUND = "loopCounter"
+
 /**
- * `${ttrRuns}` in the BPMN: the ends of a workflow, and the process a `do` runs. The normal end of a called process
- * ends no run; any other end does, because nothing in the caller can take a failure up yet.
+ * `${ttrRuns}` in the BPMN: the ends of a workflow, and the process a `do` runs. An end of the run's own process seals the
+ * run. One of a called process ends the `do` that runs it, and the caller goes on by that; only the deadline seals the
+ * run from there, as nothing goes on after it.
  */
 class TtrRuns(
     private val workflows: Workflows,
     private val sealing: Sealing,
+    private val rows: CalledRows,
 ) {
     fun done(execution: DelegateExecution) {
-        if (callerOf(execution) != null) return
-        val end = endOf(execution) as? WorkflowEnd.Return
-        sealing.seal(runOf(execution), null, execution.currentActivityId, returned = end?.values)
+        val caller = callerOf(execution)
+        if (caller == null) {
+            val end = endOf(execution) as? WorkflowEnd.Return
+            sealing.seal(runOf(execution), null, execution.currentActivityId, returned = end?.values)
+            return
+        }
+        if (caller.hasVariable(ROUND)) return
+        endCalled(execution, caller) {
+            when (val end = endOf(execution)) {
+                is WorkflowEnd.Return -> returned(execution, end)
+                else -> CalledEnd.Plain
+            }
+        }
     }
 
     fun end(
         execution: DelegateExecution,
         kind: String,
         step: String,
-    ) = sealing.seal(
-        runOf(execution),
-        kind,
-        step.ifEmpty { null }?.let { pathOf(execution, it) },
-        message = if (kind == "fail") (endOf(execution) as? WorkflowEnd.Fail)?.message else null,
-    )
+    ) {
+        val at = step.ifEmpty { null }?.let { pathOf(execution, it) }
+        val caller = callerOf(execution)?.takeUnless { it.hasVariable(ROUND) }
+        if (caller != null && at != null) {
+            endCalled(execution, caller) { CalledEnd.Failed(at, kind, message(execution, kind)) }
+        } else {
+            sealing.seal(runOf(execution), kind, at, message(execution, kind))
+        }
+    }
 
-    private fun endOf(execution: DelegateExecution): WorkflowEnd? =
-        workflows.end(runOf(execution), processOf(execution), execution.currentActivityId)
+    private fun message(
+        execution: DelegateExecution,
+        kind: String,
+    ) = if (kind == "fail") (endOf(execution) as? WorkflowEnd.Fail)?.message else null
+
+    private fun endCalled(
+        execution: DelegateExecution,
+        caller: ExecutionEntity,
+        end: () -> CalledEnd,
+    ) {
+        val run = runOf(execution)
+        val path = pathOf(caller, caller.currentActivityId)
+        rows.end(run, path, caller.processInstanceId, end) { workflows.given(run, path) }
+    }
+
+    /** Values that cannot be returned fail the `do`. That is not thrown: the engine would come back to this end. */
+    private fun returned(
+        execution: DelegateExecution,
+        end: WorkflowEnd.Return,
+    ): CalledEnd =
+        try {
+            CalledEnd.Returned(end.values(EngineInternals.connection()))
+        } catch (e: ValueException) {
+            CalledEnd.Failed(pathOf(execution, execution.currentActivityId), "step", e.message.orEmpty(), e.code)
+        }
+
+    private fun endOf(execution: DelegateExecution): WorkflowEnd? {
+        val event = execution.currentActivityId
+        return workflows.end(runOf(execution), processOf(execution), event, pathOf(execution, event))
+    }
 
     /** Evaluated in the transaction of the step before the `do`; an exception here sends the run back to that step. */
     fun called(execution: DelegateExecution): String {
@@ -198,17 +246,22 @@ class TtrRuns(
 }
 
 /**
- * `${ttrRound}` in the BPMN: what a called process is given. Its file has a deadline timer of its own, which must not
- * fire together with the run's: which of the two sealed the run would be chance.
+ * `${ttrRound}` in the BPMN: what a called process is given, and what the caller takes from it. Its file has a deadline
+ * timer of its own, which must not fire together with the run's: which of the two sealed the run would be chance.
  */
 internal class TtrRound(
     private val sealing: Sealing,
+    private val rows: CalledRows,
 ) : DelegateVariableMapping {
+    /** An exception here sends the run back to the step before, so what cannot be read of the inputs is not asked here. */
     override fun mapInputVariables(
         execution: DelegateExecution,
         variables: VariableMap,
     ) {
-        variables["ttr_deadline"] = (sealing.rest(runOf(execution)) + MARGIN).toString()
+        val run = runOf(execution)
+        variables["ttr_deadline"] = (sealing.rest(run) + MARGIN).toString()
+        if (execution.hasVariable(ROUND)) return
+        rows.begin(run, pathOf(execution, execution.currentActivityId), execution.processInstanceId)
     }
 
     override fun mapOutputVariables(
@@ -217,14 +270,11 @@ internal class TtrRound(
     ) {
         // A round of a loop has no outcome of its own here: the task after the loop takes them all from the journal.
         if (execution.hasVariable(ROUND)) return
-        // Whatever ends the called workflow in another way than its normal end has ended the run as well.
-        execution.setVariable("ttr_${execution.currentActivityId}_outcome", "ok")
+        val step = execution.currentActivityId
+        execution.setVariable("ttr_${step}_outcome", rows.outcome(runOf(execution), pathOf(execution, step)))
     }
 
     private companion object {
         val MARGIN: Duration = Duration.ofSeconds(60)
-
-        /** The engine's own variable, on every round and on nothing the round calls. */
-        const val ROUND = "loopCounter"
     }
 }

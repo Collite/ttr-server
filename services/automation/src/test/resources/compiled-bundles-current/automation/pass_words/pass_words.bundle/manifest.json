@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "pass_words",
+  "fingerprints": {
+    "text": "sha256:2a308b269621b1d83afd4d28c1d11849967c0baa2e8aaa39b1b2f07c33f078e5",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [],
+  "files": [
+    {
+      "path": "bpmn/pass_words.bpmn",
+      "sha256": "sha256:1f92a8a54f2fe9e1007a93badb84e53569ac918a8a8b4467da8f7154b1f8ef67"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/pass_words.bpmn",
+      "sha256": "sha256:1f92a8a54f2fe9e1007a93badb84e53569ac918a8a8b4467da8f7154b1f8ef67",
+      "binding": 1,
+      "processKey": "wf_pass_words_b475034c56f0"
+    },
+    "steps": [
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "kind": "request.kind",
+          "note": "request.note"
+        }
+      }
+    ]
+  }
+}

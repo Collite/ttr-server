@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// Reads a set, and returns one value of it.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow block_words {
+    request: words_asked
+    result:  words_given
+
+    block := call read_order_block(block_id: request.block)
+    return { kind: block.block_type, note: request.note }
+}

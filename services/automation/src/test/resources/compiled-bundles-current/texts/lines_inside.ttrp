@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// The rules may refuse some or all of what the workflow it runs decides on.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow lines_inside {
+    request: order_asked
+    result:  order_seen
+
+    seen := do decide_lines(order: request.order)
+    return { order: seen.order }
+}

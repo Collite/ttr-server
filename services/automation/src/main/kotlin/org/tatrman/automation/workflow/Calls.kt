@@ -17,6 +17,7 @@ import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.query.ModelQueries
 import org.tatrman.automation.runner.BoundValue
+import org.tatrman.automation.staging.StagingStore
 import org.tatrman.ttr.metadata.model.AutomationOperation
 import java.sql.Connection
 import java.time.Duration
@@ -36,6 +37,8 @@ class ServicePerformers(
     private val decide: DecideStep? = null,
     private val procedures: ProcedureCall? = null,
 ) : Performers by ValuePerformers {
+    override val sets: StagingStore get() = queries.staging
+
     override fun within(bundle: Bundle): Performers = InBundle(bundle)
 
     override fun raw(
@@ -55,7 +58,7 @@ class ServicePerformers(
             when (kind) {
                 WorkflowStep.CALL -> Performer(::call)
                 WorkflowStep.DECIDE ->
-                    decide?.let { d -> Performer { piece, step, call -> d.perform(bundle, piece, step, call) } }
+                    decide?.let { d -> Performer { place, step, call -> d.perform(bundle, place, step, call) } }
                         ?: ValuePerformers.of(kind)
                 else -> ValuePerformers.of(kind)
             }
@@ -109,7 +112,7 @@ class ServicePerformers(
             }
 
         private fun call(
-            piece: LoadedPiece,
+            place: Place,
             step: WorkflowStep,
             call: StepCall,
         ): StepAnswer {
@@ -117,23 +120,20 @@ class ServicePerformers(
             val limit = step.timeout?.duration() ?: defaults.timeout
             val sends = step.sends ?: defaults.retry
             if (operation.operationKind == PROCEDURE) {
-                return checkNotNull(procedures).perform(bundle, operation, piece, step, call, sends, limit)
+                return checkNotNull(procedures).perform(bundle, operation, place, step, call, sends, limit)
             }
             var inputs: Map<String, JsonElement> = emptyMap()
             val answer =
                 try {
-                    if ('/' in call.path) {
-                        throw ValueException("a step of a called workflow cannot read values yet", FailureCode.OWN)
-                    }
                     val c = EngineInternals.connection()
-                    val references = step.input.orEmpty().mapValues { (_, input) -> Reference(piece, input.ref) }
-                    val values = RunValues.read(c, call.run, references.values)
+                    val references = step.input.orEmpty().mapValues { (_, input) -> Reference(place.piece, input.ref) }
+                    val values = RunValues.read(c, call.run, place, references.values)
                     inputs = references.mapValues { (_, reference) -> values.getValue(reference) }
                     val arguments = references.mapValues { (name, r) -> argument(r, inputs.getValue(name)) }
                     val scope = RunScopes.read(c, call.run, bundle)
                     Sends(sends, limit, repeatable = true, write = false)
                         .perform(call.sends(null)) { attempt, rest ->
-                            queries.send(bundle, operation, step, scope, arguments, attempt, rest)
+                            queries.send(bundle, operation, step, call.path, scope, arguments, attempt, rest)
                         }
                 } catch (e: ValueException) {
                     StepAnswer.Failed(checkNotNull(e.message), e.code)

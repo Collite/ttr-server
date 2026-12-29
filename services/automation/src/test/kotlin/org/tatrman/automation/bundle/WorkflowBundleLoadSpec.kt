@@ -571,9 +571,10 @@ private fun mixed(): Path {
 private fun Path.recipe(name: String): Path {
     val bundle = resolve("automation/$name/$name.bundle/islands").createDirectories().parent
     bundle.resolve("islands/a.sql").writeText("SELECT 1")
+    val values = Fingerprints.sha256("ttrp-recipe-values/1\n") // no parameter
     bundle.resolve("manifest.json").writeText(
         """{"schemaVersion":5,"kind":"recipe","ttrpVersion":2,"name":"$name",
-        "fingerprints":{"text":"sha256:a","values":"sha256:b","labels":"sha256:c"},"uses":[],"tests":[],
+        "fingerprints":{"text":"sha256:a","values":"$values","labels":"sha256:c"},"uses":[],"tests":[],
         "files":[{"path":"islands/a.sql","sha256":"${Fingerprints.sha256("SELECT 1")}"}],
         "islands":[],"recipe":{"roles":{},"decision":{}}}""",
     )

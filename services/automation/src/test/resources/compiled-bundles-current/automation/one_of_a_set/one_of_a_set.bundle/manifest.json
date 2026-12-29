@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "one_of_a_set",
+  "fingerprints": {
+    "text": "sha256:d95ea462e76e8b2e8a6bfa8fa6181e71e1543c93751f3a92c34f034d795984bd",
+    "values": "sha256:1551bcfb789b8af32564fc55131c83120b166dea7188776374b61fe621f41ff9",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_missing_lines",
+      "fingerprint": "sha256:5e35270f9e659cd0de808137bd31b79dd5cea0305dee8d3844ab881f675164a2"
+    },
+    {
+      "kind": "operation",
+      "name": "read_order_block",
+      "fingerprint": "sha256:18465c4a8e66734dd7c58bbb907c82e9f0ade90dfab56f6a2dfeada5c9445728"
+    },
+    {
+      "kind": "recipe",
+      "name": "still_blocked",
+      "fingerprint": "sha256:65305e3005babe864b99a765dc52a2effe5cd11b185f8951b0b52f243262fe00"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/one_of_a_set.bpmn",
+      "sha256": "sha256:195cabadaadeb4959fff970bf077601f9ab1d1967fb56b7bae6ea38f01404705"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "block": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "route": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/one_of_a_set.bpmn",
+      "sha256": "sha256:195cabadaadeb4959fff970bf077601f9ab1d1967fb56b7bae6ea38f01404705",
+      "binding": 1,
+      "processKey": "wf_one_of_a_set_3af78f0e7791"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "blocks",
+        "path": "blocks",
+        "operation": "read_missing_lines",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "short_quantity"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "short_quantity": {
+                "type": "integer"
+              }
+            }
+          },
+          "set": true
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "call",
+        "name": "block",
+        "path": "block",
+        "operation": "read_order_block",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "block_id": {
+            "ref": "blocks.block_id",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_type"
+            ],
+            "properties": {
+              "block_type": {
+                "type": "string"
+              },
+              "remark": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "let",
+        "name": "kind",
+        "path": "kind",
+        "expr": "CAST(CAST(COALESCE(CAST(:block_block_type AS TEXT), 'none') AS TEXT) AS TEXT)",
+        "in": {
+          "block_block_type": {
+            "ref": "block.block_type",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      {
+        "kind": "if",
+        "name": "if_1",
+        "path": "if_1",
+        "expr": "CAST((CAST(:block_block_type AS TEXT) = 'stock') AS BOOLEAN)",
+        "in": {
+          "block_block_type": {
+            "ref": "block.block_type",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": true,
+            "branch": "then",
+            "steps": [
+              {
+                "kind": "decide",
+                "name": "verdict",
+                "path": "verdict",
+                "recipe": {
+                  "name": "still_blocked",
+                  "fingerprint": "sha256:65305e3005babe864b99a765dc52a2effe5cd11b185f8951b0b52f243262fe00"
+                },
+                "key": {
+                  "block_id": "blocks.block_id"
+                },
+                "given": {},
+                "out": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "block_id"
+                    ],
+                    "properties": {
+                      "block_id": {
+                        "type": "integer"
+                      },
+                      "route": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "because": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  },
+                  "set": false
+                }
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": []
+          }
+        ]
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "block": "blocks.block_id",
+          "kind": "kind",
+          "route": "verdict.route"
+        }
+      }
+    ]
+  }
+}

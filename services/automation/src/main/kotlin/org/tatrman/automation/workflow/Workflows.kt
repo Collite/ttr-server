@@ -89,7 +89,7 @@ sealed interface WorkflowEnd {
         val message: String,
     ) : WorkflowEnd
 
-    /** [values] reads them on the connection that seals the run. */
+    /** [values] reads them on the connection it is given: at the run's own end that is the one which seals the run. */
     class Return(
         val values: (Connection) -> JsonObject,
     ) : WorkflowEnd
@@ -138,7 +138,15 @@ interface Workflows {
         run: UUID,
         processKey: String,
         event: String,
+        /** Where the end stands in the run: `answer/ttr_return_1` is an end of the workflow that the step `answer` runs. */
+        path: String,
     ): WorkflowEnd? = null
+
+    /** For the protocol: what the step at [path] gives the workflow it runs. */
+    fun given(
+        run: UUID,
+        path: String,
+    ): JsonObject = JsonObject(emptyMap())
 
     /**
      * The process that the `do` behind an activity runs, for this run: two runs of one file may be pinned to different
