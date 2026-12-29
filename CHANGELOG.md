@@ -99,6 +99,9 @@ outside this repo could notice is in.
 - **`automation`: the loader checks a workflow's file against the forms the compiler writes, and its key against its content.** A
   commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
   [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
+- **`automation`: a decision by a key no longer ends for want of memory because of rows that its record does not keep.** The rows it was
+  given are counted first, and only what is kept is written out. What a record keeps and says is as before. Asked why a candidate has its
+  route (`…/why`), the service no longer writes the kept rows out a second time.
 - **`worker-postgres`: a row write with parameters no longer costs the square of its rows.** Every row is translated by a call of
   its own, and each call carried the parameters of all rows. It now carries only those that the row names. The
   statements, the bound values, the transaction, the answer and the receipt are as before. Two measures of 3,000 rows with seven

@@ -179,16 +179,20 @@ class Decisions(
 
         fun run(): Decided {
             bind()
-            return decided(runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } })
+            val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
+            return decided(parts, keep = ask.key != null)
         }
 
-        /** [parts] are the rows that a decision was given before. */
+        /** [parts] are the rows that a decision was given before: they are in its record, and not kept once more. */
         fun over(parts: Map<String, Table>): Decided {
             bind()
-            return decided(island.parts.associateWith { parts.getValue(it.name) })
+            return decided(island.parts.associateWith { parts.getValue(it.name) }, keep = false)
         }
 
-        private fun decided(parts: Map<ManifestPart, Table>): Decided {
+        private fun decided(
+            parts: Map<ManifestPart, Table>,
+            keep: Boolean,
+        ): Decided {
             val answer =
                 try {
                     DuckDbCombiner(DuckDb.CLOSED).use { db ->
@@ -213,7 +217,7 @@ class Decisions(
                 mapOf(
                     "decision" to verdicts.counts(),
                     "explain" to explained(read),
-                ) + if (ask.key == null) emptyMap() else mapOf("inputs" to bounded(inputs(parts)))
+                ) + if (keep) mapOf("inputs" to kept(parts)) else emptyMap()
             return Decided(verdicts, read.decided, record(more), read.explained)
         }
 
@@ -395,26 +399,37 @@ class Decisions(
                 cause?.let { put("cause", clean(it)) }
             }
 
-        private fun inputs(parts: Map<ManifestPart, Table>) =
-            JsonObject(
-                parts.entries.associate { (part, table) ->
-                    part.name to
-                        buildJsonObject {
-                            put(
-                                "columns",
-                                JsonArray(
-                                    table.columns.map { c ->
-                                        buildJsonObject {
-                                            put("name", c.name)
-                                            put("type", c.type)
-                                        }
-                                    },
-                                ),
-                            )
-                            put("rows", JsonArray(table.rows.map { row -> JsonArray(row.map(::recorded)) }))
-                        }
-                },
-            )
+        /** The rows of the parts, counted before anything is made of them: they may be far more than is kept. */
+        private fun kept(parts: Map<ManifestPart, Table>): JsonElement {
+            val frame = inputs(parts) { JsonArray(emptyList()) }
+            val bytes = JsonSize.of(frame) + parts.values.sumOf(::rowBytes)
+            return bounded(bytes) {
+                inputs(parts) { table -> JsonArray(table.rows.map { row -> JsonArray(row.map(::recorded)) }) }
+            }
+        }
+
+        private fun inputs(
+            parts: Map<ManifestPart, Table>,
+            rows: (Table) -> JsonArray,
+        ) = JsonObject(
+            parts.entries.associate { (part, table) ->
+                part.name to
+                    buildJsonObject {
+                        put(
+                            "columns",
+                            JsonArray(
+                                table.columns.map { c ->
+                                    buildJsonObject {
+                                        put("name", c.name)
+                                        put("type", c.type)
+                                    }
+                                },
+                            ),
+                        )
+                        put("rows", rows(table))
+                    }
+            },
+        )
 
         /** Whole for one candidate; of many, the rows that fired. */
         private fun explained(answer: Answer): JsonElement {
@@ -425,13 +440,16 @@ class Decisions(
                         put("explain", if (ask.key == null) fired(explain) else explain)
                     }
                 }
-            return bounded(JsonArray(all))
+            val whole = JsonArray(all)
+            return bounded(JsonSize.of(whole)) { whole }
         }
 
         /** The decision stands when its record would be too large; the record then says so. */
-        private fun bounded(part: JsonElement): JsonElement {
-            val bytes = part.toString().toByteArray().size
-            if (bytes <= maxRecordBytes) return part
+        private fun bounded(
+            bytes: Long,
+            part: () -> JsonElement,
+        ): JsonElement {
+            if (bytes <= maxRecordBytes) return part()
             return buildJsonObject {
                 put("notKept", true)
                 put("bytes", bytes)
@@ -540,6 +558,15 @@ class Decisions(
                 is Instant -> JsonPrimitive(value.toString())
                 else -> json(value)
             }
+
+        /** The bytes of a table's rows in the protocol's text, without the brackets around them all. */
+        private fun rowBytes(table: Table): Long =
+            JsonSize.commas(table.rows.size) +
+                table.rows.sumOf { row -> 2L + JsonSize.commas(row.size) + row.sumOf(::recordedBytes) }
+
+        /** The size of what [recorded] gives. A text is counted where it is: it may be large, and has no copy then. */
+        private fun recordedBytes(value: Any?): Long =
+            if (value is String) JsonSize.quoted(value, left = NUL) else JsonSize.of(recorded(value))
 
         private fun fired(explain: JsonElement): JsonElement {
             val tables = (explain as? JsonObject)?.get("tables") as? JsonArray ?: return explain
