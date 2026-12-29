@@ -197,10 +197,13 @@ expect_lines "automation: two replicas on seaweed, its address from a Secret" \
   '- name: AUTOMATION_STAGING_URL~ +valueFrom:~ +secretKeyRef:~ +name: store~ +key: url~' \
   '- name: AUTOMATION_STAGING_BUCKET~ +value: "runs"~'
 
-# The gRPC ports of dispatch and the PostgreSQL worker can be closed to all but their one caller; off by default.
-policies_off=$(helm template tatrman-server "$CHART" --namespace ttr-server -f "$CHART/fixtures/values-minimal.yaml")
+# The gRPC ports of dispatch and the three database workers can be closed to all but their one caller; off by default.
+WORKERS_HERE=(--set mssql.enabled=true --set postgres.enabled=true --set polars.enabled=true)
+policies_off=$(helm template tatrman-server "$CHART" --namespace ttr-server -f "$CHART/fixtures/values-minimal.yaml" \
+  "${WORKERS_HERE[@]}")
 policies_on=$(helm template tatrman-server "$CHART" --namespace ttr-server -f "$CHART/fixtures/values-minimal.yaml" \
-  --set dispatch.networkPolicy.enabled=true --set postgres.networkPolicy.enabled=true)
+  "${WORKERS_HERE[@]}" --set dispatch.networkPolicy.enabled=true --set postgres.networkPolicy.enabled=true \
+  --set mssql.networkPolicy.enabled=true --set polars.networkPolicy.enabled=true)
 # <subchart> <caller> <gRPC port>: the pods the policy selects, the one caller, and the port it may reach
 admits_only() {
   local policy
@@ -211,15 +214,82 @@ admits_only() {
     grep -A8 '    - from:$' <<<"$policy" | grep -q "app.kubernetes.io/name: $2$" &&
     grep -A8 '    - from:$' <<<"$policy" | grep -q "port: $3 }"
 }
-if ! grep -q 'kind: NetworkPolicy' <<<"$policies_off" && [ "$(grep -c '^kind: NetworkPolicy$' <<<"$policies_on")" = 2 ] &&
-  admits_only dispatch query 7291 && admits_only postgres dispatch 7303; then
-  echo "✓ dispatch and postgres: network policies are off by default and admit one caller each when on"
+if ! grep -q 'kind: NetworkPolicy' <<<"$policies_off" && [ "$(grep -c '^kind: NetworkPolicy$' <<<"$policies_on")" = 4 ] &&
+  admits_only dispatch query 7291 && admits_only postgres dispatch 7303 &&
+  admits_only mssql dispatch 7296 && admits_only polars dispatch 7301; then
+  echo "✓ dispatch and the three workers: network policies are off by default and admit one caller each when on"
 else
-  echo "✗ dispatch and postgres: network policies do not match their setting" >&2
+  echo "✗ dispatch and the three workers: network policies do not match their setting" >&2
   rc=1
 fi
 expect_refusal "dispatch: a network policy that admits everybody" "networkPolicy.grpcFrom is empty" \
   --set dispatch.networkPolicy.enabled=true --set-json 'dispatch.networkPolicy.grpcFrom=[]'
+
+# The gRPC and Flight SQL ports of query can be closed to all but the callers that are named; off by default. The HTTP
+# port stays open. A port of `ports.extra` has a list of its own by its name (`flightFrom`), and `[]` means nobody.
+query_render() {
+  helm template tatrman-server "$CHART" --namespace ttr-server -f "$CHART/fixtures/values-minimal.yaml" "$@"
+}
+query_policy() {
+  awk '$0 == "# Source: tatrman-server/charts/query/templates/networkpolicy.yaml" { on = 1; next } /^---$/ { on = 0 } on'
+}
+# <name> <the policy's ingress as one line> <helm --set args...>
+expect_ingress() {
+  local name="$1" expected="$2" got
+  shift 2
+  got=$(query_render "$@" 2>&1 | query_policy | sed -n '/^  ingress:$/,$p' | sed -e 's/^ *//' -e '/^$/d' | tr '\n' ' ' || true)
+  if [ "$got" = "$expected " ]; then
+    echo "✓ $name"
+  else
+    echo "✗ $name: the ingress rules are: $got" >&2
+    rc=1
+  fi
+}
+MCP='{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"query-mcp"}}}'
+BI='{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"bi"}},"podSelector":{"matchLabels":{"app":"bi"}}}'
+FLIGHT='{"name":"flight","port":7308,"appProtocol":"kubernetes.io/h2c"}'
+ON=(--set query.networkPolicy.enabled=true --set-json "query.networkPolicy.grpcFrom=[$MCP]")
+WITH_FLIGHT=(--set query.flight.enabled=true --set query.flight.auth.issuer=https://keycloak.example.com/realms/r
+  --set-json "query.ports.extra=[$FLIGHT]")
+MCP_RULE="- from: - podSelector: matchLabels: app.kubernetes.io/name: query-mcp ports: - { protocol: TCP, port: 7306 }"
+BI_PEER="- namespaceSelector: matchLabels: kubernetes.io/metadata.name: bi podSelector: matchLabels: app: bi"
+HTTP_RULE="- ports: - { protocol: TCP, port: 7305 }"
+
+if query_render "${WITH_FLIGHT[@]}" | grep -q 'kind: NetworkPolicy'; then
+  echo "✗ query: a network policy without the setting" >&2
+  rc=1
+else
+  echo "✓ query: no network policy by default, with the Flight edge on too"
+fi
+expect_ingress "query: the gRPC port for the named callers, HTTP open" "ingress: $MCP_RULE $HTTP_RULE" "${ON[@]}"
+expect_ingress "query: the Flight port for the callers of its own list" \
+  "ingress: $MCP_RULE - from: $BI_PEER ports: - { protocol: TCP, port: 7308 } $HTTP_RULE" \
+  "${ON[@]}" "${WITH_FLIGHT[@]}" --set-json "query.networkPolicy.flightFrom=[$BI]"
+expect_ingress "query: an empty Flight list admits nobody to that port" "ingress: $MCP_RULE $HTTP_RULE" \
+  "${ON[@]}" "${WITH_FLIGHT[@]}" --set-json 'query.networkPolicy.flightFrom=[]'
+expect_ingress "query: a caller in another namespace is one entry with both selectors" \
+  "ingress: - from: $BI_PEER ports: - { protocol: TCP, port: 7306 } $HTTP_RULE" \
+  --set query.networkPolicy.enabled=true --set-json "query.networkPolicy.grpcFrom=[$BI]"
+# A caller is a whole selector of the values: the chart builds no label, and pods are not all labelled one way.
+APP='{"podSelector":{"matchLabels":{"app":"studio"}}}'
+expect_ingress "query: callers with different label keys in one list" \
+  "ingress: - from: - podSelector: matchLabels: app.kubernetes.io/name: query-mcp - podSelector: matchLabels: app: studio ports: - { protocol: TCP, port: 7306 } $HTTP_RULE" \
+  --set query.networkPolicy.enabled=true --set-json "query.networkPolicy.grpcFrom=[$MCP,$APP]"
+expect_refusal "query: a network policy that admits everybody" "networkPolicy.grpcFrom is empty" \
+  --set query.networkPolicy.enabled=true
+expect_refusal "query: a network policy that forgets the Flight port" "networkPolicy.flightFrom is not a list" \
+  "${ON[@]}" "${WITH_FLIGHT[@]}"
+expect_refusal "query: a Flight list that is not a list" "networkPolicy.flightFrom is not a list" \
+  "${ON[@]}" "${WITH_FLIGHT[@]}" --set query.networkPolicy.flightFrom=everybody
+printf 'query:\n  networkPolicy:\n    flightFrom:\n' >"${TMPDIR:-/tmp}/helm-guards-empty-flight.$$"
+expect_refusal "query: a Flight list left empty" "networkPolicy.flightFrom is not a list" \
+  "${ON[@]}" "${WITH_FLIGHT[@]}" -f "${TMPDIR:-/tmp}/helm-guards-empty-flight.$$"
+rm -f "${TMPDIR:-/tmp}/helm-guards-empty-flight.$$"
+
+expect_refusal "mssql: a network policy that admits everybody" "networkPolicy.grpcFrom is empty" \
+  --set mssql.enabled=true --set mssql.networkPolicy.enabled=true --set-json 'mssql.networkPolicy.grpcFrom=[]'
+expect_refusal "polars: a network policy that admits everybody" "networkPolicy.grpcFrom is empty" \
+  --set polars.enabled=true --set polars.networkPolicy.enabled=true --set-json 'polars.networkPolicy.grpcFrom=[]'
 
 # MW-P1 S1.5: optional CN configuration must remain compatible with legacy env values/Secret refs.
 scripts/helm-metadata-cn.sh || rc=1

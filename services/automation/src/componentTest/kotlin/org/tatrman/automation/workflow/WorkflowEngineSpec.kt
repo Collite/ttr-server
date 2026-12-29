@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.Logged
+import org.tatrman.automation.OwnTemporaryFiles
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.workflow.WorkflowRig.Companion.replicas
@@ -294,6 +295,7 @@ class WorkflowEngineSpec :
             val process =
                 ProcessBuilder(
                     File(System.getProperty("java.home"), "bin/java").path,
+                    OwnTemporaryFiles.option,
                     "-Xmx512m",
                     "-cp",
                     System.getProperty("java.class.path"),

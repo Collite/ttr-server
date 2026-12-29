@@ -15,6 +15,9 @@ It advertises `engine_name = "mssql"`, `supports_stateful_sessions = false` and 
 registers it through `DISPATCH_WORKER_MSSQL_ENDPOINT`. It calls translate `UnparseFromRelNode` (gRPC 7276). Image
 `ghcr.io/collite/worker-mssql`; Helm value key `mssql`.
 
+The chart can close the gRPC port to all but `dispatch` with `networkPolicy.enabled` (off by default); the HTTP port
+stays open. It takes effect in a cluster that enforces network policies.
+
 **Execution.** A JDBC `ResultSet` becomes Arrow vectors and Arrow IPC batches (`ResultSetToArrow`,
 `ArrowIpcSerializer`). The first batch carries the schema and its `schema_fingerprint` (SHA-256, the same algorithm on
 every engine); the last batch carries the statement half of the execution receipt. A native type outside the type map

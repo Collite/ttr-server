@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.tatrman.automation.OwnTemporaryFiles
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.RecipePiece
 import org.tatrman.automation.bundle.WorkflowBundles
@@ -147,8 +148,14 @@ internal fun said(
     val log = File.createTempFile("record-size", ".log")
     val java = File(System.getProperty("java.home"), "bin/java").path
     val process =
-        ProcessBuilder(java, "-Xmx${mib}m", "-cp", System.getProperty("java.class.path"), main.name)
-            .redirectErrorStream(true)
+        ProcessBuilder(
+            java,
+            OwnTemporaryFiles.option,
+            "-Xmx${mib}m",
+            "-cp",
+            System.getProperty("java.class.path"),
+            main.name,
+        ).redirectErrorStream(true)
             .redirectOutput(log)
             .start()
     try {

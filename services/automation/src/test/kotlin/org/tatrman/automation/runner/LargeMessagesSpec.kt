@@ -13,6 +13,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import org.tatrman.automation.OwnTemporaryFiles
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.RunAsRef
@@ -39,6 +40,7 @@ class LargeMessagesSpec :
             val process =
                 ProcessBuilder(
                     File(System.getProperty("java.home"), "bin/java").path,
+                    OwnTemporaryFiles.option,
                     "-Xmx${HEAP_MIB}m",
                     "-XX:+UseSerialGC",
                     "--add-opens=java.base/java.nio=ALL-UNNAMED",
