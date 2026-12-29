@@ -11,6 +11,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -86,7 +87,8 @@ class TypingSpec :
             atOnce: Int = 4,
             most: Int = 500,
             keep: Long = 1_000_000,
-        ) = Decisions(door, 1000, keep, typist = Typist(gateway.client, atOnce, most, 3))
+            held: Long = Long.MAX_VALUE,
+        ) = Decisions(door, 1000, keep, held, typist = Typist(gateway.client, atOnce, most, 3))
 
         fun StandInGateway.decide(
             door: Door,
@@ -579,6 +581,28 @@ class TypingSpec :
                         .route shouldBe "release"
                 }
             }
+        }
+
+        "what an LLM was asked and has answered counts as held, and is told once more" {
+            val long = "x".repeat(100_000)
+            val sizes = mutableListOf<Long>()
+
+            fun decided(most: Long) =
+                StandInGateway().use { gateway ->
+                    gateway.answering = { type(long) }
+                    val asked = ask(compiled, 1, Duration.ofSeconds(120))
+                    decisions(gateway, door(listOf(1L, "come"), listOf(1L, "go")), held = most)
+                        .decide(asked) { sizes += it }
+                }
+            decided(Long.MAX_VALUE)
+            sizes shouldHaveSize 2
+            sizes[0] shouldBeLessThan 1_000
+            // Two answers, each with its 100,000 letters.
+            sizes[1] shouldBeGreaterThan 200_000
+            decided(sizes[1])
+            val failed = shouldThrow<NotDecided> { decided(sizes[1] - 1) }
+            failed.message shouldContain "reads more than one decision may hold in memory"
+            failed.code shouldBe FailureCode.OWN
         }
 
         "a large text that many rows have is in the memory once" {

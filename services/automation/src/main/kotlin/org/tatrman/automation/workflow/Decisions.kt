@@ -123,7 +123,7 @@ class Decisions(
     /**
      * [large]: it may be, and reads its parts one after the other, each when the message of the one before has gone. The
      * messages of several, beside the rows, are more than the heap is sure to hold. [sized] is told what it holds in the
-     * heap, as soon as its parts have come.
+     * heap, as soon as its parts have come, and again after an LLM's answers.
      */
     fun decide(
         ask: DecisionAsk,
@@ -176,7 +176,7 @@ class Decisions(
         private val end = now() + ask.timeout.toNanos()
         private val reads = ConcurrentHashMap<String, JsonObject>()
 
-        /** Of all parts together. */
+        /** Of all parts together, and of what an LLM was asked and has answered. */
         private val held = HeldRows(maxHeldBytes)
 
         /** What an LLM was asked; null when nothing was. */
@@ -308,9 +308,16 @@ class Decisions(
                 }
             val typist = checkNotNull(typist) { "nobody can ask an LLM" }
             val run = checkNotNull(ask.scope) { "a decision that asks an LLM has to say for which run" }.run
-            val session = typist.Session(ask.name, run) { Duration.ofNanos(end - now()) }.also { typing = it }
+            val session =
+                typist
+                    .Session(
+                        ask.name,
+                        run,
+                        held::add,
+                    ) { Duration.ofNanos(end - now()) }
+                    .also { typing = it }
             return try {
-                runBlocking { session.type(asks) }
+                runBlocking { session.type(asks) }.also { sized(held.bytes) }
             } catch (e: LlmFailure) {
                 cause = e.message
                 if (over()) throw late()

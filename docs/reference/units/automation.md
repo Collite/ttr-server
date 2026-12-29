@@ -781,7 +781,7 @@ A decision holds all its rows in memory, so each replica makes one large decisio
   seven seconds later.
 - **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come.
   A number or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more.
-  A decision over that fails and is not tried again, and the message names the
+  What an LLM was asked and has answered counts as well. A decision over that fails and is not tried again, and the message names the
   recipe, what it held and the most: read fewer columns or rows, or give the service more memory.
 - **What is not bounded:** the `call`s of queries. Each may hold an answer up to the [message limit](#the-size-of-a-message), and several of
   them at once can fill the memory. Their reads and those of a `decide` have a connection to `query` of their own, so that they do not break
