@@ -28,6 +28,39 @@ internal object CandidateKeys {
         table: Table,
         names: List<String>,
     ): List<List<Any?>> {
+        val at = places(table, names)
+        return table.rows.map { row -> at.map { comparable(row[it]) } }
+    }
+
+    /**
+     * The rows of [table] about one of [candidates], each with its candidate's own key, in value and in type. A statement
+     * compares more strictly than [comparable] does: it would not find the row for the blanks at the end of a text, or for
+     * a number that a column of another type rounds.
+     */
+    fun about(
+        candidates: Table,
+        table: Table,
+        names: List<String>,
+    ): Table {
+        val from = places(candidates, names)
+        val own = keysOf(candidates, names).zip(candidates.rows).toMap()
+        val to = places(table, names)
+        return Table(
+            table.columns.mapIndexed { i, column ->
+                if (i in to) column.copy(type = candidates.columns[from[to.indexOf(i)]].type) else column
+            },
+            keysOf(table, names).zip(table.rows).mapNotNull { (key, row) ->
+                own[key]?.let { candidate ->
+                    row.mapIndexed { i, value -> if (i in to) candidate[from[to.indexOf(i)]] else value }
+                }
+            },
+        )
+    }
+
+    private fun places(
+        table: Table,
+        names: List<String>,
+    ): List<Int> {
         val at = names.map { name -> table.columns.indexOfFirst { it.name == name } }
         if (at.any { it < 0 }) {
             throw ValueException(
@@ -35,7 +68,7 @@ internal object CandidateKeys {
                 FailureCode.OWN,
             )
         }
-        return table.rows.map { row -> at.map { comparable(row[it]) } }
+        return at
     }
 
     /** One value for all the ways a database, a request and a step write it. A column of a fixed width pads its texts. */

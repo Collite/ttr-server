@@ -91,7 +91,13 @@ internal class TypingAsk(
                 remarks += keys[i] to Remark(text?.let(::clean), closed?.let(record::get))
             }
         }
-        return Typed(call.island, Table(call.out.columns.map { ManifestColumn(it.name, it.type) }, made), remarks)
+        val columns =
+            call.out.columns.map { column ->
+                // The key is the candidate's, and so is its type: the manifest's has fewer names.
+                val type = if (column.of == KEY) rows.columns[at.getValue(column.name)].type else column.type
+                ManifestColumn(column.name, type)
+            }
+        return Typed(call.island, Table(columns, made), remarks)
     }
 
     private fun unasked(): List<Map<String, String>> =

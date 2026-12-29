@@ -24,6 +24,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.LlmCallText
+import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.ManifestCombine
 import org.tatrman.automation.bundle.ManifestLlmColumn
 import org.tatrman.automation.bundle.RecipeBody
@@ -35,7 +36,9 @@ import org.tatrman.automation.identity.RunIdentity
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.runner.BoundValue
+import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.PartsDoor
+import org.tatrman.automation.runner.ReadResult
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
@@ -57,7 +60,7 @@ class TypingSpec :
 
         fun ask(
             recipe: RecipePiece,
-            key: Long?,
+            key: Number?,
             timeout: Duration,
         ) = DecisionAsk(
             RECIPE,
@@ -66,14 +69,16 @@ class TypingSpec :
             CallScope(RUN, "hero", identity),
             "verdict",
             "sha256:m",
-            key?.let { mapOf("block_id" to BoundValue("INTEGER", it)) },
+            key?.let {
+                mapOf("block_id" to if (it is Double) BoundValue("float", it) else BoundValue("INTEGER", it.toLong()))
+            },
             Instant.parse("2026-01-02T03:04:05Z"),
             timeout,
         )
 
         fun decisions(
             gateway: StandInGateway,
-            door: PartsDoor,
+            door: Door,
             atOnce: Int = 4,
             most: Int = 500,
             keep: Long = 1_000_000,
@@ -272,6 +277,83 @@ class TypingSpec :
                         .first()
                         .remarks shouldBe listOf(Remark("come $key", "release_now"))
                 }
+            }
+        }
+
+        "a text counts for its candidate also when one of the two keys has blanks at its end" {
+            for ((block, remark) in listOf("A1" to "A1", "A1" to "A1   ", "A1   " to "A1")) {
+                StandInGateway().use { gateway ->
+                    gateway.answering = { type("hold") }
+                    val door =
+                        PartsDoor(
+                            BLOCKS to listOf(listOf(block, 10L, "active")),
+                            REMARKS to listOf(listOf(remark, "please wait")),
+                        )
+                    val row =
+                        gateway
+                            .decide(door, key = null, recipe = compiled.keyed("text"))
+                            .verdicts.rows
+                            .single()
+                    withClue("the block '$block', the remark's '$remark'") {
+                        row.route shouldBe "keep"
+                        row.remarks shouldBe listOf(Remark("please wait", "hold"))
+                    }
+                }
+            }
+        }
+
+        "a text counts for its own candidate when the keys are floating numbers that differ after the point" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { type(if ("wait" in it) "hold" else "release_now") }
+                val door =
+                    PartsDoor(
+                        BLOCKS to listOf(listOf(10.0, 1L, "active"), listOf(10.4, 2L, "active")),
+                        REMARKS to listOf(listOf(10.0, "come"), listOf(10.4, "please wait")),
+                    )
+                // The compiler has no word of its own for a floating number in what an LLM answers.
+                val recipe = compiled.keyed("float", typed = "decimal")
+                val decisions = decisions(gateway, door)
+                decisions
+                    .decide(ask(recipe, null, Duration.ofSeconds(120)))
+                    .verdicts.rows
+                    .map { it.route to it.remarks } shouldBe
+                    listOf(
+                        "release" to listOf(Remark("come", "release_now")),
+                        "keep" to listOf(Remark("please wait", "hold")),
+                    )
+                val one = decisions.decide(ask(recipe, 10.4, Duration.ofSeconds(120)))
+                val again = decisions.again(RECIPE, recipe, json("${one.record}").jsonObject, Duration.ofSeconds(30))!!
+                listOf(one, again).map {
+                    it.verdicts.rows
+                        .single()
+                        .route
+                } shouldBe listOf("keep", "keep")
+            }
+        }
+
+        "a read of the texts that is not whole gives no decision, and nobody is asked" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { type("release_now") }
+                val door = door(listOf(1L, "come"))
+
+                fun failure(of: Door) =
+                    shouldThrow<NotDecided> { decisions(gateway, of).decide(ask(compiled, 1, Duration.ofSeconds(120))) }
+                        .message
+                val narrowed =
+                    Door { read ->
+                        val result = door.read(read)
+                        if (read.columns.none { it.name == "remark" }) {
+                            result
+                        } else {
+                            ReadResult(
+                                result.table,
+                                setOf("security_predicate_applied"),
+                            )
+                        }
+                    }
+                failure(narrowed) shouldContain "row security"
+                failure(door(*Array(1000) { listOf(1L, "come") })) shouldContain "candidates-truncated"
+                gateway.asked.shouldBeEmpty()
             }
         }
 
@@ -604,6 +686,29 @@ private fun JsonObject.calls(): JsonArray =
         .jsonArray
 
 private fun RecipePiece.texts() = RecipePiece.files(body).associate { (file, _) -> file to statement(file) }
+
+/** The same recipe with a key of the type [type], which the manifest calls [typed] in what an LLM answers. */
+private fun RecipePiece.keyed(
+    type: String,
+    typed: String = type,
+): RecipePiece {
+    fun List<ManifestColumn>.keyed() = map { if (it.name == "block_id") it.copy(type = type) else it }
+    val call = recipe.llmCalls.single()
+    val columns = call.out.columns.map { if (it.name == "block_id") it.copy(type = typed) else it }
+    val with =
+        body.copy(
+            islands =
+                body.islands.map { island ->
+                    island.copy(outputs = island.outputs.map { it.copy(columns = it.columns.keyed()) })
+                },
+            recipe =
+                recipe.copy(
+                    parts = recipe.parts.map { it.copy(columns = it.columns.keyed()) },
+                    llmCalls = listOf(call.copy(out = call.out.copy(columns = columns))),
+                ),
+        )
+    return RecipePiece(with, texts(), llmTexts)
+}
 
 /** The same recipe with a call that takes one text apart. */
 private fun RecipePiece.split(): RecipePiece {

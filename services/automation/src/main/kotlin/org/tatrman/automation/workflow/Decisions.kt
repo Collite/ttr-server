@@ -242,7 +242,7 @@ class Decisions(
         /** Asks about the rows of [candidates] and about no others: an answer about another one would decide nothing. */
         private fun typed(
             read: Map<ManifestPart, Table>,
-            candidates: Set<List<Any?>>,
+            candidates: Table,
             db: DuckDbCombiner,
         ): List<Typed> {
             if (island.typings.isEmpty()) return emptyList()
@@ -260,11 +260,10 @@ class Decisions(
                             is TypingRows.Part -> rows.getValue(from.name)
                             is TypingRows.Combined -> db.query(ask.recipe.statement(from.combine.file), bindings)
                         }
-                    val keys = CandidateKeys.keysOf(all, recipe.keyColumns)
                     TypingAsk(
                         typing.call,
                         ask.recipe.llmTexts.getValue(typing.call.island),
-                        all.copy(rows = keys.zip(all.rows).filter { it.first in candidates }.map { it.second }),
+                        CandidateKeys.about(candidates, all, recipe.keyColumns),
                         recipe.keyColumns,
                     )
                 }
@@ -289,10 +288,11 @@ class Decisions(
                 is CandidateSource.Combined -> db.query(ask.recipe.statement(from.combine.file), bindings)
             }
 
-        /** A candidate is known by its key: with a key twice, or without one, a decision would be about the wrong one. */
-        private fun known(candidates: Table): Set<List<Any?>> {
+        /** The candidates that are asked for. With a key twice, or without one, a decision would be about the wrong one. */
+        private fun known(candidates: Table): Table {
             val key = recipe.keyColumns
-            val keys = CandidateKeys.keysOf(CandidateKeys.narrowed(candidates, ask.key), key)
+            val asked = CandidateKeys.narrowed(candidates, ask.key)
+            val keys = CandidateKeys.keysOf(asked, key)
             val named = key.joinToString(" and ")
             if (keys.any { null in it }) {
                 throw own("the recipe ${ask.name} finds a candidate without a $named (null-key)")
@@ -300,7 +300,7 @@ class Decisions(
             if (keys.distinct().size < keys.size) {
                 throw own("the recipe ${ask.name} finds two candidates with one $named (duplicate-key)")
             }
-            return keys.toSet()
+            return asked
         }
 
         private fun over() = now() - end >= 0
