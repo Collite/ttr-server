@@ -14,6 +14,7 @@ import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -111,6 +112,66 @@ class OneKeySpec :
             }
         }
 
+        "two databases meet by a column that is no key, however wide it is in each" {
+            val recipe = piece("order_seen_before").typed("order_number", "text")
+            for ((order, earlier) in listOf("N1" to "N1", "N1" to "N1  ", "N1  " to "N1")) {
+                val source =
+                    Source(
+                        STATES to listOf(listOf(1L, order, "active")),
+                        EARLIER to listOf(listOf("r1", 9L, earlier, "keep")),
+                    )
+                withClue("the order '$order', in the earlier verdict '$earlier'") {
+                    val decided = decide(source, recipe, FIRST)
+                    decided.said() shouldBe listOf("follow: 1 of the order were decided")
+                    decided.again(recipe).said() shouldBe decided.said()
+                }
+            }
+        }
+
+        "a rule finds its constant in a column of a fixed width" {
+            val recipe = piece("still_blocked")
+            val narrow = decide(Source(STATES to listOf(listOf(1L, 10L, "active"))), recipe, FIRST)
+            val wide = decide(Source(STATES to listOf(listOf(1L, 10L, "active    "))), recipe, FIRST)
+            narrow.verdicts.rows
+                .single()
+                .route shouldBe "active"
+            wide.verdicts.rows shouldBe narrow.verdicts.rows
+            wide.again(recipe).verdicts.rows shouldBe narrow.verdicts.rows
+        }
+
+        "a blank in front, within a text or of another kind stays, and so does another case" {
+            val recipe = piece("still_blocked")
+            for (state in listOf(" active", "Active", "act ive", "active\t", "active\u00a0")) {
+                withClue("'$state'") {
+                    decide(Source(STATES to listOf(listOf(1L, 10L, state))), recipe)
+                        .verdicts.rows
+                        .single()
+                        .route shouldBe "hand_over"
+                }
+            }
+        }
+
+        "the key of a verdict has no blanks at its end" {
+            val decided = decide(Source(blocks("A1  "), invoices("A1")), piece(PAYMENT).keyed("text", "text"))
+            decided.verdicts.rows.map { "${it.candidate}" } shouldBe listOf("""{"block_id":"A1"}""")
+        }
+
+        "a workflow's expression has what a call answered without the blanks at its end" {
+            val workflow = bundle.pieces.getValue("release_blocked_order")
+            val step = workflow.steps.single { it.name == "by_type" }
+            val (name, input) = step.input!!.entries.single()
+
+            fun of(
+                reference: String,
+                text: String,
+            ) = ValuePerformers.bound(Reference(workflow, reference), JsonPrimitive(text))
+            Expressions.evaluate(step.expr!!, mapOf(name to of(input.ref, "payment   "))) shouldBe
+                JsonPrimitive("payment")
+            of(input.ref, " a b ").value shouldBe " a b"
+            // What this service made itself is as it was made.
+            of("route", "keep ").value shouldBe "keep "
+        }
+
         "a key of two columns is one key when one of them is written in two ways" {
             val plain = piece(PAYMENT).keyed("text", "text")
             val file = plain.decision!!.combine.file
@@ -198,6 +259,8 @@ private const val PAYMENT = "release_payment_block"
 private val BLOCKS = listOf("block_id", "order_number", "state", "customer")
 private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")
 private val WHOLE_BLOCKS = listOf("block_id", "order_number", "block_type", "state")
+private val FIRST = mapOf("block_id" to BoundValue("INTEGER", 1L))
+private val STATES = listOf("block_id", "order_number", "state")
 private val EARLIER = listOf("run", "block_id", "order_number", "route")
 
 private fun blocks(vararg keys: Any?) = BLOCKS to keys.map { listOf(it, 10L, "active", 7L) }
@@ -244,6 +307,19 @@ private fun RecipePiece.keyed(
                 },
         )
     }
+}
+
+/** The recipe with the [type] for every column of this name that a read has. */
+private fun RecipePiece.typed(
+    column: String,
+    type: String,
+) = changed { block ->
+    block.copy(
+        parts =
+            block.parts.map { part ->
+                part.copy(columns = part.columns.map { if (it.name == column) it.copy(type = type) else it })
+            },
+    )
 }
 
 private fun RecipePiece.statements() = RecipePiece.files(body).associate { (file, _) -> file to statement(file) }

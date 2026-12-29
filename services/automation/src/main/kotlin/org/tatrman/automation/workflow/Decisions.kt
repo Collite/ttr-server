@@ -210,14 +210,17 @@ class Decisions(
             var typed = before.orEmpty()
             val answer =
                 try {
-                    DuckDbCombiner(DuckDb.CLOSED).use { db ->
+                    DuckDbCombiner(DuckDb.CLOSED, unpadded = true).use { db ->
                         inTime(db) {
                             parts.forEach { (part, table) ->
                                 db.load(part.name, table)
                                 if (over()) throw late()
                             }
                             val candidates = known(candidates(parts, db))
-                            if (before == null) typed = typed(read, candidates, db)
+                            if (before == null) {
+                                read.forEach { (part, table) -> count(part, table, candidates) }
+                                typed = typed(read, candidates, db)
+                            }
                             typed.forEach { db.load(it.name, it.table) }
                             db.query(ask.recipe.statement(island.combine.file), bindings)
                         }
@@ -237,6 +240,22 @@ class Decisions(
                     "explain" to explained(told),
                 ) + if (keep) mapOf("inputs" to kept(parts, typed)) else emptyMap()
             return Decided(verdicts, told.decided, record(more), told.explained)
+        }
+
+        /** The rows of a read that are about no candidate: they are in its record, or they end the decision. */
+        private fun count(
+            part: ManifestPart,
+            table: Table,
+            candidates: Table,
+        ) {
+            if (!part.columns.map { it.name }.containsAll(recipe.keyColumns)) return
+            val strays = CandidateKeys.strays(candidates, table, recipe.keyColumns)
+            reads.computeIfPresent(part.name) { _, read -> JsonObject(read + strays.counts()) }
+            // The source took each row's key for the one that was asked for. Without its candidate there is nothing to
+            // decide. What is read for the texts alone is told by who asks about them.
+            if (strays.any && part in island.parts && narrowed(part) && candidates.rows.isNotEmpty()) {
+                throw strays.failure(ask.name, "rows", "read ${part.name}")
+            }
         }
 
         /** Asks about the rows of [candidates] and about no others: an answer about another one would decide nothing. */

@@ -11,6 +11,7 @@ import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowBranch
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.runner.BoundValue
+import org.tatrman.automation.runner.unpadded
 import java.sql.Connection
 import java.util.UUID
 
@@ -91,7 +92,8 @@ object ValuePerformers : Performers {
     ): BoundValue {
         val type = checkNotNull(reference.type)
         return try {
-            BoundValue(type.name, type.bound(value))
+            val bound = type.bound(value)
+            BoundValue(type.name, if (reference.ofCall && bound is String) unpadded(bound) else bound)
         } catch (e: ValueException) {
             throw ValueException("${reference.text} cannot be read: ${e.message}", e.code)
         }

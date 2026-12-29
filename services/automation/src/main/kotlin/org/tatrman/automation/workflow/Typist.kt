@@ -204,12 +204,8 @@ class Typist(
 
         suspend fun type(of: List<TypingAsk>): List<Typed> {
             asks = of
-            of.firstOrNull { it.whole && it.strays.otherKey + it.strays.noKey > 0 }?.let {
-                throw ValueException(
-                    "the recipe $recipe asked for the texts of one candidate, and its input ${it.call.input.island} " +
-                        "gave ${it.strays.otherKey} rows with another key and ${it.strays.noKey} without one",
-                    FailureCode.OWN,
-                )
+            of.firstOrNull { it.whole && it.strays.any }?.let {
+                throw it.strays.failure(recipe, "texts", "input ${it.call.input.island}")
             }
             val rows = of.sumOf { it.withText }
             if (rows > maxCalls) {
@@ -245,8 +241,7 @@ class Typist(
                         put("model", ask.text.model)
                         put("rows", ask.rows.rows.size)
                         put("withoutText", ask.rows.rows.size - ask.withText)
-                        put("withoutCandidate", ask.strays.otherKey)
-                        put("withoutKey", ask.strays.noKey)
+                        ask.strays.counts().forEach { (name, count) -> put(name, count) }
                         put("asked", JsonArray(questions.filter { it.ask === ask && it.asked }.map(::told)))
                     }
                 },

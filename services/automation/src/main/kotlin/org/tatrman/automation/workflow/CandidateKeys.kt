@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.Table
+import org.tatrman.automation.runner.unpadded
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -14,7 +17,26 @@ import java.time.ZoneOffset
 internal class Strays(
     val otherKey: Int,
     val noKey: Int,
-)
+) {
+    val any: Boolean get() = otherKey + noKey > 0
+
+    /** As a record has them; it says nothing of what there is none of. */
+    fun counts(): Map<String, JsonElement> =
+        mapOf("withoutCandidate" to otherKey, "withoutKey" to noKey)
+            .filterValues { it > 0 }
+            .mapValues { JsonPrimitive(it.value) }
+
+    /** The source took a key for the one [asked] for, and the decision would not. No key is named. */
+    fun failure(
+        recipe: String,
+        asked: String,
+        source: String,
+    ) = ValueException(
+        "the recipe $recipe asked for the $asked of one candidate, and its $source gave $otherKey rows with another " +
+            "key and $noKey without one",
+        FailureCode.OWN,
+    )
+}
 
 /** Which rows of a recipe's candidates, or of its decision, are about which candidate. */
 internal object CandidateKeys {
@@ -70,9 +92,16 @@ internal object CandidateKeys {
         names: List<String>,
     ): Strays {
         val known = keysOf(candidates, names).toSet()
-        val others = keysOf(table, names).filter { it !in known }
-        val without = others.count { null in it }
-        return Strays(others.size - without, without)
+        val at = places(table, names)
+        var other = 0
+        var without = 0
+        // Row by row: of a large read not all keys are held at once.
+        for (row in table.rows) {
+            val key = at.map { comparable(row[it]) }
+            if (key in known) continue
+            if (null in key) without++ else other++
+        }
+        return Strays(other, without)
     }
 
     private fun places(
@@ -98,7 +127,7 @@ internal object CandidateKeys {
             is LocalDateTime -> value.toInstant(ZoneOffset.UTC)
             is LocalDate -> value.atStartOfDay().toInstant(ZoneOffset.UTC)
             is Instant -> value
-            is String -> value.trimEnd(' ')
+            is String -> unpadded(value)
             else -> value
         }
 }

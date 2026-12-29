@@ -122,6 +122,9 @@ internal class Reference(
     /** The step whose journal row holds the value; null for a field of the request. */
     val path: String? = step?.path
 
+    /** True when a `call` answered it: the text comes from a database, which may have filled it up with blanks. */
+    val ofCall: Boolean = step?.kind == WorkflowStep.CALL
+
     /** True when the step answers a set. A text reads one value of it by this same reference. */
     val ofSet: Boolean = (step?.out?.get("set") as? JsonPrimitive)?.content == "true"
 

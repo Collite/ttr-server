@@ -134,9 +134,17 @@ internal object DuckDb {
         )
 }
 
+/**
+ * A [text] without the blanks at its end. A column of a fixed width fills its texts up with them, and the database it is
+ * in does not count them where it compares; the databases of this service do. A text without such blanks is not copied.
+ */
+internal fun unpadded(text: String): String = if (text.endsWith(' ')) text.trimEnd(' ') else text
+
 /** One in-memory database per run. It contains only governed door results. */
 class DuckDbCombiner(
     settings: List<String> = listOf(DuckDb.UTC),
+    /** Whether texts are loaded without the blanks at their end: see [unpadded]. */
+    private val unpadded: Boolean = false,
 ) : AutoCloseable {
     private val connection =
         java.sql.DriverManager
@@ -181,7 +189,16 @@ class DuckDbCombiner(
         connection.prepareStatement(insert).use { st ->
             running = st
             table.rows.forEach { row ->
-                row.forEachIndexed { i, v -> st.setObject(i + 1, (v as? BigDecimal)?.written ?: v) }
+                row.forEachIndexed { i, v ->
+                    st.setObject(
+                        i + 1,
+                        when (v) {
+                            is BigDecimal -> v.written
+                            is String -> if (unpadded) unpadded(v) else v
+                            else -> v
+                        },
+                    )
+                }
                 st.addBatch()
             }
             st.executeBatch()
