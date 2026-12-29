@@ -150,9 +150,10 @@ class WorkflowRig(
 
     fun result(run: UUID): JsonObject? = runs.read(CALLER, RunRef.ByRun(run.toString())).result
 
+    /** As long as [BundleReplica.sealed] waits, for the same reason. */
     fun sealed(
         run: UUID,
-        within: Duration = Duration.ofSeconds(20),
+        within: Duration = Duration.ofSeconds(60),
     ): JsonObject = await("run $run is sealed", within) { result(run) }
 
     fun <T> rows(
