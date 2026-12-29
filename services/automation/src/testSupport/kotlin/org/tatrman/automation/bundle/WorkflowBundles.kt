@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.ttr.metadata.model.Model
 import java.nio.file.Files
@@ -57,9 +58,20 @@ object WorkflowBundles {
     /** The later version of `format_answer`; its caller names it, and the caller's own file and key stay. */
     fun Path.withNextAnswer() {
         val bundle = resolve("automation/format_answer/format_answer.bundle")
+
+        fun text() =
+            Json
+                .parseToJsonElement(bundle.resolve("manifest.json").readText())
+                .jsonObject
+                .getValue("fingerprints")
+                .jsonObject
+                .getValue("text")
+                .jsonPrimitive.content
+        val before = text()
         bundle.toFile().deleteRecursively()
         copyFixtureTree(fixtures.resolve("next/format_answer.bundle"), bundle)
-        edit(manifest("settle_order")) { it.replace(FORMAT_ANSWER, NEXT_FORMAT_ANSWER) }
+        val after = text()
+        edit(manifest("settle_order")) { it.replace(FORMAT_ANSWER, NEXT_FORMAT_ANSWER).replace(before, after) }
     }
 
     /**

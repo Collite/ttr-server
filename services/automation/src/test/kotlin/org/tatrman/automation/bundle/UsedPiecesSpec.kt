@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.WorkflowBundles.withNextAnswer
 import org.tatrman.automation.config.PreviewsConfig
 import java.nio.file.Path
 import kotlin.io.path.readText
@@ -325,6 +326,12 @@ class UsedPiecesSpec :
                 }
             findings { it.text("format_release") } shouldBe
                 listOf(notTheOne("release_blocked_order", "workflow format_release"))
+        }
+
+        "a workflow that was compiled again for the new version of the one it runs is taken in" {
+            WorkflowBundles
+                .load(WorkflowBundles.copy().also { it.withNextAnswer() })
+                .pieces.keys shouldContain "settle_order"
         }
 
         "the finding says what to do, and names the two versions that may differ" {
