@@ -249,7 +249,7 @@ class Decisions(
             candidates: Table,
         ) {
             if (!part.columns.map { it.name }.containsAll(recipe.keyColumns)) return
-            val strays = CandidateKeys.strays(candidates, table, recipe.keyColumns)
+            val strays = strays(part, table, candidates)
             reads.computeIfPresent(part.name) { _, read -> JsonObject(read + strays.counts()) }
             // The source took each row's key for the one that was asked for. Without its candidate there is nothing to
             // decide. What is read for the texts alone is told by who asks about them.
@@ -257,6 +257,21 @@ class Decisions(
                 throw strays.failure(ask.name, "rows", "read ${part.name}")
             }
         }
+
+        /**
+         * The rows of [table] about no candidate. Of what is read whole for one candidate none is counted: the rows of all
+         * the others are there, and rightly.
+         */
+        private fun strays(
+            part: ManifestPart?,
+            table: Table,
+            candidates: Table,
+        ): Strays =
+            if (ask.key != null && (part == null || !narrowed(part))) {
+                Strays.NONE
+            } else {
+                CandidateKeys.strays(candidates, table, recipe.keyColumns)
+            }
 
         /** Asks about the rows of [candidates] and about no others: an answer about another one would decide nothing. */
         private fun typed(
@@ -290,7 +305,7 @@ class Decisions(
                         ask.recipe.llmTexts.getValue(typing.call.island),
                         CandidateKeys.about(candidates, all, recipe.keyColumns),
                         recipe.keyColumns,
-                        CandidateKeys.strays(candidates, all, recipe.keyColumns),
+                        strays(source, all, candidates),
                         // The source took each row's key for the one that was asked for. Without its candidate there is
                         // nothing to decide.
                         whole = source != null && narrowed(source) && candidates.rows.isNotEmpty(),

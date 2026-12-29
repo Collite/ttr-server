@@ -17,6 +17,7 @@ import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.JdbcTables
 import org.tatrman.automation.runner.bindable
+import org.tatrman.automation.runner.unpadded
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.DriverManager
@@ -121,9 +122,6 @@ internal class Reference(
 
     /** The step whose journal row holds the value; null for a field of the request. */
     val path: String? = step?.path
-
-    /** True when a `call` answered it: the text comes from a database, which may have filled it up with blanks. */
-    val ofCall: Boolean = step?.kind == WorkflowStep.CALL
 
     /** True when the step answers a set. A text reads one value of it by this same reference. */
     val ofSet: Boolean = (step?.out?.get("set") as? JsonPrimitive)?.content == "true"
@@ -235,7 +233,7 @@ internal object Expressions {
             c.createStatement().use { st -> DuckDb.CLOSED.forEach(st::execute) }
             val answer =
                 try {
-                    JdbcTables.query(c, "SELECT $expression", inputs)
+                    JdbcTables.query(c, "SELECT $expression", unpadded(inputs))
                 } catch (e: SQLException) {
                     // Behind an empty line the database repeats the statement.
                     throw ValueException(e.message.orEmpty().substringBefore("\n\n"), FailureCode.OWN)

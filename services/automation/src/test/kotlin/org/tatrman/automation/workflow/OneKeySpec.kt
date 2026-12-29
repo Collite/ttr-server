@@ -20,6 +20,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.RecipeBlock
 import org.tatrman.automation.bundle.RecipePiece
@@ -39,6 +40,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** One candidate's key, written in another way by each of the reads that carry it. */
 class OneKeySpec :
@@ -156,20 +158,70 @@ class OneKeySpec :
             decided.verdicts.rows.map { "${it.candidate}" } shouldBe listOf("""{"block_id":"A1"}""")
         }
 
-        "a workflow's expression has what a call answered without the blanks at its end" {
-            val workflow = bundle.pieces.getValue("release_blocked_order")
-            val step = workflow.steps.single { it.name == "by_type" }
-            val (name, input) = step.input!!.entries.single()
+        "a parameter with blanks at its end meets its text in a rule, and goes to a source as it is" {
+            val plain = piece("clerk_block")
+            val file = plain.decision!!.combine.file
+            val rule = plain.statement(file).replace("p.c1 = 'active'", "p.c1 = p.c4")
+            val recipe =
+                plain.changed(mapOf(file to rule)) { block ->
+                    block.copy(
+                        parameters =
+                            block.parameters.map {
+                                if (it.name == "clerk") it.copy(value = "active  ") else it
+                            },
+                        parts = block.parts.map { it.copy(params = listOf("clerk")) },
+                    )
+                }
+            for (state in listOf("active", "active    ")) {
+                val source = Source(STATES to listOf(listOf(1L, 10L, state)))
+                val decided = decide(source, recipe, FIRST)
+                withClue("'$state'") {
+                    decided.verdicts.rows
+                        .single()
+                        .route shouldBe "active"
+                }
+                source.given
+                    .single()
+                    .getValue("clerk")
+                    .value shouldBe "active  "
+                decided.record
+                    .getValue("parameters")
+                    .jsonObject
+                    .getValue("clerk") shouldBe JsonPrimitive("active  ")
+            }
+        }
 
-            fun of(
-                reference: String,
-                text: String,
-            ) = ValuePerformers.bound(Reference(workflow, reference), JsonPrimitive(text))
-            Expressions.evaluate(step.expr!!, mapOf(name to of(input.ref, "payment   "))) shouldBe
-                JsonPrimitive("payment")
-            of(input.ref, " a b ").value shouldBe " a b"
-            // What this service made itself is as it was made.
-            of("route", "keep ").value shouldBe "keep "
+        "a workflow's expression has every text without the blanks at its end, and a write has it as it was given" {
+            val workflow = bundle.pieces.getValue("release_blocked_order")
+            val release = bundle.pieces.getValue("format_release")
+
+            // Of a call in a `switch`, of an earlier step in an `if`, of the request in a `let`.
+            for ((of, step, given, result) in listOf(
+                Case(workflow, "by_type", "payment   ", JsonPrimitive("payment")),
+                Case(workflow, "if_1", "release  ", JsonPrimitive(true)),
+                Case(release, "outcome", "keep ", JsonPrimitive("not resolved")),
+            )) {
+                val performed = of.steps.single { it.name == step }
+                val inputs =
+                    performed.input!!.mapValues { (_, input) ->
+                        ValuePerformers.bound(Reference(of, input.ref), JsonPrimitive(given))
+                    }
+                withClue(step) { Expressions.evaluate(performed.expr!!, inputs) shouldBe result }
+            }
+            for ((of, reference) in listOf(workflow to "block.block_type", release to "request.route")) {
+                argument(Reference(of, reference), JsonPrimitive("A1  ")).value shouldBe "A1  "
+            }
+        }
+
+        "what is read whole for one candidate is not counted, and for all candidates it is" {
+            val recipe = piece("block_before")
+            val source =
+                Source(
+                    WHOLE_BLOCKS to listOf(listOf(1L, 10L, "t", "active")),
+                    EARLIER to listOf(listOf("r1", 2L, 20L, "active"), listOf("r1", null, 20L, "active")),
+                )
+            decide(source, recipe).record.strays(recipe, EARLIER) shouldBe (1 to 1)
+            decide(source, recipe, FIRST).record.strays(recipe, EARLIER) shouldBe (0 to 0)
         }
 
         "a key of two columns is one key when one of them is written in two ways" {
@@ -268,12 +320,24 @@ private fun blocks(vararg keys: Any?) = BLOCKS to keys.map { listOf(it, 10L, "ac
 private fun invoices(vararg keys: Any?) =
     INVOICES to keys.mapIndexed { i, key -> listOf(key, 7L, i.toLong(), BigDecimal("900.00")) }
 
+/** A [step] of a workflow whose texts are all [given], and what its expression comes to. */
+private data class Case(
+    val of: LoadedPiece,
+    val step: String,
+    val given: String,
+    val result: JsonPrimitive,
+)
+
 /** A database that compares keys as one with columns of a fixed width does; a [loose] one takes every key for the asked one. */
 private class Source(
     private vararg val rows: Pair<List<String>, List<List<Any?>>>,
     private val loose: Boolean = false,
 ) : Door {
+    /** What each read was given. */
+    val given = CopyOnWriteArrayList<Map<String, BoundValue>>()
+
     override suspend fun read(read: DoorRead): ReadResult {
+        given += read.bindings
         val names = read.columns.map { it.name }
         val all = rows.toMap().getValue(names)
         val asked = read.bindings["_au_port_0_0"]

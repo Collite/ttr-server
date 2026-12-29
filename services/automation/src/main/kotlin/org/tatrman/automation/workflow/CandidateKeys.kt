@@ -18,6 +18,10 @@ internal class Strays(
     val otherKey: Int,
     val noKey: Int,
 ) {
+    companion object {
+        val NONE = Strays(0, 0)
+    }
+
     val any: Boolean get() = otherKey + noKey > 0
 
     /** As a record has them; it says nothing of what there is none of. */

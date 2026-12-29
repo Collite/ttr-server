@@ -127,7 +127,8 @@ outside this repo could notice is in.
   The result's `decisions` have the `remarks`, each text with what it was taken for, and the protocol has every prompt and
   answer. New codes of a failed step are `llm-unavailable`, `llm-busy`, `llm-refused` and `llm-answer-unfit`. More in the
   [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
-- **`automation`: blanks at the end of a text do not count** in a decision, in "why not" and in a workflow's `let`, `if` and `switch`. A
+- **`automation`: blanks at the end of a text do not count** in a decision, in "why not" and in a workflow's `let`, `if` and `switch`,
+  wherever the text comes from. What goes to a source or into a write goes as it was given. A
   column of a fixed width (`char(n)`) has them. Rows under such a key were not found, so a decision could say "no overdue invoice" although
   there was one. The key of a verdict has no such blanks. A row whose key is nobody's is counted at its read in the protocol, or fails
   the step when the database was asked for one candidate. More in the [reference](docs/reference/units/automation.md#decisions).

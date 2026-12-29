@@ -140,10 +140,16 @@ internal object DuckDb {
  */
 internal fun unpadded(text: String): String = if (text.endsWith(' ')) text.trimEnd(' ') else text
 
+/** The same for the values that a statement in a database of this service is given: two texts are compared by one rule. */
+internal fun unpadded(values: Map<String, BoundValue>): Map<String, BoundValue> =
+    values.mapValues { (_, given) ->
+        (given.value as? String)?.let { given.copy(value = unpadded(it)) } ?: given
+    }
+
 /** One in-memory database per run. It contains only governed door results. */
 class DuckDbCombiner(
     settings: List<String> = listOf(DuckDb.UTC),
-    /** Whether texts are loaded without the blanks at their end: see [unpadded]. */
+    /** Whether texts are loaded and bound without the blanks at their end: see [unpadded]. */
     private val unpadded: Boolean = false,
 ) : AutoCloseable {
     private val connection =
@@ -225,7 +231,7 @@ class DuckDbCombiner(
     @Synchronized fun query(
         sql: String,
         bindings: Map<String, BoundValue>,
-    ): Table = JdbcTables.query(connection, sql, bindings) { running = it }
+    ): Table = JdbcTables.query(connection, sql, if (unpadded) unpadded(bindings) else bindings) { running = it }
 
     override fun close() {
         connection.close()
