@@ -96,11 +96,12 @@ import shared.ktor.installKtorServerBase
 import shared.libs.db.common.DatabaseConnection
 import shared.otel.OtelEndpointConfig
 import shared.otel.createOpenTelemetrySdk
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.nio.file.Path
 import java.time.Clock
@@ -441,14 +442,7 @@ fun Application.module(
     // /refresh (D-74), here or on another replica. No repo configured = nothing is loaded from git.
     if (automation.bundleGit.url != null) {
         launchPreviewEviction(bundles)
-        launch {
-            refreshQuietly { bundles.start() }
-            val every = automation.bundleGit.pollSeconds
-            while (every > 0) {
-                delay(every * 1000)
-                refreshQuietly { bundles.refresh() }
-            }
-        }
+        launchPoll(automation.bundleGit.pollSeconds, { bundles.start() }, { bundles.refresh() })
     }
 }
 
@@ -478,6 +472,20 @@ fun migrateLedger(dataSource: DataSource): Int =
         .migrate()
         .migrationsExecuted
 
+/** The start load, and then the poll [every] so many seconds; none when that is not above zero. */
+internal fun CoroutineScope.launchPoll(
+    every: Long,
+    start: suspend () -> Unit,
+    refresh: suspend () -> Unit,
+    wait: suspend (Long) -> Unit = ::rest,
+) = launch(Dispatchers.IO) {
+    onePass { refreshQuietly(start) }
+    while (isActive && every > 0) {
+        pause(every * 1000, wait)
+        onePass { refreshQuietly(refresh) }
+    }
+}
+
 /**
  * The start load and the poll: a failed refresh is logged, never thrown — an exception escaping here would end the
  * poll loop for the life of the pod. [Bundles] has already marked a served-branch failure for health.
@@ -492,7 +500,11 @@ internal suspend fun refreshQuietly(refresh: suspend () -> Unit) {
     } catch (e: Throwable) {
         // An Error too: it would end the poll. There may be no memory to report it, and what the report ends with, which can
         // be this same error, is let go.
-        runCatching { log.error("automation: refresh failed; the poll goes on", e) }
+        try {
+            log.error("automation: refresh failed; the poll goes on", e)
+        } catch (_: Throwable) {
+            // Not runCatching: it needs memory itself, for its result.
+        }
     }
 }
 

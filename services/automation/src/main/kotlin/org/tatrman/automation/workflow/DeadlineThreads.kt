@@ -57,7 +57,11 @@ internal class DeadlineThreads(
             fireDue()
             if (blind.getAndSet(false)) log.info("due deadlines are read again")
         } catch (e: Throwable) {
-            runCatching { if (!blind.getAndSet(true)) log.warn("due deadlines cannot be read; trying again", e) }
+            try {
+                if (!blind.getAndSet(true)) log.warn("due deadlines cannot be read; trying again", e)
+            } catch (_: Throwable) {
+                // Not runCatching: it needs memory itself, for its result.
+            }
         }
     }
 

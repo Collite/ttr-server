@@ -4,7 +4,6 @@ package org.tatrman.automation.bundle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -19,6 +18,8 @@ import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.pause
+import org.tatrman.automation.rest
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -571,16 +572,19 @@ private val evictionLog = LoggerFactory.getLogger(Bundles::class.java)
 internal fun CoroutineScope.launchPreviewEviction(
     bundles: Bundles,
     interval: kotlin.time.Duration = 1.minutes,
-) = launch {
+    wait: suspend (Long) -> Unit = ::rest,
+) = launch(Dispatchers.IO) {
     while (isActive) {
-        delay(interval)
+        pause(interval.inWholeMilliseconds, wait)
         try {
             bundles.evictIdlePreviews()
         } catch (e: Throwable) {
             // An Error too: it would end the evictions until the next start. There may be no memory to report it, and what
             // the report ends with, which can be this same error, is let go.
-            runCatching {
+            try {
                 evictionLog.warn("automation: idle previews could not be evicted; the next pass tries again", e)
+            } catch (_: Throwable) {
+                // Not runCatching: it needs memory itself, for its result.
             }
         }
     }

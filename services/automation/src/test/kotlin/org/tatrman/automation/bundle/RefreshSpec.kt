@@ -26,10 +26,13 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.Logged
+import org.tatrman.automation.Loop
 import org.tatrman.automation.Unreportable
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.BundleFixture.edit
+import org.tatrman.automation.endsWithItsScope
+import org.tatrman.automation.outlivesItsWait
 import org.tatrman.automation.config.BundleGitConfig
 import java.nio.file.Files
 import java.nio.file.Path
@@ -40,6 +43,7 @@ import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -290,6 +294,15 @@ class RefreshSpec :
                 }
             }
         }
+
+        fun evictions(interval: kotlin.time.Duration): Loop =
+            { wait, pass ->
+                launchPreviewEviction(mockk { every { evictIdlePreviews() } answers { pass() } }, interval, wait)
+            }
+
+        "a wait that fails does not end the evictions" { outlivesItsWait(evictions(5.milliseconds)) }
+
+        "the end of the service ends the evictions at once" { endsWithItsScope(evictions(1.hours)) }
 
         "the catalogue returns the current metadata after an overlapping same-head reload without touching it" {
             val clock = PreviewClock()
