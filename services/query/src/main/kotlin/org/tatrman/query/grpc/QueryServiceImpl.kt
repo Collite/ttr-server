@@ -65,6 +65,9 @@ import org.tatrman.query.fingerprint.PredictedFingerprintComputer
 import org.tatrman.query.retry.RetryOutcome
 import org.tatrman.query.retry.RetryPolicy
 import java.time.Instant
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -152,13 +155,16 @@ class QueryServiceImpl(
             flow {
                 activeRuns.incrementAndGet()
                 val started = System.currentTimeMillis()
+                val dispatched = AtomicBoolean()
                 try {
-                    withOneModel(context) { model -> emitAll(answer(request, context, bearer, started, model)) }
+                    withOneModel(context) { model ->
+                        emitAll(answer(request, context, bearer, started, model, dispatched))
+                    }
                         ?: emit(errorBatch(TRANSLATOR_UNAVAILABLE, MODEL_CHANGED, context))
                 } catch (t: Throwable) {
                     if (t is kotlinx.coroutines.CancellationException) throw t
                     log.warn("Query Run failed: {}", t.message, t)
-                    emit(errorBatch("query_failed", t.message ?: "Unhandled Query error.", context))
+                    emit(failed(t, dispatched, "Unhandled Query error.", context))
                 } finally {
                     activeRuns.decrementAndGet()
                 }
@@ -199,6 +205,7 @@ class QueryServiceImpl(
         bearer: String?,
         started: Long,
         model: QuestionModel,
+        dispatched: AtomicBoolean,
     ): Flow<ResultBatch> {
         val window = request.rowWindow
         val signedReadContext by lazy { scopedReadAccess?.identity(bearer, context) }
@@ -451,6 +458,7 @@ class QueryServiceImpl(
             // (contracts §1.3 (b)); the query service remembers it so the LAST batch — the one a
             // consumer may read alone — names the worker too.
             var dispatchTarget = ""
+            dispatched.set(true)
             dispatcher.dispatch(dispatchReq).collect { batch ->
                 rowsStreamed += batch.batchRowCount
                 if (batch.receipt.dispatchTarget.isNotEmpty()) {
@@ -525,7 +533,7 @@ class QueryServiceImpl(
         window: RowWindow,
     ): ValidateResponse? {
         val erValidatedResult =
-            retry.execute("validator.validate.pass_1") {
+            ask("validator.validate.pass_1") {
                 validator.validate(
                     ValidateRequest
                         .newBuilder()
@@ -600,7 +608,7 @@ class QueryServiceImpl(
         window: RowWindow,
     ): ValidateResponse? {
         val dbValidatedResult =
-            retry.execute("validator.validate.pass_2") {
+            ask("validator.validate.pass_2") {
                 validator.validate(
                     ValidateRequest
                         .newBuilder()
@@ -630,7 +638,7 @@ class QueryServiceImpl(
         context: PipelineContext,
         window: RowWindow,
     ): RetryOutcome<ValidateResponse> =
-        retry.execute("validator.validate.pass_1") {
+        ask("validator.validate.pass_1") {
             validator.validate(
                 ValidateRequest
                     .newBuilder()
@@ -646,7 +654,7 @@ class QueryServiceImpl(
         context: PipelineContext,
         window: RowWindow,
     ): RetryOutcome<ValidateResponse> =
-        retry.execute("validator.validate.pass_2") {
+        ask("validator.validate.pass_2") {
             validator.validate(
                 ValidateRequest
                     .newBuilder()
@@ -658,15 +666,27 @@ class QueryServiceImpl(
         }
 
     /**
+     * One question to Translate or Validate, with its retries. A lack of query's own memory is none of their failures: it
+     * goes on as it came, to where the answer is made.
+     */
+    private suspend fun <T> ask(
+        operation: String,
+        block: suspend () -> T,
+    ): RetryOutcome<T> =
+        retry.execute(operation, block).also {
+            if (it is RetryOutcome.Failure && it.cause.isLackOfMemory()) throw it.cause
+        }
+
+    /**
      * One call to ParseToRelNode. Every one a question makes goes through here, so that [model] sees each answer
-     * before anything in it is read. That is outside [retry]: a repeated call can be answered by another model too.
+     * before anything in it is read. That is outside [ask]: a repeated call can be answered by another model too.
      */
     private suspend fun parseStep(
         operation: String,
         request: ParseRequest,
         model: QuestionModel,
     ): RetryOutcome<ParseResponse> =
-        retry.execute(operation) { translator.parse(request) }.also {
+        ask(operation) { translator.parse(request) }.also {
             if (it is RetryOutcome.Success) model.saw(it.value.modelIdentity)
         }
 
@@ -691,7 +711,13 @@ class QueryServiceImpl(
 
     override suspend fun compile(request: RunRequest): CompileResponse {
         val context = ensureCorrelationId(request.context)
-        return withOneModel(context) { model -> compileOnce(request, context, model) } ?: modelChanged(context)
+        return try {
+            withOneModel(context) { model -> compileOnce(request, context, model) } ?: modelChanged(context)
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException || !t.isLackOfMemory()) throw t
+            log.warn("Query Compile ran out of memory", t)
+            unavailable(QUERY_UNAVAILABLE, OUT_OF_MEMORY, context)
+        }
     }
 
     private fun modelChanged(context: PipelineContext): CompileResponse =
@@ -707,6 +733,29 @@ class QueryServiceImpl(
             .setContext(context)
             .addMessages(errorMessage(code, message))
             .build()
+
+    /**
+     * The answer to a request that ended with [t]. Its own lack of memory is told as that, and as nothing having run, as long
+     * as the request has not gone on to dispatch.
+     */
+    private fun failed(
+        t: Throwable,
+        dispatched: AtomicBoolean,
+        otherwise: String,
+        context: PipelineContext,
+    ): ResultBatch =
+        if (!dispatched.get() && t.isLackOfMemory()) {
+            errorBatch(QUERY_UNAVAILABLE, OUT_OF_MEMORY, context)
+        } else {
+            errorBatch("query_failed", t.message ?: otherwise, context)
+        }
+
+    /** Also when a library gave an exception of its own for it. */
+    private fun Throwable.isLackOfMemory(): Boolean {
+        // Causes can form a ring: none is looked at twice.
+        val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+        return generateSequence(this) { it.cause }.takeWhile(seen::add).any { it is OutOfMemoryError }
+    }
 
     /**
      * What an answer says of this failure: [otherwise], but a refusal for a message's size in the exception's own words,
@@ -1386,6 +1435,7 @@ class QueryServiceImpl(
         flow {
             activeRuns.incrementAndGet()
             val context = ensureCorrelationId(request.context)
+            val dispatched = AtomicBoolean()
             try {
                 // Only the compile is tried again; a write is dispatched once.
                 val compiled =
@@ -1401,20 +1451,19 @@ class QueryServiceImpl(
                     return@flow
                 }
                 // No execute retry: the worker's commit may already have happened.
-                emitAll(
-                    dispatcher.dispatch(
-                        DispatchRequest
-                            .newBuilder()
-                            .setPlan(compiled.plan)
-                            .setContext(compiled.context)
-                            .setConnectionId(worlds.connectionOf(request.world).orEmpty())
-                            .setOptions(request.executionOptions)
-                            .build(),
-                    ),
-                )
+                val dispatch =
+                    DispatchRequest
+                        .newBuilder()
+                        .setPlan(compiled.plan)
+                        .setContext(compiled.context)
+                        .setConnectionId(worlds.connectionOf(request.world).orEmpty())
+                        .setOptions(request.executionOptions)
+                        .build()
+                dispatched.set(true)
+                emitAll(dispatcher.dispatch(dispatch))
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
-                emit(errorBatch("query_failed", t.message ?: "row write failed", context))
+                emit(failed(t, dispatched, "row write failed", context))
             } finally {
                 activeRuns.decrementAndGet()
             }
@@ -1454,6 +1503,7 @@ class QueryServiceImpl(
         flow {
             activeRuns.incrementAndGet()
             val context = ensureCorrelationId(request.context)
+            var dispatched = false
             try {
                 val compiled =
                     withOneModel(context) { model -> compileProcedure(request, call, context, model) }
@@ -1462,17 +1512,21 @@ class QueryServiceImpl(
                     emit(compiled.refusalBatch())
                     return@flow
                 }
-                emitAll(
-                    dispatcher.dispatch(
-                        DispatchRequest
-                            .newBuilder()
-                            .setPlan(compiled.plan)
-                            .setContext(compiled.context)
-                            .setConnectionId(worlds.connectionOf(request.world).orEmpty())
-                            .setOptions(request.executionOptions)
-                            .build(),
-                    ),
-                )
+                val dispatch =
+                    DispatchRequest
+                        .newBuilder()
+                        .setPlan(compiled.plan)
+                        .setContext(compiled.context)
+                        .setConnectionId(worlds.connectionOf(request.world).orEmpty())
+                        .setOptions(request.executionOptions)
+                        .build()
+                dispatched = true
+                emitAll(dispatcher.dispatch(dispatch))
+            } catch (t: Throwable) {
+                // A message says that nothing of the call stayed; once it has gone on, only a status is true.
+                if (t is kotlinx.coroutines.CancellationException || dispatched || !t.isLackOfMemory()) throw t
+                log.warn("Query ran out of memory before a procedure call was dispatched", t)
+                emit(errorBatch(QUERY_UNAVAILABLE, OUT_OF_MEMORY, context))
             } finally {
                 activeRuns.decrementAndGet()
             }
@@ -1534,7 +1588,7 @@ class QueryServiceImpl(
         val validated =
             when (
                 val result =
-                    retry.execute("validator.procedure_call") {
+                    ask("validator.procedure_call") {
                         validator.validate(
                             ValidateRequest
                                 .newBuilder()
@@ -1602,7 +1656,7 @@ class QueryServiceImpl(
             val validated =
                 when (
                     val result =
-                        retry.execute("validator.row_writes") {
+                        ask("validator.row_writes") {
                             validator.validate(
                                 ValidateRequest
                                     .newBuilder()
@@ -1659,7 +1713,7 @@ class QueryServiceImpl(
             return SchemaResolution(fallback, emptyList(), isError = false)
         }
         val detectResp =
-            retry.execute("translator.detect_schema") {
+            ask("translator.detect_schema") {
                 translatorDetect.detect(
                     DetectSchemaRequest
                         .newBuilder()
@@ -1708,6 +1762,8 @@ class QueryServiceImpl(
         private const val TRANSLATOR_UNAVAILABLE = "translator_unavailable"
         private const val DETECTOR_UNAVAILABLE = "detector_unavailable"
         private const val VALIDATOR_UNAVAILABLE = "validator_unavailable"
+        private const val QUERY_UNAVAILABLE = "query_unavailable"
+        private const val OUT_OF_MEMORY = "the query service ran out of memory"
 
         /** The gRPC library's words, on either side of a call, for a message over the limit. */
         private const val OVER_LIMIT = "gRPC message exceeds maximum size"

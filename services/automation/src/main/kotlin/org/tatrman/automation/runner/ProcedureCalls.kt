@@ -138,6 +138,7 @@ internal class ProcedureCalls(
                 "validator_unavailable",
                 "translator_unavailable",
                 "role_source_unavailable",
+                "query_unavailable",
             )
 
         /** What a `query` or a `dispatch` that does not know procedure calls says when it lost the worker's answer. */

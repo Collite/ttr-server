@@ -78,6 +78,7 @@ object FailureTexts {
             "INTERNAL" to "the query service failed",
             "UNKNOWN" to "the query service failed",
             "query_failed" to "the query service failed and gave no reason",
+            "query_unavailable" to "the query service ran out of memory",
             "worker_stream_failed" to "the connection to the worker was lost",
             "no_worker_for_connection" to WORKER,
             "no_stateful_worker_available" to WORKER,

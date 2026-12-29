@@ -52,6 +52,10 @@ the message of `detector_unavailable`, `translator_unavailable` or `validator_un
 `RESOURCE_EXHAUSTED: gRPC message exceeds maximum size 33554432: 40000123`: the limit, then the size. The same question meets it
 again, so do not repeat it. Any other failure of these calls may pass.
 
+**When query itself runs out of memory.** Before anything has gone on to dispatch, the answer of `Run` and `Compile` is the message
+`query_unavailable`, "the query service ran out of memory": nothing has run, and a later try may pass. After that it is
+`query_failed`, which does not say whether anything has run, and for a procedure call a gRPC status, as for any unknown outcome.
+
 **Plan cache.** Caffeine LRU of the compiled plans of SQL questions over tables, keyed by the model's name as translate
 gives it, the SHA-256 of the source, the stated schema and the parameter names and types (not values). The first
 question that meets another model empties it; `POST /refresh` empties it on request. A question over entities, and any
@@ -81,7 +85,7 @@ known, on `Run`. Query's own refusals are therefore messages, always before the 
 | `procedure_request_invalid` | the request also has a row window, a read scope or query parameters; a call carries its own arguments |
 | `identity` | no `user_id` |
 | `access_denied` | the connection is reserved for a protected read |
-| `unknown_world`, `world_unspecified`, `translator_unavailable`, `validator_unavailable` | as for any request |
+| `unknown_world`, `world_unspecified`, `translator_unavailable`, `validator_unavailable`, `query_unavailable` | as for any request |
 
 No worker executes procedures yet, so an allowed call ends with dispatch's `no_procedure_worker`. Query's gRPC port does not
 verify who the caller is: the user and the roles are what the calling service states, as for reads and row writes.

@@ -40,6 +40,8 @@ outside this repo could notice is in.
 - **`query`: a message that is too large for `translate` or `validate` is told as that.** The codes stay `detector_unavailable`,
   `translator_unavailable` and `validator_unavailable`; the message is the gRPC library's own, with the limit and the size, where
   `Compile` and row writes used to give a sentence without the cause. `automation` ends the step at once.
+- **`query`: the new code `query_unavailable` when query itself runs out of memory** before anything has gone on to `dispatch`: nothing
+  has run, and `automation` sends the step again. It used to be told as a failure of `translate` or `validate`, or as `query_failed`.
 - **`logging-config`: the call log masks the values of parameters and literals.** `GRPC_LOG_SHOW_VALUES=true` shows them. Masked
   with them are a `source` that is not SQL, what the translator wrote (its `output`, a receipt's `statement`, a stage of
   `Explain`), a bytes field and a field the service does not know. The rendering of a request or an answer stops at the cut, and

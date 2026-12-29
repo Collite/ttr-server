@@ -2,10 +2,13 @@
 package org.tatrman.query.grpc
 
 import io.grpc.Status
+import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import org.tatrman.plan.v1.ObjectRef
 import org.tatrman.plan.v1.PipelineContext
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.ProcedureCall
@@ -26,6 +29,7 @@ import org.tatrman.translate.v1.Language
 import org.tatrman.translate.v1.ParseResponse
 import org.tatrman.translate.v1.SchemaDecision
 import org.tatrman.validate.v1.ValidateResponse
+import org.tatrman.worker.v1.ResultBatch
 import java.time.Duration
 
 /**
@@ -41,7 +45,7 @@ class MessageSizeRefusalSpec :
         class Asked(
             private val schema: SchemaCode,
             private val failing: Pair<String, Int>,
-            private val status: Status,
+            private val failure: Throwable,
         ) {
             private val calls = mutableListOf<String>()
 
@@ -51,7 +55,7 @@ class MessageSizeRefusalSpec :
             ): T {
                 calls += service
                 if (service == failing.first && calls.count { it == service } == failing.second) {
-                    throw status.asException()
+                    throw failure
                 }
                 return answer
             }
@@ -93,11 +97,11 @@ class MessageSizeRefusalSpec :
                             ValidateResponse
                                 .newBuilder()
                                 .setPlan(r.plan)
-                                .setContext(r.context)
+                                .setContext(r.context.toBuilder().addUsedObjects(GRANTED))
                                 .build(),
                         )
                     },
-                    DispatcherClient { error("nothing is dispatched") },
+                    DispatcherClient { flow { emit(met("dispatch", ResultBatch.getDefaultInstance())) } },
                     CompiledPlanCache(10, Duration.ofMinutes(1)),
                     RetryPolicy(maxAttempts = 1),
                     rowWritesPrincipals = setOf("writer"),
@@ -193,10 +197,50 @@ class MessageSizeRefusalSpec :
         for (place in places) {
             "${place.what}, ${place.failing}: a refusal for size is told in its own words" {
                 withClue("compile") {
-                    Asked(place.schema, place.failing, tooLarge).compile(place.request) shouldBe (place.code to said)
+                    Asked(place.schema, place.failing, tooLarge.asException()).compile(place.request) shouldBe
+                        (place.code to said)
                 }
                 withClue("run") {
-                    Asked(place.schema, place.failing, tooLarge).run(place.request) shouldBe (place.code to said)
+                    Asked(place.schema, place.failing, tooLarge.asException()).run(place.request) shouldBe
+                        (place.code to said)
+                }
+            }
+        }
+
+        val memory = OutOfMemoryError("Java heap space")
+        // As the gRPC library gives it when the memory runs out while it reads an answer.
+        val wrapped =
+            Status.CANCELLED
+                .withDescription("Failed to read message.")
+                .withCause(memory)
+                .asException()
+
+        for (place in places) {
+            "${place.what}, ${place.failing}: query's own lack of memory is no word of the service it asked" {
+                for (failure in listOf(memory, wrapped, IllegalStateException("cannot be read", wrapped))) {
+                    val own = "query_unavailable" to "the query service ran out of memory"
+                    withClue("$failure") {
+                        Asked(place.schema, place.failing, failure).compile(place.request) shouldBe own
+                        Asked(place.schema, place.failing, failure).run(place.request) shouldBe own
+                    }
+                }
+            }
+        }
+
+        "once a question has gone on to dispatch, query's lack of memory does not say that nothing has run" {
+            for ((what, request) in listOf("SQL" to sql, "writes" to writes)) {
+                for (failure in listOf(memory, wrapped)) {
+                    withClue("$what $failure") {
+                        Asked(SchemaCode.DB, "dispatch" to 1, failure).run(request).first shouldBe "query_failed"
+                    }
+                }
+            }
+        }
+
+        "a procedure call that has gone on to dispatch gets no message then: one would say that nothing stayed" {
+            for (failure in listOf(memory, wrapped)) {
+                withClue("$failure") {
+                    shouldThrowAny { Asked(SchemaCode.DB, "dispatch" to 1, failure).run(procedure) }
                 }
             }
         }
@@ -209,7 +253,7 @@ class MessageSizeRefusalSpec :
             )) {
                 for (place in places.filter { it.sentence != null }) {
                     withClue("${place.what} ${place.failing} $other") {
-                        Asked(place.schema, place.failing, other).compile(place.request) shouldBe
+                        Asked(place.schema, place.failing, other.asException()).compile(place.request) shouldBe
                             (place.code to place.sentence)
                     }
                 }
@@ -232,6 +276,14 @@ private val NAME: QualifiedName =
         .newBuilder()
         .setSchemaCode(SchemaCode.ER)
         .setName("orders")
+        .build()
+
+/** What validate records when it grants the procedure. */
+private val GRANTED: ObjectRef =
+    ObjectRef
+        .newBuilder()
+        .setKind("procedure")
+        .setQualifiedName("/sales.release")
         .build()
 
 private fun PlanNode.text() = toByteArray().toString(Charsets.ISO_8859_1)

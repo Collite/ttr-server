@@ -86,6 +86,7 @@ class QueryDoorCallSpec :
                 "validator_unavailable",
                 "translator_unavailable",
                 "role_source_unavailable",
+                "query_unavailable",
             )
         val final =
             listOf(
