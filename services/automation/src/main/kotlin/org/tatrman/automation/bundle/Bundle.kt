@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.identity.GrantDecl
 import org.tatrman.automation.identity.IdentityDecl
 import org.tatrman.automation.identity.RoleDecl
@@ -161,4 +167,12 @@ data class Bundle(
 /** `422 bundle-invalid`: the refresh refused the commit; [diagnostics] say why, one finding each. */
 class BundleInvalidException(
     val diagnostics: List<String>,
-) : RuntimeException("bundle invalid: ${diagnostics.size} finding(s): ${diagnostics.take(3).joinToString("; ")}")
+) : RuntimeException("bundle invalid: ${diagnostics.size} finding(s): ${diagnostics.take(3).joinToString("; ")}") {
+    /** As it is answered for the bundle at [commit]. */
+    fun refusal(commit: String) =
+        AutomationException(
+            ErrorCode.BUNDLE_INVALID,
+            "the bundle at ${commit.take(12)} is invalid (${diagnostics.size} finding(s))",
+            buildJsonObject { put("diagnostics", JsonArray(diagnostics.map { JsonPrimitive(it) })) },
+        )
+}

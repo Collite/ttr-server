@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.identity.CallerVerifier
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -209,6 +210,9 @@ class BundleReplica(
     val name: String,
     source: BundleSource = BundleSource { error("$name reads no git") },
     performers: Performers = answering(),
+    /** The Changes there are; without them this replica has no previews. */
+    changes: Changes? = null,
+    callers: CallerVerifier = NO_REALM,
     admissionOf: (Bundles) -> Admission = { EveryClient(ServedWorkflows(it, performers)) },
 ) : AutoCloseable {
     /** The commit the next refresh finds. */
@@ -219,17 +223,21 @@ class BundleReplica(
     val bundles =
         Bundles(
             "master",
-            PreviewsConfig(emptyList(), 24),
+            PreviewsConfig(if (changes == null) emptyList() else listOf("model/*"), 24),
             { branch -> source.checkout(branch).copy(commit = commit) },
             WorkflowBundles.loader(held = listOf(LedgerBundles(), HeldFiles { _, key -> engine.held(key) })),
             LedgerBundles(),
             deploy = { bundle -> bundle.workflows().forEach(engine::deploy) },
+            previewAuthority = changes,
+            previewSource = changes,
+            refreshRoles = setOf(Changes.REFRESHER),
         )
     val rig =
         WorkflowRig(
             ServedWorkflows(bundles, performers),
             WorkflowConfig(name),
             admission = admissionOf(bundles),
+            callers = callers,
         ).also { engine = it.engine }
 
     fun refresh() = runBlocking { bundles.refresh() }.bundle

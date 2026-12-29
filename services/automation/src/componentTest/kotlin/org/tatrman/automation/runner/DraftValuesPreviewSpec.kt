@@ -331,6 +331,7 @@ class DraftValuesPreviewSpec :
                                             metadata = null,
                                             paused = { false },
                                             refreshRoles = setOf(role),
+                                            defaultDeadline = Duration.ofMinutes(2),
                                         ),
                                     )
                                 }

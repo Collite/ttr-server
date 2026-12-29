@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import io.ktor.client.request.HttpRequestBuilder
 import io.grpc.Status.Code.PERMISSION_DENIED
 import io.grpc.Status.Code.UNAVAILABLE
 import io.kotest.assertions.withClue
@@ -599,13 +600,19 @@ class DirectRoutesSpec :
             run: Any,
             request: String,
             token: String,
-        ): List<HttpResponse> =
-            listOf(
-                http.client.get("/automation/requests/$run") { bearerAuth(token) },
-                http.client.get("/automation/requests?requestId=$request") { bearerAuth(token) },
-                http.client.post("/automation/requests/$run/cancel") { bearerAuth(token) },
-                http.client.post("/automation/requests/cancel?requestId=$request") { bearerAuth(token) },
+            user: String? = null,
+        ): List<HttpResponse> {
+            val sent: HttpRequestBuilder.() -> Unit = {
+                bearerAuth(token)
+                user?.let { header(ON_BEHALF_OF, it) }
+            }
+            return listOf(
+                http.client.get("/automation/requests/$run", sent),
+                http.client.get("/automation/requests?requestId=$request", sent),
+                http.client.post("/automation/requests/$run/cancel", sent),
+                http.client.post("/automation/requests/cancel?requestId=$request", sent),
             )
+        }
 
         /** To [token] the run is what an id is that nobody has used, word for word. */
         suspend fun Api.unknownTo(
@@ -663,6 +670,25 @@ class DirectRoutesSpec :
                         answer.answered().text("status") shouldBe "done"
                     }
                 }
+            }
+        }
+
+        "a header with a user is not looked at for the run of a call, and tells nobody else that there is one" {
+            api(start = false) {
+                val maya = runs.signedIn("maya", GUARDED, RAW_WRITE)
+                val run =
+                    post(call("release_order_block"), ask(id = "a"), maya, *async)
+                        .answered(HttpStatusCode.Accepted)
+                        .run()
+                for (user in listOf("no token", "")) {
+                    for (answer in ways(run, "a", maya, user)) answer.answered().run() shouldBe run
+                }
+                val ben = runs.signedIn("ben", GUARDED, RAW_WRITE)
+                (ways(run, "a", ben, "no token") + ways(UUID.randomUUID(), "nobody-s", ben, "no token"))
+                    .map { it.status.value to it.bodyAsText() }
+                    .toSet()
+                    .single()
+                    .first shouldBe 401
             }
         }
 

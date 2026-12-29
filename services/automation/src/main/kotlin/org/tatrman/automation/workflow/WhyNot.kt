@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.bundle.PreviewPerson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -32,6 +33,25 @@ class WhyNot(
     /** The longest one evaluation may take. */
     private val timeout: Duration,
 ) {
+    /** Whether [run] is a trial that [client] asked for and whose preview is [person]'s. */
+    fun isTrialOf(
+        run: UUID,
+        client: String,
+        person: PreviewPerson,
+    ): Boolean =
+        db.readCommitted { c ->
+            c
+                .query(
+                    "SELECT EXISTS (SELECT 1 FROM automation.runs WHERE id = ? AND kind = 'workflow' AND client = ? " +
+                        "AND slot IS NOT NULL AND slot_issuer = ? AND slot_subject = ?)",
+                    run,
+                    client,
+                    person.issuer,
+                    person.subject,
+                ) { it.getBoolean(1) }
+                .single()
+        }
+
     /** Null when there is no such workflow run. [key] is the candidate's, as JSON. */
     fun of(
         run: UUID,

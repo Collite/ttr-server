@@ -177,6 +177,16 @@ internal fun StepAnswer.saying(
     }
 }
 
+/** Where a run calls and as whom, as the served bundle had it when the run was admitted. */
+data class RunsAs(
+    val world: String,
+    /** The identity's; null for a run as a person or as its caller. */
+    val principal: String?,
+    /** The name of the identity's credential, never its value. */
+    val credential: String?,
+    val userGatesWrites: Boolean,
+)
+
 /** Where a run calls and as whom, from what was stored when it was admitted: never from a token. */
 internal object RunScopes {
     fun read(
@@ -187,7 +197,8 @@ internal object RunScopes {
         c
             .query(
                 "SELECT deployment, mode, identity, caller_principal, caller_roles::text, user_principal, " +
-                    "user_roles::text, client FROM automation.runs WHERE id = ?",
+                    "user_roles::text, client, world, acts_as, credential, user_gates_writes " +
+                    "FROM automation.runs WHERE id = ?",
                 run,
             ) { r ->
                 val stored =
@@ -198,8 +209,9 @@ internal object RunScopes {
                         person(r.getString(4), r.getString(5)),
                         r.getString(6)?.let { person(it, r.getString(7)) },
                         r.getString(8),
+                        r.getString(9)?.let { RunsAs(it, r.getString(10), r.getString(11), r.getBoolean(12)) },
                     )
-                of(run, bundle, stored)
+                of(run, { bundle }, stored)
             }.single()
 
     /** [mode] is the deployment's `run_as`, [identity] the name of an identity of its world, or null. */
@@ -210,6 +222,8 @@ internal object RunScopes {
         val caller: Caller,
         val user: Caller?,
         val client: String? = null,
+        /** Null for a direct call, and for a run from before it was stored. */
+        val acts: RunsAs? = null,
     )
 
     /** Of a raw call, which goes as its caller to the [world] it names. */
@@ -226,12 +240,48 @@ internal object RunScopes {
         return CallScope(run, world, RunIdentity(caller, RunAsRef.Caller, caller.principal, credential = null))
     }
 
-    /** A run without a deployment is a direct call: its world is the one that declares the client. */
+    /** [bundle] is asked only when the run's row does not say it. */
     fun of(
         run: UUID,
-        bundle: Bundle,
+        bundle: () -> Bundle,
         stored: StoredRun,
     ): CallScope {
+        val acts = stored.acts ?: declared(bundle(), stored)
+        val identity =
+            when (stored.mode) {
+                "identity", "author" -> {
+                    val name = stored.identity
+                    if (name == null || acts.principal == null) nobody()
+                    val runAs = if (stored.mode == "author") RunAsRef.Author else RunAsRef.Named(name)
+                    RunIdentity(stored.caller, runAs, acts.principal, acts.credential)
+                }
+                "on_behalf_of" -> {
+                    val user =
+                        stored.user
+                            ?: throw ValueException("the run is on behalf of a user and has none", FailureCode.OWN)
+                    RunIdentity(user, RunAsRef.Caller, user.principal, credential = null)
+                }
+                "caller" -> RunIdentity(stored.caller, RunAsRef.Caller, stored.caller.principal, credential = null)
+                else -> nobody()
+            }
+        val forUser = stored.mode == "on_behalf_of"
+        val gate = stored.user?.takeIf { acts.userGatesWrites && !forUser }
+        return CallScope(
+            run,
+            acts.world,
+            identity,
+            gate?.let { RunIdentity(it, RunAsRef.Caller, it.principal, credential = null) },
+            forUser,
+        )
+    }
+
+    private fun nobody(): Nothing = throw ValueException("the run does not say whom it runs as", FailureCode.OWN)
+
+    /** A run without a deployment is a direct call: its world is the one that declares the client. */
+    private fun declared(
+        bundle: Bundle,
+        stored: StoredRun,
+    ): RunsAs {
         val world =
             bundle.worlds.values.singleOrNull { w ->
                 if (stored.deployment == null) {
@@ -244,37 +294,18 @@ internal object RunScopes {
                     ?: "no world of the run's bundle declares its client ${stored.client}",
                 FailureCode.OWN,
             )
-        val identity =
-            when (stored.mode) {
-                "identity", "author" -> {
-                    val named =
-                        world.identities.firstOrNull { it.name == stored.identity }
-                            ?: throw ValueException(
-                                "the world ${world.name} has no identity ${stored.identity}",
-                                FailureCode.OWN,
-                            )
-                    val runAs = if (stored.mode == "author") RunAsRef.Author else RunAsRef.Named(named.name)
-                    RunIdentity(stored.caller, runAs, named.principal, named.credential)
-                }
-                "on_behalf_of" -> {
-                    val user =
-                        stored.user
-                            ?: throw ValueException("the run is on behalf of a user and has none", FailureCode.OWN)
-                    RunIdentity(user, RunAsRef.Caller, user.principal, credential = null)
-                }
-                "caller" -> RunIdentity(stored.caller, RunAsRef.Caller, stored.caller.principal, credential = null)
-                else -> throw ValueException("the run does not say whom it runs as", FailureCode.OWN)
+        val named =
+            if (stored.mode == "identity" || stored.mode == "author") {
+                world.identities.firstOrNull { it.name == stored.identity }
+                    ?: throw ValueException(
+                        "the world ${world.name} has no identity ${stored.identity}",
+                        FailureCode.OWN,
+                    )
+            } else {
+                null
             }
-        val forUser = stored.mode == "on_behalf_of"
         val gates = world.workflowDeployments.any { it.qname.name == stored.deployment && it.userGatesWrites }
-        val gate = stored.user?.takeIf { gates && !forUser }
-        return CallScope(
-            run,
-            world.name,
-            identity,
-            gate?.let { RunIdentity(it, RunAsRef.Caller, it.principal, credential = null) },
-            forUser,
-        )
+        return RunsAs(world.name, named?.principal, named?.credential, gates)
     }
 
     private fun person(

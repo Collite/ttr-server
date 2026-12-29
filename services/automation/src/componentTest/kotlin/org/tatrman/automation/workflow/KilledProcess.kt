@@ -35,7 +35,7 @@ object KilledProcess {
             }
         val engine = WorkflowEngine(db, service, workflows, WorkflowConfig("replica-0"), Pause(service))
         engine.start()
-        WorkflowRuns(EveryClient(workflows), engine, service, Duration.ofMinutes(5))
+        WorkflowRuns(EveryClient(workflows), engine, service, Duration.ofMinutes(5), NO_REALM)
             .request(WorkflowRig.CALLER, RunRequest(WORKFLOW, key = WorkflowRig.key(1), requestId = "killed").body())
         Thread.sleep(Long.MAX_VALUE)
     }

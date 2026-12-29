@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.PreviewPerson
 
 /** Which requests are the same request. */
 class RunRequestSpec :
@@ -109,7 +110,9 @@ class RunRequestSpec :
                 """{"workflow": "w", "key": {"n": 1}}""" to "requestId",
                 """{"workflow": "w", "requestId": "r", "key": 1}""" to "",
                 """{"workflow": "w", "requestId": "r", "key": {}, "dryRun": "yes"}""" to "dryRun",
-                """{"workflow": "w", "requestId": "r", "key": {}, "slot": null}""" to "slot",
+                """{"workflow": "w", "requestId": "r", "key": {}, "slot": 1.5e}""" to "",
+                """{"workflow": "w", "requestId": "r", "key": {}, "bundleId": "b"}""" to "bundleId",
+                """{"workflow": "w", "requestId": "r", "key": {}, "slot": "main", "bundleId": "b"}""" to "bundleId",
                 """{workflow: "w", "requestId": "r", "key": {}}""" to "",
                 """{"requestId": "r", "key": {}}""" to "workflow",
             )) {
@@ -131,6 +134,32 @@ class RunRequestSpec :
             hash("") shouldBe "00d342ea3900f3c3a646a51269b41a0300eaf211cde5bcf066ac2ffd9843cbdb"
             hash(""", "dryRun": false""") shouldBe hash("")
             hash(""", "dryRun": true""") shouldNotBe hash("")
+        }
+
+        "a trial is another content: its slot, the bundle it expects and the person are parts of it" {
+            fun parsed(more: String) = RunRequest.parse("""{"workflow": "w", "requestId": "r", "key": {}$more}""")
+            val maya = PreviewPerson("https://realm.test", "sub-maya")
+            for (none in listOf("", """, "slot": "main"""", """, "slot": null, "bundleId": null""")) {
+                parsed(none).trial shouldBe false
+                parsed(none).contentHash() shouldBe parsed("").contentHash()
+            }
+            val trial = parsed(""", "slot": "model/maya/1", "dryRun": true""")
+            trial.trial shouldBe true
+            val others =
+                listOf(
+                    parsed(""", "dryRun": true""").contentHash(),
+                    trial.contentHash(person = maya),
+                    parsed(""", "slot": "model/maya/2", "dryRun": true""").contentHash(person = maya),
+                    parsed(""", "slot": "model/maya/1", "dryRun": true, "bundleId": "b"""").contentHash(person = maya),
+                    parsed(""", "slot": "model/maya/1", "dryRun": true, "bundleId": "c"""").contentHash(person = maya),
+                    trial.contentHash(person = PreviewPerson("https://realm.test", "sub-karel")),
+                    trial.contentHash(person = PreviewPerson("https://other.test", "sub-maya")),
+                )
+            others.toSet().size shouldBe others.size
+            trial.contentHash("maya", maya) shouldBe trial.contentHash("maya", maya)
+            // A name can be given to another person later; the subject cannot.
+            trial.contentHash("maya", maya) shouldNotBe trial.contentHash("maya", maya.copy(subject = "sub-maya-2"))
+            trial.contentHash("maya", maya) shouldNotBe trial.contentHash("maya.novak", maya)
         }
 
         "numbers keep every digit" {

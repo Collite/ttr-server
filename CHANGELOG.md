@@ -65,6 +65,19 @@ outside this repo could notice is in.
   `AUTOMATION_RAW_ENABLED=false` (in the chart `raw.enabled`) to take it away. More in the
   [reference](docs/reference/units/automation.md#a-direct-call). **Update with all replicas stopped (`Recreate`)**: the migration V28 adds two
   kinds of runs, which a replica of an older version cannot perform and would end as abandoned.
+- **`automation`: a workflow or a recipe can be tried on one's own preview.** `POST /automation/requests` takes the `slot` of a preview,
+  with `dryRun: true` and the person's token. The preview's pieces decide, without an approval for what it changed; who may ask, and
+  as whom the run reads, stay what the served bundle says. The result names the `slot` and the `bundleId`. New refusals:
+  `404 slot_unknown`, `409 preview_moved`, `422 trial_invalid`. `"slot": "main"`, until now refused, is what is served. More in the
+  [reference](docs/reference/units/automation.md#a-trial-on-a-preview). **Update with all replicas stopped (`Recreate`)**: the migration
+  V29 adds columns to the runs that every step reads; a replica of an older version does not read them and must not perform a step
+  of a trial. **Before going back to an older version**, let the trials that are under way end, and withdraw the stored ones: an older
+  version does not know trials.
+- **`automation`: a dry run passes over a user its deployment does not take.** Under a named identity without `user: gates_writes` it was
+  `422 user_not_accepted`; it still is when the run is not dry.
+- **`automation`: the descriptor's `workflows` have each deployment's own properties**: `runAs`, `user`, `deadline`, `enabled`,
+  `dryRun` and `review`. The preview authority is asked about all previews of a caller at once, for up to 7 seconds; when it gave no
+  answer about one, the list is without it and the descriptor has `"previewsIncomplete": true`.
 - **`automation`: the protocol has what a confirmed write put out.** The step's entry of a procedure call has `returned`, the outputs the
   procedure gave, for every code; until now it was left out for a code that is a success. This holds for a workflow's run too. A
   workflow's result does not change: what its `return` names.

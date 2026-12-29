@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.api
 
+import org.tatrman.automation.bundle.PreviewPerson
+import java.time.Instant
+import io.ktor.client.request.header
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.bearerAuth
@@ -59,22 +62,29 @@ class WhyRoutesSpec :
         fun ask(
             of: UUID = run,
             token: String = operator,
+            user: String? = null,
         ): String {
             var answer = ""
             testApplication {
                 application {
                     install(ContentNegotiation) { json() }
-                    install(StatusPages) { installAutomationErrors() }
-                    install(Authentication) {
-                        val keys = HttpJwksKeySource(realm.jwksUrl)
-                        val verifier = CallerVerifier(JwksBearerVerifier(keys, issuer = TestRealm.ISSUER))
-                        AutomationBearerProvider.register(this, verifier)
+                    install(StatusPages) {
+                        installAutomationErrors()
+                        installRequestErrors()
                     }
-                    routing { authenticate(AUTOMATION_AUTH) { whyRoutes(why, ProtocolRecorder(ledger), setOf("ops")) } }
+                    val keys = HttpJwksKeySource(realm.jwksUrl)
+                    val verifier = CallerVerifier(JwksBearerVerifier(keys, issuer = TestRealm.ISSUER))
+                    install(Authentication) { AutomationBearerProvider.register(this, verifier) }
+                    routing {
+                        authenticate(AUTOMATION_AUTH) {
+                            whyRoutes(why, ProtocolRecorder(ledger), setOf("ops"), verifier)
+                        }
+                    }
                 }
                 val got =
                     client.get("/automation/runs/$of/steps/decide/why") {
                         bearerAuth(token)
+                        user?.let { header(ON_BEHALF_OF, it) }
                         parameter("key", key)
                     }
                 sent = got.bodyAsText()
@@ -104,6 +114,34 @@ class WhyRoutesSpec :
             every { ledger.isProtocolGetExpired(run) } returns true
             ask() shouldBe "410 \"protocol-expired\""
             verify { why wasNot Called }
+        }
+
+        "the person of a trial reads it with their own token, and anybody else as if there were no run" {
+            val chat = realm.service("chat", listOf("other"))
+            val maya = realm.person("maya", listOf("other"))
+            every { why.isTrialOf(any(), any(), any()) } returns false
+            every { why.isTrialOf(run, "chat", PreviewPerson(TestRealm.ISSUER, "sub-maya")) } returns true
+            ask(token = chat, user = maya) shouldBe "200"
+            every { ledger.isProtocolGetExpired(run) } returns true
+            ask(token = chat, user = maya) shouldBe "410 \"protocol-expired\""
+
+            clearMocks(ledger)
+            val strangers =
+                listOf(
+                    Triple(run, chat, realm.person("karel", listOf("other"))),
+                    Triple(run, chat, realm.service("chat")),
+                    Triple(run, realm.service("shy", listOf("other")), maya),
+                    Triple(UUID.randomUUID(), chat, maya),
+                )
+            strangers
+                .map { (of, token, user) -> ask(of, token, user) to sent }
+                .distinct()
+                .map { it.first } shouldBe listOf("404 \"request_unknown\"")
+            val old = realm.person("maya", expiresAt = Instant.now().minusSeconds(600))
+            listOf(run, UUID.randomUUID()).map { ask(it, chat, old) to sent }.distinct().map { it.first } shouldBe
+                listOf("401 \"unauthenticated\"")
+            ask(token = chat) shouldBe "403 \"identity\""
+            verify { ledger wasNot Called }
         }
 
         "without the role neither is asked, and a run that is not there is answered the same" {

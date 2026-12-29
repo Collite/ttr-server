@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.identity.CallerVerifier
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -14,6 +15,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
+import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.NUL
@@ -67,6 +69,7 @@ class WorkflowRuns(
     private val engine: WorkflowEngine,
     private val db: DataSource,
     private val defaultDeadline: Duration,
+    private val callers: CallerVerifier,
     /** The release of this service. */
     private val version: String = "dev",
 ) {
@@ -99,14 +102,29 @@ class WorkflowRuns(
         val client = admission.client(caller)
         val request = RunRequest.parse(body)
         val user = client.user(onBehalfOf)
-        val hash = request.contentHash(user?.principal)
+        val hash = request.contentHash(user?.principal, request.triedBy(user))
         // A repetition starts nothing, so nothing is checked again for it.
         known(db, client.client, request.requestId, hash)?.let { return it }
         val admitted = client.admit(request, user)
+        admitted.trial?.let(::give)
         val run = NewRun(UUID.randomUUID(), client.client, caller, request, hash, admitted)
         val started = engine.start(admitted.workflow, run.id, run.deadline) { c -> insert(c, run) }
         if (started) return RunView(run.id, null)
         return checkNotNull(known(db, client.client, request.requestId, hash)) { "the request id is taken by no run" }
+    }
+
+    /**
+     * The engine gets the workflows of a preview when the first trial of it is admitted, each under its own key; those it
+     * has already make no second version. What it refuses makes no run.
+     */
+    private fun give(trial: Trial) {
+        trial.confirm()
+        val bundle = trial.access.bundle
+        try {
+            bundle.workflows().forEach(engine::deploy)
+        } catch (e: BundleInvalidException) {
+            throw e.refusal(bundle.commit)
+        }
     }
 
     private inner class NewRun(
@@ -128,26 +146,31 @@ class WorkflowRuns(
         return AdmissionRefusals.Asked(text("requestId"), text("workflow") ?: text("recipe"))
     }
 
+    /** [onBehalfOf] is the token of the person who asks through [caller]; only a trial's reader needs one. */
     fun read(
         caller: Caller,
         ref: RunRef,
+        onBehalfOf: String? = null,
     ): RunView {
         val client = caller.requireClient()
-        return db.readCommitted { c -> view(c, find(c, caller, client, ref)) }
+        val reader = TrialReader(onBehalfOf, callers)
+        return db.readCommitted { c -> view(c, find(c, caller, client, ref, reader)) }
     }
 
     /**
      * Asks for the run's end. Once this has returned no write of the run starts: the mark is set under the lock that the gate
      * takes before each. The engine is not called; the run ends at its next step, or at its seal. A run that has ended stays
-     * as it is, and that somebody asked is kept beside its result.
+     * as it is, and that somebody asked is kept beside its result. Who may cancel a run is who may [read] it.
      */
     fun cancel(
         caller: Caller,
         ref: RunRef,
+        onBehalfOf: String? = null,
     ): RunView {
         val client = caller.requireClient()
+        val reader = TrialReader(onBehalfOf, callers)
         return db.readCommitted { c ->
-            val run = find(c, caller, client, ref)
+            val run = find(c, caller, client, ref, reader)
             val state = lockRun(c, run)
             when {
                 state.sealed -> note(c, run, "addendum", "clock_timestamp()", caller) { put("what", "cancel") }
@@ -192,14 +215,15 @@ class WorkflowRuns(
     }
 
     /**
-     * The run of this client, and of every other kind than a workflow's the run of this caller; to anybody else it is as
-     * unknown as one that nobody made.
+     * The run of this client, of every other kind than a workflow's the run of this caller, and a trial only with its person
+     * as the [reader]; to anybody else it is as unknown as one that nobody made.
      */
     private fun find(
         c: Connection,
         caller: Caller,
         client: String,
         ref: RunRef,
+        reader: TrialReader,
     ): UUID {
         val (column, id) =
             when (ref) {
@@ -216,13 +240,16 @@ class WorkflowRuns(
             c
                 .query(
                     "SELECT id FROM automation.runs WHERE $column = ? AND client = ? " +
-                        "AND kind IN $ENGINE_RUN_KINDS_SQL AND (kind = '$RUN_KIND_WORKFLOW' OR caller_principal = ?)",
+                        "AND kind IN $ENGINE_RUN_KINDS_SQL AND (kind = '$RUN_KIND_WORKFLOW' OR caller_principal = ?) " +
+                        "AND (slot IS NULL OR (slot_issuer = ? AND slot_subject = ?))",
                     it,
                     client,
                     caller.principal,
+                    reader.person?.issuer,
+                    reader.person?.subject,
                 ) { row -> row.getObject(1, UUID::class.java) }
                 .singleOrNull()
-        } ?: throw RequestRefused(RequestErrorCode.REQUEST_UNKNOWN, "no such request of this client")
+        } ?: reader.refuse()
     }
 
     private fun view(
@@ -253,10 +280,12 @@ class WorkflowRuns(
                 "INSERT INTO automation.runs (id, kind, recipe, workflow, workflow_fp, bundle_id, status, client, " +
                     "request_id, content_hash, key, deployment, mode, identity, dry_run, origin, callback_address, " +
                     "callback_correlation, caller_principal, caller_roles, user_principal, user_roles, user_groups, " +
-                    "service_version, started_at, deadline) " +
+                    "service_version, slot, slot_issuer, slot_subject, world, acts_as, credential, " +
+                    "user_gates_writes, started_at, deadline) " +
                     "SELECT ?, 'workflow', ?, ?, ?, ?, 'running', ?, " +
                     "?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, " +
                     "?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb, ?, " +
+                    "?, ?, ?, ?, ?, ?, ?::boolean, " +
                     " t.at, t.at + ? * interval '1 millisecond' " +
                     "FROM (SELECT clock_timestamp() AS at) t ON CONFLICT (client, request_id) DO NOTHING",
                 run.id,
@@ -281,6 +310,13 @@ class WorkflowRuns(
                 admitted.user?.let(::roles),
                 admitted.user?.let { names(it.groups) },
                 version,
+                admitted.trial?.slot,
+                admitted.trial?.person?.issuer,
+                admitted.trial?.person?.subject,
+                admitted.acts?.world,
+                admitted.acts?.principal,
+                admitted.acts?.credential,
+                admitted.acts?.userGatesWrites,
                 run.deadline.toMillis(),
             ) == 1
         if (inserted) {
@@ -352,7 +388,10 @@ class WorkflowRuns(
             if (request.recipe == null) put("workflow", run.admitted.workflow.name) else put("recipe", request.recipe)
             put("key", request.key)
             request.deployment?.let { put("deployment", it) }
-            run.admitted.user?.let { put("user", it.principal) }
+            request.slot?.takeIf { request.trial }?.let { put("slot", it) }
+            request.bundleId?.let { put("bundleId", it) }
+            // Whose trial it is, also where that user takes no part in the run.
+            (run.admitted.trial?.user ?: run.admitted.user)?.let { put("user", it.principal) }
             request.origin?.let { put("origin", it) }
             request.callback?.let { put("callback", Json.encodeToJsonElement(RunRequest.Callback.serializer(), it)) }
         }

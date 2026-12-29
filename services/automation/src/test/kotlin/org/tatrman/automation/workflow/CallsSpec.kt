@@ -36,7 +36,7 @@ class CallsSpec :
             identity: String? = null,
             user: Caller? = null,
             of: String? = deployment,
-        ) = RunScopes.of(run, bundle, RunScopes.StoredRun(of, mode, identity, client, user))
+        ) = RunScopes.of(run, { bundle }, RunScopes.StoredRun(of, mode, identity, client, user))
 
         "a run acts as the identity its deployment names, with that identity's credential" {
             val scope = scope("identity", "automation_decider", user)
@@ -54,6 +54,31 @@ class CallsSpec :
         "on behalf of a user it acts as the user with the user's roles, and as the caller with the caller's" {
             scope("on_behalf_of", user = user).identity shouldBe RunIdentity(user, RunAsRef.Caller, "ada", null)
             scope("caller", user = user).identity shouldBe RunIdentity(client, RunAsRef.Caller, "client", null)
+        }
+
+        "a run whose row says where and as whom takes nothing of it from its bundle" {
+            fun stored(
+                mode: String,
+                user: Caller? = null,
+                gates: Boolean = false,
+                acts: RunsAs = RunsAs("hero_two", "svc-other", "TTR_CONN_OTHER", gates),
+            ) = RunScopes.of(
+                run,
+                { error("the bundle is not asked") },
+                RunScopes.StoredRun("gone", mode, "nobody", client, user, acts = acts),
+            )
+            stored("identity").let {
+                it.world shouldBe "hero_two"
+                it.identity shouldBe RunIdentity(client, RunAsRef.Named("nobody"), "svc-other", "TTR_CONN_OTHER")
+                it.gate shouldBe null
+            }
+            stored("author").identity.runAs shouldBe RunAsRef.Author
+            stored("on_behalf_of", user).identity shouldBe RunIdentity(user, RunAsRef.Caller, "ada", null)
+            stored("caller").identity.principal shouldBe "client"
+            stored("identity", user, gates = true).gate?.principal shouldBe "ada"
+            stored("identity", user, gates = false).gate shouldBe null
+            shouldThrow<ValueException> { stored("identity", acts = RunsAs("hero_two", null, null, false)) }
+                .message shouldBe "the run does not say whom it runs as"
         }
 
         "a run that does not say whom it acts as, or where, makes no call" {

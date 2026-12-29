@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import java.time.Duration
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -89,7 +90,7 @@ class ApproveAllSpec :
             val book = LedgerBundles()
             val performers = BundleReplica.answering()
             BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers) { bundles ->
-                ServedAdmission({ bundles.served }, performers, book, verifier)
+                ServedAdmission({ bundles.served }, performers, book, verifier, bundles::previewAt)
             }.use { r ->
                 r.refresh()
                 val approver = Approver({ r.bundles.served }, book, Instant::now)
@@ -102,6 +103,7 @@ class ApproveAllSpec :
                         metadata = null,
                         paused = { false },
                         refreshRoles = emptySet(),
+                        defaultDeadline = Duration.ofMinutes(2),
                     )
                 testApplication {
                     application {
