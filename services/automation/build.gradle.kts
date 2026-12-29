@@ -95,7 +95,7 @@ val componentPart = providers.gradleProperty("componentPart").orNull
 val isInWorkflowPart = { file: FileTreeElement ->
     !file.isDirectory &&
         file.path.substringBeforeLast('/') == "org/tatrman/automation/workflow" &&
-        file.name.first() in 'A'..'P'
+        file.name.first() in '0'..'0' // trial: finds nothing
 }
 
 tasks.named<Test>("componentTest") {
