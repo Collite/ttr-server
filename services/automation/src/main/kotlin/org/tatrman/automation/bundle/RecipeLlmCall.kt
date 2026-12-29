@@ -176,7 +176,7 @@ internal object Typings {
         )
     }
 
-    /** What [model] says of the calls the decision reads, by the relation. It must be what the recipe was compiled with. */
+    /** What [model] says of the calls the decision reads, by the relation. */
     fun texts(
         recipe: RecipePiece,
         model: AutomationSchema,
@@ -188,15 +188,14 @@ internal object Typings {
             .mapNotNull { typing ->
                 val named = typing.call.llmCall
                 val own = model.llmCalls.filter { it.qname.name == named.name }
-                val call = own.firstOrNull { fingerprint(model, it) == named.fingerprint }
+                // Whether it is the one the recipe was compiled with, [UsedPieces] says, and once.
+                val call = own.firstOrNull { fingerprint(model, it) == named.fingerprint } ?: own.singleOrNull()
                 val text = call?.model
                 val prompt = call?.prompt
                 val timeout = call?.timeout?.let(BundleLoader::duration)
                 when {
                     own.isEmpty() -> problems += "its LLM call ${named.name} is not in the model"
-                    call == null ->
-                        problems +=
-                            "its LLM call ${named.name} is not the one it was compiled with; compile the recipe again"
+                    call == null -> problems += "the model has several LLM calls ${named.name}, and none is its own"
                     text == null || prompt == null ->
                         problems += "its LLM call ${named.name} names no model or has no prompt"
                     call.timeout != null && timeout == null ->

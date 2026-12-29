@@ -20,6 +20,7 @@ import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.SQLException
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
@@ -28,6 +29,7 @@ import javax.sql.DataSource
 class LockRenewalSpec :
     StringSpec({
         val renewals = AtomicInteger()
+        val statements = CopyOnWriteArrayList<String>()
         var ours = 1
         // What the next renewal throws, once.
         val broken = AtomicReference<Throwable?>()
@@ -39,7 +41,11 @@ class LockRenewalSpec :
                 broken.getAndSet(null)?.let { throw it }
                 ours
             }
-            val connection = mockk<Connection>(relaxed = true) { every { prepareStatement(any()) } returns statement }
+            val connection =
+                mockk<Connection>(relaxed = true) {
+                    every { prepareStatement(any()) } answers
+                        { statement.also { statements += firstArg<String>() } }
+                }
             val locks = mockk<DataSource> { every { this@mockk.connection } returns connection }
             EngineInternals(locks, "replica-0", Duration.ofSeconds(30), Duration.ofMillis(20)).use {
                 it.start()
@@ -60,6 +66,22 @@ class LockRenewalSpec :
                 val after = renewals.get()
                 Thread.sleep(200)
                 renewals.get() shouldBe after
+            }
+        }
+
+        "a job that goes back is not freed while an earlier entry into its step still works under the lock" {
+            ours = 1
+            statements.clear()
+
+            fun freed() = statements.count { "lock_owner_ = NULL" in it }
+            internals {
+                it.hold("job") {
+                    it.hold("job") {}
+                    it.waits("job", Duration.ofSeconds(5))
+                    freed() shouldBe 0
+                }
+                it.waits("job", Duration.ofSeconds(5))
+                freed() shouldBe 1
             }
         }
 
@@ -92,6 +114,39 @@ class LockRenewalSpec :
                     }
                 lines.count { "could not be renewed: ${error.javaClass.simpleName}" in it } shouldBe 1
             }
+        }
+
+        "a renewal that the database's error ends is reported with the database's code" {
+            ours = 1
+            val lines =
+                Logged().use { logged ->
+                    internals {
+                        it.hold("job") {
+                            broken.set(SQLException("away", "08006"))
+                            Thread.sleep(100)
+                        }
+                    }
+                    logged.of(EngineInternals::class.java)
+                }
+            lines shouldBe listOf("the lock of job job could not be renewed: SQLException sqlstate=08006")
+        }
+
+        "a job that cannot be freed or offered again is reported with the database's code" {
+            val lines =
+                Logged().use { logged ->
+                    internals {
+                        broken.set(SQLException("away", "08006"))
+                        it.waits("job", Duration.ofSeconds(5))
+                        broken.set(SQLException("away", "08006"))
+                        it.wake("job") shouldBe Woken.UNKNOWN
+                    }
+                    logged.of(EngineInternals::class.java)
+                }
+            lines shouldBe
+                listOf(
+                    "the job job could not be freed: SQLException sqlstate=08006",
+                    "the job job could not be offered again: SQLException sqlstate=08006",
+                )
         }
 
         "a failed renewal whose report fails too, with the same error, does not end the next ones" {

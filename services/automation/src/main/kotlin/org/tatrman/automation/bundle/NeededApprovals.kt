@@ -57,7 +57,7 @@ internal object NeededApprovals {
             val fingerprints = at.manifest.fingerprints
             asked(NeededApproval(at.manifest.kind, at.name, fingerprints.text))
             asked(NeededApproval("values", at.name, fingerprints.values))
-            for (use in at.manifest.uses + at.steps.flatMap(::named)) {
+            for (use in at.manifest.uses + at.steps.flatMap(::named) + calls(at)) {
                 when (use.kind) {
                     PieceManifest.WORKFLOW, PieceManifest.RECIPE -> {
                         val served =
@@ -111,6 +111,15 @@ internal object NeededApprovals {
     }
 
     private const val DEPLOYMENT = "deployment"
+    const val LLM_CALL = "llm_call"
+
+    /** The LLM calls that a recipe makes, as its own list has them. */
+    private fun calls(piece: LoadedPiece): List<PieceUse> =
+        piece.recipe
+            ?.recipe
+            ?.llmCalls
+            .orEmpty()
+            .map { PieceUse(LLM_CALL, it.llmCall.name, it.llmCall.fingerprint) }
 
     /** What a step performs, should `uses` not name it. */
     private fun named(step: WorkflowStep): List<PieceUse> =

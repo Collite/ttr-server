@@ -40,6 +40,7 @@ import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.updateReturning
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.databaseError
 import org.tatrman.automation.runner.EvaluationResult
 import org.tatrman.automation.runner.GuardResult
 import org.tatrman.automation.runner.LocatedGuardRefusal
@@ -53,6 +54,7 @@ import org.tatrman.automation.apply.*
 import org.tatrman.automation.apply.ApplyRow.Companion.DECIDED
 import org.tatrman.automation.apply.ApplyRow.Companion.HISTORY_AT
 import org.tatrman.automation.apply.ApplyRow.Companion.HISTORY_OUTCOME
+import org.tatrman.automation.sqlState
 import org.tatrman.automation.writer.RowIdentity
 import org.tatrman.automation.writer.Settlement
 import org.slf4j.LoggerFactory
@@ -68,6 +70,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The nine sections of a protocol/v1 document (AU contracts §5; D-70). */
 enum class ProtocolSection(
@@ -1906,14 +1909,32 @@ class Ledger(
         }
     }
 
-    /** The readiness probe's question: does the ledger's database answer? */
-    fun ping(): Boolean =
-        runCatching {
-            transaction {
-                maxAttempts = 1
-                exec("SELECT 1") { it.next() } == true
+    private val unreachable = AtomicBoolean()
+
+    /** The readiness probe's question: does the ledger's database answer? Only a change of the answer is logged. */
+    fun ping(): Boolean {
+        val answer =
+            runCatching {
+                transaction {
+                    maxAttempts = 1
+                    exec("SELECT 1") { it.next() } == true
+                }
             }
-        }.getOrDefault(false)
+        val failure = answer.exceptionOrNull()
+        // The report must not become the answer, whatever happens to it.
+        runCatching {
+            if (failure == null) {
+                if (unreachable.getAndSet(false)) log.info("the ledger's database answers again")
+            } else if (!unreachable.getAndSet(true)) {
+                log.warn(
+                    "the ledger's database does not answer: {} sqlstate={}",
+                    failure.javaClass.name,
+                    failure.sqlState() ?: "(none)",
+                )
+            }
+        }
+        return answer.getOrDefault(false)
+    }
 
     /** The D-72 health count: runs the clock abandoned. */
     fun countAbandoned(): Long =
@@ -1990,7 +2011,12 @@ class Ledger(
                 ended += failWaitingRun(passedOver) { taken = it } ?: return ended
             } catch (e: Exception) {
                 passedOver += taken ?: throw e
-                log.error("waiting run {} could not be failed; the next pass tries again", taken, e)
+                log.error(
+                    "waiting run {} could not be failed; the next pass tries again{}",
+                    taken,
+                    e.databaseError(),
+                    e,
+                )
             }
         }
     }

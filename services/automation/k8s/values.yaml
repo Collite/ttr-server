@@ -55,11 +55,21 @@ service:
 
 resources:
   requests:
-    memory: 384Mi
+    # What the service holds at rest after its start. It holds more after large steps, and does not give it all back.
+    memory: 448Mi
     cpu: 100m
   limits:
-    memory: 1Gi
+    # Measured together with the two values under `jvm`: change none of the three alone. If you set
+    # a limit of your own, set the heap's share with it.
+    memory: 1536Mi
     cpu: "1"
+
+# `maxRamPercentage`: the heap's share of the memory limit, in percent. The rest is for what the process holds outside its
+# heap: the database that a decision is made in, and the buffers of messages on their way. With too large a share the kernel
+# ends the pod. `mallocArenas`: how many arenas the C library may use for that rest. With its own default the rest grows larger.
+jvm:
+  maxRamPercentage: 40
+  mallocArenas: 2
 
 # OpenTelemetry. The otel-config lib reads a HOST and a gRPC PORT (OTEL_EXPORTER_OTLP_HOST /
 # OTEL_EXPORTER_OTLP_GRPC_PORT), never a single endpoint URL — see services/resolver/k8s/_env.tpl.
@@ -94,6 +104,13 @@ door:
 # the workers have the same limit (`grpc.max-message-size-bytes`, 32 MiB): raise it in all of them or in none.
 grpc:
   maxMessageSizeBytes: 33554432
+
+# The memory of large decisions. One whose parts hold at most `smallBytes` together in the heap is made beside any
+# other; of the larger ones one at a time in each replica. `maxHeldShare`: what the parts of one may hold in the heap, in percent
+# of the largest heap; more fails the step. A higher share needs a larger heap, or the memory runs out before it is reached.
+decide:
+  smallBytes: 2097152
+  maxHeldShare: 55
 
 # Bearer verification (§7, LR-14): RS256 against the realm's JWKS; `iss` must equal `issuer`; `aud`
 # must contain `audience` when one is set. ⚑ Without an audience a token the realm issued to ANY

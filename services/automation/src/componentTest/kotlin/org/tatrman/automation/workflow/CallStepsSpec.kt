@@ -13,6 +13,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.ManifestColumn
@@ -73,30 +76,32 @@ class CallStepsSpec :
         ) {
             val queries = QueryCall(door, routes, store, 100)
             val performers = ServicePerformers(queries, CallDefaults())
-            BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers).use {
-                it.refresh()
-                it.rig.engine.start()
-                block(it)
-            }
-        }
 
-        /** The run as admission leaves it for a deployment that runs as its caller. */
-        fun BundleReplica.ask(): UUID {
-            rig.execute(
+            fun ledger(sql: String) = LedgerTestDb.ready().getDataSource().readCommitted { it.exec(sql) }
+            // Every run is, as admission leaves it, one of a deployment that runs as its caller.
+            ledger(
                 "CREATE OR REPLACE FUNCTION automation.as_caller() RETURNS trigger LANGUAGE plpgsql AS " +
                     "'BEGIN NEW.deployment := ''release_blocked_order''; NEW.mode := ''caller''; RETURN NEW; END'",
             )
-            rig.execute(
+            ledger(
                 "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
                     "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
             )
             try {
-                val body = """{"workflow": "trailing_names", "requestId": "one", "key": {"order": 44442}}"""
-                return rig.runs.request(WorkflowRig.CALLER, body).id
+                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers).use {
+                    it.refresh()
+                    it.rig.engine.start()
+                    block(it)
+                }
             } finally {
-                rig.execute("DROP TRIGGER as_caller ON automation.runs")
-                rig.execute("DROP FUNCTION automation.as_caller()")
+                // After the engine is closed: a step in flight would wait for the table behind this, and this for the step.
+                ledger("DROP FUNCTION automation.as_caller() CASCADE")
             }
+        }
+
+        fun BundleReplica.ask(): UUID {
+            val body = """{"workflow": "trailing_names", "requestId": "one", "key": {"order": 44442}}"""
+            return rig.runs.request(WorkflowRig.CALLER, body).id
         }
 
         fun BundleReplica.output(run: UUID): JsonObject =
@@ -288,6 +293,9 @@ class CallStepsSpec :
             }
             val refusing =
                 object : Performers by ValuePerformers {
+                    // The write also answers a set, and without a row in it. What became of the write is no part of that.
+                    override val sets = LocalStagingStore(Files.createTempDirectory("refused-write"))
+
                     override fun within(bundle: Bundle) = this
 
                     override fun of(kind: String) =

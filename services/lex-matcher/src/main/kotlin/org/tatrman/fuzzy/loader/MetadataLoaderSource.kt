@@ -9,6 +9,7 @@ import org.tatrman.fuzzy.config.PostgresConfig
 import org.tatrman.fuzzy.core.Candidate
 import org.tatrman.fuzzy.core.LoaderWarningInfo
 import org.tatrman.fuzzy.core.MatchMethod
+import org.tatrman.fuzzy.db.databaseError
 import org.tatrman.fuzzy.telemetry.FuzzyTelemetry
 import org.tatrman.meta.v1.MemberVocabulary
 import org.tatrman.plan.v1.QualifiedName
@@ -171,7 +172,7 @@ class MetadataLoaderSource(
                 )
             } catch (e: Exception) {
                 telemetry?.recordSkipped("sql_failed")
-                logger.error("Read plan failed for '{}': {}", category, item.readSql, e)
+                logger.error("Read plan failed for '{}': {}{}", category, item.readSql, e.databaseError(), e)
                 if (carried != null) {
                     logger.warn(
                         "Member vocabulary '{}' keeps its previous load ({} rows)",
@@ -241,7 +242,7 @@ class MetadataLoaderSource(
                     fetchRows(sql)
                 } catch (e: Exception) {
                     telemetry?.recordSkipped("alias_sql_failed")
-                    logger.error("Alias-table SQL failed: $sql", e)
+                    logger.error("Alias-table SQL failed: {}{}", sql, e.databaseError(), e)
                     emptyList()
                 }
             }

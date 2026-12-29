@@ -9,6 +9,8 @@ import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.RecipePiece
@@ -51,10 +53,21 @@ class RecordSizeSpec :
                     val whole = record(Long.MAX_VALUE)
                     val none = record(0)
                     for (part in listOf("inputs", "explain")) {
-                        none.getValue(part) shouldBe notKept(bytes(whole.getValue(part)))
+                        none.getValue(part) shouldBe notKept(whole.getValue(part))
                     }
                 }
             }
+        }
+
+        "rows of as many values as the bound are kept, and with one more they are not, however few their bytes are" {
+            val blocks = listOf(listOf(1L, 10L, "active", 7L) + values(Random(1)))
+            val invoices = List(3) { listOf(1L, 7L, it.toLong(), BigDecimal("20.50")) + values(Random(it)) }
+
+            fun record(most: Long) = TYPED.decide(blocks, invoices, Long.MAX_VALUE, most).record.getValue("inputs")
+            val kept = record(Long.MAX_VALUE)
+            valuesOf(kept.jsonObject) shouldBe 48
+            record(48) shouldBe kept
+            record(47) shouldBe notKept(kept)
         }
 
         "what has as many bytes as the bound is kept, and with one more it is not" {
@@ -65,7 +78,7 @@ class RecordSizeSpec :
                 withClue("$part, $bytes bytes") {
                     record(bytes + 1L).getValue(part) shouldBe kept
                     record(bytes.toLong()).getValue(part) shouldBe kept
-                    record(bytes - 1L).getValue(part) shouldBe notKept(bytes)
+                    record(bytes - 1L).getValue(part) shouldBe notKept(kept)
                 }
             }
         }
@@ -165,13 +178,14 @@ private class Sized(
         ofBlocks: List<List<Any?>>,
         ofInvoices: List<List<Any?>>,
         keep: Long,
+        values: Long = Long.MAX_VALUE,
     ): Decided {
         val caller = Caller("svc", "svc", emptySet(), TokenKind.SERVICE, "")
         val run = CallScope(UUID.randomUUID(), "hero", RunIdentity(caller, RunAsRef.Caller, "svc", credential = null))
         val key = mapOf("block_id" to BoundValue("INTEGER", 1L))
         val start = Instant.parse("2026-01-02T03:04:05Z")
         val time = Duration.ofSeconds(120)
-        return Decisions(PartsDoor(blocks to ofBlocks, invoices to ofInvoices), 100_000, keep)
+        return Decisions(PartsDoor(blocks to ofBlocks, invoices to ofInvoices), 100_000, keep, maxRecordValues = values)
             .decide(DecisionAsk(RECIPE, "sha256:f", piece, run, "verdict", bundle.modelFp, key, start, time))
     }
 
@@ -225,8 +239,18 @@ private fun values(random: Random): List<Any?> {
     ).map { value -> value.takeIf { random.nextInt(5) > 0 } }
 }
 
-private fun notKept(bytes: Int): JsonElement =
+/** What the record has in the place of [kept]: its bytes, and for the rows of the parts how many values they have. */
+private fun notKept(kept: JsonElement): JsonElement =
     buildJsonObject {
         put("notKept", true)
-        put("bytes", bytes)
+        put("bytes", kept.toString().toByteArray().size)
+        if (kept is JsonObject) put("values", valuesOf(kept))
+    }
+
+private fun valuesOf(inputs: JsonObject): Int =
+    inputs.values.sumOf { part ->
+        part.jsonObject
+            .getValue("rows")
+            .jsonArray
+            .sumOf { it.jsonArray.size }
     }

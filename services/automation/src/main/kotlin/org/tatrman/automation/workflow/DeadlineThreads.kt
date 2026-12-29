@@ -5,6 +5,7 @@ import org.cibseven.bpm.engine.OptimisticLockingException
 import org.cibseven.bpm.engine.ProcessEngine
 import org.cibseven.bpm.engine.runtime.Job
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.databaseError
 import java.time.Duration
 import java.util.Date
 import java.util.UUID
@@ -58,7 +59,9 @@ internal class DeadlineThreads(
             if (blind.getAndSet(false)) log.info("due deadlines are read again")
         } catch (e: Throwable) {
             try {
-                if (!blind.getAndSet(true)) log.warn("due deadlines cannot be read; trying again", e)
+                if (!blind.getAndSet(true)) {
+                    log.warn("due deadlines cannot be read; trying again{}", e.databaseError(), e)
+                }
             } catch (_: Throwable) {
                 // Not runCatching: it needs memory itself, for its result.
             }
@@ -127,9 +130,10 @@ internal class DeadlineThreads(
         pauses[timer.id] = Pause(failures, length, System.nanoTime() + length.toNanos(), reported || report)
         if (report) {
             log.warn(
-                "deadline timer {} of instance {} cannot be fired; trying again",
+                "deadline timer {} of instance {} cannot be fired; trying again{}",
                 timer.id,
                 timer.processInstanceId,
+                cause.databaseError(),
                 cause,
             )
         } else {

@@ -1,0 +1,37 @@
+// What the workflows beside this file call. Their manifests hold the fingerprints of these definitions.
+package workflows.automation
+model automation
+
+def schema order_asked    { columns: [def column order { type: text }] }
+def schema order_found    { columns: [def column order_type { type: text }] }
+def schema order_released { columns: [def column result_code { type: int }] }
+
+def operation read_order {
+    kind: procedure,
+    connection: orders_db,
+    procedure: "sales.read_order",
+    write: false,
+    request: order_asked,
+    response: order_found
+}
+
+def operation read_orders {
+    kind: procedure,
+    connection: orders_db,
+    procedure: "sales.read_orders",
+    write: false,
+    request: order_asked,
+    response: order_found
+}
+
+def operation release_order {
+    kind: procedure,
+    connection: orders_db,
+    procedure: "sales.release_order",
+    write: true,
+    request: order_asked,
+    response: order_released,
+    idempotency: none,
+    code: result_code,
+    returns: { 0: done, 1: refused "the order is released" }
+}
