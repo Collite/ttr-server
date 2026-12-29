@@ -26,6 +26,7 @@ class PartsDoor(
         val all = checkNotNull(rows.toMap()[names]) { "this door has no rows with the columns $names" }
         val by = KEYED.find(read.sql)?.groupValues?.get(1)
         val found = if (by == null) all else all.filter { it[names.indexOf(by)] == read.bindings.getValue(KEY).value }
+        found.forEach { read.held?.add(it) }
         return ReadResult(Table(read.columns, found), warnings)
     }
 

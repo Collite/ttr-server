@@ -217,6 +217,8 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `automation.replicaCount` | int | `1` | Above 1 only with a shared `staging.kind`; the render fails otherwise. The service gets it as `AUTOMATION_REPLICAS`, so change it here, not with `kubectl scale` or an autoscaler. |
+| `automation.jvm.maxRamPercentage` | number | `40` | The heap's share of the pod's memory limit, in percent (`automation.resources.limits.memory`, 1536Mi). They were measured together, with `jvm.mallocArenas`: change none of them alone. A pod without a memory limit takes its share of the whole node. An own `JDK_JAVA_OPTIONS` in `extraEnv` replaces it. |
+| `automation.jvm.mallocArenas` | int | `2` | How many arenas the C library may use for the memory outside the heap (`MALLOC_ARENA_MAX`). With its own default the pod holds more after large decisions. An own `MALLOC_ARENA_MAX` in `extraEnv` replaces it. |
 | `automation.strategy.type` | string | `Recreate` | Stay on `Recreate`, with several replicas too: the service is then away for a short time at every update. `RollingUpdate` is not supported yet, though it renders with a shared `staging.kind`. |
 | `automation.terminationGracePeriodSeconds` | int | `150` | On a stop the service waits for the steps in flight. Less than `engine.longestStepSeconds` and 30 more fails the render. |
 | `automation.engine.longestStepSeconds` | int | `120` | The longest a workflow step's call may take. A commit with a longer step is refused when it is first loaded; a bundle that is stored already stays served. |
@@ -238,6 +240,8 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | `automation.door.{queryUrl,metadataUrl}` | string | `query:7306` / `metadata:7261` | The door and the model, in-namespace gRPC. |
 | `automation.door.procedureRoutes` | string | `""` | `<model world>/<connection>=<Query world>/<connection id>` entries, comma-separated: where a workflow's procedure calls and the direct calls go. A call without an entry is not made. |
 | `automation.grpc.maxMessageSizeBytes` | int | `33554432` | The largest message, in bytes, that the service takes from `query` and sends to it. `query`, `dispatch` and the workers have the same limit under `grpc.max-message-size-bytes`: raise it in all of them or in none. |
+| `automation.decide.smallBytes` | int | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time in each replica. |
+| `automation.decide.maxHeldShare` | int | `55` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `automation.raw.enabled` | bool | `true` | `false` takes the route `POST /automation/raw/procedure` away. Its callers need the role `raw-write` of the client `auth.audience`. |
 | `automation.llm.gatewayUrl` | string | `""` | The LLM gateway that a recipe's LLM calls go to. Empty: a workflow or recipe that asks an LLM is refused when it is asked for. With an address the next two are required, or the render refuses. |
 | `automation.llm.gatewayKeySecret.{name,key}` · `.costCenter` | string | `""` / `key` · `""` | The gateway's key by **Secret ref**, and the cost centre the calls are booked on, which begins with the prefix of the key's team. |

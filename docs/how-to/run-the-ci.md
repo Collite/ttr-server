@@ -34,7 +34,7 @@ run starts. A failed test or a compile error stays red after one run. Below that
 own download again. The standalone build `scripts/verify-grounding-kernel` does not read that file, so there only the
 script helps. To reproduce a step, run the command without the script.
 
-The jobs that run Gradle have a time limit (90 minutes for `build`, 45 for `component-test`, 40 for `docwh-store-db`,
+The jobs that run Gradle have a time limit (90 minutes for `build`, 75 for `component-test`, 40 for `docwh-store-db`,
 30 for `conformance`, 20 for the others), because a build that hangs does not fail by itself. It must leave room for
 the longest step to run three times, with the waits. A `build` job that runs into it prints a
 thread dump of its Java processes in the step "thread dump of a cancelled build".

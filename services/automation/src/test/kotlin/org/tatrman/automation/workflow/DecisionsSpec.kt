@@ -11,6 +11,7 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
+import java.sql.SQLException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -27,6 +28,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.byLackOfMemory
+import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.RecipeBlock
@@ -69,11 +72,15 @@ class DecisionsSpec :
             key: Map<String, Any?>? = null,
             ceiling: Int = 1000,
             keep: Long = 1_000_000,
-            timeout: Duration = Duration.ofSeconds(20),
+            timeout: Duration = AMPLE,
             identified: RunIdentity = identity,
             statement: String? = null,
             performed: RecipePiece? = null,
             now: () -> Long = System::nanoTime,
+            most: Long = Long.MAX_VALUE,
+            large: Boolean = false,
+            settings: List<String> = DuckDb.CLOSED,
+            sized: (Long) -> Unit = {},
             change: (RecipeBlock) -> RecipeBlock = { it },
         ): Decided {
             val piece = bundle.pieces.getValue(recipe).recipe!!
@@ -82,7 +89,7 @@ class DecisionsSpec :
             val by = key?.mapValues { BoundValue("INTEGER", it.value) }
             val ask =
                 DecisionAsk(recipe, "sha256:f", asked, run, "verdict", bundle.modelFp, by, start, timeout)
-            return Decisions(door, ceiling, keep, now).decide(ask)
+            return Decisions(door, ceiling, keep, most, now, settings = settings).decide(ask, large, sized)
         }
 
         fun Decided.said() = verdicts.rows.map { "${it.candidate.values.single()} ${it.route}: ${it.because}" }
@@ -329,9 +336,47 @@ class DecisionsSpec :
             decide(door, "still_blocked", now = clock(late = false)).said() shouldBe
                 listOf("1 active: the block is active")
             asked.getAndSet(0) shouldBe 2
-            val late = failure { decide(door, "still_blocked", now = clock(late = true)) }
+            val late = failure { decide(door, "still_blocked", now = clock(late = true), timeout = TIME) }
             late.message shouldBe "the recipe still_blocked was not decided within 20000 ms"
             late.code shouldBe FailureCode.OWN
+        }
+
+        "what the parts of a decision hold is counted over all of them, and too much of it fails with its own words" {
+            val blocks = List(100) { listOf(it + 1L, 10L, "active", 7L) }
+            val invoices = List(100) { listOf(it + 1L, 7L, 100L, "90.00".toBigDecimal()) }
+            // Three small whole numbers and a short text; three small ones and a decimal one.
+            val first = 100L * (3 * 5 + 53)
+            val second = 100L * (3 * 5 + 109)
+
+            val told = mutableListOf<Long>()
+
+            fun over(most: Long): Decided {
+                told.clear()
+                val door = PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to invoices)
+                return decide(door, "release_payment_block", most = most, sized = { told += it })
+            }
+            over(first + second).verdicts.rows.size shouldBe 100
+            val failed = failure { over(first + second - 1) }
+            failed.message shouldBe
+                "the recipe release_payment_block reads more than one decision may hold in memory: " +
+                "1 MB when it was stopped, and 1 MB is the most"
+            failed.code shouldBe FailureCode.OWN
+            failed.record.text("recipe") shouldBe "release_payment_block"
+            // Also the one that is refused tells its size: it may have been small the last time.
+            told shouldBe listOf(first + second)
+        }
+
+        "a statement that finds no memory is no fault of the recipe" {
+            val full =
+                shouldThrow<SQLException> {
+                    decide(
+                        PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active"))),
+                        "still_blocked",
+                        statement = "SELECT max(t) FROM (SELECT DISTINCT md5(range::VARCHAR) AS t FROM range(3000000))",
+                        settings = listOf("SET memory_limit = '8MB'", "SET temp_directory = ''"),
+                    )
+                }
+            withClue("$full") { full.byLackOfMemory() shouldBe true }
         }
 
         "a decision reads nothing but its parts" {
@@ -424,7 +469,7 @@ class DecisionsSpec :
                         val reads = door.asked.size
                         val again =
                             Decisions(door, 1000, 1_000_000)
-                                .again(recipe, piece, first.kept(), Duration.ofSeconds(20))!!
+                                .again(recipe, piece, first.kept(), AMPLE)!!
                         again.verdicts shouldBe first.verdicts
                         again.record.getValue("explain") shouldBe first.record.getValue("explain")
                         again.record.containsKey("inputs") shouldBe false
@@ -659,7 +704,7 @@ class DecisionsSpec :
             decided.said() shouldBe listOf("1 active: the block is active")
         }
 
-        "at most four parts are read at once" {
+        "at most four parts are read at once, and those of a large decision one after the other" {
             val open = AtomicInteger()
             val most = AtomicInteger()
             val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
@@ -677,10 +722,15 @@ class DecisionsSpec :
                     val outputs = island.outputs.map { it.copy(combine = it.combine?.copy(parts = names)) }
                     island.copy(outputs = outputs)
                 }
-            decide(door, "still_blocked", performed = recipe.with(body.copy(islands = islands), null)).said() shouldBe
-                listOf("1 active: the block is active")
-            door.asked.size shouldBe 8
-            most.get() shouldBe 4
+            for ((large, together) in listOf(false to 4, true to 1)) {
+                door.asked.clear()
+                most.set(0)
+                val performed = recipe.with(body.copy(islands = islands), null)
+                decide(door, "still_blocked", performed = performed, large = large).said() shouldBe
+                    listOf("1 active: the block is active")
+                door.asked.size shouldBe 8
+                most.get() shouldBe together
+            }
         }
 
         "a statement is given the start of the run, and a parameter only as exactly as the door takes it" {
@@ -924,6 +974,9 @@ class DecisionsSpec :
     })
 
 private val TIME: Duration = Duration.ofSeconds(20)
+
+/** For what shows no time: the first case of a process also loads the database, which takes a while on a busy machine. */
+private val AMPLE: Duration = Duration.ofMinutes(2)
 private val BLOCKS = listOf("block_id", "order_number", "state")
 private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
 private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")

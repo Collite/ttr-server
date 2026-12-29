@@ -11,6 +11,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -96,7 +97,8 @@ class TypingSpec :
             atOnce: Int = 4,
             most: Int = 500,
             keep: Long = 1_000_000,
-        ) = Decisions(door, 1000, keep, typist = Typist(gateway.client, atOnce, most, 3))
+            held: Long = Long.MAX_VALUE,
+        ) = Decisions(door, 1000, keep, held, typist = Typist(gateway.client, atOnce, most, 3))
 
         fun StandInGateway.decide(
             door: Door,
@@ -502,7 +504,14 @@ class TypingSpec :
                     }
                 }
             val client = LlmGateway(LlmConfig.of("http://127.0.0.1:1", "k", "c")!!, http) { clock }
-            val step = Decisions(door(listOf(1L, "come")), 1000, 1_000_000, { clock }, Typist(client, 4, 500, 3))
+            val step =
+                Decisions(
+                    door(listOf(1L, "come")),
+                    1000,
+                    1_000_000,
+                    now = { clock },
+                    typist = Typist(client, 4, 500, 3),
+                )
             // The call's own limit is 20 seconds.
             for ((seconds, said) in listOf(
                 4L to "the recipe $RECIPE was not decided within 4000 ms",
@@ -645,7 +654,7 @@ class TypingSpec :
                     decisions(gateway, door(listOf(1L, "p\u0159ije\u010f \"brzy\"\u0000")), keep = keep)
                         .decide(ask(compiled, 1, Duration.ofSeconds(120)))
                 val whole = decided(1_000_000).record
-                for (part in listOf("llmCalls", "inputs")) {
+                for ((part, values) in listOf("llmCalls" to "", "inputs" to ", \"values\": 5")) {
                     val bytes =
                         whole
                             .getValue(part)
@@ -654,12 +663,53 @@ class TypingSpec :
                             .size
                     decided(bytes.toLong()).record[part] shouldBe whole[part]
                     val less = decided(bytes - 1L)
-                    less.record[part] shouldBe json("""{"notKept": true, "bytes": $bytes}""")
+                    less.record[part] shouldBe json("""{"notKept": true, "bytes": $bytes$values}""")
                     less.verdicts.rows
                         .single()
                         .route shouldBe "release"
                 }
             }
+        }
+
+        "what an LLM was asked and has answered counts as held, and is told once more" {
+            val long = "x".repeat(100_000)
+            val sizes = mutableListOf<Long>()
+
+            fun decided(most: Long) =
+                StandInGateway().use { gateway ->
+                    gateway.answering = { type(long) }
+                    val asked = ask(compiled, 1, Duration.ofSeconds(120))
+                    decisions(gateway, door(listOf(1L, "come"), listOf(1L, "go")), held = most)
+                        .decide(asked) { sizes += it }
+                }
+            decided(Long.MAX_VALUE)
+            sizes shouldHaveSize 2
+            sizes[0] shouldBeLessThan 1_000
+            // Two answers, each with its 100,000 letters.
+            sizes[1] shouldBeGreaterThan 200_000
+            decided(sizes[1])
+            val failed = shouldThrow<NotDecided> { decided(sizes[1] - 1) }
+            failed.message shouldContain "reads more than one decision may hold in memory"
+            failed.code shouldBe FailureCode.OWN
+        }
+
+        "an LLM is not asked when the questions alone are more than a decision may hold" {
+            val sizes = mutableListOf<Long>()
+            StandInGateway().use { gateway ->
+                gateway.answering = { type("release_now") }
+                val decisions = decisions(gateway, door(listOf(1L, "x".repeat(100_000))), held = 150_000)
+                val failed =
+                    shouldThrow<NotDecided> {
+                        decisions.decide(
+                            ask(compiled, 1, Duration.ofSeconds(120)),
+                        ) { sizes += it }
+                    }
+                failed.message shouldContain "reads more than one decision may hold in memory"
+                gateway.asked shouldHaveSize 0
+            }
+            // The row by itself is under the bound; the question has its text once more.
+            sizes[0] shouldBeGreaterThan 100_000
+            sizes[0] shouldBeLessThan 150_000
         }
 
         "a large text that many rows have is in the memory once" {

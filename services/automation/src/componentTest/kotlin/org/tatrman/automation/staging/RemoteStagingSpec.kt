@@ -27,6 +27,7 @@ import software.amazon.awssdk.services.s3.model.CreateBucketRequest
 import java.net.URI
 import java.time.Duration
 import java.time.Instant
+import java.nio.file.NoSuchFileException
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -147,7 +148,7 @@ class RemoteStagingSpec :
                 val path = "runs/${UUID.randomUUID()}/i.rows.arrow"
                 StagingStores.open(config(kind).copy(maxOutputBytes = 10)).use { store ->
                     shouldThrow<StagingRefused> { store.putIfAbsent(path, ByteArray(11)) }
-                    shouldThrow<Exception> { store.get(path) }
+                    shouldThrow<NoSuchFileException> { store.get(path) }
                 }
             }
 
@@ -239,7 +240,7 @@ class RemoteStagingSpec :
                     store.get(path).toList() shouldBe listOf<Byte>(1)
                     clock.now = clock.now.plusSeconds(1)
                     sweeper.sweep()
-                    shouldThrow<Exception> { store.get(path) }
+                    shouldThrow<NoSuchFileException> { store.get(path) }
                     transaction {
                         RunOutputs.selectAll().where { RunOutputs.run eq id }.single()[RunOutputs.releasedAt] != null
                     } shouldBe true

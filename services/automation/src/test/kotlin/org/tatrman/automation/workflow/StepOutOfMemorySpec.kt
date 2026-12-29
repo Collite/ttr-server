@@ -56,7 +56,7 @@ class StepOutOfMemorySpec :
                     every { setVariable("ttr_a_outcome", any()) } answers { outcomes += secondArg<Any?>() }
                     every { setVariable("ttr_a_branch", any()) } answers { branches += secondArg<Any?>() }
                 }
-            internals.use { TtrStep(workflows, journal, it).execute(execution) }
+            internals.use { TtrStep(workflows, journal, it, LargePlace(it, 0)).execute(execution) }
         }
 
         "the step is told as failed, and the engine sees no error, so that it does not enter it again" {

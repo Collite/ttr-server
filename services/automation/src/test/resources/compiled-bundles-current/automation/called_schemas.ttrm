@@ -1,0 +1,31 @@
+// What the workflows that run other workflows take and answer, and those they run.
+package hartland.automation
+model automation
+
+def schema words_asked {
+    columns: [def column block { type: int }, def column note { type: text, optional: true }]
+}
+def schema words_given {
+    columns: [def column kind { type: text }, def column note { type: text, optional: true }]
+}
+def schema two_asked {
+    columns: [
+        def column first { type: int },
+        def column second { type: int },
+        def column note { type: text, optional: true }
+    ]
+}
+def schema two_given {
+    columns: [
+        def column first { type: text },
+        def column second { type: text },
+        def column note { type: text, optional: true }
+    ]
+}
+def schema one_given {
+    columns: [
+        def column block { type: int, optional: true },
+        def column kind { type: text, optional: true },
+        def column route { type: text, optional: true }
+    ]
+}
