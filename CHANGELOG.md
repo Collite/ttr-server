@@ -16,6 +16,7 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`, `lex-matcher`: the log line for a broken database connection names its SQLState.**
 - **`automation`: the chart sets the heap's share, and a larger memory limit.** The limit is 1536Mi instead of 1Gi, the heap gets 40
   percent of it (`jvm.maxRamPercentage`), the C library uses two arenas (`jvm.mallocArenas`), and the request is 448Mi instead of 384Mi.
   Before, the heap was a quarter of the limit, by Java's own default. **An estate that sets its own memory limit for `automation` keeps

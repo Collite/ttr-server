@@ -44,6 +44,7 @@ import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorQuery
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.runner.duration
+import org.tatrman.automation.sqlState
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.ttr.metadata.model.Query
@@ -334,6 +335,16 @@ class QueryStep(
                         ),
                     ),
                 )
+            }.onFailure {
+                // The caller is told why the query failed. That the sweep was faster is no failure of the ledger.
+                if (it !is IllegalRunTransition) {
+                    log.warn(
+                        "the end of the failed query run {} could not be written: {} sqlstate={}",
+                        run,
+                        it.javaClass.name,
+                        it.sqlState() ?: "(none)",
+                    )
+                }
             }
         }
     }

@@ -515,7 +515,7 @@ internal suspend fun refreshQuietly(refresh: suspend () -> Unit) {
         // An Error too: it would end the poll. There may be no memory to report it, and what the report ends with, which can
         // be this same error, is let go.
         try {
-            log.error("automation: refresh failed; the poll goes on", e)
+            log.error("automation: refresh failed; the poll goes on{}", e.databaseError(), e)
         } catch (_: Throwable) {
             // Not runCatching: it needs memory itself, for its result.
         }

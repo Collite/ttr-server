@@ -13,6 +13,7 @@ import org.cibseven.bpm.engine.impl.persistence.StrongUuidGenerator
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.databaseError
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.CalledRows
 import org.tatrman.automation.journal.Journal
@@ -191,7 +192,8 @@ class WorkflowEngine(
             internals.handBack()
         } catch (e: Exception) {
             log.warn(
-                "the jobs not started could not be handed back; another replica takes them when their locks lapse",
+                "the jobs not started could not be handed back; another replica takes them when their locks lapse{}",
+                e.databaseError(),
                 e,
             )
             0

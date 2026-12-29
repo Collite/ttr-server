@@ -116,6 +116,39 @@ class LockRenewalSpec :
             }
         }
 
+        "a renewal that the database's error ends is reported with the database's code" {
+            ours = 1
+            val lines =
+                Logged().use { logged ->
+                    internals {
+                        it.hold("job") {
+                            broken.set(SQLException("away", "08006"))
+                            Thread.sleep(100)
+                        }
+                    }
+                    logged.of(EngineInternals::class.java)
+                }
+            lines shouldBe listOf("the lock of job job could not be renewed: SQLException sqlstate=08006")
+        }
+
+        "a job that cannot be freed or offered again is reported with the database's code" {
+            val lines =
+                Logged().use { logged ->
+                    internals {
+                        broken.set(SQLException("away", "08006"))
+                        it.waits("job", Duration.ofSeconds(5))
+                        broken.set(SQLException("away", "08006"))
+                        it.wake("job") shouldBe Woken.UNKNOWN
+                    }
+                    logged.of(EngineInternals::class.java)
+                }
+            lines shouldBe
+                listOf(
+                    "the job job could not be freed: SQLException sqlstate=08006",
+                    "the job job could not be offered again: SQLException sqlstate=08006",
+                )
+        }
+
         "a failed renewal whose report fails too, with the same error, does not end the next ones" {
             ours = 1
             val error = OutOfMemoryError("Java heap space")

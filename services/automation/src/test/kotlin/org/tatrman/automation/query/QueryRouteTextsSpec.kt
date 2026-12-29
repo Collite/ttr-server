@@ -56,7 +56,9 @@ import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.ServiceTokens
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.ledger.Claim
+import org.tatrman.automation.ledger.IllegalRunTransition
 import org.tatrman.automation.ledger.Ledger
+import org.tatrman.automation.ledger.RunStatus
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorQuery
 import org.tatrman.automation.runner.DoorRead
@@ -73,6 +75,7 @@ import org.tatrman.query.v1.CompileResponse
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.worker.v1.ResultBatch
 import java.nio.file.Path
+import java.sql.SQLException
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -154,11 +157,15 @@ class QueryRouteTextsSpec :
             routes: Map<String, String> = mapOf("demo/erp_db" to "us-erp"),
             budget: Duration = Duration.ofSeconds(20),
             door: Door? = null,
+            unwritten: Exception? = null,
         ): Reply {
             val kept = mutableListOf<JsonElement?>()
             val ledger = mockk<Ledger>()
             every { ledger.claimRun(any()) } returns Claim.Claimed(run, startedAt = Instant.EPOCH)
-            every { ledger.finishAdHocRun(any(), any(), any()) } answers { kept += thirdArg<JsonElement?>() }
+            every { ledger.finishAdHocRun(any(), any(), any()) } answers {
+                kept += thirdArg<JsonElement?>()
+                unwritten?.let { throw it }
+            }
             val tokens = ServiceTokens(emptyMap(), { error("no token is needed") })
             val step =
                 QueryStep(
@@ -257,6 +264,27 @@ class QueryRouteTextsSpec :
             line shouldContain "$run"
             line shouldContain "validation_failed"
             reply.kept.map { "$it" } shouldBe listOf("""{"code":"statement"}""")
+        }
+
+        "the end of a failed run that cannot be written has a line of its own, and the caller reads the same" {
+            val said = Service(compiled = { refusal("validation_failed") })
+            val written = ask(statement, said)
+            for ((failure, line) in mapOf(
+                SQLException("$outside is lost", "08006") to "java.sql.SQLException sqlstate=08006",
+                IllegalStateException(outside) to "java.lang.IllegalStateException sqlstate=(none)",
+            )) {
+                val reply = ask(statement, said, unwritten = failure)
+                reply.text shouldBe written.text
+                reply.status shouldBe 400
+                reply.logged shouldBe
+                    written.logged + "the end of the failed query run $run could not be written: $line"
+            }
+        }
+
+        "a failed run that the sweep has ended already has no such line" {
+            val swept = IllegalRunTransition(run, RunStatus.ABANDONED, RunStatus.FAILED)
+            val reply = ask(statement, Service(compiled = { refusal("validation_failed") }), unwritten = swept)
+            reply.logged.single() shouldContain "validation_failed"
         }
 
         "a text of several lines, which can repeat the statement, is one line of the log" {

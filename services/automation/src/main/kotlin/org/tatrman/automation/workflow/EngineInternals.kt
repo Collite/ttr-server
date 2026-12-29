@@ -27,6 +27,7 @@ import org.tatrman.automation.bundle.HeldFiles
 import org.tatrman.automation.bundle.WorkflowFileCheck
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
+import org.tatrman.automation.sqlState
 import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Duration
@@ -183,7 +184,7 @@ internal class EngineInternals(
             }
         } catch (e: Throwable) {
             // An Error too: it would stand in the way of the step's own end.
-            log.warn("the job {} could not be {}: {}", job, what, e.javaClass.simpleName)
+            log.warn("the job {} could not be {}: {}{}", job, what, e.javaClass.simpleName, e.code())
             null
         }
 
@@ -196,9 +197,11 @@ internal class EngineInternals(
             }
         } catch (e: Throwable) {
             // An Error too: the locks of the other steps are renewed all the same.
-            log.warn("the lock of job {} could not be renewed: {}", job, e.javaClass.simpleName)
+            log.warn("the lock of job {} could not be renewed: {}{}", job, e.javaClass.simpleName, e.code())
         }
     }
+
+    private fun Throwable.code() = sqlState()?.let { " sqlstate=$it" }.orEmpty()
 
     /** False when the lock is another's, or has less than [margin] left. */
     private fun renew(

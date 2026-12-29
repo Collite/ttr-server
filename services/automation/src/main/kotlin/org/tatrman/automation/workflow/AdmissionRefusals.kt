@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.databaseError
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.exec
@@ -33,7 +34,7 @@ class AdmissionRefusals(
                 )
             }
         } catch (e: Exception) {
-            log.error("automation: the refusal {} of a request could not be recorded", code, e)
+            log.error("automation: the refusal {} of a request could not be recorded{}", code, e.databaseError(), e)
         }
     }
 

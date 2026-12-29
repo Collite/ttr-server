@@ -7,6 +7,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import kotlinx.serialization.Serializable
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.databaseError
 
 @Serializable
 data class ServedBundle(
@@ -112,7 +113,7 @@ fun Route.healthRoutes(sources: HealthSources) {
             try {
                 healthReport(sources)
             } catch (e: Exception) {
-                log.warn("health: a source failed; answering DOWN", e)
+                log.warn("health: a source failed; answering DOWN{}", e.databaseError(), e)
                 HealthReport("DOWN", null, null, refreshFailed = false, paused = sources.pausedByInstallation())
             }
         call.respond(if (report.status == "DOWN") HttpStatusCode.ServiceUnavailable else HttpStatusCode.OK, report)

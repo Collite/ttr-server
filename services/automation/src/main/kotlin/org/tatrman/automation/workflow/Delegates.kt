@@ -14,11 +14,13 @@ import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.byLackOfMemory
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.databaseError
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.CalledEnd
 import org.tatrman.automation.journal.CalledRows
 import org.tatrman.automation.journal.Entry
 import org.tatrman.automation.journal.Journal
+import org.tatrman.automation.sqlState
 import java.time.Duration
 import java.util.UUID
 
@@ -53,24 +55,30 @@ internal class TtrStep(
         val run = runOf(execution)
         val step = checkNotNull(workflows.step(run, process, name)) { "process $process has no step $name" }
         val job = Context.getCommandContext().currentJob?.id
+        val path = pathOf(execution, name)
         val answer =
-            internals.hold(job) {
-                // Before the entry: a step that waits for its turn has no row, and none of its time is used.
-                val path = pathOf(execution, name)
-                val turn =
-                    step.evaluates?.let {
-                        // A run that has ended meanwhile is told so now, and not when its turn comes.
-                        place.enter(
-                            checkNotNull(job) { "a decision without a job" },
-                            run,
-                            it,
-                        ) { journal.isOver(run, path) }
+            try {
+                internals.hold(job) {
+                    // Before the entry: a step that waits for its turn has no row, and none of its time is used.
+                    val turn =
+                        step.evaluates?.let {
+                            // A run that has ended meanwhile is told so now, and not when its turn comes.
+                            place.enter(
+                                checkNotNull(job) { "a decision without a job" },
+                                run,
+                                it,
+                            ) { journal.isOver(run, path) }
+                        }
+                    try {
+                        perform(run, path, step, execution.processInstanceId, turn)
+                    } finally {
+                        turn?.end()
                     }
-                try {
-                    perform(run, path, step, execution.processInstanceId, turn)
-                } finally {
-                    turn?.end()
                 }
+            } catch (e: Exception) {
+                // The engine reports every failure; the database's code stands only here.
+                if (e.sqlState() != null) log.warn("run {}: the step {} broke{}", run, path, e.databaseError())
+                throw e
             }
                 ?: throw OptimisticLockingException(
                     "another entry into the step $name of the run $run sent last, and ends it",
