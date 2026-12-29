@@ -1113,7 +1113,7 @@ check the same piece again without a database:
 - **A case holds what the piece decides.** So a run that failed has one only when the piece itself said so: by a `fail` of its text, because
   its candidates were refused, or because there was none. Every other failed run has none: one that was cancelled, ran out of its time or
   was ended by the pause, and one in which a step failed, be it by a database, the staging store, a lack of memory or an expression that
-  has no value.
+  has no value. A decision whose key has no value reads nothing, so a run that ended there has none either.
 - **Who reads it.** Who may ask [why not](#why-not): a caller with a role in `ops.roles`, and of [a trial](#a-trial-on-a-preview) also its person, with
   their token. The client that made the request reads the result and not the case, which has rows as the deployment's identity read
   them. **It holds live data**: where it is kept, and who reads it there, is up to whoever keeps it.
