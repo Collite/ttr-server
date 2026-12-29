@@ -120,9 +120,9 @@ outside this repo could notice is in.
 - **`automation`: a recipe can ask an LLM what a text means.** A recipe with an LLM call was refused; it is now performed, through an
   OpenAI-compatible gateway. The answer is one of the items the call lists, and the rule set decides over them. **Set
   `AUTOMATION_LLM_GATEWAY_URL`, `AUTOMATION_LLM_GATEWAY_KEY` and `AUTOMATION_LLM_COST_CENTER`** (in the chart `llm.*`, the key by a
-  secret); without them such a recipe is still refused. Every LLM call needs an approval of its own, with the new kind `llm_call`. The result's `decisions` have the
-  `remarks`, each text with what it was taken for, and the protocol has every prompt and answer. New codes of a failed step are
-  `llm-unavailable`, `llm-busy`, `llm-refused` and `llm-answer-unfit`. More in the
+  secret); without them such a recipe is still refused. Every LLM call needs an approval of its own, with the new kind `llm_call`.
+  The result's `decisions` have the `remarks`, each text with what it was taken for, and the protocol has every prompt and
+  answer. New codes of a failed step are `llm-unavailable`, `llm-busy`, `llm-refused` and `llm-answer-unfit`. More in the
   [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
 - **`automation`: a workflow can write, by a stored procedure.** A `call` of an operation of the kind `procedure` is no longer answered
   `501` when it writes. It goes through `query`, where the policy decides; the result's `effects` say what became of it. **Set
