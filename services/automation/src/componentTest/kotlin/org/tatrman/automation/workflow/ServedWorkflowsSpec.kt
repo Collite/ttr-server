@@ -213,6 +213,8 @@ class BundleReplica(
     /** The Changes there are; without them this replica has no previews. */
     changes: Changes? = null,
     callers: CallerVerifier = NO_REALM,
+    /** False to serve a commit that is not taken in, as one that was stored before. */
+    compared: Boolean = true,
     admissionOf: (Bundles) -> Admission = { EveryClient(ServedWorkflows(it, performers)) },
 ) : AutoCloseable {
     /** The commit the next refresh finds. */
@@ -225,7 +227,10 @@ class BundleReplica(
             "master",
             PreviewsConfig(if (changes == null) emptyList() else listOf("model/*"), 24),
             { branch -> source.checkout(branch).copy(commit = commit) },
-            WorkflowBundles.loader(held = listOf(LedgerBundles(), HeldFiles { _, key -> engine.held(key) })),
+            WorkflowBundles.loader(
+                held = listOf(LedgerBundles(), HeldFiles { _, key -> engine.held(key) }),
+                compared = compared,
+            ),
             LedgerBundles(),
             deploy = { bundle -> bundle.workflows().forEach(engine::deploy) },
             previewAuthority = changes,

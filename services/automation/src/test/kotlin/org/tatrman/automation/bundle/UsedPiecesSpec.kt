@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.bundle
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldEndWith
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.config.PreviewsConfig
+import java.nio.file.Path
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/** What a manifest says of the pieces it uses is what the commit has: its model, and the manifests beside it. */
+class UsedPiecesSpec :
+    StringSpec({
+        val operations = "automation/operations.ttrm"
+        val writes = "automation/write_schemas.ttrm"
+
+        fun Path.change(
+            file: String,
+            from: String,
+            to: String,
+        ) = resolve(file).let {
+            val text = it.readText()
+            withClue("$file has $from") { text.contains(from) shouldBe true }
+            it.writeText(text.replace(from, to))
+        }
+
+        fun Path.manifest(
+            name: String,
+            change: (JsonObject) -> Map<String, JsonElement>,
+        ) = resolve(WorkflowBundles.manifest(name)).let {
+            it.writeText("${JsonObject(change(RecipeManifest.JSON.parseToJsonElement(it.readText()).jsonObject))}")
+        }
+
+        /** Changes the entries of `uses` for [used]; an empty list leaves it out. */
+        fun Path.uses(
+            name: String,
+            used: String,
+            change: (JsonObject) -> List<Map<String, JsonElement>>,
+        ) = manifest(name) { m ->
+            var found = false
+            val uses =
+                m.getValue("uses").jsonArray.flatMap { use ->
+                    if (use.jsonObject
+                            .getValue("name")
+                            .jsonPrimitive.content != used
+                    ) {
+                        listOf(use)
+                    } else {
+                        found = true
+                        change(use.jsonObject).map(::JsonObject)
+                    }
+                }
+            withClue("$name uses $used") { found shouldBe true }
+            m + ("uses" to JsonArray(uses))
+        }
+
+        val other = "fingerprint" to JsonPrimitive("sha256:" + "0".repeat(64))
+
+        /** The findings of a commit with [change], each without what it says of the versions. */
+        fun findings(change: (Path) -> Unit): List<String> {
+            val dir = WorkflowBundles.compiledNow().also(change)
+            return shouldThrow<BundleInvalidException> { WorkflowBundles.load(dir) }
+                .diagnostics
+                .map { it.substringBefore("; compile ") }
+        }
+
+        fun notTheOne(
+            piece: String,
+            used: String,
+        ) = "bundle $piece: its $used is not the one it was compiled with"
+
+        val columns = "what its operations are asked with or answer is not what it was compiled with"
+
+        "every compiled bundle loads as it is" {
+            WorkflowBundles.load(WorkflowBundles.compiledNow()).pieces.size shouldBe 30
+            WorkflowBundles.load(WorkflowBundles.compiled()).pieces.size shouldBe 10
+        }
+
+        "an operation that changed refuses the commit, with every workflow that calls it" {
+            val calling = listOf("release_blocked_order", "write_release")
+            for ((from, to) in listOf(
+                "\"erp.release_order_block\"" to "\"erp.another\"",
+                "2: refused \"no such block\"" to "2: done",
+                "connection: hartland_erp" to "connection: another_erp",
+            )) {
+                withClue(to) {
+                    findings { it.change(operations, from, to) } shouldBe
+                        calling.map { notTheOne(it, "operation release_order_block") }
+                }
+            }
+            findings { it.change(operations, "query: order_block_type", "query: active_order_blocks") } shouldBe
+                listOf(notTheOne("release_blocked_order", "operation read_order_block"))
+        }
+
+        "an operation that the model does not have refuses the commit" {
+            findings { it.change(writes, "def operation settle_invoice", "def operation settle_another") } shouldBe
+                listOf("bundle write_settle: its operation settle_invoice is not in the model")
+        }
+
+        "a changed column of what an operation is asked with or answers refuses the commit" {
+            val calling = listOf("release_blocked_order", "write_once", "write_release")
+            for ((from, to) in listOf(
+                "def column block_id { type: int }, def column action_id" to
+                    "def column block_id { type: text }, def column action_id",
+                "def column result_code { type: int }" to "def column result_code { type: int, optional: true }",
+            )) {
+                withClue(to) {
+                    findings { it.change(operations, from, to) } shouldBe
+                        calling.map {
+                            "bundle $it: $columns"
+                        }
+                }
+            }
+        }
+
+        "a list or an LLM call that changed refuses the commit" {
+            val recipe = "release_comment_block"
+            findings { it.change(operations, "asks to wait with the order", "asks to wait") } shouldBe
+                listOf(
+                    notTheOne(recipe, "closed list order_remark_types"),
+                    notTheOne(recipe, "LLM call order_remark_type"),
+                )
+            findings { it.change(operations, "typing-small", "typing-large") } shouldBe
+                listOf(notTheOne(recipe, "LLM call order_remark_type"))
+        }
+
+        "a template list is looked for as a closed one is" {
+            val recipe = "release_comment_block"
+
+            fun Path.templates() {
+                change(operations, "def closed_list order_remark_types", "def template_list order_remark_types")
+                change(operations, "closed_list.order_remark_types", "template_list.order_remark_types")
+            }
+            findings { it.templates() }.filter { "bundle" in it } shouldBe
+                listOf(
+                    "bundle $recipe: its template list order_remark_types does not stand in its uses",
+                    "bundle $recipe: its closed list order_remark_types is not in the model",
+                    notTheOne(recipe, "LLM call order_remark_type"),
+                )
+            findings {
+                it.templates()
+                it.uses(recipe, "order_remark_types") { one ->
+                    listOf(one + ("kind" to JsonPrimitive("template_list")))
+                }
+            } shouldContain notTheOne(recipe, "template list order_remark_types")
+        }
+
+        "a workflow whose operation asks an LLM uses the call and its lists too" {
+            val found =
+                findings {
+                    it.change(
+                        operations,
+                        "    kind: query,\n    write: false,\n    request: block_key,",
+                        "    kind: llm,\n    llm_call: order_remark_type,\n    write: false,\n    request: block_key,",
+                    )
+                    it.change(operations, "    query: order_block_type,\n", "")
+                }
+            for (used in listOf("LLM call order_remark_type", "closed list order_remark_types")) {
+                found shouldContain "bundle release_blocked_order: its $used does not stand in its uses"
+            }
+        }
+
+        "a parameter that changed refuses the commit, by its value, its type or its absence" {
+            val recipe = "release_payment_block"
+            for ((from, to) in listOf(
+                "value: 50.00" to "value: 60.00",
+                "invoice_tolerance { type: { type: decimal, length: 12, precision: 2 }" to
+                    "invoice_tolerance { type: int",
+            )) {
+                withClue(to) {
+                    findings { it.change(operations, from, to) } shouldBe
+                        listOf(notTheOne(recipe, "parameter invoice_tolerance"))
+                }
+            }
+            findings { it.change(operations, "def parameter invoice_tolerance", "def parameter another") } shouldBe
+                listOf("bundle $recipe: its parameter invoice_tolerance is not in the model")
+        }
+
+        "a parameter whose value only the manifest has otherwise refuses the commit" {
+            findings {
+                it.change(WorkflowBundles.manifest("release_payment_block"), "\"50.00\"", "\"60.00\"")
+            } shouldBe listOf(notTheOne("release_payment_block", "parameter invoice_tolerance"))
+        }
+
+        "another fingerprint of the values than those of the model refuses the commit" {
+            fun Path.values(name: String) =
+                manifest(name) { m ->
+                    val own = m.getValue("fingerprints").jsonObject
+                    m + ("fingerprints" to JsonObject(own + ("values" to other.second)))
+                }
+            findings { it.values("write_release") } shouldBe
+                listOf("bundle write_release: $columns")
+            findings { it.values("release_payment_block") } shouldBe
+                listOf("bundle release_payment_block: its parameters are not the ones it was compiled with")
+        }
+
+        val named =
+            listOf(
+                Triple("write_release", "release_order_block", "operation"),
+                Triple("release_blocked_order", "release_stock_block", "recipe"),
+                Triple("release_blocked_order", "format_release", "workflow"),
+                Triple("release_stock_block", "goods_not_in_stock", "rule set"),
+                Triple("release_payment_block", "open_invoices", "shared context"),
+                Triple("release_comment_block", "order_remark_type", "LLM call"),
+                Triple("release_comment_block", "order_remark_types", "closed list"),
+            )
+
+        "a piece that is named and stands not in the list of the used ones refuses the commit, of every kind" {
+            for ((piece, used, kind) in named) {
+                withClue(kind) {
+                    findings { it.uses(piece, used) { emptyList() } } shouldBe
+                        listOf("bundle $piece: its $kind $used does not stand in its uses")
+                }
+            }
+        }
+
+        "a used piece under another fingerprint refuses the commit, of every kind" {
+            for ((piece, used, kind) in named) {
+                withClue(kind) {
+                    findings { it.uses(piece, used) { one -> listOf(one + other) } } shouldContain
+                        notTheOne(piece, "$kind $used")
+                }
+            }
+        }
+
+        "a used piece under two fingerprints refuses the commit, of every kind" {
+            for ((piece, used, kind) in named) {
+                withClue(kind) {
+                    findings { it.uses(piece, used) { one -> listOf(one, one + other) } } shouldContain
+                        "bundle $piece: its $kind $used stands in its uses with several fingerprints"
+                }
+            }
+        }
+
+        "a recipe or a workflow whose own manifest has another text refuses the commit, with every piece that uses it" {
+            fun Path.text(name: String) =
+                manifest(name) { m ->
+                    val own = m.getValue("fingerprints").jsonObject
+                    m + ("fingerprints" to JsonObject(own + ("text" to other.second)))
+                }
+            findings { it.text("release_payment_block") } shouldBe
+                listOf("decide_payment", "release_blocked_order").map {
+                    notTheOne(it, "recipe release_payment_block")
+                }
+            findings { it.text("format_release") } shouldBe
+                listOf(notTheOne("release_blocked_order", "workflow format_release"))
+        }
+
+        "the finding says what to do, and names the two versions that may differ" {
+            val dir = WorkflowBundles.compiledNow()
+            dir.change(WorkflowBundles.manifest("write_release"), "org.tatrman:ttrp:0.23.2", "org.tatrman:ttrp:0.23.0")
+            dir.change(operations, "erp.release_order_block", "erp.another")
+            shouldThrow<BundleInvalidException> { WorkflowBundles.load(dir) }
+                .diagnostics
+                .last() shouldEndWith
+                "; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.2)"
+        }
+
+        "a refused commit leaves what is served as it is, and a service that starts serves the one before" {
+            val good = WorkflowBundles.compiledNow()
+            val bad =
+                WorkflowBundles.compiledNow().also {
+                    it.change(
+                        operations,
+                        "erp.release_order_block",
+                        "erp.another",
+                    )
+                }
+            var now = WorkflowBundles.checkout(good)
+            val book = MemoryBook()
+
+            fun replica() = Bundles("master", PreviewsConfig(emptyList(), 24), { now }, WorkflowBundles.loader(), book)
+            val running = replica()
+            val first = runBlocking { running.refresh() }.bundle
+            now = WorkflowBundles.checkout(bad, commit = "b".repeat(40))
+            val refused = shouldThrow<AutomationException> { runBlocking { running.refresh() } }
+            refused.code shouldBe ErrorCode.BUNDLE_INVALID
+            running.served.shouldNotBeNull().id shouldBe first.id
+            running.refreshFailed shouldBe true
+
+            val started = replica()
+            runBlocking { started.start() }
+            started.served.shouldNotBeNull().id shouldBe first.id
+            shouldThrow<AutomationException> { runBlocking { started.refresh() } }.code shouldBe
+                ErrorCode.BUNDLE_INVALID
+            started.served.shouldNotBeNull().id shouldBe first.id
+
+            // Nothing was served before: nothing is.
+            val empty =
+                Bundles("master", PreviewsConfig(emptyList(), 24), { now }, WorkflowBundles.loader(), MemoryBook())
+            shouldThrow<AutomationException> { runBlocking { empty.start() } }.code shouldBe ErrorCode.BUNDLE_INVALID
+            empty.served shouldBe null
+        }
+
+        "a preview is refused as the main branch is" {
+            val dir =
+                WorkflowBundles.compiledNow().also {
+                    it.change(
+                        operations,
+                        "erp.release_order_block",
+                        "erp.another",
+                    )
+                }
+            shouldThrow<BundleInvalidException> {
+                WorkflowBundles.loader().load(WorkflowBundles.checkout(dir), BundleKind.PREVIEW)
+            }.diagnostics.size shouldBe 2
+        }
+
+        "of two LLM calls with one name a recipe has its own, and none when neither is, in a stored bundle too" {
+            fun Path.second() {
+                val text = resolve(operations).readText()
+                val call = text.substring(text.indexOf("def llm_call"), text.indexOf("def closed_list"))
+                resolve("automation/second.ttrm").writeText(
+                    "package hartland.other\nimport hartland.automation.*\nmodel automation\n\n" +
+                        call.replace("typing-small", "typing-large"),
+                )
+            }
+            val recipe = "release_comment_block"
+
+            fun load(
+                compared: Boolean,
+                change: (Path) -> Unit = {},
+            ) = WorkflowBundles.load(
+                WorkflowBundles.compiledNow().also {
+                    it.second()
+                    change(it)
+                },
+                compared = compared,
+            )
+            load(compared = true)
+                .pieces
+                .getValue(recipe)
+                .recipe!!
+                .llmTexts
+                .getValue("typing")
+                .model shouldBe "typing-small"
+            shouldThrow<BundleInvalidException> {
+                load(compared = false) { it.change(operations, "typing-small", "typing-medium") }
+            }.diagnostics shouldBe
+                listOf("bundle $recipe: the model has several LLM calls order_remark_type, and none is its own")
+        }
+
+        "a bundle that was taken in is not compared again" {
+            val dir = WorkflowBundles.compiledNow()
+            dir.change(operations, "erp.release_order_block", "erp.another")
+            dir.change(operations, "asks to wait with the order", "asks to wait")
+            val stored = WorkflowBundles.loader().load(WorkflowBundles.checkout(dir), BundleKind.SERVED, stored = true)
+            stored.warnings.shouldBeEmpty()
+            stored.pieces
+                .getValue("release_comment_block")
+                .recipe!!
+                .llmTexts
+                .getValue("typing")
+                .model shouldBe "typing-small"
+        }
+    })

@@ -37,6 +37,7 @@ class RecipeAdmissionSpec :
 
         fun bundle(
             world: String = WORLD,
+            compared: Boolean = true,
             change: (Path) -> Unit = {},
         ): Bundle {
             val dir = WorkflowBundles.compiledNow()
@@ -44,7 +45,7 @@ class RecipeAdmissionSpec :
                 it.writeText(it.readText().trimEnd().removeSuffix("}") + world + "\n}\n")
             }
             change(dir)
-            return WorkflowBundles.load(dir).also { dir.toFile().deleteRecursively() }
+            return WorkflowBundles.load(dir, compared = compared).also { dir.toFile().deleteRecursively() }
         }
         val served = bundle()
 
@@ -257,8 +258,9 @@ class RecipeAdmissionSpec :
                 before.pieces
                     .getValue("still_blocked")
                     .manifest.fingerprints.text
+            // Read as a stored bundle, which is not compared.
             val moved =
-                bundle(world) { dir ->
+                bundle(world, compared = false) { dir ->
                     dir.resolve(WorkflowBundles.manifest("still_blocked")).let {
                         it.writeText(it.readText().replace(text, "sha256:" + "0".repeat(64)))
                     }

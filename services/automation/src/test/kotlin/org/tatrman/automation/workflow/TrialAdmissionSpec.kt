@@ -64,10 +64,10 @@ class TrialAdmissionSpec :
         val main = bundle()
         val payment = main.text("release_payment_block")
 
-        /** The recipe with another text. */
+        /** The recipe with another text, and what uses it compiled again. */
         val changed =
             bundle { dir ->
-                dir.resolve(WorkflowBundles.manifest("release_payment_block")).let {
+                for (it in dir.toFile().walk().filter { it.name == "manifest.json" }) {
                     it.writeText(it.readText().replace(payment, "sha256:" + "0".repeat(64)))
                 }
             }.preview()

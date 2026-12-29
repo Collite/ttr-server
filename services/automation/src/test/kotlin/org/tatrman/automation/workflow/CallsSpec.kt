@@ -103,7 +103,7 @@ class CallsSpec :
                 val before = it.readText()
                 it.writeText(change(before))
             }
-            val changed = WorkflowBundles.load(dir)
+            val changed = WorkflowBundles.load(dir, compared = false)
             val piece: LoadedPiece = changed.pieces.getValue("trailing_names")
             val staging = LocalStagingStore(Files.createTempDirectory("calls"))
             return ServicePerformers(QueryCall(NoDoor, emptySet(), staging, 1), CallDefaults())
@@ -130,7 +130,7 @@ class CallsSpec :
             ): String? {
                 val dir = WorkflowBundles.compiledNow()
                 dir.resolve("automation/$file").let { it.writeText(change(it.readText())) }
-                val changed = WorkflowBundles.load(dir)
+                val changed = WorkflowBundles.load(dir, compared = false)
                 val piece = changed.pieces.getValue(workflow)
                 val performers =
                     ServicePerformers(

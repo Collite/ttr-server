@@ -16,6 +16,12 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a commit loads when its manifests fit its model.** Every piece that a manifest names stands in its `uses` with one
+  fingerprint. The fingerprints of operations, LLM calls, closed and template lists, and of a piece's `values`, are the ones the
+  service computes from the model of the commit, and a used recipe or workflow has the one of its own manifest. A difference is
+  `422 bundle-invalid`, and the served bundle stays. **Commit a change of the model together with the pieces that were compiled again
+  for it**; the finding names them, the compiler's version and the service's. Bundles that are stored are not compared again.
+  More in the [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
 - **`worker-postgres`, `worker-mssql`: the warning for a failed statement names the run and the error.** It has the connection id,
   the number of parameters, the statement's length, the correlation id, the error's class and the database's code (SQLSTATE, for
   SQL Server its error number too). The statement, the database's message and the exception are at DEBUG, where they can hold

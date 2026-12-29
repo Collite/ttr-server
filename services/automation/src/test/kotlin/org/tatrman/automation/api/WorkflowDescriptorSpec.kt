@@ -192,13 +192,21 @@ class WorkflowDescriptorSpec :
 
         "an LLM call and a kind nobody knows are named as they are asked" {
             val dir = WorkflowBundles.compiled()
+            // The model has this one, as the current sample's has it.
+            val call =
+                WorkflowBundles
+                    .load(WorkflowBundles.compiledNow())
+                    .pieces
+                    .getValue("release_comment_block")
+                    .manifest.uses
+                    .single { it.kind == "llm_call" }
             dir.uses(
-                """{"kind": "llm_call", "name": "read_remark", "fingerprint": "sha256:l1"}""",
+                """{"kind": "llm_call", "name": "${call.name}", "fingerprint": "${call.fingerprint}"}""",
                 """{"kind": "decision_table", "name": "who_pays", "fingerprint": "sha256:d1"}""",
             )
             val asks = described(dir).entry("release_blocked_order").asks()
             for ((kind, name, fingerprint) in listOf(
-                Triple("llm_call", "read_remark", "sha256:l1"),
+                Triple("llm_call", call.name, call.fingerprint),
                 Triple("decision_table", "who_pays", "sha256:d1"),
             )) {
                 asks.single { it["object"] == JsonPrimitive(name) } shouldBe
