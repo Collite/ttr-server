@@ -9,13 +9,13 @@ import org.tatrman.concept.candidate.Proposal
 import org.tatrman.mcp.identity.BearerVerifier
 import org.tatrman.mcp.identity.IdentityPolicy
 import org.tatrman.mcp.identity.IdentityResolver
+import org.tatrman.mcp.identity.TokenHolder
 import org.tatrman.mcp.identity.Verification
 
 /**
  * The caller of the candidate API = the verified bearer (A-CN-91, the automation service's D-94 rule): never a header
- * or a body field, because the store writes who submitted, rejected and promoted. [principal] is a person's
- * `preferred_username`, or a service account's client id (Keycloak names its user `service-account-<client id>`);
- * [roles] are the realm roles.
+ * or a body field, because the store writes who submitted, rejected and promoted. [principal] is a person's user name
+ * or a client's id, as [TokenHolder] tells them; [roles] are the realm roles.
  */
 data class CnCaller(
     val principal: String,
@@ -42,17 +42,14 @@ class CnCallers(
         val token = IdentityResolver.bearerTokenOf(authorization) ?: return CallerCheck.Refused("missing")
         val verdict = verifier.verify(token)
         if (verdict is Verification.Invalid) return CallerCheck.Refused(verdict.reason)
-        val identity =
-            IdentityResolver.resolve("Bearer $token", null, null, IdentityPolicy.TOKEN_ONLY)
-                ?: return CallerCheck.Refused("missing_sub")
-        val service = identity.id.startsWith(SERVICE_ACCOUNT_PREFIX)
-        return CallerCheck.Verified(
-            CnCaller(identity.id.removePrefix(SERVICE_ACCOUNT_PREFIX), !service, identity.roles),
-        )
-    }
-
-    private companion object {
-        const val SERVICE_ACCOUNT_PREFIX = "service-account-"
+        val (principal, person) =
+            when (val holder = TokenHolder.of(token)) {
+                is TokenHolder.Client -> holder.id to false
+                is TokenHolder.Person -> holder.name to true
+                TokenHolder.Unclear -> return CallerCheck.Refused(TokenHolder.UNCLEAR)
+            }
+        val roles = IdentityResolver.resolve("Bearer $token", null, null, IdentityPolicy.TOKEN_ONLY)?.roles.orEmpty()
+        return CallerCheck.Verified(CnCaller(principal, person, roles))
     }
 }
 

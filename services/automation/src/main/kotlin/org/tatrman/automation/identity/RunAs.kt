@@ -97,16 +97,25 @@ class RunAs(
     ): Boolean =
         when (runAs) {
             RunAsRef.Caller -> true
-            RunAsRef.Author -> caller.principal == deployment.author || grants.allows(caller, deployment.program, runAs)
+            RunAsRef.Author -> isAuthor(caller, deployment) || grants.allows(caller, deployment.program, runAs)
             is RunAsRef.Named -> grants.allows(caller, deployment.program, runAs)
             RunAsRef.OnBehalfOf -> false
         }
+
+    /** The author is a service when a `def identity` declares that principal, and else a person. */
+    private fun isAuthor(
+        caller: Caller,
+        deployment: DeploymentIdentity,
+    ): Boolean {
+        val kind = if (deployment.author in byPrincipal) TokenKind.SERVICE else TokenKind.PERSON
+        return caller.kind == kind && caller.principal == deployment.author
+    }
 
     private fun asAuthor(
         caller: Caller,
         deployment: DeploymentIdentity,
     ): RunIdentity {
-        if (caller.principal == deployment.author) {
+        if (isAuthor(caller, deployment)) {
             return RunIdentity(caller, RunAsRef.Author, caller.principal, credential = null)
         }
         val service =

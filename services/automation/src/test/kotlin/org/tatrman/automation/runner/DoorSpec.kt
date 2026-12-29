@@ -251,6 +251,7 @@ class DoorSpec :
                 com.auth0.jwt.JWT
                     .create()
                     .withSubject("sa")
+                    .withClaim("preferred_username", "service-account-svc")
                     .withClaim("client_id", "svc")
                     .withClaim("realm_access", mapOf("roles" to listOf("decider")))
                     .sign(

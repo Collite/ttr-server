@@ -46,7 +46,7 @@ import kotlin.io.path.writeText
 
 /** The compiled workflows that write, from a client's token to the request that reaches `query`: the product's own door. */
 class ProcedureRuns : AutoCloseable {
-    private val realm = TestRealm()
+    val realm = TestRealm()
     val verifier =
         CallerVerifier(JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), issuer = TestRealm.ISSUER))
     private val client = checkNotNull(Caller.of(realm.service("chat", listOf(DESK))))

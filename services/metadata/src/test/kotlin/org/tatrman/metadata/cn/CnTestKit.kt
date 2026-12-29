@@ -74,16 +74,25 @@ object CnTestKit {
                 ),
         )
 
-    /** An unsigned token the test verifier accepts: a person's, or a service account's (`service-account-<id>`). */
+    /**
+     * An unsigned token the test verifier accepts: a person's, or a service account's. [username] and [clientId] are
+     * its two claims; null leaves one out.
+     */
     fun token(
         principal: String,
         vararg roles: String,
         service: Boolean = false,
+        username: String? = if (service) "service-account-$principal" else principal,
+        clientId: String? = principal.takeIf { service },
     ): String {
         fun b64(s: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(s.toByteArray())
-        val username = if (service) "service-account-$principal" else principal
+        val names =
+            listOfNotNull(
+                username?.let { """"preferred_username":"$it",""" },
+                clientId?.let { """"client_id":"$it",""" },
+            ).joinToString("")
         val payload =
-            """{"sub":"sub-$principal","preferred_username":"$username",""" +
+            """{"sub":"sub-$principal",$names""" +
                 """"realm_access":{"roles":[${roles.joinToString(",") { "\"$it\"" }}]}}"""
         return b64("""{"alg":"none"}""") + "." + b64(payload) + ".sig"
     }

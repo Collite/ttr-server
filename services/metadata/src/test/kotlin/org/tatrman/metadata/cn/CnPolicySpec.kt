@@ -17,6 +17,13 @@ import org.tatrman.mcp.identity.Verification
  */
 class CnPolicySpec :
     FunSpec({
+        val term = Proposal.Term("cn.Transfer", null, "cs", listOf("překlad"))
+
+        fun caller(token: String): CnCaller = (CnTestKit.callers.check("Bearer $token") as CallerCheck.Verified).caller
+
+        fun refused(token: String) =
+            CnTestKit.callers.check("Bearer $token") shouldBe CallerCheck.Refused("unclear_holder")
+
         test("METADATA_CN_PRODUCERS: producer=principal[|principal…], comma-separated") {
             CnPolicy.parsePrincipals(
                 " kleio=kleio , au:synthesizer=automation|au-bot,clinic:evidence=ev, junk ,=x,y=",
@@ -56,9 +63,31 @@ class CnPolicySpec :
                 CallerCheck.Refused("expired")
         }
 
+        test("a client id with the user name of its service account: the client") {
+            caller(CnTestKit.token("desk", service = true)) shouldBe
+                CnCaller("desk", person = false, roles = emptySet())
+        }
+
+        test("a person's user name with a client id: the person") {
+            val ada = caller(CnTestKit.token("ada", "cn-steward", clientId = "clinic-evidence"))
+            ada shouldBe CnCaller("ada", person = true, roles = setOf("cn-steward"))
+            CnTestKit.policy.admit(ada, "manual:ada", term).shouldBeNull()
+            CnTestKit.policy.admit(ada, "clinic:evidence", term)!!.code shouldBe CnPolicy.CN_PRODUCER_NOT_CALLER
+        }
+
+        test("a user name of the service account's form that is not the client's own: refused") {
+            refused(CnTestKit.token("desk", service = true, clientId = null))
+            refused(CnTestKit.token("desk", service = true, clientId = "portal"))
+            refused(CnTestKit.token("desk", service = true, username = "service-account-Desk"))
+        }
+
+        test("a client id without a user name, and neither of the two: refused") {
+            refused(CnTestKit.token("desk", service = true, username = null))
+            refused(CnTestKit.token("desk", username = null))
+        }
+
         test("manual:<p> is the steward p, in person") {
             val policy = CnTestKit.policy
-            val term = Proposal.Term("cn.Transfer", null, "cs", listOf("překlad"))
             policy.admit(CnCaller("a.steward", true, setOf("cn-steward")), "manual:a.steward", term).shouldBeNull()
             policy.admit(CnCaller("a.steward", true, emptySet()), "manual:a.steward", term)!!.code shouldBe
                 CnPolicy.CN_PRODUCER_NOT_CALLER
@@ -75,7 +104,6 @@ class CnPolicySpec :
                             "clinic:span-catalogue" to setOf("clinic-catalogue"),
                         ),
                 )
-            val term = Proposal.Term("cn.Transfer", null, "cs", listOf("překlad"))
             val service = CnCaller("clinic-evidence", person = false, roles = emptySet())
             val impostor = CnCaller("clinic-evidence", person = true, roles = emptySet())
             val miner = CnCaller("a.miner", person = true, roles = emptySet())

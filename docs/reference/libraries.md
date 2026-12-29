@@ -371,6 +371,11 @@ Package `org.tatrman.mcp.identity`. Who is calling an MCP door or a gRPC edge:
 - `IdentityResolver.resolve(...)` takes the identity from, in order, `Authorization: Bearer <jwt>`
   (`preferred_username`, else `sub`; roles from `realm_access.roles`), the `X-User-Id` header, or
   the `user_id` tool argument. It only decodes the JWT.
+- `TokenHolder.of(token)` says whose a verified token is. `Client(id)`: it carries the client's id (`client_id`, also written
+  `clientId`) and the user name of that client's service account, exactly `service-account-<client id>` with A to Z in lower
+  case. `Unclear`: a user name of the service account's form without the matching client id, no user name, or two client ids
+  that differ; a door refuses it. `Person(name)`: every other token, by the whole user name. A blank claim counts as absent,
+  and `azp` and `sub` decide nothing. Used by `automation` and `metadata`.
 - `JwksBearerVerifier(keys, issuer, audience)` verifies an RS256 token: algorithm, `kid`, signature,
   `exp`, `iss` and `aud`. `HttpJwksKeySource(jwksUri)` fetches and caches the realm's keys and
   re-fetches on an unknown `kid` at most every 30 s.
