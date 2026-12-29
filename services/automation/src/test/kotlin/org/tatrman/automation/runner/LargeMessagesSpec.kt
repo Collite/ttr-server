@@ -32,7 +32,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Four parts at the message's limit that come at the same moment, in the heap that the service has, again and again in one process. */
+/** Four parts at the message's limit that come at the same moment, in a heap that is tight for them, again and again in one process. */
 class LargeMessagesSpec :
     StringSpec({
         fun said(shape: String): List<String> {
@@ -75,8 +75,10 @@ class LargeMessagesSpec :
         }
     })
 
-/** 40 percent of 1.5 GiB. */
-private const val HEAP_MIB = 614
+private const val HEAP_MIB = 448
+
+/** More than the service allows by default: so the messages have no room beside all rows. */
+private const val SHARE = 70
 private const val ROUNDS = 6
 private const val PARTS = 4
 
@@ -89,7 +91,7 @@ object FourLargeParts {
         println("message ${message.remaining()}")
         repeat(ROUNDS) { round ->
             val door = door(message)
-            val held = HeldRows(Runtime.getRuntime().maxMemory() / 100 * 55)
+            val held = HeldRows(Runtime.getRuntime().maxMemory() / 100 * SHARE)
             val said =
                 try {
                     val read = read(columns, held)

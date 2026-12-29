@@ -605,6 +605,25 @@ class TypingSpec :
             failed.code shouldBe FailureCode.OWN
         }
 
+        "an LLM is not asked when the questions alone are more than a decision may hold" {
+            val sizes = mutableListOf<Long>()
+            StandInGateway().use { gateway ->
+                gateway.answering = { type("release_now") }
+                val decisions = decisions(gateway, door(listOf(1L, "x".repeat(100_000))), held = 150_000)
+                val failed =
+                    shouldThrow<NotDecided> {
+                        decisions.decide(
+                            ask(compiled, 1, Duration.ofSeconds(120)),
+                        ) { sizes += it }
+                    }
+                failed.message shouldContain "reads more than one decision may hold in memory"
+                gateway.asked shouldHaveSize 0
+            }
+            // The row by itself is under the bound; the question has its text once more.
+            sizes[0] shouldBeGreaterThan 100_000
+            sizes[0] shouldBeLessThan 150_000
+        }
+
         "a large text that many rows have is in the memory once" {
             said(LargeTexts::class.java, LargeTexts.HEAP_MIB) shouldContain
                 "asked 1, decided 1: {\"notKept\":true,\"bytes\":"
