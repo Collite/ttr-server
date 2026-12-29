@@ -151,11 +151,9 @@ class DuckDbCombiner(
     settings: List<String> = listOf(DuckDb.UTC),
     /** Whether texts are loaded and bound without the blanks at their end: see [unpadded]. */
     private val unpadded: Boolean = false,
+    open: () -> Connection = { java.sql.DriverManager.getConnection("jdbc:duckdb:") },
 ) : AutoCloseable {
-    private val connection =
-        java.sql.DriverManager
-            .getConnection("jdbc:duckdb:")
-            .also { db -> db.createStatement().use { settings.forEach(it::execute) } }
+    private val connection = open().also { db -> db.createStatement().use { settings.forEach(it::execute) } }
 
     @Volatile
     private var running: Statement? = null
@@ -194,20 +192,23 @@ class DuckDbCombiner(
         val insert = "INSERT INTO ${quoted(name)} VALUES (${table.columns.joinToString { "?" }})"
         connection.prepareStatement(insert).use { st ->
             running = st
-            table.rows.forEach { row ->
-                row.forEachIndexed { i, v ->
-                    st.setObject(
-                        i + 1,
-                        when (v) {
-                            is BigDecimal -> v.written
-                            is String -> if (unpadded) unpadded(v) else v
-                            else -> v
-                        },
-                    )
+            // The driver keeps a batch until it is sent, and with it the copies of the texts that are made shorter.
+            table.rows.chunked(ROWS_AT_ONCE).forEach { rows ->
+                rows.forEach { row ->
+                    row.forEachIndexed { i, v ->
+                        st.setObject(
+                            i + 1,
+                            when (v) {
+                                is BigDecimal -> v.written
+                                is String -> if (unpadded) unpadded(v) else v
+                                else -> v
+                            },
+                        )
+                    }
+                    st.addBatch()
                 }
-                st.addBatch()
+                st.executeBatch()
             }
-            st.executeBatch()
         }
     }
 
@@ -235,5 +236,10 @@ class DuckDbCombiner(
 
     override fun close() {
         connection.close()
+    }
+
+    internal companion object {
+        /** So many rows of a table are open in the driver at the most. */
+        const val ROWS_AT_ONCE = 1000
     }
 }
