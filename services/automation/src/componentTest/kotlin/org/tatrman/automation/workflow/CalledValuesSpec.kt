@@ -98,7 +98,11 @@ class CalledValuesSpec :
             return ServicePerformers(
                 QueryCall(door, setOf("hero/erp"), staging, 100),
                 CallDefaults(),
-                DecideStep(Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE, typist = typist), staging, Duration.ofSeconds(60)),
+                DecideStep(
+                    Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE, typist = typist),
+                    staging,
+                    Duration.ofSeconds(60),
+                ),
                 ProcedureCall(door, routes),
             )
         }

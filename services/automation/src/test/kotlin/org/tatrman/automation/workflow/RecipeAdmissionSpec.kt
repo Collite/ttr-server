@@ -56,7 +56,15 @@ class RecipeAdmissionSpec :
             ServicePerformers(
                 QueryCall(door, emptySet(), staging, 100),
                 CallDefaults(),
-                if (decide) DecideStep(Decisions(door, 1000, 1_000_000, Long.MAX_VALUE), staging, Duration.ofSeconds(20)) else null,
+                if (decide) {
+                    DecideStep(
+                        Decisions(door, 1000, 1_000_000, Long.MAX_VALUE),
+                        staging,
+                        Duration.ofSeconds(20),
+                    )
+                } else {
+                    null
+                },
             )
 
         fun admit(

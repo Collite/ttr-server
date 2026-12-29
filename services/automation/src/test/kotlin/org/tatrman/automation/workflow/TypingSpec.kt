@@ -98,7 +98,7 @@ class TypingSpec :
             most: Int = 500,
             keep: Long = 1_000_000,
             held: Long = Long.MAX_VALUE,
-        ) = Decisions(door, 1000, keep, Long.MAX_VALUE, held, typist = Typist(gateway.client, atOnce, most, 3))
+        ) = Decisions(door, 1000, keep, held, typist = Typist(gateway.client, atOnce, most, 3))
 
         fun StandInGateway.decide(
             door: Door,
@@ -688,11 +688,11 @@ class TypingSpec :
             decided(Long.MAX_VALUE)
             sizes.single() shouldBeLessThan 1_000
             sizes.clear()
-            // Two answers, each with its 100,000 letters in the text and in the record: the second goes over.
-            shouldThrow<NotDecided> { decided(350_000) }
+            // Two answers, each with its 100,000 letters: the second goes over.
+            shouldThrow<NotDecided> { decided(150_000) }
             sizes shouldHaveSize 2
             val whole = sizes[1]
-            whole shouldBeGreaterThan 400_000
+            whole shouldBeGreaterThan 200_000
             decided(whole)
             val failed = shouldThrow<NotDecided> { decided(whole - 1) }
             failed.message shouldContain "reads more than one decision may hold in memory"

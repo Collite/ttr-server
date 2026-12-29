@@ -170,7 +170,11 @@ class LargeDecisionsSpec :
             val gate = gate()
             val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
             val inner =
-                StandIns(linkedMapOf("a" to read(), "pick" to lines), name = "inner", key = "wf_demo_inner_000000000000")
+                StandIns(
+                    linkedMapOf("a" to read(), "pick" to lines),
+                    name = "inner",
+                    key = "wf_demo_inner_000000000000",
+                )
             val outer =
                 StandIns(
                     linkedMapOf("before" to read(), "inner" to StandIns.DO, "after" to read()),
