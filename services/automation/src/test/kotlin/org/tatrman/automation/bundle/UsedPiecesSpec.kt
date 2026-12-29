@@ -87,13 +87,39 @@ class UsedPiecesSpec :
 
         val columns = "what its operations are asked with or answer is not what it was compiled with"
 
+        /** Every manifest of the current sample, by the name of its piece. */
+        fun Path.manifests(): Map<String, JsonObject> =
+            toFile()
+                .walk()
+                .filter { it.name == "manifest.json" }
+                .map { RecipeManifest.JSON.parseToJsonElement(it.readText()).jsonObject }
+                .associateBy { it.getValue("name").jsonPrimitive.content }
+
+        /** The pieces that name [used] in their `uses`, as the sample has it. */
+        fun callers(used: String): List<String> =
+            WorkflowBundles
+                .compiledNow()
+                .manifests()
+                .filterValues { m ->
+                    m.getValue("uses").jsonArray.any {
+                        it.jsonObject
+                            .getValue("name")
+                            .jsonPrimitive.content == used
+                    }
+                }.keys
+                .sorted()
+
         "every compiled bundle loads as it is" {
-            WorkflowBundles.load(WorkflowBundles.compiledNow()).pieces.size shouldBe 30
-            WorkflowBundles.load(WorkflowBundles.compiled()).pieces.size shouldBe 10
+            for (dir in listOf(WorkflowBundles.compiledNow(), WorkflowBundles.compiled())) {
+                val all = dir.manifests().keys
+                all shouldContain "release_blocked_order"
+                WorkflowBundles.load(dir).pieces.keys shouldBe all
+            }
         }
 
         "an operation that changed refuses the commit, with every workflow that calls it" {
-            val calling = listOf("release_blocked_order", "write_release")
+            val calling = callers("release_order_block")
+            calling shouldBe listOf("release_blocked_order", "write_release")
             for ((from, to) in listOf(
                 "\"erp.release_order_block\"" to "\"erp.another\"",
                 "2: refused \"no such block\"" to "2: done",
@@ -104,8 +130,10 @@ class UsedPiecesSpec :
                         calling.map { notTheOne(it, "operation release_order_block") }
                 }
             }
+            val reading = callers("read_order_block")
+            reading shouldContain "release_blocked_order"
             findings { it.change(operations, "query: order_block_type", "query: active_order_blocks") } shouldBe
-                listOf(notTheOne("release_blocked_order", "operation read_order_block"))
+                reading.map { notTheOne(it, "operation read_order_block") }
         }
 
         "an operation that the model does not have refuses the commit" {
@@ -127,6 +155,43 @@ class UsedPiecesSpec :
                         }
                 }
             }
+        }
+
+        "of two schemas with one name an operation is called by the one of its own package" {
+            fun Path.second() =
+                resolve("automation/second.ttrm").writeText(
+                    "package hartland.other\nmodel automation\n\n" +
+                        "def schema release_block_in { columns: [def column another { type: text }] }\n",
+                )
+            WorkflowBundles.load(WorkflowBundles.compiledNow().also { it.second() }).warnings.shouldBeEmpty()
+            findings {
+                it.second()
+                it.change(operations, "def column action_id { type: text }]", "def column action_id { type: int }]")
+            } shouldContain "bundle write_release: $columns"
+        }
+
+        "the value of a parameter is compared as the compiler writes it" {
+            // The line is `name, type, value`, with a tab between them and a backslash before these characters.
+            val line = "invoice_tolerance\ttext\ta\\=b\\,c\\|d"
+            val dir = WorkflowBundles.compiledNow()
+            dir.change(
+                operations,
+                "invoice_tolerance { type: { type: decimal, length: 12, precision: 2 }, value: 50.00 }",
+                "invoice_tolerance { type: text, value: \"a=b,c|d\" }",
+            )
+            dir.manifest("release_payment_block") { m ->
+                val recipe = m.getValue("recipe").jsonObject
+                val one =
+                    JsonObject(
+                        mapOf("name" to "invoice_tolerance", "type" to "text", "value" to "a=b,c|d")
+                            .mapValues { JsonPrimitive(it.value) },
+                    )
+                val values = JsonPrimitive(Fingerprints.sha256("ttrp-recipe-values/1\n$line\n"))
+                m +
+                    ("recipe" to JsonObject(recipe + ("parameters" to JsonArray(listOf(one))))) +
+                    ("fingerprints" to JsonObject(m.getValue("fingerprints").jsonObject + ("values" to values)))
+            }
+            WorkflowBundles.load(dir).pieces.keys shouldContain "release_payment_block"
         }
 
         "a list or an LLM call that changed refuses the commit" {
@@ -350,6 +415,10 @@ class UsedPiecesSpec :
                 .llmTexts
                 .getValue("typing")
                 .model shouldBe "typing-small"
+            findings {
+                it.second()
+                it.uses(recipe, "order_remark_types") { emptyList() }
+            } shouldBe listOf("bundle $recipe: its closed list order_remark_types does not stand in its uses")
             shouldThrow<BundleInvalidException> {
                 load(compared = false) { it.change(operations, "typing-small", "typing-medium") }
             }.diagnostics shouldBe

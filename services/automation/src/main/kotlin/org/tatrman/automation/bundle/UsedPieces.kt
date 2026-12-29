@@ -94,7 +94,8 @@ internal class UsedPieces(
                 .mapNotNull { it.shared }
                 .map { Named(CONTEXT, it.query, it.fingerprint) } +
             recipe.llmCalls.flatMap {
-                listOf(Named(LLM_CALL, it.llmCall.name, it.llmCall.fingerprint)) + lists(it.llmCall.name)
+                listOf(Named(LLM_CALL, it.llmCall.name, it.llmCall.fingerprint)) +
+                    lists(it.llmCall.name, it.llmCall.fingerprint)
             }
     }
 
@@ -103,10 +104,14 @@ internal class UsedPieces(
         return listOf(Named(LLM_CALL, call)) + lists(call)
     }
 
-    /** The lists that the LLM call [name] answers from. */
-    private fun lists(name: String): List<Named> =
-        automation.llmCalls
-            .singleOrNull { it.qname.name == name }
+    /** The lists that the LLM call [name] answers from; of several with that name, the one under [fingerprint]. */
+    private fun lists(
+        name: String,
+        fingerprint: String? = null,
+    ): List<Named> {
+        val calls = automation.llmCalls.filter { it.qname.name == name }
+        val call = calls.singleOrNull() ?: calls.firstOrNull { fingerprint != null && ofCall(it) == fingerprint }
+        return call
             ?.returns
             ?.fields
             ?.values
@@ -118,6 +123,7 @@ internal class UsedPieces(
                     LlmFieldClass.FreeText -> null
                 }
             }
+    }
 
     /** What is wrong with a used piece under [fingerprint], by what the commit has; null for nothing. */
     private fun ofCommit(
@@ -131,7 +137,7 @@ internal class UsedPieces(
                 CLOSED_LIST -> automation.closedLists.named(used.name).map(AutomationFingerprints::list)
                 TEMPLATE_LIST -> automation.templateLists.named(used.name).map(AutomationFingerprints::list)
                 PieceManifest.RECIPE, PieceManifest.WORKFLOW ->
-                    // One that the commit does not have is asked for at a run, and cannot have been approved.
+                    // One that the commit does not have is not served, and a run that needs it is refused for that.
                     listOf(
                         (pieces[used.name]?.takeIf { it.manifest.kind == used.kind } ?: return null)
                             .manifest.fingerprints.text,
