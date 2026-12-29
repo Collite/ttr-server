@@ -107,7 +107,7 @@ class ConfigLoadingSpec :
                     Team(
                         id = "automation",
                         costCenterPrefix = "automation/",
-                        budget = BudgetDef("automation-monthly", 20.0, "hard"),
+                        budget = BudgetDef("automation-monthly", 100.0, "hard"),
                         rateLimit = RateLimitDef("automation-rl", 300),
                     ),
                 )
