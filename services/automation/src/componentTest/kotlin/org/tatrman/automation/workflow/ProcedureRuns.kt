@@ -179,9 +179,9 @@ class ProcedureRuns : AutoCloseable {
     }
 }
 
-/** The run's result, once it has one. */
+/** The run's result, once it has one. The first decision of a process loads the database it is made in, which can take long. */
 fun BundleReplica.sealed(run: UUID): JsonObject {
-    val end = System.nanoTime() + Duration.ofSeconds(20).toNanos()
+    val end = System.nanoTime() + Duration.ofSeconds(60).toNanos()
     while (System.nanoTime() < end) {
         rig
             .rows("SELECT result::text FROM automation.runs WHERE id = ?", run) { it.getString(1) }

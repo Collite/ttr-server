@@ -446,6 +446,7 @@ class DecisionsSpec :
                                 .again(recipe, piece, first.kept(), AMPLE)!!
                         again.verdicts shouldBe first.verdicts
                         again.record.getValue("explain") shouldBe first.record.getValue("explain")
+                        again.record.containsKey("inputs") shouldBe false
                         door.asked.size shouldBe reads
                     }
                 }
@@ -489,8 +490,15 @@ class DecisionsSpec :
                 val first = decide(whole, "still_blocked", mapOf("block_id" to key)) { it.typed() }
                 val changed = piece.with(piece.body.copy(recipe = piece.recipe.typed()), null)
                 val again = Decisions(whole, 1000, 1_000_000).again("still_blocked", changed, first.kept(), TIME)!!
-                again.record.getValue("inputs") shouldBe first.record.getValue("inputs")
                 again.verdicts shouldBe first.verdicts
+                val (columns, rows) = RecordedDecision("still_blocked", changed, first.kept()).inputs!!.values.single()
+                val read =
+                    decide(
+                        PartsDoor(columns.map { it.name } to rows),
+                        "still_blocked",
+                        mapOf("block_id" to key),
+                    ) { it.typed() }
+                read.record.getValue("inputs") shouldBe first.record.getValue("inputs")
             }
         }
 

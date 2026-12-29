@@ -95,8 +95,8 @@ outside this repo could notice is in.
   `404 slot_unknown`, `409 preview_moved`, `422 trial_invalid`. `"slot": "main"`, until now refused, is what is served. More in the
   [reference](docs/reference/units/automation.md#a-trial-on-a-preview). **Update with all replicas stopped (`Recreate`)**: the migration
   V29 adds columns to the runs that every step reads; a replica of an older version does not read them and must not perform a step
-  of a trial. **Before going back to an older version**, let the trials that are under way end, and withdraw the stored ones: an older
-  version does not know trials.
+  of a trial. **Before going back to an older version**, let the runs that are under way end, and withdraw the stored trials, as the
+  [reference](docs/reference/units/automation.md#going-back-to-a-version-without-trials) says: an older version does not know trials.
 - **`automation`: a dry run passes over a user its deployment does not take.** Under a named identity without `user: gates_writes` it was
   `422 user_not_accepted`; it still is when the run is not dry.
 - **`automation`: the descriptor's `workflows` have each deployment's own properties**: `runAs`, `user`, `deadline`, `enabled`,
@@ -111,6 +111,9 @@ outside this repo could notice is in.
 - **`automation`: the loader checks a workflow's file against the forms the compiler writes, and its key against its content.** A
   commit with a workflow whose process file was written or changed by hand is refused with `422 bundle-invalid`. The forms are in the
   [reference](docs/reference/units/automation.md#the-forms-of-a-process-file).
+- **`automation`: a decision by a key no longer ends for want of memory because of rows that its record does not keep.** The rows it was
+  given are counted first, and only what is kept is written out. What a record keeps and says is as before. Asked why a candidate has its
+  route (`…/why`), the service no longer writes the kept rows out a second time.
 - **`worker-postgres`: a row write with parameters no longer costs the square of its rows.** Every row is translated by a call of
   its own, and each call carried the parameters of all rows. It now carries only those that the row names. The
   statements, the bound values, the transaction, the answer and the receipt are as before. Two measures of 3,000 rows with seven
