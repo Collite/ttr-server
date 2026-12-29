@@ -893,20 +893,37 @@ A person can try a workflow or a recipe of [their own preview](#who-refreshes-wh
 - **What is decided is the preview's; who may ask, and as whom the run reads, is the served bundle's.** The client, the grant, the
   deployment with its `run_as` and its deadline, and the identity all come from there, whatever the preview says of them. A
   workflow or a recipe without an enabled deployment in the served bundle cannot be tried: `404 workflow_unknown`.
-- **No approval is asked of a piece the preview changed or added.** A piece that is as it is served needs its approval as in every
-  run, and so does the deployment.
+- **No approval is asked of a piece the preview changed or added.** A piece that a workflow or a recipe of the served bundle uses
+  too, as it is there, needs its approval as in every run, and so does the deployment. A rule set or a context that is served, but
+  that nothing served uses, is asked for none when the preview begins to use it.
 - **The run stays with the bundle the preview had.** A later refresh of the preview does not change it. A caller that wants to try
   exactly what it looked at sends that bundle's id as `bundleId`, and gets `409 preview_moved` when the preview has another one.
 - **The result** has two more fields, `slot` and `bundleId`.
 - **Only that person reads it.** The result, by run id or by request id, the cancel and [why not](#why-not) are answered to the client that
   asked, with the person's own token in `X-Ttr-On-Behalf-Of` again. Without it, or with somebody else's, the answer is the `404` of
   a request nobody made; with a token that no longer verifies it is `401`, for a run that is not there too. For a run that is no
-  trial the header is not looked at. An operator reads the protocol and `why` as of every run.
+  trial the header does not matter. An operator reads the protocol and `why` as of every run.
 - **The request id** also belongs to the person: the same id from somebody else of the client is `409 request_id_conflict`.
   `slot` and `bundleId` are part of its content too.
 
-**Before going back to a version without trials**, let the trials that are under way end, and withdraw the stored trials: such a version
-does not know them.
+#### Going back to a version without trials
+
+Withdraw the stored trials first. Such a version does not know them, and would show each
+one to every caller of its client. Version 0.12.0 performs no workflow, no
+[recipe by itself](#a-single-recipe) and no [direct call](#a-direct-call): it can neither start one nor go on with one that is
+under way.
+
+1. Let nobody start a run, and let those under way end, trials included; one that takes long ends at its deadline, or when it is
+   [cancelled](#the-cancel):
+   `SELECT count(*) FROM automation.runs WHERE kind IN ('workflow', 'call', 'raw') AND sealed_at IS NULL` gives 0.
+2. Stop all replicas, and ask for the count again. If it is not 0, start them again and go back to 1.
+3. In the service's own database run
+   `UPDATE automation.runs SET client = 'withdrawn ' || id || ' ' || client WHERE slot IS NOT NULL`.
+4. Start the older version.
+
+The runs and their protocols stay, but no client finds them again, also after a later update. The statement can be run again after
+the next one. If step 3 was forgotten, it can be run while the older version is up; until then the trials are visible to every
+caller of their client.
 
 ### Why not
 
