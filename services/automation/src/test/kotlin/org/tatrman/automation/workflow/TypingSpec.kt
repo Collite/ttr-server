@@ -385,7 +385,10 @@ class TypingSpec :
                 fun decided(keep: Long) =
                     decisions(gateway, door(listOf(1L, "p\u0159ije\u010f \"brzy\"\u0000")), keep = keep)
                         .decide(ask(compiled, 1, Duration.ofSeconds(120)))
-                val whole = decided(1_000_000).record
+                val all = decided(1_000_000)
+                val whole = all.record
+                // No database keeps this character in a JSON value.
+                for (kept in listOf(whole, all.decision())) "$kept" shouldNotContain "\\u0000"
                 for (part in listOf("llmCalls", "inputs")) {
                     val bytes =
                         whole
