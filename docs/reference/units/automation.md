@@ -778,7 +778,8 @@ A decision holds all its rows in memory, so each replica makes one large decisio
   each: `the decision of the recipe … in the run … waits for the large one of the recipe … in the run …; … wait(s)`. A run without this
   line, whose `decide` has not ended, does not wait for the place. A waiting step takes no thread, and its own time has not begun; the run's
   time goes on. The waiting ones get the place in the order in which they first asked. A cancel ends such a run at its next offer, about
-  seven seconds later.
+  seven seconds later. With several replicas, a free one takes a decision that a busy one gave back only after 5 to 20 seconds, because
+  the busy one often takes it again first and gives it back once more.
 - **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come.
   A number or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more.
   What an LLM was asked and has answered counts as well. A decision over that fails and is not tried again, and the message names the

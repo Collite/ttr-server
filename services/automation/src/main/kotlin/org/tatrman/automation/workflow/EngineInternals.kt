@@ -134,11 +134,15 @@ internal class EngineInternals(
      * The exception that hands the job back is not enough: [hold] has renewed the lock, by which the engine takes the job
      * for another's and leaves it locked until the lock lapses. That is also what is left when the database is away. It is
      * freed together with the time from which it is due: one that is due at once would be taken again at once.
+     *
+     * Not while an earlier entry into the same step still works here: the lock is that one's, and without it another
+     * replica would begin the step beside it.
      */
     override fun waits(
         job: String,
         pause: Duration,
     ) {
+        if (inFlight.containsKey(job)) return
         quietly(job, "freed") { c ->
             c.exec(
                 "UPDATE act_ru_job SET lock_owner_ = NULL, lock_exp_time_ = NULL, duedate_ = ? " +
