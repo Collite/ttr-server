@@ -74,7 +74,7 @@ class VerdictTableStepsSpec :
             val door = VerdictRuns(parts) { checkNotNull(replica.bundles.served) }
             val staging = LocalStagingStore(Files.createTempDirectory("verdict-table"))
             val table = VerdictTable(door, ds, routes, CEILING)
-            val decide = DecideStep(Decisions(door, CEILING, 4_000_000), staging, longest, table)
+            val decide = DecideStep(Decisions(door, CEILING, 4_000_000, Long.MAX_VALUE), staging, longest, table)
             val performers = ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
             try {
                 BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers, smallBytes = smallBytes).use {

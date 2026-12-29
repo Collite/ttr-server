@@ -101,7 +101,11 @@ class TrialModelSpec :
             ServicePerformers(
                 QueryCall(door, emptySet(), staging, 100),
                 CallDefaults(),
-                DecideStep(Decisions(door, 1000, 1_000_000, typist = typist), staging, Duration.ofSeconds(20)),
+                DecideStep(
+                    Decisions(door, 1000, 1_000_000, Long.MAX_VALUE, typist = typist),
+                    staging,
+                    Duration.ofSeconds(20),
+                ),
             )
 
         /** Everything is approved but the calls with one of the [unapproved] fingerprints. */

@@ -60,7 +60,7 @@ class DecideStepsSpec :
             door: PartsDoor,
             store: StagingStore = staging,
         ): Performers {
-            val decide = DecideStep(Decisions(door, 1_000, 1_000_000), store, Duration.ofSeconds(60))
+            val decide = DecideStep(Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE), store, Duration.ofSeconds(60))
             return ServicePerformers(QueryCall(door, emptySet(), store, 100), CallDefaults(), decide)
         }
 
@@ -238,7 +238,7 @@ class DecideStepsSpec :
                     WhyNot(
                         b.rig.db,
                         b.bundles::bundle,
-                        Decisions(door, 1_000, 1_000_000),
+                        Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE),
                         Duration.ofSeconds(20),
                         staging,
                         KeptRows { null },

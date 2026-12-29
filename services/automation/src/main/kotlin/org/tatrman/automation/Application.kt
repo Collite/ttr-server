@@ -288,7 +288,7 @@ fun Application.module(
             door,
             automation.query.maxLimit,
             automation.staging.maxOutputBytes,
-            Runtime.getRuntime().maxMemory() / 100 * automation.workflow.maxHeldShare,
+            automation.workflow.maxHeldBytes(Runtime.getRuntime().maxMemory()),
             typist = typist,
         )
     val performers =

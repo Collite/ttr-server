@@ -206,7 +206,7 @@ class CallsSpec :
                 val piece = bundle.pieces.getValue(workflow)
                 val decide =
                     DecideStep(
-                        Decisions(NoDoor, 1, 1, typist = typist),
+                        Decisions(NoDoor, 1, 1, Long.MAX_VALUE, typist = typist),
                         NO_STAGING,
                         Duration.ofSeconds(1),
                         table,

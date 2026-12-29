@@ -110,7 +110,7 @@ class Decisions(
     /** The size up to which the rows a decision was given are kept with it. */
     private val maxRecordBytes: Long,
     /** What the parts of one decision may hold in the heap, in bytes. */
-    private val maxHeldBytes: Long = Long.MAX_VALUE,
+    private val maxHeldBytes: Long,
     /** The clock that a decision's time is measured by, in nanoseconds. */
     private val now: () -> Long = System::nanoTime,
     /**
@@ -129,12 +129,13 @@ class Decisions(
     /**
      * [large]: it may be, and reads its parts one after the other, each when the message of the one before has gone. The
      * messages of several, beside the rows, are more than the heap is sure to hold. [sized] is told what it holds in the
-     * heap, as soon as its parts have come, again after an LLM's answers, and when it is stopped because that is too much.
+     * heap: all of it as soon as its parts have come, and otherwise, on every way out, what it held by then. What an LLM
+     * answers is told only when the decision is stopped because it holds too much.
      */
     fun decide(
         ask: DecisionAsk,
         large: Boolean = false,
-        sized: (bytes: Long) -> Unit = {},
+        sized: (bytes: Long, all: Boolean) -> Unit = { _, _ -> },
     ): Decided = settled(Evaluation(ask, if (large) 1 else READS, sized)) { run() }
 
     /**
@@ -167,7 +168,7 @@ class Decisions(
         } catch (e: ValueException) {
             throw evaluation.failed(e)
         } catch (e: TooMuchHeld) {
-            evaluation.sized(e.bytes)
+            evaluation.tell(e.bytes, all = false)
             throw evaluation.failed(evaluation.tooMuch(e))
         } catch (_: TimeoutCancellationException) {
             throw evaluation.failed(evaluation.late())
@@ -177,12 +178,14 @@ class Decisions(
             throw evaluation.broken(e)
         } catch (e: IllegalStateException) {
             throw evaluation.broken(e)
+        } finally {
+            evaluation.ended()
         }
 
     private inner class Evaluation(
         private val ask: DecisionAsk,
         private val readsAtOnce: Int = READS,
-        val sized: (Long) -> Unit = {},
+        private val sized: (Long, Boolean) -> Unit = { _, _ -> },
     ) {
         private val recipe = ask.recipe.recipe
         private val island: DecisionIsland = checkNotNull(ask.recipe.decision) { "the recipe has no rule set" }
@@ -191,6 +194,21 @@ class Decisions(
 
         /** Of all parts together, and of what an LLM was asked and has answered. */
         private val held = HeldRows(maxHeldBytes)
+
+        private var told = false
+
+        fun tell(
+            bytes: Long,
+            all: Boolean,
+        ) {
+            told = true
+            sized(bytes, all)
+        }
+
+        /** Refused, out of time or out of memory before all its parts had come, it has read what it has read. */
+        fun ended() {
+            if (!told) tell(held.bytes, all = false)
+        }
 
         /** What an LLM was asked; null when nothing was. */
         private var typing: Typist.Session? = null
@@ -242,7 +260,7 @@ class Decisions(
         fun run(): Decided {
             bind()
             val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
-            sized(held.bytes)
+            tell(held.bytes, all = true)
             return decided(parts, keep = true)
         }
 
@@ -380,7 +398,7 @@ class Decisions(
                     ) { Duration.ofNanos(end - now()) }
                     .also { typing = it }
             return try {
-                runBlocking { session.type(asks) }.also { sized(held.bytes) }
+                runBlocking { session.type(asks) }
             } catch (e: LlmFailure) {
                 cause = e.message
                 if (over()) throw late()

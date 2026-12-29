@@ -107,6 +107,15 @@ class ReadsChannelSpec :
             ports.getValue("read") shouldNotBe ports.getValue("procedure")
         }
 
+        "both connections are closed with the door" {
+            val opened = opened(server.port)
+            opened.use { it.door.read(read) }
+            shouldThrow<AutomationException> { opened.door.read(read) }
+            shouldThrow<DoorWriteFailure> { opened.door.write(write) }
+            ports.getValue("read") shouldHaveSize 1
+            ports.containsKey("write") shouldBe false
+        }
+
         "the reads' connection breaks, and a call that had arrived comes back with its answer" {
             listOf("read", "procedure").forEach {
                 under[it] = CompletableDeferred()
