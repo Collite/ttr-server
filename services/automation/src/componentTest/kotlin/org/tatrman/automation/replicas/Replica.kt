@@ -3,6 +3,7 @@ package org.tatrman.automation.replicas
 
 import com.typesafe.config.ConfigFactory
 import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.OwnTemporaryFiles
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.serve
 import org.tatrman.automation.workflow.EveryClient
@@ -65,6 +66,7 @@ class Replica(
         process =
             ProcessBuilder(
                 File(System.getProperty("java.home"), "bin/java").path,
+                OwnTemporaryFiles.option,
                 "-Xmx512m",
                 "--add-opens=java.base/java.nio=ALL-UNNAMED",
                 "-cp",

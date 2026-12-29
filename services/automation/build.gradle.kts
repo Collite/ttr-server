@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import javax.inject.Inject
 import org.apache.tools.ant.taskdefs.condition.Os
 
 plugins {
@@ -37,6 +38,36 @@ tasks.processResources {
             .get()
     inputs.property("fingerprintLibrary", version)
     filesMatching("fingerprints.properties") { expand("version" to version) }
+}
+
+/** Where a test task's own processes put their temporary files. The place is no input: the cache holds for every checkout. */
+class TemporaryFiles(
+    @get:Internal val folder: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments() = listOf("-Djava.io.tmpdir=$folder")
+}
+
+interface FilesOfTask {
+    @get:Inject
+    val files: FileSystemOperations
+}
+
+// The specs copy bundles, make Git repositories and unpack DuckDB's library, hundreds of megabytes in a run. So that they do
+// not pile up in the system's temporary folder, each task has its own under `build/`, emptied before each run.
+tasks.withType<Test>().configureEach {
+    val folder =
+        layout.buildDirectory
+            .dir("tmp/$name/files")
+            .get()
+            .asFile
+    val task = objects.newInstance<FilesOfTask>()
+    jvmArgumentProviders.add(TemporaryFiles(folder))
+    // A folder there that is no repository must not find this checkout's.
+    environment("GIT_CEILING_DIRECTORIES", listOf(folder, folder.parentFile).joinToString(File.pathSeparator))
+    doFirst {
+        task.files.delete { delete(folder) }
+        folder.mkdirs()
+    }
 }
 
 tasks.test {

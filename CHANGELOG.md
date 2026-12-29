@@ -30,7 +30,8 @@ outside this repo could notice is in.
   percent of it (`jvm.maxRamPercentage`), the C library uses two arenas (`jvm.mallocArenas`), and the request is 448Mi instead of 384Mi.
   Before, the heap was a quarter of the limit, by Java's own default. **An estate that sets its own memory limit for `automation` keeps
   it, and the heap gets 40 percent of that one:** take the new limit too, or measure values of your own and set the
-  share with the limit. An own request stays as well; 448Mi is what the service holds at rest.
+  share with the limit. An own request stays as well; 448Mi is a little more than the service holds at
+  rest. A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
   pod's memory limit, and the number of the C library's arenas. A chart that sets neither renders as before, and an own

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import org.tatrman.automation.OwnTemporaryFiles
 import org.tatrman.automation.byLackOfMemory
 import io.grpc.Status
 import io.kotest.assertions.throwables.shouldThrow
@@ -70,6 +71,7 @@ class OutOfMemorySpec :
             val process =
                 ProcessBuilder(
                     File(System.getProperty("java.home"), "bin/java").path,
+                    OwnTemporaryFiles.option,
                     "-Xmx96m",
                     "-XX:+UseSerialGC",
                     "-cp",
