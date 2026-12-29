@@ -288,6 +288,9 @@ class CallStepsSpec :
             }
             val refusing =
                 object : Performers by ValuePerformers {
+                    // The write also answers a set, and without a row in it. What became of the write is no part of that.
+                    override val sets = LocalStagingStore(Files.createTempDirectory("refused-write"))
+
                     override fun within(bundle: Bundle) = this
 
                     override fun of(kind: String) =

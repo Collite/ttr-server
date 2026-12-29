@@ -554,6 +554,37 @@ class CalledValuesSpec :
             }
         }
 
+        "what became of a write is read as the caller gets it, also when the write is one that answers a set" {
+            val said = "the block is already released"
+            manifest(
+                "write_release",
+                "\"set\": false\n        },\n        \"timeout\"" to
+                    "\"set\": true\n        },\n        \"timeout\"",
+            )
+            for (field in listOf("reason", "refusedBy")) {
+                if (field != "reason") manifest("write_release", "release.reason" to "release.$field")
+                val refused = if (field == "reason") said else "target"
+                for ((code, dry, became) in listOf(
+                    Triple(0, false, "done_confirmed" to null),
+                    Triple(1, false, "refused" to refused),
+                    Triple(0, true, "skipped" to null),
+                )) {
+                    WorkflowRig.reset()
+                    served(WholeDoor(code = code) { error("nothing is queried") }) { b ->
+                        val run = b.ask("write_release", """{"block": 7}""", """, "dryRun": $dry""")
+                        val result = b.result(run)
+                        withClue("$field, $became: $result") {
+                            result.getValue("returned") shouldBe
+                                buildJsonObject {
+                                    put("effect", became.first)
+                                    put("reason", became.second)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+
         "the pause and a cancel inside keep their kind, with the path of the step they held" {
             val stops =
                 mapOf<String, (BundleReplica, UUID) -> Unit>(
@@ -727,10 +758,12 @@ class CalledValuesSpec :
 /** The service's door with everything behind it: rows for the queries, a recipe's parts, and a procedure that says 0. */
 private class WholeDoor(
     private val parts: PartsDoor = PartsDoor(),
+    /** What the procedure returns. */
+    code: Int = 0,
     private val rows: (DoorQuery) -> List<List<Any?>>,
 ) : Door {
     val queries = CopyOnWriteArrayList<DoorQuery>()
-    val calls = StandInDoor("action_id").apply { script(Meets.Answer(CallOutcome.Returned(0, emptyMap()))) }
+    val calls = StandInDoor("action_id").apply { script(Meets.Answer(CallOutcome.Returned(code, emptyMap()))) }
 
     override suspend fun read(read: DoorRead) = parts.read(read)
 

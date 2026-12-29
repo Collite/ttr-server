@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.JsonNull
@@ -61,11 +62,12 @@ class PlaceSpec :
         fun staged(
             type: String,
             vararg values: Any?,
+            column: String = "block_type",
         ): Pair<StagingStore, JsonObject> {
             val store = LocalStagingStore(Files.createTempDirectory("place"))
             val table =
                 Table(
-                    listOf(ManifestColumn("remark", "text"), ManifestColumn("block_type", type)),
+                    listOf(ManifestColumn("remark", "text"), ManifestColumn(column, type)),
                     values.map { listOf("r", it) },
                 )
             val bytes = ArrowTables.encode(table)
@@ -139,6 +141,35 @@ class PlaceSpec :
             val piece = WorkflowBundles.load(dir).pieces.getValue("words_passed")
             for (own in listOf("effect", "refusedBy", "reason")) Reference(piece, "block.$own").ofSet shouldBe false
             Reference(piece, "block.block_type").ofSet shouldBe true
+        }
+
+        "a column of a set that is read may have any name, also one that the service itself uses" {
+            val manifest = WorkflowBundles.manifest("words_passed")
+            val names =
+                listOf(
+                    "effect",
+                    "refusedBy",
+                    "reason",
+                    "ref",
+                    "rows",
+                    "bytes",
+                    "sha256",
+                    "set",
+                    "key",
+                    "state",
+                    "output",
+                    "request",
+                )
+            for (name in names) {
+                val dir = WorkflowBundles.compiledNow()
+                dir.resolve(manifest).let { it.writeText(it.readText().replace("block_type", name)) }
+                val of = Reference(WorkflowBundles.load(dir).pieces.getValue("words_passed"), "block.$name")
+                withClue(name) {
+                    Triple(of.ofSet, of.type, of.path) shouldBe Triple(true, ValueType.TEXT, "block")
+                    val (store, set) = staged("text", "stock", column = name)
+                    StagedSets.one(store, set, of, of.text, "block") { false } shouldBe JsonPrimitive("stock")
+                }
+            }
         }
 
         "a stored set that cannot be read as one is a failure at once: another try reads the same" {
