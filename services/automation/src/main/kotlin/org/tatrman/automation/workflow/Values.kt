@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.byLackOfMemory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -305,13 +306,15 @@ internal object Expressions {
     fun evaluate(
         expression: String,
         inputs: Map<String, BoundValue>,
+        settings: List<String> = DuckDb.CLOSED,
     ): JsonElement =
         DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD).use { c ->
-            c.createStatement().use { st -> DuckDb.CLOSED.forEach(st::execute) }
+            c.createStatement().use { st -> settings.forEach(st::execute) }
             val answer =
                 try {
                     JdbcTables.query(c, "SELECT $expression", inputs)
                 } catch (e: SQLException) {
+                    if (e.byLackOfMemory()) throw e
                     // Behind an empty line the database repeats the statement.
                     throw ValueException(e.message.orEmpty().substringBefore("\n\n"), FailureCode.OWN)
                 }

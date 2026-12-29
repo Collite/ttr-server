@@ -214,6 +214,7 @@ class BundleReplica(
     /** The Changes there are; without them this replica has no previews. */
     changes: Changes? = null,
     callers: CallerVerifier = NO_REALM,
+    smallBytes: Long = WorkflowConfig(name).smallBytes,
     /** False to serve a commit that is not taken in, as one that was stored before. */
     compared: Boolean = true,
     admissionOf: (Bundles) -> Admission = { EveryClient(ServedWorkflows(it, performers)) },
@@ -241,7 +242,7 @@ class BundleReplica(
     val rig =
         WorkflowRig(
             ServedWorkflows(bundles, performers),
-            WorkflowConfig(name),
+            WorkflowConfig(name, smallBytes = smallBytes),
             admission = admissionOf(bundles),
             callers = callers,
         ).also { engine = it.engine }

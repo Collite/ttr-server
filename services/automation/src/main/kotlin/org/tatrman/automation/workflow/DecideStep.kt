@@ -136,7 +136,7 @@ class DecideStep(
                     asOf,
                     time,
                 )
-            answer(place, step, call, ask, decisions.decide(ask))
+            answer(place, step, call, ask, decisions.decide(ask, call.large, call.sized))
         } catch (e: ValueException) {
             StepAnswer.Failed(checkNotNull(e.message), e.code)
         } catch (e: NotDecided) {

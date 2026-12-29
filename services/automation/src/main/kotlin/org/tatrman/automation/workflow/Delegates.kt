@@ -45,15 +45,32 @@ internal class TtrStep(
     private val workflows: Workflows,
     private val journal: Journal,
     private val internals: EngineInternals,
+    private val place: LargePlace,
 ) : JavaDelegate {
     override fun execute(execution: DelegateExecution) {
         val name = execution.currentActivityId
         val process = processOf(execution)
         val run = runOf(execution)
         val step = checkNotNull(workflows.step(run, process, name)) { "process $process has no step $name" }
+        val job = Context.getCommandContext().currentJob?.id
         val answer =
-            internals.hold(Context.getCommandContext().currentJob?.id) {
-                perform(run, pathOf(execution, name), step, execution.processInstanceId)
+            internals.hold(job) {
+                // Before the entry: a step that waits for its turn has no row, and none of its time is used.
+                val path = pathOf(execution, name)
+                val turn =
+                    step.evaluates?.let {
+                        // A run that has ended meanwhile is told so now, and not when its turn comes.
+                        place.enter(
+                            checkNotNull(job) { "a decision without a job" },
+                            run,
+                            it,
+                        ) { journal.isOver(run, path) }
+                    }
+                try {
+                    perform(run, path, step, execution.processInstanceId, turn)
+                } finally {
+                    turn?.end()
+                }
             }
                 ?: throw OptimisticLockingException(
                     "another entry into the step $name of the run $run sent last, and ends it",
@@ -71,15 +88,24 @@ internal class TtrStep(
         path: String,
         step: Step,
         instance: String,
+        turn: LargePlace.Turn?,
     ): Entry.Answered? =
         when (val entry = journal.enter(run, path, step, instance)) {
             is Entry.Answered -> entry
             is Entry.Perform -> {
+                // What was over stays over, so this is never seen; without it a large one could go beside another.
+                check(turn?.over != true) { "the step $path was over, and is to be performed" }
                 var sends: Journal.EntrySends? = null
                 var came = false
                 try {
                     val call =
-                        StepCall(run, path, entry.attempt) { key ->
+                        StepCall(
+                            run,
+                            path,
+                            entry.attempt,
+                            turn?.large == true,
+                            { bytes -> turn?.sized(bytes) },
+                        ) { key ->
                             journal.sends(run, path, step, key).also { sends = it }
                         }
                     val answer = step.perform(call)

@@ -43,13 +43,15 @@ class WorkflowEngine(
 
     // One thread renews every lock; it must be free again before they lapse.
     private val locks = pool(db, "engine-locks", 2, sessionSql, config.lockRenew)
-    private val internals = EngineInternals(locks, config.replica, config.lockTime, config.lockRenew)
+    private val internals =
+        EngineInternals(locks, config.replica, config.lockTime, config.lockRenew) { executor.jobWasAdded() }
+    private val place: LargePlace = LargePlace(internals, config.smallBytes)
     private val sealing = Sealing(service, EngineInternals::starting)
     private val calledRows = CalledRows(service, config.replica, EngineInternals::starting)
     private val drained = AtomicBoolean()
 
     private val executor =
-        DrainingJobExecutor().apply {
+        DrainingJobExecutor { place.left(it) }.apply {
             corePoolSize = config.threads
             maxPoolSize = config.threads
             queueSize = 3
@@ -86,7 +88,7 @@ class WorkflowEngine(
             isJobExecutorActivate = false
             beans =
                 mapOf<Any, Any>(
-                    "ttrStep" to TtrStep(workflows, Journal(service, config.replica, pause), internals),
+                    "ttrStep" to TtrStep(workflows, Journal(service, config.replica, pause), internals, place),
                     "ttrRuns" to TtrRuns(workflows, sealing, calledRows),
                     "ttrRound" to TtrRound(sealing, calledRows),
                 )
@@ -104,6 +106,7 @@ class WorkflowEngine(
 
     /** Deploys what is served, takes over what a dead process of the same name left locked, and begins to work. */
     fun start() {
+        HandBacks.keepOutOfTheLog()
         workflows.all().forEach(::deploy)
         val released = internals.releaseOwnLocks()
         internals.start()

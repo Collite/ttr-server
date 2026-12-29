@@ -5,6 +5,8 @@ import org.tatrman.automation.llm.LlmGateway
 import org.tatrman.automation.runner.CONNECTION_UNMAPPED
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
 import org.tatrman.automation.runner.MESSAGE_TOO_LARGE
+import org.tatrman.automation.runner.NO_MEMORY_FOR_ANSWER
+import org.tatrman.automation.runner.OUT_OF_MEMORY as OUT_OF_MEMORY_CODE
 
 /**
  * Whose text a failure has. Every failure says it: a text from outside has a code, and only a text that this service made of
@@ -76,6 +78,7 @@ object FailureTexts {
             "CANCELLED" to "the call was broken off",
             "RESOURCE_EXHAUSTED" to "the query service has no capacity left, or the answer is too large",
             MESSAGE_TOO_LARGE to "the request or its answer is larger than the services take in one message",
+            OUT_OF_MEMORY_CODE to NO_MEMORY_FOR_ANSWER,
             LlmGateway.UNREACHABLE to "the LLM gateway gave no answer",
             LlmGateway.BUSY to "the LLM gateway has no capacity left",
             LlmGateway.REFUSED to "the LLM gateway refused the call",

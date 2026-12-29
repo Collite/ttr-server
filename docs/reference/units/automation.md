@@ -306,8 +306,8 @@ the late answer says that the write was done.
 as much. The message is `the service ran out of memory while it performed the step`, and the run ends by that step. The same holds for a
 `return`. A write that was
 sent and not answered is `done_not_confirmed`; one that never left has no entry in `effects`. A step that already had its end, and a run
-that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again when its lock has
-run out.
+that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again
+when its lock has run out. In rare cases the database's own driver ends the process instead; the runs go on after its restart.
 
 The service's own periodic work goes on after any error: the renewal of locks, the look for due deadlines, the upkeep, the poll of
 the repository and the eviction of previews report a failed pass, and the next one comes. The engine's one thread that takes up jobs
@@ -372,6 +372,7 @@ service is updated to it is told as `step-broken`.
 | `no_procedure_worker` | no worker that can do this is ready |
 | `no_stateful_worker_available` | no worker that can do this is ready |
 | `no_worker_for_connection` | no worker that can do this is ready |
+| `out-of-memory` | this service had no memory left for the answer |
 | `parameter_in_string_literal` | a parameter stands inside a quoted text of the statement |
 | `parameter_unbound` | a parameter of the statement has no value |
 | `parameter_unknown` | the statement has a parameter that was not given |
@@ -741,7 +742,7 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
 - **What is kept.** A row per verdict: with `verdicts.sink: door`, the default, in the model's verdict table, and with `direct` in
   `automation.verdict_rows`. The service never removes the rows of a run. The protocol has the reads, each
   with its statement's file and checksum and what it was given, the parameters, and why each row of the table fired. For a key it has also why the others did not, and the rows that
-  were read. Rows larger than `staging.maxOutputBytes` are not kept; the protocol then has their size.
+  were read. Rows larger than `staging.maxOutputBytes`, or with more than 500,000 values, are not kept; the protocol then has both counts.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
 
 #### What an LLM is asked
@@ -786,6 +787,34 @@ refused with every setting.
   **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
 - **Entered again.** A step that is entered again before it ended asks again, and may get other answers. What is decided is what
   its last entry read.
+
+### Large decisions
+
+A decision holds all its rows in memory, so each replica makes one large decision at a time.
+
+- **What is large.** A `decide` whose parts hold more than `decide.smallBytes` together in the heap. The size is known only after the reads,
+  so the service goes by the last time: the same recipe, unchanged and in an unchanged model, with a key or without one. One that this
+  process has not made yet counts as large. A small one is made beside any other.
+- **How long it has the place.** From before its first read until its verdicts are written and the step has its end. One that turns out
+  small gives the place back after its reads. A large one that [asks an LLM](#what-an-llm-is-asked) keeps it while it waits for the answers,
+  up to the step's own time of 120 seconds by default, and the other large ones wait as long.
+- **How it reads.** One that has the place reads its parts one after the other, so that at most one message lies beside the rows. One known
+  as small reads up to four at once.
+- **What a waiting run looks like.** It is `running`, and neither its `effects` nor its protocol has the step yet. The log says once for
+  each: `the decision of the recipe … in the run … waits for the large one of the recipe … in the run …; … wait(s)`. A run without this
+  line, whose `decide` has not ended, does not wait for the place. A waiting step takes no thread, and its own time has not begun; the run's
+  time goes on. The waiting ones get the place in the order in which they first asked. A cancel ends such a run at its next offer, about
+  seven seconds later. With several replicas, a free one takes a decision that a busy one gave back only after 5 to 20 seconds, because
+  the busy one often takes it again first and gives it back once more.
+- **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come.
+  A number or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more.
+  What an LLM was asked and has answered counts as well. A decision over that fails and is not tried again, and the message names the
+  recipe, what it held and the most: read fewer columns or rows, or give the service more memory.
+- **One under that bound can still run out of its time.** In our runs a decision that held 334 MB took 35 to 45 seconds alone. Beside
+  nine small ones without a pause it was not made in 100 seconds. The step then fails with its own words, and the small ones are made.
+- **What is not bounded:** the `call`s of queries. Each may hold an answer up to the [message limit](#the-size-of-a-message), and several of
+  them at once can fill the memory. Their reads and those of a `decide` have a connection to `query` of their own, so that they do not break
+  a procedure call or a write of verdicts that is under way.
 
 ### The verdict table
 
@@ -1005,7 +1034,8 @@ decision that was made, and not one on the data of today.
 | `404 step_unknown` | the run has no decision at this path |
 | `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer. The role is asked first; a run that has not ended does not expire |
-| `409 inputs_not_kept` | the rows were not kept: the decision had no key or one without a value, or they were larger than `staging.maxOutputBytes` |
+| `503 why_busy` | the replica answers another such question at this moment; `Retry-After` says when to ask again |
+| `409 inputs_not_kept` | the rows were not kept: the decision had no key or one without a value, or they were larger than `staging.maxOutputBytes` or more than 500,000 values |
 
 ### What a run was performed from
 
@@ -1260,6 +1290,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
+| `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
+| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `AUTOMATION_LLM_GATEWAY_URL` (`llm.gatewayUrl`) | unset | The LLM gateway that [recipes ask](#what-an-llm-is-asked). Unset: a workflow or a recipe that asks an LLM is refused. With it the next two are required, or the service does not start. |
 | `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |
 | `AUTOMATION_LLM_COMPLETIONS_PATH` (`llm.completionsPath`) | `/v1/chat/completions` | The path of the gateway's chat completions. |

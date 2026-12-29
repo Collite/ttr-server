@@ -20,6 +20,7 @@ import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.SQLException
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
@@ -28,6 +29,7 @@ import javax.sql.DataSource
 class LockRenewalSpec :
     StringSpec({
         val renewals = AtomicInteger()
+        val statements = CopyOnWriteArrayList<String>()
         var ours = 1
         // What the next renewal throws, once.
         val broken = AtomicReference<Throwable?>()
@@ -39,7 +41,11 @@ class LockRenewalSpec :
                 broken.getAndSet(null)?.let { throw it }
                 ours
             }
-            val connection = mockk<Connection>(relaxed = true) { every { prepareStatement(any()) } returns statement }
+            val connection =
+                mockk<Connection>(relaxed = true) {
+                    every { prepareStatement(any()) } answers
+                        { statement.also { statements += firstArg<String>() } }
+                }
             val locks = mockk<DataSource> { every { this@mockk.connection } returns connection }
             EngineInternals(locks, "replica-0", Duration.ofSeconds(30), Duration.ofMillis(20)).use {
                 it.start()
@@ -60,6 +66,22 @@ class LockRenewalSpec :
                 val after = renewals.get()
                 Thread.sleep(200)
                 renewals.get() shouldBe after
+            }
+        }
+
+        "a job that goes back is not freed while an earlier entry into its step still works under the lock" {
+            ours = 1
+            statements.clear()
+
+            fun freed() = statements.count { "lock_owner_ = NULL" in it }
+            internals {
+                it.hold("job") {
+                    it.hold("job") {}
+                    it.waits("job", Duration.ofSeconds(5))
+                    freed() shouldBe 0
+                }
+                it.waits("job", Duration.ofSeconds(5))
+                freed() shouldBe 1
             }
         }
 

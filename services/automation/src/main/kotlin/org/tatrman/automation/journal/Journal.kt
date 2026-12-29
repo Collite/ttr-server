@@ -128,6 +128,28 @@ class Journal(
             }
         }
 
+    /**
+     * Whether [enter] would perform nothing for a step that only reads: its run has its end or has to end, or the step has
+     * one. None of these is ever taken back. Without a lock, for one that only asks.
+     */
+    fun isOver(
+        run: UUID,
+        path: String,
+    ): Boolean =
+        db.readCommitted { c ->
+            c
+                .query(
+                    "SELECT r.sealed_at IS NOT NULL OR r.cancel_requested_at IS NOT NULL " +
+                        "OR coalesce(clock_timestamp() > r.deadline, false) " +
+                        "OR EXISTS (SELECT 1 FROM automation.effects e " +
+                        "WHERE e.run_id = r.id AND e.step_path = ? AND e.state <> 'started') " +
+                        "FROM automation.runs r WHERE r.id = ?",
+                    path,
+                    run,
+                ) { it.getBoolean(1) }
+                .single()
+        }
+
     /** The answer of a step that has its end. */
     private fun Row.answered() = Entry.Answered(outcome ?: OUTCOME_FAILED, output)
 
