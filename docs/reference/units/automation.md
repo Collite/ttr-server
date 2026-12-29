@@ -1089,6 +1089,8 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | `binding` is not 1 | the agreement between the process file and this service |
 | the processes of the file are not those the manifest names | the process of the workflow, and one per loop |
 | the steps and the file do not agree | a step without a name, twice or of an unknown kind; a step without its activity or with one of another kind, a loop without its closing task, a `return` or `fail` without its end event; an activity that is no step, a waiting task that belongs to no asynchronous call, any other kind of task |
+| a piece that the manifest names does not stand in its `uses`, or stands there with several fingerprints | see [the pieces a manifest uses](#the-pieces-a-manifest-uses) |
+| a used piece, a parameter, or what an operation is asked with or answers is not the one the piece was compiled with, or is not in the model | the same |
 | two clients with one `keycloak_client`, or two deployments of one name | also in two worlds |
 | a deployment's `deadline` is not above zero | or in a unit the service does not know |
 | a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |
@@ -1103,6 +1105,34 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | the name of a step or a branch is not one of the language | letters that an id in XML can hold, digits and `_`, no digit first, no `__` in it, at most 64 characters; it is not `request` and does not begin with `ttr` |
 | a workflow's process has the key `ttr_recipe` or `ttr_direct` | they are the service's own, for a recipe asked for by itself and for a direct call |
 | the engine refuses the process file | |
+
+#### The pieces a manifest uses
+
+`uses` in a manifest names the pieces that a workflow or a recipe needs, each with its fingerprint. When a commit is loaded for
+the first time, as the served one or as a preview, the service compares:
+
+- **The list is complete.** The operations, recipes and workflows of the steps, a recipe's rule sets, shared contexts and LLM
+  calls, and the lists an LLM call answers from stand in `uses`, each with one fingerprint.
+- **What the model defines** has the fingerprint that the service computes from the model of the same commit: an operation, an LLM
+  call, a closed list, a template list. So has `fingerprints.values`: for a workflow its operations and the columns they are asked
+  with and answer, for a recipe the type and the value of its parameters.
+- **A used recipe or workflow** that is in the commit has the text fingerprint of its own manifest.
+
+The compiler makes the text fingerprints of a workflow, a recipe, a rule set and a shared context. Let the checks of the model's
+repository build the bundles again and compare them with the committed ones.
+
+A finding names the bundle and what differs, and ends with what to do:
+
+```
+bundle release_blocked_order: its operation release_order_block is not the one it was compiled with; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.2)
+```
+
+Compile the named pieces again, commit them with the model, and refresh. The first version is the compiler's, from the manifest;
+the second is that of the library in the service. When the model has not changed, compile with the service's version: two
+versions may write a fingerprint differently.
+
+A bundle that is stored is not compared again, neither at a restart nor for the runs that began with it. Where its model has two LLM
+calls of one name, the recipe's own must be among them, by its fingerprint; without it the bundle does not load.
 
 #### The forms of a process file
 

@@ -16,6 +16,12 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a commit loads when its manifests fit its model.** Every piece that a manifest names stands in its `uses` with one
+  fingerprint. The fingerprints of operations, LLM calls, closed and template lists, and of a piece's `values`, are the ones the
+  service computes from the model of the commit, and a used recipe or workflow has the one of its own manifest. A difference is
+  `422 bundle-invalid`, and the served bundle stays. **Commit a change of the model together with the pieces that were compiled again
+  for it**; the finding names them, the compiler's version and the service's. Bundles that are stored are not compared again.
+  More in the [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
 - **`llm-gateway` chart: a seeded key can have limits of its own.** An entry of `keySeed.teams` takes `budgetUsd` (US
   dollars a month) and `rpmLimit` (requests a minute). The gateway takes the smaller of the team's number and the key's.
   A value that is not a number above 0 is refused. An entry without the two fields leaves its key's row as it is. The

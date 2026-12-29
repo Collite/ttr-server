@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.ttr.metadata.model.Model
 import java.nio.file.Files
@@ -20,6 +21,11 @@ object WorkflowBundles {
     private val fixtures: Path = Path.of("src/test/resources/workflow-bundles").toAbsolutePath()
     private const val PREFIX = "wf"
     private const val DIGITS = 12
+    private val PARAMETERS =
+        mapOf(
+            "release_payment_block" to ("invoice_tolerance" to "50.00"),
+            "release_stock_block" to ("released_sample" to "0.05"),
+        )
     const val RELEASE_ORDER = "${PREFIX}_release_order_077dfd58843c"
     const val ROUTE_ORDER = "${PREFIX}_route_order_05747e58b8a4"
     const val RELEASE_ALL = "${PREFIX}_release_all_07a2966cd141"
@@ -52,9 +58,20 @@ object WorkflowBundles {
     /** The later version of `format_answer`; its caller names it, and the caller's own file and key stay. */
     fun Path.withNextAnswer() {
         val bundle = resolve("automation/format_answer/format_answer.bundle")
+
+        fun text() =
+            Json
+                .parseToJsonElement(bundle.resolve("manifest.json").readText())
+                .jsonObject
+                .getValue("fingerprints")
+                .jsonObject
+                .getValue("text")
+                .jsonPrimitive.content
+        val before = text()
         bundle.toFile().deleteRecursively()
         copyFixtureTree(fixtures.resolve("next/format_answer.bundle"), bundle)
-        edit(manifest("settle_order")) { it.replace(FORMAT_ANSWER, NEXT_FORMAT_ANSWER) }
+        val after = text()
+        edit(manifest("settle_order")) { it.replace(FORMAT_ANSWER, NEXT_FORMAT_ANSWER).replace(before, after) }
     }
 
     /**
@@ -79,27 +96,36 @@ object WorkflowBundles {
 
     /**
      * The compiled sample names three recipes and has none of them. Here they are, by hand, with nothing to decide.
-     * One uses a rule set and a shared context, which the workflow's own `uses` does not name.
+     * One uses a rule set and a shared context, which the workflow's own `uses` does not name. Two have a parameter of
+     * the model, so that the values of no two are alike.
      */
     fun Path.recipes(change: (String) -> String = { it }) {
         val workflow = resolve(manifest("release_blocked_order")).readText()
+
+        fun used(name: String) =
+            Regex("\"name\": \"$name\",\\s*\"fingerprint\": \"([^\"]+)\"").find(workflow)!!.groupValues[1]
         for (name in listOf("release_comment_block", "release_payment_block", "release_stock_block")) {
-            val text = Regex("\"name\": \"$name\",\\s*\"fingerprint\": \"([^\"]+)\"").find(workflow)!!.groupValues[1]
+            val operation = used("read_order_block")
+            val (parameter, value) = PARAMETERS[name] ?: (null to null)
+            val parameters = parameter?.let { """{"name": "$it", "type": "decimal", "value": "$value"}""" }.orEmpty()
+            val values =
+                Fingerprints.sha256("ttrp-recipe-values/1\n" + parameter?.let { "$it\tdecimal\t$value\n" }.orEmpty())
             val uses =
                 if (name != "release_payment_block") {
                     ""
                 } else {
                     """{"kind": "rule_set", "name": "who_may_release", "fingerprint": "sha256:r1"},
                        {"kind": "context", "name": "payment_history", "fingerprint": "sha256:c1"},
-                       {"kind": "operation", "name": "read_order_block", "fingerprint": "sha256:o1"}"""
+                       {"kind": "operation", "name": "read_order_block", "fingerprint": "$operation"}"""
                 }
             val file = resolve(manifest(name))
             file.parent.toFile().mkdirs()
             file.writeText(
                 change(
                     """{"schemaVersion": 5, "kind": "recipe", "name": "$name", "files": [], "tests": ["one"],
-                        "uses": [$uses], "islands": [], "recipe": {"roles": {}, "decision": {}},
-                        "fingerprints": {"text": "$text", "values": "sha256:v-$name", "labels": ""}}""",
+                        "uses": [$uses], "islands": [], "recipe": {"roles": {}, "decision": {},
+                        "parameters": [$parameters]},
+                        "fingerprints": {"text": "${used(name)}", "values": "$values", "labels": ""}}""",
                 ),
             )
         }
@@ -147,11 +173,21 @@ object WorkflowBundles {
         branch: String = "master",
     ) = Checkout(dir, branch, commit, "Process Owner", "owner@example.org")
 
-    /** [held] are the places that keep process files. */
+    /**
+     * [held] are the places that keep process files. Without [compared] a commit is read as one that was taken in
+     * before: its manifests are not held against its model and against each other.
+     */
     fun loader(
         longestStep: Duration = Duration.ofSeconds(120),
         held: List<HeldFiles> = emptyList(),
+        compared: Boolean = true,
     ) = object : BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), longestStep, held) {
+        override fun load(
+            checkout: Checkout,
+            kind: BundleKind,
+            stored: Boolean,
+        ): Bundle = super.load(checkout, kind, stored || !compared)
+
         override fun reconciled(
             automationRoot: Path,
             model: Model,
@@ -161,7 +197,8 @@ object WorkflowBundles {
     fun load(
         dir: Path,
         longestStep: Duration = Duration.ofSeconds(120),
-    ): Bundle = loader(longestStep).load(checkout(dir), BundleKind.SERVED)
+        compared: Boolean = true,
+    ): Bundle = loader(longestStep, compared = compared).load(checkout(dir), BundleKind.SERVED)
 
     private fun Path.edit(
         file: String,

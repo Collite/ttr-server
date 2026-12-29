@@ -30,6 +30,15 @@ kotlin {
     sourceSets.named("componentTest") { kotlin.srcDir("src/testSupport/kotlin") }
 }
 
+// A finding of a refresh names the version of the library that computed the fingerprints.
+tasks.processResources {
+    val version =
+        libs.versions.tatrman.ttr.metadata
+            .get()
+    inputs.property("fingerprintLibrary", version)
+    filesMatching("fingerprints.properties") { expand("version" to version) }
+}
+
 tasks.test {
     useJUnitPlatform()
     jvmArgs("--add-opens=java.base/java.nio=ALL-UNNAMED")
