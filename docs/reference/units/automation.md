@@ -991,7 +991,7 @@ check the same piece again without a database:
   "request": {"requestId": "7f3a", "workflow": "try_block", "key": {"block": 7}, "dryRun": true},
   "responses": {
     "blocks": {"rows": [{"block_id": 7, "block_type": "payment"}]},
-    "verdict": {"reads": {"p_1": [{"block_id": 7, "order_number": 10, "state": "active"}]}},
+    "verdict": {"reads": {"p_4f798033": [{"block_id": 7, "order_number": 10, "state": "active"}]}},
     "release": {"outcome": null}
   },
   "result": {
