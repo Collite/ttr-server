@@ -149,7 +149,7 @@ class DirectStartedSpec :
                     }
                 // The thread asks for jobs again after `engine.acquireMaxWaitMs` at the latest.
                 eventually(30.seconds) { client.get("/health").status shouldBe HttpStatusCode.ServiceUnavailable }
-                client.get("/health").bodyAsText() shouldBe """{"status":"DOWN"}"""
+                Json.parseToJsonElement(client.get("/health").bodyAsText()).jsonObject.text("status") shouldBe "DOWN"
             }
         }
 
