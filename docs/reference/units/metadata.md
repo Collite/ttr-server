@@ -100,7 +100,11 @@ Read routes return 503 `{"error":"model not loaded"}` before the first model is 
 | GET | `/v1/vocabularies`, `/v1/vocabularies/{id}/version` | registered vocabulary versions |
 | POST | `/v1/vocabularies/{id}/version` | register a vocabulary version (importer role) |
 
-The `/v1/cn/*` and `/v1/vocabularies` routes need a bearer token and answer 503 `CN_STORE_OFF` while the store is off.
+The `/v1/cn/*` and `/v1/vocabularies` routes need a bearer token and answer 503 `CN_STORE_OFF` while the store is off. The caller is a
+client by its id when the token carries it (`client_id`, also written `clientId`) and the user name of that client's service account:
+exactly `service-account-<client id>`, with A to Z in lower case. Every other token is a person's, by the user name. Refused with 401 are a
+user name of the service account's form without the matching client id, a token without a user name, and one with two client ids
+that differ. So the token of each client that submits must carry its `client_id` and its user name.
 
 **Templates and lexicon.** Reports, forms and the lexicon archive are read from git blobs at the commit the served
 model came from, and are published with the model. A template that fails to read keeps the source's last good

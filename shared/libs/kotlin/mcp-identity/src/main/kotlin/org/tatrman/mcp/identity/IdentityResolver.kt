@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
 import java.util.Base64
 
 /**
@@ -88,19 +87,22 @@ object IdentityResolver {
             .takeIf { it.isNotEmpty() && it != header.trim() }
     }
 
+    /** The claims of [token], not verified; null when it is no JWT. */
+    internal fun claimsOf(token: String): JsonObject? {
+        val parts = token.split(".")
+        if (parts.size < 2) return null
+        return runCatching {
+            val decoded = Base64.getUrlDecoder().decode(parts[1].padEnd(((parts[1].length + 3) / 4) * 4, '='))
+            parser.parseToJsonElement(String(decoded, Charsets.UTF_8))
+        }.getOrNull() as? JsonObject
+    }
+
     private fun tryParseToken(
         header: String,
         policy: IdentityPolicy,
     ): UserIdentity? {
         val token = bearerTokenOf(header) ?: return null
-        val parts = token.split(".")
-        if (parts.size < 2) return null
-        val payloadJson =
-            runCatching {
-                val decoded = Base64.getUrlDecoder().decode(parts[1].padEnd(((parts[1].length + 3) / 4) * 4, '='))
-                parser.parseToJsonElement(String(decoded, Charsets.UTF_8))
-            }.getOrNull() ?: return null
-        if (payloadJson !is JsonObject) return null
+        val payloadJson = claimsOf(token) ?: return null
         val id =
             payloadJson["preferred_username"]?.asStringOrNull()
                 ?: payloadJson["sub"]?.asStringOrNull()
@@ -140,9 +142,9 @@ object IdentityResolver {
             emptySet()
         }
 
-    private fun JsonElement.asStringOrNull(): String? =
-        runCatching {
-            val p = jsonPrimitive
-            if (p is JsonPrimitive && p.isString) p.content else null
-        }.getOrNull()
+    private fun JsonElement.asStringOrNull(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
+
+/** The text of a claim; null when it is absent, blank or no text. */
+internal fun JsonObject.text(claim: String): String? =
+    (get(claim) as? JsonPrimitive)?.takeIf { it.isString }?.content?.ifBlank { null }

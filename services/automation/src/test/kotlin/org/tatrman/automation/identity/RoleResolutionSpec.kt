@@ -116,7 +116,8 @@ class RoleResolutionSpec :
             fun withGroups(groupsJson: String): Caller {
                 val encoder = Base64.getUrlEncoder().withoutPadding()
                 val header = encoder.encodeToString("""{"alg":"none"}""".toByteArray())
-                val payload = encoder.encodeToString("""{"sub":"sub-bora","groups":$groupsJson}""".toByteArray())
+                val claims = """{"sub":"sub-bora","preferred_username":"bora","groups":$groupsJson}"""
+                val payload = encoder.encodeToString(claims.toByteArray())
                 return Caller.of("$header.$payload.")!!
             }
             withGroups("""[{"name":"x"}, null, "/hartland-ops"]""").groups shouldBe setOf("hartland-ops")
