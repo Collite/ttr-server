@@ -45,6 +45,7 @@ import org.tatrman.worker.postgres.connection.commitSeen
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.sql.Timestamp
 import java.sql.Types
 import java.time.Instant
@@ -238,12 +239,7 @@ class ExecutePipeline(
                         connection.createStatement().use { it.execute("SET LOCAL app.tenant_id = '$tenantUuid'") }
                     } catch (t: Throwable) {
                         runCatching { connection.rollback() }
-                        log.warn(
-                            "RLS bind (SET LOCAL app.tenant_id) failed for connection_id={} : {}",
-                            request.connectionId,
-                            t.message,
-                            t,
-                        )
+                        logFailure("RLS bind (SET LOCAL app.tenant_id) failed", request, t)
                         emit(
                             errorBatch(
                                 "rls_set_failed",
@@ -413,24 +409,10 @@ class ExecutePipeline(
                     )
                     return@flow
                 }
-                // Always log the SQL the worker was about to run (when unparse succeeded) alongside
-                // connection_id and bind count, so operators can see the full statement.
                 if (sql != null) {
-                    log.warn(
-                        "Worker pipeline failed for connection_id={} (bindings={}) sql=[{}] : {}",
-                        request.connectionId,
-                        bindCount,
-                        sql,
-                        t.message,
-                        t,
-                    )
+                    logFailure("Worker pipeline failed", request, t, sql, bindCount)
                 } else {
-                    log.warn(
-                        "Worker pipeline failed before SQL was produced for connection_id={} : {}",
-                        request.connectionId,
-                        t.message,
-                        t,
-                    )
+                    logFailure("Worker pipeline failed before SQL was produced", request, t)
                 }
                 emit(
                     errorBatch(
@@ -734,6 +716,44 @@ class ExecutePipeline(
             correlationId = request.context.correlationId,
         )
 
+    /**
+     * The log of a run that failed. The warning names the run and the error, by its class and its SQLSTATE. The driver's
+     * exception carries that code, also when another exception wraps it. The statement and the error's message can hold
+     * values, so they and the exception, whose trace repeats the message, are at DEBUG.
+     */
+    private fun logFailure(
+        what: String,
+        request: ExecuteRequest,
+        failure: Throwable,
+        sql: String? = null,
+        bindings: Int = 0,
+    ) {
+        val correlationId = request.context.correlationId.ifEmpty { "(empty)" }
+        // Causes can go round in a circle.
+        val causes = generateSequence(failure) { it.cause }.take(MAX_CAUSES)
+        val state = causes.filterIsInstance<SQLException>().firstNotNullOfOrNull { it.sqlState?.ifEmpty { null } }
+        log.warn(
+            "{} for connection_id={}{} correlation_id={} : {} sqlstate={}",
+            what,
+            request.connectionId,
+            sql?.let { " (bindings=$bindings, sql of ${it.length} chars)" }.orEmpty(),
+            correlationId,
+            failure.javaClass.name,
+            state ?: "(none)",
+        )
+        if (log.isDebugEnabled) {
+            log.debug(
+                "{} for connection_id={} correlation_id={}{} : {}",
+                what,
+                request.connectionId,
+                correlationId,
+                sql?.let { " sql=[$it]" }.orEmpty(),
+                failure.message,
+                failure,
+            )
+        }
+    }
+
     private fun errorBatch(
         code: String,
         message: String,
@@ -776,6 +796,9 @@ class ExecutePipeline(
 
     companion object {
         private val log = LoggerFactory.getLogger(ExecutePipeline::class.java)
+
+        /** How far the log searches an error's causes for the database's code. */
+        private const val MAX_CAUSES = 20
 
         /** How this worker names itself in `ExecutionReceipt.engine_label` (`<id>@<connection>`). */
         const val ENGINE_ID = "worker-postgres"

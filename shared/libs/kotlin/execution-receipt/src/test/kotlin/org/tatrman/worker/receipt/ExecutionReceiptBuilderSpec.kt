@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.worker.receipt
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.assertions.throwables.shouldNotThrowAny
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.nulls.shouldBeNull
@@ -9,6 +13,7 @@ import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.kotest.assertions.withClue
 import io.kotest.matchers.string.shouldNotContain
+import org.slf4j.LoggerFactory
 import org.tatrman.plan.v1.ColumnRef
 import org.tatrman.plan.v1.ColumnValue
 import org.tatrman.plan.v1.Expression
@@ -77,6 +82,16 @@ class ExecutionReceiptBuilderSpec :
             receipt.statement shouldBe ""
             receipt.statementRef shouldBe "worker:09568c3e-1111-4000-8000-000000000000"
             receipt.statementTruncated shouldBe true
+        }
+
+        "over the cap, the log at DEBUG has the statement's size, the cap and the run, not the statement" {
+            val sql = "INSERT INTO city VALUES ('Zanzibar')" + " ".repeat(ExecutionReceiptBuilder.MAX_STATEMENT_CHARS)
+
+            val lines = linesAtDebug { statementHalf(sql = sql, correlationId = "run-7").shouldNotBeNull() }
+
+            lines.single() shouldBe
+                "Execution receipt: statement of ${sql.length} chars exceeds the " +
+                "${ExecutionReceiptBuilder.MAX_STATEMENT_CHARS} cap for correlation_id=run-7 — omitted from the receipt."
         }
 
         "parameters carry name and type from the binding, and the value is masked at the source (⚑ES-2)" {
@@ -517,3 +532,19 @@ private fun rule(id: String): SecurityRuleApplied =
         .build()
 
 private fun intValue(v: Long): Value = Value.newBuilder().setIntValue(v).build()
+
+/** What the builder logs while [block] runs, with its logger at DEBUG. */
+private fun linesAtDebug(block: () -> Unit): List<String> {
+    val logger = LoggerFactory.getLogger(ExecutionReceiptBuilder::class.java) as Logger
+    val before = logger.level
+    val lines = ListAppender<ILoggingEvent>().apply { start() }
+    logger.addAppender(lines)
+    logger.level = Level.DEBUG
+    try {
+        block()
+        return lines.list.map { it.formattedMessage }
+    } finally {
+        logger.level = before
+        logger.detachAppender(lines)
+    }
+}

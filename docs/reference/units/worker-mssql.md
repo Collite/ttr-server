@@ -22,6 +22,16 @@ is emitted as Arrow Binary with an `unsupported_type_as_binary` warning; a cell 
 (`blob_too_large`). `ArrowIpcFormatterContractSpec` pins that the `data-formatter` library reads exactly what this
 worker emits.
 
+**A failed statement in the log.** One warning names the run: the connection id, the number of parameters, the length
+of the statement, the correlation id (`(empty)` when the request has none), the error's class, its SQLSTATE and SQL
+Server's error number (`(none)` when the database gave none). A run that fails before there is a statement has the same
+warning without the parameters and the length.
+
+The statement, the error's message and the exception with its trace are at DEBUG. These lines can hold values: a
+statement has the literals of its plan, and a database's message can quote a row. The masking of the
+[call log](../libraries.md#the-call-log) does not reach them. At `LOG_LEVEL=INFO`, the default, they are not written.
+The caller gets the message and the receipt at every level.
+
 ## HTTP routes
 
 | Method | Path | Purpose |
