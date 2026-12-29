@@ -20,6 +20,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -34,6 +36,7 @@ import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.PersonIdent
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.bundle.ApprovalBook
 import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.Bundle
@@ -43,6 +46,7 @@ import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
@@ -51,11 +55,13 @@ import org.tatrman.automation.llm.LlmConfig
 import org.tatrman.automation.llm.LlmGateway
 import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.module
-import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.plan.v1.PlanNode
+import org.tatrman.plan.v1.ValuesNode
+import org.tatrman.query.v1.CompileResponse
 import org.tatrman.query.v1.QueryServiceGrpcKt
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.worker.v1.ResultBatch
@@ -65,8 +71,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
-import kotlin.io.path.readText
-import kotlin.io.path.writeText
 
 /** A workflow whose recipe has an LLM type a customer's remarks, with a stand-in for the gateway. */
 class TypingStepsSpec :
@@ -77,7 +81,7 @@ class TypingStepsSpec :
 
         "on the started service a request gets the route, the remarks with their types, and an account of the calls" {
             val db = LedgerTestDb.ready().getDataSource()
-            val dir = WorkflowBundles.compiledNow()
+            val dir = served()
             val own = Files.createTempDirectory("typing-service-")
             val realm = TestRealm()
             val gateway = StandInGateway()
@@ -88,9 +92,6 @@ class TypingStepsSpec :
                     .build()
                     .start()
             try {
-                dir.resolve("model/worlds/hero.ttrm").let {
-                    it.writeText(it.readText().replaceFirst("    def grant {", "$WORLD\n    def grant {"))
-                }
                 commit(dir)
                 WorkflowBundles.load(dir).approve("decide_typed")
                 gateway.answering = { """{"remark_type": "${if ("quickly" in it) "release_now" else "no_request"}"}""" }
@@ -104,6 +105,7 @@ class TypingStepsSpec :
                     automation.auth.issuer = "${TestRealm.ISSUER}"
                     automation.pgSchemas = "hero=typing_hero"
                     automation.verdicts.sink = direct
+                    automation.auth.audience = "${TestRealm.AUDIENCE}"
                     automation.ops.roles = ["ops"]
                     automation.llm { gatewayUrl = "${gateway.url}", gatewayKey = "ttrk-key", costCenter = "orders-1" }
                     automation.staging.path = "${own.resolve("staging")}"
@@ -259,6 +261,14 @@ class TypingStepsSpec :
     }) {
     /** The database behind `query`: one order with an active block and two remarks. */
     private object Rows : QueryServiceGrpcKt.QueryServiceCoroutineImplBase() {
+        /** The door has every statement checked before it reads: this one reads what it may. */
+        override suspend fun compile(request: RunRequest): CompileResponse =
+            CompileResponse
+                .newBuilder()
+                .setPlan(PlanNode.newBuilder().setValues(ValuesNode.getDefaultInstance()))
+                .setErReads(request.allowedErReads)
+                .build()
+
         override fun run(request: RunRequest): Flow<ResultBatch> {
             val table =
                 if ("order_remark" in request.source) {
@@ -320,8 +330,23 @@ class TypingStepsSpec :
             }
         }
 
+        /** The commit with a client that may ask for the workflow, and with the golden case that an approval asks for. */
+        fun served(): Path =
+            WorkflowBundles.compiledNow().also { dir ->
+                val golden = "\"tests\": [\"two_remarks\"]"
+                for ((file, change) in listOf(
+                    "model/worlds/hero.ttrm" to ("    def grant {" to "$WORLD\n    def grant {"),
+                    WorkflowBundles.manifest("release_comment_block") to ("\"tests\": []" to golden),
+                )) {
+                    dir.resolve(file).let { it.writeText(it.readText().replaceFirst(change.first, change.second)) }
+                }
+            }
+
         /** The workflow, its recipe, what the recipe uses, and the deployment. */
-        private fun Bundle.approve(workflow: String) {
+        fun Bundle.approve(
+            workflow: String,
+            book: ApprovalBook = LedgerBundles(),
+        ) {
             val recipe =
                 pieces
                     .getValue(workflow)
@@ -330,7 +355,7 @@ class TypingStepsSpec :
                     .name
 
             val bundle = this
-            val approver = Approver({ bundle }, LedgerBundles(), Instant::now)
+            val approver = Approver({ bundle }, book, Instant::now)
             for (piece in listOf(workflow, recipe).map { pieces.getValue(it).manifest }) {
                 val fps = ApprovalFps(piece.fingerprints.text, piece.fingerprints.values)
                 for (kind in listOf(piece.kind, "values")) approver.approve(piece.kind, piece.name, fps, kind, "olga")
