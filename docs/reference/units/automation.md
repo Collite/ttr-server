@@ -301,9 +301,9 @@ sent and not answered is `done_not_confirmed`; one that never left has no entry 
 that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again when its lock has
 run out.
 
-The service's own periodic work goes on after any error: the renewal of locks, the upkeep, the poll of the repository and the
-eviction of previews report a failed pass, and the next one comes. The engine's one thread that takes up jobs cannot be started
-again in the same process. When an error has ended it, the log has one line at `ERROR`, and `/health` answers `503` until the
+The service's own periodic work goes on after any error: the renewal of locks, the look for due deadlines, the upkeep, the poll of
+the repository and the eviction of previews report a failed pass, and the next one comes. The engine's one thread that takes up jobs
+cannot be started again in the same process. When an error has ended it, the log has one line at `ERROR`, and `/health` answers `503` until the
 service is restarted; Kubernetes does that after three failed probes, which the chart asks every 15 seconds by default. The runs
 go on where they were.
 
