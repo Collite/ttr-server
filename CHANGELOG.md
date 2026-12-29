@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`, `metadata`: whose token it is.** A token is a client's own when it carries the client's id (`client_id` or
+  `clientId`) and the user name of that client's service account. Every other token is a person's, by the user name. Refused with
+  401 are a user name of the service account's form without the matching client id, a token without a user name, and one with
+  two client ids that differ. **The token of each client must carry its `client_id` and its user name.** In `automation`
+  a caller is the author of a deployment when name and kind are the same: both a person, or both a service.
 - **`query`, `dispatch` and `automation`: an answer between the services may have 32 MiB, no longer 4.** Their clients refused every answer
   over 4 MiB, although the servers take 32: a read with wide rows failed, and a large write of verdicts too, after it had been
   committed. The clients now take what the service's own `grpc.max-message-size-bytes` says. `automation` has that setting too

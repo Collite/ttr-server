@@ -18,6 +18,7 @@ import org.tatrman.automation.api.respondAutomationError
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.mcp.identity.BearerVerifier
 import org.tatrman.mcp.identity.IdentityResolver
+import org.tatrman.mcp.identity.TokenHolder
 import org.tatrman.mcp.identity.Verification
 
 /** A person's own token, or a service principal's client-credentials token (Keycloak's service account). */
@@ -31,9 +32,8 @@ fun Caller.isEngine(clientId: String): Boolean = kind == TokenKind.SERVICE && pr
 
 /**
  * The caller of the run API = the verified bearer (AU contracts §7, D-94) — never an asserted field. [principal]
- * is what grants and identities name: a person's `preferred_username`, a service account's client id (Keycloak
- * names its user `service-account-<client id>`). [roles] are the realm roles; [token] is the bearer itself, which
- * a run `as: caller` hands on to the door.
+ * is what grants and identities name: a person's user name or a client's id, as [TokenHolder] tells them. [roles] are
+ * the realm roles; [token] is the bearer itself, which a run `as: caller` hands on to the door.
  */
 data class Caller(
     val sub: String,
@@ -48,23 +48,17 @@ data class Caller(
     override fun toString(): String = "Caller(sub=$sub, principal=$principal, roles=$roles, kind=$kind)"
 
     companion object {
-        private const val SERVICE_ACCOUNT_PREFIX = "service-account-"
-
-        /** Reads a token the verifier has accepted; null when it names nobody (no `sub`). */
+        /** Reads a token the verifier has accepted; null when it has no `sub` or no clear [TokenHolder]. */
         fun of(
             token: String,
             decoded: DecodedJWT = JWT.decode(token),
         ): Caller? {
             val sub = decoded.subject?.takeIf { it.isNotBlank() } ?: return null
-            val username = decoded.getClaim("preferred_username").asString()
-            val clientId = decoded.getClaim("client_id").asString() ?: decoded.getClaim("clientId").asString()
-            val service = clientId != null || username?.startsWith(SERVICE_ACCOUNT_PREFIX) == true
-            val principal =
-                if (service) {
-                    clientId ?: username?.removePrefix(SERVICE_ACCOUNT_PREFIX) ?: decoded.getClaim("azp").asString()
-                        ?: sub
-                } else {
-                    username ?: sub
+            val (kind, principal) =
+                when (val holder = TokenHolder.of(token)) {
+                    is TokenHolder.Client -> TokenKind.SERVICE to holder.id
+                    is TokenHolder.Person -> TokenKind.PERSON to holder.name
+                    TokenHolder.Unclear -> return null
                 }
             val roles =
                 decoded
@@ -87,7 +81,7 @@ data class Caller(
                 sub,
                 principal,
                 roles,
-                if (service) TokenKind.SERVICE else TokenKind.PERSON,
+                kind,
                 token,
                 groups,
                 decoded.issuer,
@@ -124,7 +118,7 @@ sealed interface CallerCheck {
 /**
  * The bearer → [Caller] step: an `Authorization: Bearer` header, the token verified by [verifier] (RS256 against
  * the realm's JWKS, issuer, expiry, audience — `mcp-identity`'s LR G2b verifier, the LR-14 precondition), then
- * its claims read. A missing header, another scheme, a token the verifier refuses or one naming nobody is
+ * its claims read. A missing header, another scheme, a token the verifier refuses, or one whose holder is not clear is
  * [CallerCheck.Refused] — there is no fallback to a header or an argument.
  */
 class CallerVerifier(
@@ -140,7 +134,9 @@ class CallerVerifier(
             is Verification.Invalid -> CallerCheck.Refused(verdict.reason)
             Verification.Valid ->
                 Caller.of(token)?.let { CallerCheck.Verified(it) }
-                    ?: CallerCheck.Refused("missing_sub")
+                    ?: CallerCheck.Refused(
+                        if (TokenHolder.of(token) == TokenHolder.Unclear) TokenHolder.UNCLEAR else "missing_sub",
+                    )
         }
 }
 

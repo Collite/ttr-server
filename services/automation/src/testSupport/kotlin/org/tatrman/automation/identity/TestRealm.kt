@@ -50,6 +50,8 @@ class TestRealm(
         /** The client the person signed in at; null leaves it out. */
         clientId: String? = null,
         clientRoles: Map<String, List<String>> = emptyMap(),
+        /** The claim `client_id`; null leaves it out. */
+        claim: String? = null,
     ): String =
         JWT
             .create()
@@ -60,6 +62,7 @@ class TestRealm(
             .withClaim("realm_access", mapOf("roles" to roles))
             .apply { if (groups.isNotEmpty()) withClaim("groups", groups) }
             .apply { clientId?.let { withClaim("azp", it) } }
+            .apply { claim?.let { withClaim("client_id", it) } }
             .apply {
                 if (clientRoles.isNotEmpty()) {
                     withClaim(
@@ -75,13 +78,18 @@ class TestRealm(
             .apply { expiresAt?.let { withExpiresAt(Date.from(it)) } }
             .sign(Algorithm.RSA256(signWith.public as RSAPublicKey, signWith.private as RSAPrivateKey))
 
-    /** A service account's client-credentials token (Keycloak: user `service-account-<client>`, claim `client_id`). */
+    /**
+     * A service account's client-credentials token (Keycloak: user `service-account-<client>`, claim `client_id`).
+     * [username] and [claim] are the two; null leaves one out.
+     */
     fun service(
         clientId: String = "svc-hartland-automation",
         roles: List<String> = listOf("hartland-ops"),
         expiresAt: Instant = Instant.now().plusSeconds(300),
         /** The roles of single clients (Keycloak: `resource_access`), by client. */
         clientRoles: Map<String, List<String>> = emptyMap(),
+        username: String? = "service-account-$clientId",
+        claim: String? = clientId,
     ): String =
         JWT
             .create()
@@ -89,8 +97,8 @@ class TestRealm(
             .withIssuer(ISSUER)
             .withSubject("sub-$clientId")
             .withAudience(AUDIENCE)
-            .withClaim("preferred_username", "service-account-$clientId")
-            .withClaim("client_id", clientId)
+            .apply { username?.let { withClaim("preferred_username", it) } }
+            .apply { claim?.let { withClaim("client_id", it) } }
             .withClaim("azp", clientId)
             .withClaim("realm_access", mapOf("roles" to roles))
             .apply {

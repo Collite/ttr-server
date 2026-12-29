@@ -114,6 +114,29 @@ class RunAsSpec :
             r.credential shouldBe "TTR_CONN_AUTOMATION"
         }
 
+        "run_as: author — a declared service principal runs it on its own bearer, no grant needed" {
+            val service = caller("svc-hartland-automation", kind = TokenKind.SERVICE)
+            val own = deployment(RunAsRef.Author, author = "svc-hartland-automation")
+            runAs.resolve(service, own) shouldBe
+                RunIdentity(service, RunAsRef.Author, "svc-hartland-automation", credential = null)
+            runAs.granted(service, own) shouldBe true
+        }
+
+        "run_as: author — the author is told by name and by kind" {
+            val byService = deployment(RunAsRef.Author, author = "svc-hartland-automation")
+            val byPerson = deployment(RunAsRef.Author, author = "pavel")
+            for ((other, deployment) in listOf(
+                caller("svc-hartland-automation") to byService,
+                caller("pavel", kind = TokenKind.SERVICE) to byPerson,
+            )) {
+                refusal { runAs.resolve(other, deployment) } shouldBe "no-grant"
+                runAs.granted(other, deployment) shouldBe false
+            }
+            // With the grant it runs as the author, not on its own bearer.
+            val granted = caller("svc-hartland-automation", setOf("hartland-ops"))
+            runAs.resolve(granted, byService).credential shouldBe "TTR_CONN_AUTOMATION"
+        }
+
         "a debug run is as the caller by default (D-93) — no grant needed, the caller's own rows" {
             val r = runAs.resolve(maya, deployment(RunAsRef.Named("automation_decider")), DebugAs.CALLER)
             r shouldBe RunIdentity(maya, RunAsRef.Caller, "maya", credential = null)
