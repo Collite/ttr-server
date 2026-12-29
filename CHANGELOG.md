@@ -71,7 +71,7 @@ outside this repo could notice is in.
   `404 slot_unknown`, `409 preview_moved`, `422 trial_invalid`. `"slot": "main"`, until now refused, is what is served. More in the
   [reference](docs/reference/units/automation.md#a-trial-on-a-preview). **Update with all replicas stopped (`Recreate`)**: the migration
   V29 adds columns to the runs that every step reads; a replica of an older version does not read them and must not perform a step
-  of a trial. **Before going back to an older version**, let the trials that are under way end, and withdraw the stored ones, as the
+  of a trial. **Before going back to an older version**, let the runs that are under way end, and withdraw the stored trials, as the
   [reference](docs/reference/units/automation.md#going-back-to-a-version-without-trials) says: an older version does not know trials.
 - **`automation`: a dry run passes over a user its deployment does not take.** Under a named identity without `user: gates_writes` it was
   `422 user_not_accepted`; it still is when the run is not dry.

@@ -869,17 +869,20 @@ A person can try a workflow or a recipe of [their own preview](#who-refreshes-wh
 #### Going back to a version without trials
 
 Withdraw the stored trials first. Such a version does not know them, and would show each
-one to every caller of its client.
+one to every caller of its client. Version 0.12.0 also does not know [direct calls](#a-direct-call), a
+[recipe by itself](#a-single-recipe) or a workflow that writes, and cannot perform one that is under way.
 
-1. Let nobody start a trial, and let those under way end:
-   `SELECT count(*) FROM automation.runs WHERE slot IS NOT NULL AND sealed_at IS NULL` gives 0.
+1. Let nobody start a run, and let those under way end, trials included; one that takes long ends at its deadline, or when it is
+   [cancelled](#the-cancel):
+   `SELECT count(*) FROM automation.runs WHERE kind IN ('workflow', 'call', 'raw') AND sealed_at IS NULL` gives 0.
 2. Stop all replicas, and ask for the count again. If it is not 0, start them again and go back to 1.
 3. In the service's own database run
    `UPDATE automation.runs SET client = 'withdrawn ' || id || ' ' || client WHERE slot IS NOT NULL`.
 4. Start the older version.
 
 The runs and their protocols stay, but no client finds them again, also after a later update. The statement can be run again after
-the next one.
+the next one. If step 3 was forgotten, it can be run while the older version is up; until then the trials are visible to every
+caller of their client.
 
 ### Why not
 
