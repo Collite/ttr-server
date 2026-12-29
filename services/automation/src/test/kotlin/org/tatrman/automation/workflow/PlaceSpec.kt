@@ -20,6 +20,8 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.util.HexFormat
 import java.util.UUID
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /** What a name of a workflow's text means where the workflow stands, and one value of a set. */
 class PlaceSpec :
@@ -127,6 +129,16 @@ class PlaceSpec :
                     override fun get(path: String): ByteArray = error("away")
                 }
             shouldThrow<StagingFailed> { one(away to set) }
+        }
+
+        "what became of a write is a value of its own, also of a write that answers a set" {
+            val dir = WorkflowBundles.compiledNow()
+            dir.resolve(WorkflowBundles.manifest("words_passed")).let {
+                it.writeText(it.readText().replaceFirst("\"write\": false", "\"write\": true"))
+            }
+            val piece = WorkflowBundles.load(dir).pieces.getValue("words_passed")
+            for (own in listOf("effect", "refusedBy", "reason")) Reference(piece, "block.$own").ofSet shouldBe false
+            Reference(piece, "block.block_type").ofSet shouldBe true
         }
 
         "a stored set that cannot be read as one is a failure at once: another try reads the same" {

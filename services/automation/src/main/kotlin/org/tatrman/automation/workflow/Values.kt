@@ -124,16 +124,15 @@ internal class Reference(
     /** The step whose journal row holds the value, as the manifest names it; null for a field of the request. */
     val path: String? = step?.path
 
+    /** What became of a write, and no column of what its operation answers. */
+    private val ofWrite = step?.kind == WorkflowStep.CALL && step.writes == true && field in OF_A_WRITE
+
     /** True when the step answers a set. A text reads one value of it by this same reference. */
-    val ofSet: Boolean = (step?.out?.get("set") as? JsonPrimitive)?.content == "true"
+    val ofSet: Boolean = !ofWrite && (step?.out?.get("set") as? JsonPrimitive)?.content == "true"
 
     /** Null when the manifest declares no such value. */
     val type: ValueType? =
-        if (step?.kind == WorkflowStep.CALL && step.writes == true && field in OF_A_WRITE) {
-            ValueType.TEXT
-        } else {
-            declared(piece)
-        }
+        if (ofWrite) ValueType.TEXT else declared(piece)
 
     private fun declared(piece: LoadedPiece): ValueType? =
         ValueType.of(
