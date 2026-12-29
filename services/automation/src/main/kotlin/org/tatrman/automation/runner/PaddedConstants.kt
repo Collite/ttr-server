@@ -84,4 +84,5 @@ internal object PaddedConstants {
 
 /** What is said of a [constant] that [PaddedConstants] finds. */
 internal fun padded(constant: String) =
-    "compares a text with '$constant', which has blanks at its end and is equal to no text: write it without them"
+    "compares a text with '$constant', which has blanks at its end. This is refused, for no text that was read " +
+        "has them: write it without them"

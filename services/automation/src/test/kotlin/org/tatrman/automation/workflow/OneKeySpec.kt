@@ -247,8 +247,8 @@ class OneKeySpec :
             for (state in listOf("active", "active  ")) {
                 val source = Source(STATES to listOf(listOf(1L, 10L, state)))
                 shouldThrow<NotDecided> { decide(source, plain.changed(mapOf(file to padded))) }.message shouldBe
-                    "the recipe r compares a text with 'active  ', which has blanks at its end and is equal to no " +
-                    "text: write it without them"
+                    "the recipe r compares a text with 'active  ', which has blanks at its end. This is refused, " +
+                    "for no text that was read has them: write it without them"
                 withClue("nothing is read for it") { source.given.size shouldBe 0 }
             }
         }
@@ -264,8 +264,8 @@ class OneKeySpec :
             shouldThrow<ValueException> {
                 Expressions.evaluate(step.expr.replace("'release'", "'release  '"), inputs)
             }.message shouldBe
-                "the expression compares a text with 'release  ', which has blanks at its end and is equal to no " +
-                "text: write it without them"
+                "the expression compares a text with 'release  ', which has blanks at its end. This is refused, " +
+                "for no text that was read has them: write it without them"
         }
 
         "a text without blanks at its end is not copied" {

@@ -540,8 +540,8 @@ does not have and a value of a step that did not run are null.
 - **Blanks at the end of a text do not count.** A `let`, an `if` and a `switch` read every text without them, from a `call`, from the
   request or from an earlier step. A column of a fixed width, such as `char(10)`, fills its texts up with blanks, and `status = 'open'`
   would be false. The case of a `switch` may be written with them. A constant that an expression compares may not: the step fails and
-  says so. The journal and the protocol have the text as it was given, and so has a `call`, and a `return` that takes it straight. What a `let`
-  gives has none.
+  says so. The journal and the protocol have the text as it was given, and so has a `call`, and a `return` that takes it straight. A text
+  that a `let` only passes on has none. One that it computes may, such as a piece from `substring`.
 - **Numbers are exact, and the text's type rounds them.** A `let` has the type its text gives it, `DECIMAL(19,2)` when it gives a
   decimal none, so `1.005` in a request is `1.01` in such a `let`. A number too large for the type fails the step, and so does one
   with more than 38 digits. What a `return` takes straight from the request is passed on as it came, also
@@ -733,10 +733,11 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   that candidate counts.
 - **Blanks at the end of a text do not count,** in any column that was read: not in a key, not where the rows of two databases meet, and
   not where a rule compares a text with its own or with a parameter. So `A1` in one table and `A1` in a `char(10)` of another are one key,
-  as they are for the databases they come from. The key in a verdict has none, nor has a text among its values. The rows in the protocol are as they were read, and a
-  parameter goes to a source as it was given. Blanks in front, other blank characters and capital letters count. **Write a constant of a
-  rule without blanks at its end:** `status = 'open  '` would be true of no text, so the step of a recipe with such a comparison fails
-  and says so.
+  as they are for the databases they come from. The key in a verdict has none, nor has a value that was read. One that a rule
+  computes may, such as a piece from `substring`. The rows in the protocol are as they were read, and a parameter goes to a source as it was
+  given. Blanks in front, other blank characters and capital letters count. **Write a constant of a rule without blanks at its end:**
+  `status = 'open  '` would be true of no text that was read, so the step of a recipe with such a comparison fails and says so. That
+  holds for a computed text too.
 - **A row that nobody can place stops the decision or is counted.** This is about the reads that have every column of the recipe's key. A
   database that is asked for the rows of one candidate may take two keys for one, such as `A1` and `a1`; the decision does not. When it gives
   such a row for a candidate that is there, the step fails, with the number of the rows and without their keys. In a decision about all
