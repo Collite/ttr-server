@@ -179,16 +179,20 @@ class Decisions(
 
         fun run(): Decided {
             bind()
-            return decided(runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } })
+            val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
+            return decided(parts, keep = ask.key != null)
         }
 
-        /** [parts] are the rows that a decision was given before. */
+        /** [parts] are the rows that a decision was given before: they are in its record, and not kept once more. */
         fun over(parts: Map<String, Table>): Decided {
             bind()
-            return decided(island.parts.associateWith { parts.getValue(it.name) })
+            return decided(island.parts.associateWith { parts.getValue(it.name) }, keep = false)
         }
 
-        private fun decided(parts: Map<ManifestPart, Table>): Decided {
+        private fun decided(
+            parts: Map<ManifestPart, Table>,
+            keep: Boolean,
+        ): Decided {
             val answer =
                 try {
                     DuckDbCombiner(DuckDb.CLOSED).use { db ->
@@ -213,7 +217,7 @@ class Decisions(
                 mapOf(
                     "decision" to verdicts.counts(),
                     "explain" to explained(read),
-                ) + if (ask.key == null) emptyMap() else mapOf("inputs" to kept(parts))
+                ) + if (keep) mapOf("inputs" to kept(parts)) else emptyMap()
             return Decided(verdicts, read.decided, record(more), read.explained)
         }
 

@@ -39,7 +39,7 @@ class RecordSizeSpec :
             val random = Random(seed)
             val blocks = List(seed.coerceAtMost(1)) { listOf(1L, 10L, ODD.random(random), 7L) + values(random) }
             val invoices = List(seed * 3) { listOf(1L, 7L, it.toLong(), BigDecimal("20.50")) + values(random) }
-            return { keep -> Sized.decide(blocks, invoices, keep).record }
+            return { keep -> TYPED.decide(blocks, invoices, keep).record }
         }
 
         fun bytes(kept: JsonElement) = kept.toString().toByteArray().size
@@ -80,7 +80,7 @@ class RecordSizeSpec :
             val inLast = listOf(block + none) to listOf(invoice + none, listOf(1L, 7L, strange, null) + none)
             for ((blocks, invoices) in listOf(inBlocks, inLast)) {
                 for (keep in listOf(0L, Long.MAX_VALUE)) {
-                    val failed = shouldThrow<NotDecided> { Sized.decide(blocks, invoices, keep) }
+                    val failed = shouldThrow<NotDecided> { TYPED.decide(blocks, invoices, keep) }
                     failed.message shouldBe "it gives a value of a type that no text has"
                     failed.record.containsKey("inputs") shouldBe false
                 }
@@ -88,24 +88,28 @@ class RecordSizeSpec :
         }
 
         "rows that are not kept take no memory of their own" {
-            val log = File.createTempFile("record-size", ".log")
-            val process =
-                ProcessBuilder(
-                    File(System.getProperty("java.home"), "bin/java").path,
-                    "-Xmx${Large.HEAP_MIB}m",
-                    "-cp",
-                    System.getProperty("java.class.path"),
-                    Large::class.java.name,
-                ).redirectErrorStream(true).redirectOutput(log).start()
-            try {
-                withClue(log.path) { process.waitFor(180, TimeUnit.SECONDS) shouldBe true }
-            } finally {
-                process.destroyForcibly()
-            }
-            log.readText() shouldContain "decided 1: {\"notKept\":true,\"bytes\":"
-            log.delete()
+            said(Large::class.java, Large.HEAP_MIB) shouldContain "decided 1: {\"notKept\":true,\"bytes\":"
+        }
+
+        "a decision made again from its record does not write the rows once more" {
+            said(Again::class.java, Again.HEAP_MIB) shouldContain "decided again 1"
         }
     }) {
+    /** The rows are small, and written out they take more than half of the heap. */
+    object Again {
+        const val HEAP_MIB = 192
+
+        @JvmStatic
+        fun main(args: Array<String>) {
+            val sized = Sized(List(60) { ManifestColumn("n_$it", "int") })
+            val more = List(60) { 5L }
+            val invoices = List(20_000) { listOf(1L, 7L, it.toLong(), null) + more }
+            val record = sized.decide(listOf(listOf(1L, 10L, "active", 7L) + more), invoices, Long.MAX_VALUE).record
+            println("decided: ${JsonSize.of(record.getValue("inputs"))} bytes are kept")
+            println("decided again ${sized.again(record).verdicts.rows.size}")
+        }
+    }
+
     /** A decision over rows that would need more than the whole heap, were each of their texts there by itself. */
     object Large {
         const val HEAP_MIB = 128
@@ -116,22 +120,43 @@ class RecordSizeSpec :
             val text = "x".repeat(1024 * 1024)
             val more = COLUMNS.map { if (it.type == "text") text else null }
             val invoices = List(HEAP_MIB) { listOf(1L, 7L, it.toLong(), null) + more }
-            val decided = Sized.decide(listOf(listOf(1L, 10L, "active", 7L) + more), invoices, 16_777_216)
+            val decided = TYPED.decide(listOf(listOf(1L, 10L, "active", 7L) + more), invoices, 16_777_216)
             println("decided ${decided.verdicts.rows.size}: ${decided.record["inputs"]}")
         }
     }
 }
 
-/** The recipe of the payment blocks, with columns of every type in both of its parts. */
-private object Sized {
-    private const val RECIPE = "release_payment_block"
+/** What the program [main] says in a process of its own with a heap of [mib] MiB. */
+private fun said(
+    main: Class<*>,
+    mib: Int,
+): String {
+    val log = File.createTempFile("record-size", ".log")
+    val java = File(System.getProperty("java.home"), "bin/java").path
+    val process =
+        ProcessBuilder(java, "-Xmx${mib}m", "-cp", System.getProperty("java.class.path"), main.name)
+            .redirectErrorStream(true)
+            .redirectOutput(log)
+            .start()
+    try {
+        withClue(log.path) { process.waitFor(180, TimeUnit.SECONDS) shouldBe true }
+    } finally {
+        process.destroyForcibly()
+    }
+    return log.readText().also { log.delete() }
+}
+
+/** The recipe of the payment blocks, with [more] columns in both of its parts. */
+private class Sized(
+    more: List<ManifestColumn>,
+) {
     private val bundle = WorkflowBundles.load(WorkflowBundles.compiledNow())
-    private val blocks = listOf("block_id", "order_number", "state", "customer") + COLUMNS.map { it.name }
-    private val invoices = listOf("block_id", "customer", "invoice_id", "open_amount") + COLUMNS.map { it.name }
+    private val blocks = listOf("block_id", "order_number", "state", "customer") + more.map { it.name }
+    private val invoices = listOf("block_id", "customer", "invoice_id", "open_amount") + more.map { it.name }
 
     private val piece: RecipePiece =
         bundle.pieces.getValue(RECIPE).recipe!!.let { piece ->
-            val parts = piece.recipe.parts.map { it.copy(columns = it.columns + COLUMNS) }
+            val parts = piece.recipe.parts.map { it.copy(columns = it.columns + more) }
             val texts = RecipePiece.files(piece.body).associate { (file, _) -> file to piece.statement(file) }
             RecipePiece(piece.body.copy(recipe = piece.recipe.copy(parts = parts)), texts)
         }
@@ -146,10 +171,17 @@ private object Sized {
         val key = mapOf("block_id" to BoundValue("INTEGER", 1L))
         val start = Instant.parse("2026-01-02T03:04:05Z")
         val time = Duration.ofSeconds(120)
-        return Decisions(PartsDoor(blocks to ofBlocks, invoices to ofInvoices), 10_000, keep)
+        return Decisions(PartsDoor(blocks to ofBlocks, invoices to ofInvoices), 100_000, keep)
             .decide(DecisionAsk(RECIPE, "sha256:f", piece, run, "verdict", bundle.modelFp, key, start, time))
     }
+
+    fun again(record: JsonObject): Decided =
+        Decisions(PartsDoor(), 0, Long.MAX_VALUE).again(RECIPE, piece, record, Duration.ofSeconds(120))!!
 }
+
+private const val RECIPE = "release_payment_block"
+
+private val TYPED by lazy { Sized(COLUMNS) }
 
 private val COLUMNS =
     listOf("text", "int", "decimal", "float", "bool", "date", "timestamp", "timestamptz")
