@@ -3142,6 +3142,8 @@ artifact.
   its own lockfile (the same resolved versions). `n8n-nodes.yml` runs the same checks; the tag
   `n8n-nodes-tatrman/v0.1.1` publishes `@collite/n8n-nodes-tatrman@0.1.1` to GitHub Packages and
   `ghcr.io/collite/n8n-tatrman:2.44.6-0.1.1`; the image lane excludes it.
+- **`metadata` and `charon`: the images are published for `linux/arm64` as well as `linux/amd64`**, from their next
+  releases on.
 
 ## chrono 0.11.32 — 2026-11-12
 
