@@ -182,7 +182,7 @@ class LlmGateway(
             } catch (_: IllegalArgumentException) {
                 null
             } ?: return Sent.Again(failure(UNREACHABLE, question, "the gateway's answer is no JSON object"))
-        val served = response.header("X-Gateway-Model") ?: (body["model"] as? JsonPrimitive)?.contentOrNull
+        val served = name(response.header("X-Gateway-Model") ?: (body["model"] as? JsonPrimitive)?.contentOrNull)
         val choice = (body["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
         val message = choice?.get("message") as? JsonObject
         val content = message?.text("content")
@@ -193,7 +193,7 @@ class LlmGateway(
             Sent.Answered(LlmAnswer(question.shape.read(content), content, served, number))
         } catch (e: NoFit) {
             val by =
-                listOfNotNull(served, response.header("X-Gateway-Provider")).joinToString(" of ").ifEmpty {
+                listOfNotNull(served, name(response.header("X-Gateway-Provider"))).joinToString(" of ").ifEmpty {
                     "an unnamed model"
                 }
             Sent.Again(
@@ -214,12 +214,15 @@ class LlmGateway(
         why: String,
     ) = LlmFailure(code, "the call ${question.call}: $why")
 
+    /** A name that the gateway gives, as one short line: it goes into the log and into messages. */
+    private fun name(given: String?): String? = given?.take(LONGEST_NAME_GIVEN)?.replace(NO_NAME, " ")?.ifBlank { null }
+
     /** The gateway may answer with another model than the one asked for, and names it as its provider does. */
     private fun told(
         asked: String,
         served: String?,
     ) {
-        if (served == null || served == asked || !told.add(asked to served)) return
+        if (served == null || served == asked || told.size >= MOST_TOLD || !told.add(asked to served)) return
         log.warn("automation: the LLM gateway answers calls of the model {} with {}", asked, served)
     }
 
@@ -280,5 +283,14 @@ class LlmGateway(
         /** What the interface takes for the name of a schema: these characters, and so many. */
         private val OTHER = Regex("[^A-Za-z0-9_-]")
         private const val LONGEST_NAME = 64
+
+        /** Of the model or the provider that the gateway names. */
+        private const val LONGEST_NAME_GIVEN = 200
+
+        /** What makes a second line, or is not seen in one. */
+        private val NO_NAME = Regex("[\\p{C}\\p{Zl}\\p{Zp}]+")
+
+        /** So many pairs of names are told in the log; the protocol has the model of every answer. */
+        private const val MOST_TOLD = 100
     }
 }

@@ -50,12 +50,34 @@ class LlmShape(
             }
         // The parser takes a bare word for a value.
         if (root !is JsonObject) throw NoFit("it is no JSON object")
-        if (!rows) return listOf(record(root))
+        if (!rows) return listOf(record(root)).also { once(content, fields.size) }
         val list = root.takeIf { it.keys == setOf(ROWS) }?.get(ROWS) as? JsonArray
         if (list == null) throw NoFit("it is no object with the list $ROWS alone")
         // The text that was asked about would be missing from what is decided, and nobody would see it.
         if (list.isEmpty()) throw NoFit("its list $ROWS is empty")
-        return list.map(::record)
+        return list.map(::record).also { once(content, 1 + list.size * fields.size) }
+    }
+
+    /**
+     * The parser takes a field that stands twice and keeps the last, without a word. The records are flat and have
+     * every field, so an answer has [names] names, and as many colons outside its texts.
+     */
+    private fun once(
+        content: String,
+        names: Int,
+    ) {
+        var colons = 0
+        var text = false
+        var at = 0
+        while (at < content.length) {
+            when (content[at]) {
+                '"' -> text = !text
+                '\\' -> at++
+                ':' -> if (!text) colons++
+            }
+            at++
+        }
+        if (colons != names) throw NoFit("a field stands twice in it")
     }
 
     private fun record(element: JsonElement): Map<String, String> {

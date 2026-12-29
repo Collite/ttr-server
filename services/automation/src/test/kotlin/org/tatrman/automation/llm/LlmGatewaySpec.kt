@@ -91,6 +91,8 @@ class LlmGatewaySpec :
                     """{"remark_type": 1}""",
                     """{"remark_type": "hold", "$MARKED": 1}""",
                     """{"remark_type": {"a": 1}}""",
+                    """{"remark_type": "hold", "remark_type": "no_request"}""",
+                    """{"remark_type": "hold", "remark\\u005ftype": "no_request"}""",
                 )
             for (first in unfit) {
                 StandInGateway().use { gateway ->
@@ -245,6 +247,41 @@ class LlmGatewaySpec :
                     listOf("gpt-small-7", "gpt-large-1", "in-the-body").map {
                         "automation: the LLM gateway answers calls of the model typing-small with $it"
                     }
+            }
+        }
+
+        "a list that stands twice in an answer, or a field twice in a record of it, does not fit" {
+            val record = """{"text": "wait", "kind": "hold"}"""
+            for (first in listOf(
+                """{"rows": [], "rows": [$record]}""",
+                """{"rows": [$record, {"text": "a", "kind": "hold", "text": "b"}]}""",
+            )) {
+                StandInGateway().use { gateway ->
+                    gateway.says(first)
+                    // The same name in two records is no field twice, nor is one inside a text.
+                    gateway.says("""{"rows": [$record, {"text": "\"kind\": {\"kind\", ", "kind": "hold"}]}""")
+                    withClue(first) { gateway.ask(split()).let { it.sends to it.records.size } shouldBe (2 to 2) }
+                }
+            }
+        }
+
+        "the name of a model is one short line, and only so many are told" {
+            StandInGateway().use { gateway ->
+                val forged = "m\\n12:00 ERROR forged\\u2028${"x".repeat(500)}"
+
+                fun named(content: String) =
+                    gateway.answers(200, """{"model": "$forged", "choices": [{"message": {"content": "$content"}}]}""")
+                named("""{\"remark_type\": \"hold\"}""")
+                named("no")
+                val lines = logged { gateway.ask() }.map { it.formattedMessage }
+                lines.single() shouldContain "m 12:00 ERROR forged x"
+                val failed = shouldThrow<LlmFailure> { gateway.ask(question(sends = 1)) }.message.orEmpty()
+                for (line in lines + failed) {
+                    line.none { it.isISOControl() || it == '\u2028' } shouldBe true
+                    line.length shouldBeLessThan 500
+                }
+                repeat(150) { gateway.says("""{"remark_type": "hold"}""", "X-Gateway-Model" to "model-$it") }
+                logged { repeat(150) { gateway.ask() } } shouldHaveSize 99
             }
         }
 
