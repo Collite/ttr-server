@@ -58,7 +58,11 @@ internal class TtrStep(
                 val turn =
                     step.evaluates?.let {
                         // A run that has ended meanwhile is told so now, and not when its turn comes.
-                        place.enter(checkNotNull(job) { "a decision without a job" }, it) { journal.isOver(run, path) }
+                        place.enter(
+                            checkNotNull(job) { "a decision without a job" },
+                            run,
+                            it,
+                        ) { journal.isOver(run, path) }
                     }
                 try {
                     perform(run, path, step, execution.processInstanceId, turn)

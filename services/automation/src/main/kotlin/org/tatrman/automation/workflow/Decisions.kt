@@ -107,11 +107,16 @@ class Decisions(
     private val maxHeldBytes: Long = Long.MAX_VALUE,
     /** The clock that a decision's time is measured by, in nanoseconds. */
     private val now: () -> Long = System::nanoTime,
+    /**
+     * So many values of its rows a record keeps at most. Few bytes can be many of them, and as JSON in memory a small number
+     * takes some 75, in the record, in the protocol and again for each "why not".
+     */
+    private val maxRecordValues: Long = 500_000,
 ) {
-    /** [sized] is told the bytes of all parts together as soon as they have come. */
+    /** [sized] is told what all parts together hold in the heap, as soon as they have come. */
     fun decide(
         ask: DecisionAsk,
-        sized: (bytes: Long?) -> Unit = {},
+        sized: (bytes: Long) -> Unit = {},
     ): Decided = settled(Evaluation(ask)) { run(sized) }
 
     /**
@@ -160,9 +165,6 @@ class Decisions(
         /** Of all parts together. */
         private val held = HeldRows(maxHeldBytes)
 
-        /** Of each part's messages, where the door has counted them. */
-        private val bytes = ConcurrentHashMap<String, Long>()
-
         /** The parameters, and what the run gives a statement; none until they are read. */
         private var bindings: Map<String, BoundValue> = emptyMap()
 
@@ -194,10 +196,10 @@ class Decisions(
                 }
         }
 
-        fun run(sized: (Long?) -> Unit): Decided {
+        fun run(sized: (Long) -> Unit): Decided {
             bind()
             val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
-            sized(bytes.values.takeIf { it.size == parts.size }?.sum())
+            sized(held.bytes)
             return decided(parts, keep = ask.key != null)
         }
 
@@ -383,7 +385,6 @@ class Decisions(
             given: Map<String, BoundValue>,
             answer: ReadResult,
         ): Table {
-            answer.messageBytes?.let { bytes[part.name] = it }
             reads[part.name] =
                 buildJsonObject {
                     put("part", part.name)
@@ -435,7 +436,8 @@ class Decisions(
         private fun kept(parts: Map<ManifestPart, Table>): JsonElement {
             val frame = inputs(parts) { JsonArray(emptyList()) }
             val bytes = JsonSize.of(frame) + parts.values.sumOf(::rowBytes)
-            return bounded(bytes) {
+            val values = parts.values.sumOf { it.rows.size.toLong() * it.columns.size }
+            return bounded(bytes, values) {
                 inputs(parts) { table -> JsonArray(table.rows.map { row -> JsonArray(row.map(::recorded)) }) }
             }
         }
@@ -479,12 +481,14 @@ class Decisions(
         /** The decision stands when its record would be too large; the record then says so. */
         private fun bounded(
             bytes: Long,
+            values: Long? = null,
             part: () -> JsonElement,
         ): JsonElement {
-            if (bytes <= maxRecordBytes) return part()
+            if (bytes <= maxRecordBytes && (values ?: 0) <= maxRecordValues) return part()
             return buildJsonObject {
                 put("notKept", true)
                 put("bytes", bytes)
+                values?.let { put("values", it) }
             }
         }
     }

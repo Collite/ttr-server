@@ -68,8 +68,6 @@ data class DoorRead(
 data class ReadResult(
     val table: Table,
     val warnings: Set<String> = emptySet(),
-    /** Of all messages that brought it; null when they were not counted. */
-    val messageBytes: Long? = null,
 )
 
 /**
@@ -414,7 +412,6 @@ class QueryDoor(
                     warnings += batch.messagesList.filter { it.severity == Severity.WARNING }.map { it.code }
                     warnings += batch.noticesList.map { it.code }
                     rows += batch.batchRowCount
-                    bytes += batch.serializedSize
                     if (rows > read.readCeiling) refuse("read-ceiling", "door exceeded the requested read ceiling")
                     if (!batch.arrowIpc.isEmpty) {
                         streams += batch.arrowIpc.toByteArray()
@@ -426,7 +423,7 @@ class QueryDoor(
                     ArrowTables.decode(streams, read.columns, read.held)
                 }
             if (table.rows.size > read.readCeiling) refuse("read-ceiling", "door exceeded the requested read ceiling")
-            return ReadResult(table, warnings, bytes)
+            return ReadResult(table, warnings)
         } catch (e: AutomationException) {
             throw e
         } catch (e: TooMuchHeld) {

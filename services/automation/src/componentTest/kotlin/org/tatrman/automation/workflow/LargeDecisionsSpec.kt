@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.AppenderBase
@@ -130,6 +131,18 @@ class LargeDecisionsSpec :
             }
         }
 
+        /** With a lock that lapses soon: a job that ends with an error of its own is taken again only after that. */
+        fun short(
+            workflows: Workflows,
+            block: (WorkflowRig) -> Unit,
+        ) {
+            WorkflowRig.reset()
+            WorkflowRig(workflows, LargeProcess.SHORT).use {
+                it.engine.start()
+                block(it)
+            }
+        }
+
         fun CountDownLatch.held() = check(await(60, TimeUnit.SECONDS)) { "the spec never opened the gate" }
 
         "two at once run one after the other, and the second has no row before it begins" {
@@ -184,7 +197,7 @@ class LargeDecisionsSpec :
                     if (conflict.incrementAndGet() == 1) throw OptimisticLockingException("somebody else was first")
                     StepAnswer.Done()
                 }
-            rig(StandIns(linkedMapOf("a" to steps))) {
+            short(StandIns(linkedMapOf("a" to steps))) {
                 Logged().use { logged ->
                     it.sealed(it.request("r"), Duration.ofSeconds(60)).text("status") shouldBe "done"
                     logged.of(ENGINE_LOG).joinToString() shouldContain "OptimisticLockingException"
@@ -207,7 +220,7 @@ class LargeDecisionsSpec :
                         return steps.step(run, processKey, activity)
                     }
                 }
-            rig(scarce) {
+            short(scarce) {
                 Logged().use { logged ->
                     it.sealed(it.request("r"), Duration.ofSeconds(60)).text("status") shouldBe "done"
                     logged.thrown(ENGINE_LOG) shouldContain "java.lang.OutOfMemoryError"
@@ -243,6 +256,31 @@ class LargeDecisionsSpec :
                 small.countDown()
                 large.countDown()
                 listOf(a, b, c, d).forEach { run -> it.sealed(run).text("status") shouldBe "done" }
+            }
+        }
+
+        "a large one that waits for something slow keeps the place, and the log names it to the one that waits" {
+            val slow = gate()
+            val orders =
+                decision("demo.orders.all") {
+                    it.sized(30_000_000)
+                    if (begun.size == 1) slow.held()
+                    StepAnswer.Done()
+                }
+            large(served("orders" to orders)) {
+                Logged(Level.INFO).use { logged ->
+                    val first = it.request("r1", workflow = "orders")
+                    await("the first is made") { begun.firstOrNull() }
+                    val second = it.request("r2", workflow = "orders")
+                    it.waits(1)
+                    // Longer than a pause: it has asked again, and has gone back again.
+                    Thread.sleep(8_000)
+                    begun shouldContainExactly listOf(first)
+                    logged.of("org.tatrman.automation.workflow.LargePlace").single() shouldContain
+                        "in the run $second waits for the large one of the recipe demo.orders.all in the run $first"
+                    slow.countDown()
+                    it.sealed(second).text("status") shouldBe "done"
+                }
             }
         }
 
@@ -441,7 +479,9 @@ class LargeDecisionsSpec :
                     it.waits(1)
                     how.first(it, second)
                     // The first still has the place.
+                    val from = System.nanoTime()
                     await("the second goes on") { how.second(it, second) }
+                    println("$over while it waited: it went on after ${(System.nanoTime() - from) / 1_000_000} ms")
                     begun shouldContainExactly listOf(first)
                     gate.countDown()
                     it.sealed(first).text("status") shouldBe "done"
@@ -535,6 +575,8 @@ class LargeDecisionsSpec :
 
 /** A replica whose one large decision never ends, for a spec that kills it. */
 object LargeProcess {
+    val SHORT = WorkflowConfig("replica-0", lockTime = Duration.ofSeconds(5), lockRenew = Duration.ofSeconds(1))
+
     fun workflows(
         dir: Path,
         hold: Boolean,
@@ -563,8 +605,7 @@ object LargeProcess {
         val (host, port, dir) = args
         val db = HeldProcess.database(host, port)
         val service = DatabaseConnection(db).also { it.init() }.getDataSource()
-        val short = WorkflowConfig("replica-0", lockTime = Duration.ofSeconds(5), lockRenew = Duration.ofSeconds(1))
-        WorkflowEngine(db, service, workflows(Path.of(dir), hold = true), short, Pause(service)).start()
+        WorkflowEngine(db, service, workflows(Path.of(dir), hold = true), SHORT, Pause(service)).start()
         Thread.sleep(Long.MAX_VALUE)
     }
 }

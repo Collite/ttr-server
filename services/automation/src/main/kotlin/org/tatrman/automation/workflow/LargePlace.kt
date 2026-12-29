@@ -4,6 +4,7 @@ package org.tatrman.automation.workflow
 import org.cibseven.bpm.engine.OptimisticLockingException
 import org.slf4j.LoggerFactory
 import java.time.Duration
+import java.util.UUID
 
 /**
  * What tells one evaluation from another before anything of it is read. With a key and without one a recipe reads parts
@@ -47,7 +48,7 @@ internal enum class Woken {
 
 /**
  * The one place of this process for a large evaluation: two over parts at the message's limit do not fit in its memory.
- * An evaluation is small when the same one was last seen with parts of at most [smallBytes] together; every other needs
+ * An evaluation is small when the same one was last seen with parts that held at most [smallBytes] together; every other needs
  * the place, one not seen yet included, because a size is known only when the memory for it is used.
  *
  * Nobody waits here on a thread, or enough large ones would stop every run. When the place is taken the job goes back to
@@ -64,7 +65,9 @@ internal class LargePlace(
     private val now: () -> Long = System::nanoTime,
 ) {
     private val small = HashSet<Evaluated>()
-    private var taken = false
+
+    /** Who has the place; null when it is free. */
+    private var holder: Holder? = null
 
     /** Each with the time it last asked, in the order of the first asking. */
     private val waiting = LinkedHashMap<String, Long>()
@@ -76,11 +79,12 @@ internal class LargePlace(
     private var woken: String? = null
 
     /**
-     * The turn of the evaluation [what] in [job]; it throws [PlaceTaken] when there is none now. One whose step is
+     * The turn of the evaluation [what] of [run] in [job]; it throws [PlaceTaken] when there is none now. One whose step is
      * [over] already evaluates nothing, and goes on without the place; it is asked only of a job that would go back.
      */
     fun enter(
         job: String,
+        run: UUID,
         what: Evaluated,
         over: () -> Boolean = { false },
     ): Turn {
@@ -88,11 +92,11 @@ internal class LargePlace(
             synchronized(this) {
                 // One that does not ask any more has another end; the others must not wait for it.
                 waiting.values.removeIf { now() - it > pause.toNanos() * PAUSES_TO_BE_GONE }
-                val free = !taken && (woken == job || waiting.isEmpty() || waiting.keys.first() == job)
+                val free = holder == null && (woken == job || waiting.isEmpty() || waiting.keys.first() == job)
                 when {
                     what in small -> Asked(Turn(what, holds = false))
-                    free -> Asked(Turn(what, holds = true)).also { taken = true }
-                    else -> Asked(null, waiting.put(job, now()) == null, waiting.size)
+                    free -> Asked(Turn(what, holds = true)).also { holder = Holder(what.recipe, run) }
+                    else -> Asked(null, waiting.put(job, now()) == null, waiting.size, holder)
                 }.also {
                     if (it.turn != null) {
                         waiting -= job
@@ -109,8 +113,11 @@ internal class LargePlace(
         }
         if (asked.first) {
             log.info(
-                "a decision of the recipe {} waits: another large one is under way in this process; {} wait(s)",
+                "the decision of the recipe {} in the run {} waits for {}; {} wait(s)",
                 what.recipe,
+                run,
+                asked.holder?.let { "the large one of the recipe ${it.recipe} in the run ${it.run}" }
+                    ?: "those before it",
                 asked.waiting,
             )
         }
@@ -131,6 +138,12 @@ internal class LargePlace(
         val turn: Turn?,
         val first: Boolean = false,
         val waiting: Int = 0,
+        val holder: Holder? = null,
+    )
+
+    private class Holder(
+        val recipe: String,
+        val run: UUID,
     )
 
     /** Offers the first job that can be offered. When none can, each comes again by itself after its pause. */
@@ -139,7 +152,7 @@ internal class LargePlace(
         while (true) {
             val next =
                 synchronized(this) {
-                    if (taken) return
+                    if (holder != null) return
                     val first = waiting.keys.firstOrNull { it !in passed } ?: return
                     // It is offered as soon as it can be.
                     if (first in leaving) return
@@ -159,9 +172,9 @@ internal class LargePlace(
         /** It has no place, and evaluates nothing. */
         val over: Boolean = false,
     ) {
-        /** The parts have come: their messages had [bytes] together, null when nobody has counted them. */
-        fun sized(bytes: Long?) {
-            val isSmall = bytes != null && bytes <= smallBytes
+        /** The parts have come, and hold [bytes] together in the heap. */
+        fun sized(bytes: Long) {
+            val isSmall = bytes <= smallBytes
             synchronized(this@LargePlace) { if (isSmall) small += what else small -= what }
             if (isSmall) end()
         }
@@ -171,7 +184,7 @@ internal class LargePlace(
             synchronized(this@LargePlace) {
                 if (!holds) return
                 holds = false
-                taken = false
+                holder = null
             }
             passOn()
         }

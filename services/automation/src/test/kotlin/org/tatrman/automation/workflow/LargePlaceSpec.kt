@@ -12,6 +12,7 @@ import org.cibseven.bpm.engine.OptimisticLockingException
 import org.cibseven.bpm.engine.impl.jobexecutor.ExecuteJobHelper
 import org.tatrman.automation.Logged
 import java.time.Duration
+import java.util.UUID
 
 /** Who gets the place of a large evaluation, and when, with jobs that only note what they are told. */
 class LargePlaceSpec :
@@ -57,13 +58,13 @@ class LargePlaceSpec :
             job: String,
             what: Evaluated = of(job),
         ) {
-            shouldThrow<PlaceTaken> { enter(job, what) }
+            shouldThrow<PlaceTaken> { enter(job, RUN, what) }
             left(job)
         }
 
         "one at a time, in the order of the first asking, and the next is offered as soon as the place is free" {
             val place = place()
-            val a = place.enter("a", of("a"))
+            val a = place.enter("a", RUN, of("a"))
             place.refused("b")
             place.refused("c")
             place.refused("b")
@@ -74,48 +75,48 @@ class LargePlaceSpec :
             jobs.woken shouldContainExactly listOf("b")
             // c comes by itself just before b.
             place.refused("c")
-            val b = place.enter("b", of("b"))
+            val b = place.enter("b", RUN, of("b"))
             place.refused("d")
             b.end()
             jobs.woken.last() shouldBe "c"
-            place.enter("c", of("c")).end()
+            place.enter("c", RUN, of("c")).end()
             jobs.woken.last() shouldBe "d"
-            place.enter("d", of("d")).end()
+            place.enter("d", RUN, of("d")).end()
         }
 
         "the place is given back once, however often its end is told" {
             val place = place()
-            val a = place.enter("a", of("a"))
+            val a = place.enter("a", RUN, of("a"))
             a.end()
-            val b = place.enter("b", of("b"))
+            val b = place.enter("b", RUN, of("b"))
             a.end()
             a.sized(1)
             place.refused("c")
             b.end()
-            place.enter("c", of("c"))
+            place.enter("c", RUN, of("c"))
         }
 
         "one seen small goes beside a large one, and gives the place back as soon as it is seen" {
             val place = place()
-            val first = place.enter("a", of("lines"))
+            val first = place.enter("a", RUN, of("lines"))
             place.refused("b", of("lines"))
             first.sized(1_000)
             // Its evaluation still goes on.
             jobs.woken shouldContainExactly listOf("b")
             // It has waited, so it goes before a new one.
             place.refused("l", of("orders"))
-            place.enter("b", of("lines")).sized(1_000)
-            val large = place.enter("l", of("orders"))
-            place.enter("c", of("lines"))
+            place.enter("b", RUN, of("lines")).sized(1_000)
+            val large = place.enter("l", RUN, of("orders"))
+            place.enter("c", RUN, of("lines"))
             large.sized(1_001)
             place.refused("d", of("orders"))
         }
 
         "small is known for the recipe at its fingerprints, and with a key apart from without one" {
             val place = place()
-            place.enter("a", of("lines", keyed = true)).sized(10)
-            place.enter("l", of("orders"))
-            place.enter("b", of("lines", keyed = true))
+            place.enter("a", RUN, of("lines", keyed = true)).sized(10)
+            place.enter("l", RUN, of("orders"))
+            place.enter("b", RUN, of("lines", keyed = true))
             place.refused("c", of("lines", keyed = false))
             place.refused("d", of("lines", keyed = true, model = "m2"))
             place.refused("e", of("other", keyed = true))
@@ -123,51 +124,44 @@ class LargePlaceSpec :
 
         "one that was small and is large now ends its work, and needs the place from then on" {
             val place = place()
-            place.enter("a", of("lines")).sized(10)
-            val large = place.enter("l", of("orders"))
-            val grown = place.enter("b", of("lines"))
+            place.enter("a", RUN, of("lines")).sized(10)
+            val large = place.enter("l", RUN, of("orders"))
+            val grown = place.enter("b", RUN, of("lines"))
             grown.sized(5_000)
             place.refused("c", of("lines"))
             grown.end()
             // It never had the place, so it gives none back.
             place.refused("d", of("lines"))
             large.end()
-            place.enter("c", of("lines")).end()
-        }
-
-        "a size that nobody counted is large" {
-            val place = place()
-            place.enter("a", of("lines")).apply { sized(null) }.end()
-            place.enter("l", of("orders"))
-            place.refused("b", of("lines"))
+            place.enter("c", RUN, of("lines")).end()
         }
 
         "the first in the queue is cancelled, or another replica has it: the next one is offered" {
             val place = place()
-            val a = place.enter("a", of("a"))
+            val a = place.enter("a", RUN, of("a"))
             listOf("b", "c", "d").forEach { place.refused(it) }
             jobs.answers["b"] = Woken.GONE
             jobs.answers["c"] = Woken.OURS
             a.end()
             jobs.woken shouldContainExactly listOf("b", "c", "d")
             // c is with a thread of ours and stands before d; b has lost its turn.
-            place.enter("c", of("c"))
+            place.enter("c", RUN, of("c"))
             place.refused("d")
             place.refused("b")
         }
 
         "the one that was offered in the place of another gets the place" {
             val place = place()
-            val a = place.enter("a", of("a"))
+            val a = place.enter("a", RUN, of("a"))
             listOf("b", "c").forEach { place.refused(it) }
             jobs.answers["b"] = Woken.OURS
             a.end()
-            place.enter("c", of("c"))
+            place.enter("c", RUN, of("c"))
         }
 
         "the database is away when the place comes free: nobody loses the turn, and the pause brings the first" {
             val place = place()
-            val a = place.enter("a", of("a"))
+            val a = place.enter("a", RUN, of("a"))
             listOf("b", "c").forEach { place.refused(it) }
             jobs.answers["b"] = Woken.UNKNOWN
             a.end()
@@ -175,13 +169,13 @@ class LargePlaceSpec :
             time += pause.toNanos()
             jobs.answers.clear()
             place.refused("c")
-            place.enter("b", of("b"))
+            place.enter("b", RUN, of("b"))
         }
 
         "a job is freed when the engine has finished with it, and not before" {
             val place = place()
-            val a = place.enter("a", of("a"))
-            shouldThrow<PlaceTaken> { place.enter("b", of("b")) }
+            val a = place.enter("a", RUN, of("a"))
+            shouldThrow<PlaceTaken> { place.enter("b", RUN, of("b")) }
             jobs.freed.shouldBeEmpty()
             // The place comes free before that: nothing can offer the job yet, and nothing else goes before it.
             a.end()
@@ -192,21 +186,21 @@ class LargePlaceSpec :
             place.left("b")
             jobs.freed shouldContainExactly listOf("c", "b")
             jobs.woken shouldContainExactly listOf("b")
-            place.enter("b", of("b"))
+            place.enter("b", RUN, of("b"))
         }
 
         "the place comes free while a job is being freed: it is offered again at once" {
             val place = place()
-            val a = place.enter("a", of("a"))
+            val a = place.enter("a", RUN, of("a"))
             jobs.meanwhile = { a.end() }
             place.refused("b")
             jobs.woken shouldContainExactly listOf("b")
-            place.enter("b", of("b"))
+            place.enter("b", RUN, of("b"))
         }
 
         "a job with another end is not freed" {
             val place = place()
-            val a = place.enter("a", of("a"))
+            val a = place.enter("a", RUN, of("a"))
             place.left("a")
             place.left("z")
             a.end()
@@ -218,11 +212,11 @@ class LargePlaceSpec :
             val place = place()
             var asked = 0
             val over = { true.also { asked++ } }
-            val a = place.enter("a", of("a"), over)
+            val a = place.enter("a", RUN, of("a"), over)
             asked shouldBe 0
             place.refused("b")
             place.refused("c")
-            place.enter("b", of("b"), over).end()
+            place.enter("b", RUN, of("b"), over).end()
             asked shouldBe 1
             // It stands before nobody any more, and has not given back a place that it never had.
             place.refused("d")
@@ -232,7 +226,7 @@ class LargePlaceSpec :
 
         "one that does not ask any more holds up nobody" {
             val place = place()
-            val a = place.enter("a", of("a"))
+            val a = place.enter("a", RUN, of("a"))
             place.refused("b")
             place.refused("c")
             // The engine has it, and never offers it.
@@ -242,12 +236,12 @@ class LargePlaceSpec :
                 place.refused("c")
             }
             time += 1
-            place.enter("c", of("c"))
+            place.enter("c", RUN, of("c"))
         }
 
-        "a job that begins to wait is told once, with the recipe and how many wait" {
+        "a job that begins to wait is told once, with whom it waits for and how many wait" {
             val place = place()
-            place.enter("a", of("orders"))
+            place.enter("a", RUN, of("orders"))
             val lines =
                 Logged(Level.INFO).use { logged ->
                     repeat(3) { place.refused("b", of("lines")) }
@@ -255,9 +249,10 @@ class LargePlaceSpec :
                     logged.of(LargePlace::class.java)
                 }
             lines.size shouldBe 2
-            lines[0] shouldContain "the recipe lines waits"
+            lines[0] shouldContain
+                "the recipe lines in the run $RUN waits for the large one of the recipe orders in the run $RUN"
             lines[0] shouldContain "1 wait(s)"
-            lines[1] shouldContain "the recipe prices waits"
+            lines[1] shouldContain "the recipe prices in the run $RUN waits for the large one of the recipe orders"
             lines[1] shouldContain "2 wait(s)"
         }
 
@@ -273,3 +268,5 @@ class LargePlaceSpec :
             told shouldContainExactly listOf(conflict, memory, null)
         }
     })
+
+private val RUN = UUID.fromString("00000000-0000-0000-0000-000000000312")

@@ -238,7 +238,7 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | `automation.door.{queryUrl,metadataUrl}` | string | `query:7306` / `metadata:7261` | The door and the model, in-namespace gRPC. |
 | `automation.door.procedureRoutes` | string | `""` | `<model world>/<connection>=<Query world>/<connection id>` entries, comma-separated: where a workflow's procedure calls and the direct calls go. A call without an entry is not made. |
 | `automation.grpc.maxMessageSizeBytes` | int | `33554432` | The largest message, in bytes, that the service takes from `query` and sends to it. `query`, `dispatch` and the workers have the same limit under `grpc.max-message-size-bytes`: raise it in all of them or in none. |
-| `automation.decide.smallBytes` | int | `2097152` | A `decide` whose parts have at most so many message bytes together is made beside any other; of the larger ones one at a time in each replica. |
+| `automation.decide.smallBytes` | int | `8388608` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time in each replica. |
 | `automation.decide.maxHeldShare` | int | `70` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `automation.raw.enabled` | bool | `true` | `false` takes the route `POST /automation/raw/procedure` away. Its callers need the role `raw-write` of the client `auth.audience`. |
 | `automation.bundle.git.{url,branch,path}` · `.tokenSecret.{name,key}` | | `""` / `master` / `""` | The repository the bundles are read from; its token by Secret ref. |

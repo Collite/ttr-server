@@ -17,16 +17,17 @@ outside this repo could notice is in.
 ## Unreleased
 
 - **`automation`: one large decision at a time.** Two decisions over the largest parts did not fit in the memory of a pod together. Now
-  each replica makes one large `decide` at a time, and the others wait their turn without taking a thread. Large is one whose parts had
-  more than `decide.smallBytes` (2 MiB) of message bytes together the last time, or that this process has not made yet. More in the
+  each replica makes one large `decide` at a time, and the others wait their turn without taking a thread. Large is one whose parts held
+  more than `decide.smallBytes` (8 MiB) together in the heap the last time, or that this process has not made yet. More in the
   reference: [Large decisions](docs/reference/units/automation.md#large-decisions).
 - **`automation`: a decision that holds too much fails with its own words**, before the memory is full: above `decide.maxHeldShare` (70)
-  percent of the largest heap. The message names the recipe, what it held and the most.
+  percent of the largest heap. The message names the recipe, what it held and the most. The protocol keeps the rows of a decision
+  for a key up to 500,000 values, beside the limit in bytes.
 - **`automation`: a question "why not" is answered one at a time in each replica.** Meanwhile another one gets `503 why_busy` with `Retry-After`.
 - **`automation`: a lack of memory in the service itself has the code `out-of-memory`** where a call's answer was lost to it. It read
   as a failure of `query` before.
-- **`automation`: large reads no longer break other calls to `query`.** Reads have a connection of their own, beside the one of the
-  procedure calls and the writes of verdicts.
+- **`automation`: reads have a connection to `query` of their own.** On the one connection that all calls shared, a large read that ran
+  out of memory could take a procedure call under way with it, whose answer was then lost.
 
 - **`worker-postgres`, `worker-mssql`: the warning for a failed statement names the run and the error.** It has the connection id,
   the number of parameters, the statement's length, the correlation id, the error's class and the database's code (SQLSTATE, for

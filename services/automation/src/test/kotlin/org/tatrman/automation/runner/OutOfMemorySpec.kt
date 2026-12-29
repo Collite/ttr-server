@@ -7,6 +7,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonObject
@@ -86,6 +87,28 @@ class OutOfMemorySpec :
                 // The form without the error behind it, which only its words tell.
                 met.filter { "SQLException" in it && "cause=null" in it }.shouldNotBeEmpty()
                 met.filterNot { it.startsWith("MET true ") } shouldBe emptyList()
+            }
+        }
+
+        "so are those of the database's own memory, and the same words from the data are none" {
+            DuckDbCombiner(listOf("SET memory_limit = '8MB'", "SET temp_directory = ''")).use { db ->
+                val full =
+                    shouldThrow<SQLException> {
+                        db.query(
+                            "SELECT max(t) FROM (SELECT DISTINCT md5(range::VARCHAR) AS t FROM range(3000000))",
+                            mapOf(),
+                        )
+                    }
+                withClue("$full") { full.byLackOfMemory() shouldBe true }
+            }
+            DuckDbCombiner(DuckDb.CLOSED).use { db ->
+                for (text in listOf("Java heap space", "Invalid Error: Java heap space", "Out of Memory Error: no")) {
+                    val other = shouldThrow<SQLException> { db.query("SELECT CAST('$text' AS INTEGER)", mapOf()) }
+                    withClue("$other") {
+                        other.message.orEmpty() shouldContain text
+                        other.byLackOfMemory() shouldBe false
+                    }
+                }
             }
         }
 

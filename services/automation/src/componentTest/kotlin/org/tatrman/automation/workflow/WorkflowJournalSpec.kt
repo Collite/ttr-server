@@ -104,7 +104,7 @@ class WorkflowJournalSpec :
                 val cancelled = it.request("cancelled").also { run -> it.cancel(run) }
                 val late = it.request("late").also { run -> it.due(run) }
                 val sealed = it.request("sealed")
-                it.execute("UPDATE automation.runs SET sealed_at = now() WHERE id = ?", sealed)
+                it.execute("UPDATE automation.runs SET sealed_at = now(), result = '{}' WHERE id = ?", sealed)
                 val runs = listOf(new, begun, finished, cancelled, late, sealed)
                 runs.map { run -> journal.isOver(run, "a") } shouldBe listOf(false, false, true, true, true, true)
                 // The end of one step is not that of another.

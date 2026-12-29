@@ -37,9 +37,11 @@ class Logged(
 
     fun of(source: String): List<String> = events.filter { it.loggerName == source }.map { it.formattedMessage }
 
-    /** The classes of what was thrown, where a line has it beside its text. */
+    /** The classes of what was thrown, and of its causes, where a line has them beside its text. */
     fun thrown(source: String): List<String> =
-        events.filter { it.loggerName == source }.mapNotNull { it.throwableProxy?.className }
+        events.filter { it.loggerName == source }.flatMap { event ->
+            generateSequence(event.throwableProxy) { it.cause }.map { it.className }
+        }
 
     override fun close() {
         root.detachAppender(appender)

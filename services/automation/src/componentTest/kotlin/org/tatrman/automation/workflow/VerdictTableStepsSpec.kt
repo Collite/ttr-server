@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.journal.VerdictTable
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
@@ -57,6 +58,8 @@ class VerdictTableStepsSpec :
             parts: PartsDoor,
             routes: Set<String> = VerdictRuns.ROUTES,
             longest: Duration = Duration.ofSeconds(60),
+            /** As it ships; with 0 every decision that has rows is a large one. */
+            smallBytes: Long = WorkflowConfig("r0").smallBytes,
             block: (BundleReplica, VerdictRuns) -> Unit,
         ) {
             sql(
@@ -74,7 +77,7 @@ class VerdictTableStepsSpec :
             val decide = DecideStep(Decisions(door, CEILING, 4_000_000), staging, longest, table)
             val performers = ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
             try {
-                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers).use {
+                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers, smallBytes = smallBytes).use {
                     replica = it
                     Ddl(ds, { listOf(VerdictRuns.SCHEMA) }).refresh(it.refresh())
                     it.rig.engine.start()
@@ -318,6 +321,7 @@ class VerdictTableStepsSpec :
         ): JsonObject {
             val second = ask("decide_state", """{"block": 1}""", "two")
             await("the second one's job has gone back to the engine") {
+                check(parts.asked.none { it.run == second }) { "the second one reads beside the first" }
                 rig
                     .rows(
                         "SELECT count(*) FROM engine.act_ru_job " +
@@ -350,9 +354,9 @@ class VerdictTableStepsSpec :
             }
         }
 
-        "a decision keeps the place until its write is over, also when that fails" {
+        "a large decision keeps the place until its write is over, also when that fails" {
             val parts = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
-            served(parts) { b, door ->
+            served(parts, smallBytes = 0) { b, door ->
                 val writing = CountDownLatch(1)
                 val go = CountDownLatch(1)
                 door.answers += Answer.REFUSED

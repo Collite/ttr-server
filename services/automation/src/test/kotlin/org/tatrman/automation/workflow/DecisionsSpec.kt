@@ -338,9 +338,9 @@ class DecisionsSpec :
         "what the parts of a decision hold is counted over all of them, and too much of it fails with its own words" {
             val blocks = List(100) { listOf(it + 1L, 10L, "active", 7L) }
             val invoices = List(100) { listOf(it + 1L, 7L, 100L, "90.00".toBigDecimal()) }
-            // Three whole numbers and a short text; three whole numbers and a decimal one.
-            val first = 100L * (3 * 30 + 14 + 40 + 6)
-            val second = 100L * (3 * 30 + 14 + 104)
+            // Three small whole numbers and a short text; three small ones and a decimal one.
+            val first = 100L * (3 * 5 + 53)
+            val second = 100L * (3 * 5 + 109)
 
             fun over(most: Long) =
                 decide(PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to invoices), "release_payment_block", most = most)
