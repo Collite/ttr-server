@@ -97,7 +97,10 @@ class PlaceSpec :
         "no row is null, as is a step that did not run; several are a failure that names the reference and the number" {
             one(staged("text")) shouldBe JsonNull
             one(staged("text").first to null) shouldBe JsonNull
-            shouldThrow<ValueException> { one(staged("text", "a", "b", "c")) }.message shouldBe
+            val (_, three) = staged("text", "a", "b", "c")
+            // By the number that the step has answered: nothing is fetched.
+            val unasked = LocalStagingStore(Files.createTempDirectory("place"))
+            shouldThrow<ValueException> { one(unasked to three) }.message shouldBe
                 "said.block is to be one value, and the step a/block answered 3 rows"
         }
 
@@ -105,6 +108,10 @@ class PlaceSpec :
             shouldThrow<ValueException> { one(staged("text", "a"), released = true) }.message shouldBe
                 "said.block cannot be read: the rows of the step a/block are no longer kept"
             val (store, set) = staged("text", "a")
+            // The store itself says that it is not there: released a moment ago, or expired.
+            store.delete("runs/a.arrow")
+            shouldThrow<ValueException> { one(store to set) }.message shouldBe
+                "said.block cannot be read: the rows of the step a/block are no longer kept"
             val away =
                 object : StagingStore by store {
                     override fun get(path: String): ByteArray = error("away")

@@ -21,6 +21,7 @@ import org.tatrman.automation.bundle.BundleSource
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
@@ -432,6 +433,24 @@ class CalledValuesSpec :
             }
         }
 
+        "a fail inside that the journal has stands, also when the process died before the run ended with it" {
+            served(WholeDoor { listOf(listOf("payment", null)) }) { b ->
+                val run = b.ask("two_blocks", """{"first": 1, "second": -1}""")
+                val said = Triple("other/ttr_fail_1", "fail", "no block has a number below zero")
+                b.result(run).failure() shouldBe said
+                // The journal is as such a process leaves it. After the deadline the run's timer may come first, or the end.
+                for ((kind, step) in listOf("deadline" to null, "step" to "other")) {
+                    b.rig.execute(
+                        "UPDATE automation.runs SET sealed_at = NULL, ended_at = NULL, result = NULL, " +
+                            "status = 'open', deadline = clock_timestamp() - interval '1 second' WHERE id = ?",
+                        run,
+                    )
+                    Sealing(b.rig.db).seal(run, kind, step)
+                    withClue(kind) { b.result(run).failure() shouldBe said }
+                }
+            }
+        }
+
         "a value that is missing where the called workflow's result requires one fails at its return" {
             served(WholeDoor { emptyList() }) { b ->
                 val run = b.ask("words_passed", """{"block": 7}""")
@@ -571,6 +590,81 @@ class CalledValuesSpec :
                         )
                     door.queries.size shouldBe 1
                 }
+            }
+        }
+
+        "a set that the store says it does not have fails the step that reads it, at once" {
+            val door = WholeDoor { if (it.label == "blocks") listOf(listOf(5L, 2L)) else error("no value was read") }
+            val gone = { own: StagingStore ->
+                object : StagingStore by own {
+                    override fun get(path: String): ByteArray {
+                        own.delete(path)
+                        return own.get(path)
+                    }
+                }
+            }
+            served(door, storeOf = gone) { b ->
+                val run = b.ask("one_of_a_set", """{"order": 3}""")
+                b.result(run).failure() shouldBe
+                    Triple(
+                        "block",
+                        "step",
+                        "blocks.block_id cannot be read: the rows of the step blocks are no longer kept",
+                    )
+                door.queries.size shouldBe 1
+            }
+        }
+
+        "a return for which the memory runs out fails once, inside and at the run's own end" {
+            /** From the [first] read on. */
+            fun lacking(
+                first: Int,
+                reads: AtomicInteger,
+            ) = { own: StagingStore ->
+                object : StagingStore by own {
+                    override fun get(path: String): ByteArray {
+                        if (reads.incrementAndGet() < first) return own.get(path)
+                        throw OutOfMemoryError("Java heap space")
+                    }
+                }
+            }
+            val said = "the service ran out of memory while it performed the step"
+            val inside = AtomicInteger()
+            served(WholeDoor { listOf(listOf("payment", null)) }, storeOf = lacking(1, inside)) { b ->
+                val run = b.ask("words_passed", """{"block": 7}""")
+                b.result(run).failure() shouldBe Triple("said/ttr_return_1", "step", said)
+                val silent = "the service ran out of memory"
+                b.record(run, "said").getValue("unread") shouldBe json("""{"kind": "$silent", "note": "$silent"}""")
+                // The return's first value, and then each of the two for the record.
+                inside.get() shouldBe 3
+            }
+            WorkflowRig.reset()
+            // An argument, an expression and a branch read a value before the return does.
+            val atTheEnd = AtomicInteger()
+            val door =
+                WholeDoor { if (it.label == "blocks") listOf(listOf(5L, 2L)) else listOf(listOf("payment", null)) }
+            served(door, storeOf = lacking(4, atTheEnd)) { b ->
+                b.result(b.ask("one_of_a_set", """{"order": 3}""")).failure() shouldBe
+                    Triple("ttr_return_1", "step", said)
+                atTheEnd.get() shouldBe 4
+            }
+        }
+
+        "a store that is away for a moment sends the step that reads a set back, and the run ends as without it" {
+            val reads = AtomicInteger()
+            val away = { own: StagingStore ->
+                object : StagingStore by own {
+                    override fun get(path: String) =
+                        if (reads.incrementAndGet() == 1) error("$HOST is away") else own.get(path)
+                }
+            }
+            val door =
+                WholeDoor { if (it.label == "blocks") listOf(listOf(5L, 2L)) else listOf(listOf("payment", null)) }
+            served(door, storeOf = away) { b ->
+                val run = b.ask("one_of_a_set", """{"order": 3}""")
+                b.result(run).text("status") shouldBe "done"
+                // The read of the set was entered twice, and what it asks for with the value left once.
+                door.queries.map { it.label } shouldContainExactly listOf("blocks", "block")
             }
         }
 
