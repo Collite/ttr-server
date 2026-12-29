@@ -101,8 +101,8 @@ object FourLargeParts {
             val said =
                 try {
                     val read = read(columns, held)
-                    val read = runBlocking(Dispatchers.IO) { List(parts) { async { door.read(read) } }.awaitAll() }
-                    "${read.sumOf { it.table.rows.size }} rows"
+                    val results = runBlocking(Dispatchers.IO) { List(parts) { async { door.read(read) } }.awaitAll() }
+                    "${results.sumOf { it.table.rows.size }} rows"
                 } catch (e: Throwable) {
                     generateSequence(e) { it.cause }.joinToString(" <- ") { it.javaClass.simpleName }
                 }
