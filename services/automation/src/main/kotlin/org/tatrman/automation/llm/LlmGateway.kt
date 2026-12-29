@@ -3,7 +3,6 @@ package org.tatrman.automation.llm
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -141,11 +140,7 @@ class LlmGateway(
             try {
                 // The client's own limit ends with the headers; a body that never ends is under this one.
                 withTimeoutOrNull(rest.toMillis()) {
-                    http
-                        .sendAsync(
-                            request.POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-                            HttpResponse.BodyHandlers.ofString(),
-                        ).await()
+                    http.answer(request.POST(HttpRequest.BodyPublishers.ofString(body)).build(), LONGEST_ANSWER)
                 } ?: return Sent.Again(failure(UNREACHABLE, question, "no answer came in its time"))
             } catch (e: CancellationException) {
                 throw e
@@ -173,12 +168,18 @@ class LlmGateway(
 
     private fun read(
         question: LlmQuestion,
-        response: HttpResponse<String>,
+        response: HttpResponse<String?>,
         number: Int,
     ): Sent {
+        val text =
+            response.body()
+                ?: return Sent.Again(
+                    failure(NO_FIT, question, "the answer is longer than ${LONGEST_ANSWER shr 20} MiB"),
+                    fresh = true,
+                )
         val body =
             try {
-                Json.parseToJsonElement(response.body()) as? JsonObject
+                Json.parseToJsonElement(text) as? JsonObject
             } catch (_: IllegalArgumentException) {
                 null
             } ?: return Sent.Again(failure(UNREACHABLE, question, "the gateway's answer is no JSON object"))
@@ -283,6 +284,9 @@ class LlmGateway(
         /** What the interface takes for the name of a schema: these characters, and so many. */
         private val OTHER = Regex("[^A-Za-z0-9_-]")
         private const val LONGEST_NAME = 64
+
+        /** Bytes. An answer is a few items, or the parts of one text. */
+        private const val LONGEST_ANSWER = 2 * 1024 * 1024
 
         /** Of the model or the provider that the gateway names. */
         private const val LONGEST_NAME_GIVEN = 200

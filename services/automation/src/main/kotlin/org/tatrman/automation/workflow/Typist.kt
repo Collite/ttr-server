@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -153,6 +154,10 @@ class Typist(
     /** The sends of a call that says nothing of them. */
     private val defaultSends: Int,
 ) {
+    private companion object {
+        const val GIVEN_UP = "given-up"
+    }
+
     /** One evaluation's questions. What was asked is in its [record], also after a failure. */
     internal inner class Session(
         private val recipe: String,
@@ -185,6 +190,10 @@ class Typist(
                     gateway.ask(question, run, minOf(ask.text.timeout ?: rest, rest)).also { answer = it }
                 } catch (e: LlmFailure) {
                     failed = e.code
+                    throw e
+                } catch (e: CancellationException) {
+                    // Another question has failed, and nobody waits for this one.
+                    failed = GIVEN_UP
                     throw e
                 }
             }

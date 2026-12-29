@@ -47,6 +47,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import kotlin.system.measureTimeMillis
 
 /** A compiled recipe that has an LLM type a customer's remarks, with a stand-in for the door and one for the gateway. */
@@ -485,6 +486,27 @@ class TypingSpec :
                 val silent = compiled.with(compiled.llmTexts.mapValues { it.value.copy(sends = null) })
                 shouldThrow<NotDecided> { gateway.decide(door(listOf(1L, "come")), recipe = silent) }
                 gateway.asked shouldHaveSize 3
+            }
+        }
+
+        "a question that was given up because another one failed says so in the record" {
+            StandInGateway().use { gateway ->
+                val begun = CountDownLatch(1)
+                gateway.answering = {
+                    if ("wait" in it) {
+                        begun.countDown()
+                        Thread.sleep(20_000)
+                    } else {
+                        begun.await()
+                    }
+                    "no"
+                }
+                val door = door(listOf(1L, "wait"), listOf(1L, "come"))
+                val e = shouldThrow<NotDecided> { gateway.decide(door) }
+                e.record
+                    .calls()
+                    .associate { it.jsonObject.run { ("wait" in "${get("prompt")}") to get("failed") } } shouldBe
+                    mapOf(true to JsonPrimitive("given-up"), false to JsonPrimitive("llm-answer-unfit"))
             }
         }
 

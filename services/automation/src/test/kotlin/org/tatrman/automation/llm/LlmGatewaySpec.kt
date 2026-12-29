@@ -18,18 +18,30 @@ import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.byLackOfMemory
+import org.tatrman.automation.workflow.said
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.http.HttpClient
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** What the gateway is asked and what becomes of its answers, against a gateway that gives the answers it is told to. */
 class LlmGatewaySpec :
@@ -285,6 +297,49 @@ class LlmGatewaySpec :
             }
         }
 
+        "when a question's time is over in the middle of an answer, the gateway sees the client leave" {
+            BareGateway { it.slow() }.use { gateway ->
+                shouldThrow<LlmFailure> { gateway.client.ask(question(sends = 1), RUN, Duration.ofSeconds(1)) }
+                    .code shouldBe "llm-unavailable"
+                gateway.left(1) shouldBe true
+            }
+        }
+
+        "when one question fails, the gateway sees the client leave the others" {
+            val waiting = CountDownLatch(3)
+            BareGateway {
+                // The refusal comes when the three others wait.
+                if (it.number == 4) {
+                    waiting.await()
+                    it.head(404, "Content-Length: 0")
+                } else {
+                    waiting.countDown()
+                    it.untilLeft()
+                }
+            }.use { gateway ->
+                shouldThrow<LlmFailure> {
+                    coroutineScope {
+                        List(4) { async { gateway.client.ask(question(), RUN, Duration.ofSeconds(60)) } }.awaitAll()
+                    }
+                }.message shouldContain "404"
+                gateway.left(3) shouldBe true
+            }
+        }
+
+        "an answer that is too long is not read to its end, and does not fit" {
+            BareGateway { it.long() }.use { gateway ->
+                val e = shouldThrow<LlmFailure> { gateway.client.ask(question(sends = 2), RUN, Duration.ofSeconds(60)) }
+                e.code shouldBe "llm-answer-unfit"
+                e.message shouldContain "longer than 2 MiB"
+                gateway.left(2) shouldBe true
+            }
+        }
+
+        "the body of an error, and one that is too long, take no memory" {
+            said(LargeAnswers::class.java, LargeAnswers.HEAP_MIB) shouldContain
+                "refused: llm-unavailable, too long: llm-answer-unfit"
+        }
+
         "no text of a prompt or an answer is logged, at any level" {
             StandInGateway().use { gateway ->
                 gateway.says("""{"$MARKED": "$MARKED"}""")
@@ -363,4 +418,100 @@ private fun logged(work: () -> Unit): List<ILoggingEvent> {
         root.level = before
     }
     return seen.list.toList()
+}
+
+/** What a gateway does with a request on a socket of its own, where it can see that the client has gone. */
+private class BareGateway(
+    private val act: (Exchange) -> Unit,
+) : AutoCloseable {
+    class Exchange(
+        private val socket: Socket,
+        /** Counted from 1. */
+        val number: Int,
+    ) {
+        fun head(
+            status: Int,
+            header: String,
+        ) = write("HTTP/1.1 $status X\r\n$header\r\n\r\n".toByteArray())
+
+        fun write(bytes: ByteArray) = socket.getOutputStream().run { write(bytes).also { flush() } }
+
+        /** An answer of half a minute, with few bytes. */
+        fun slow() {
+            head(200, "Content-Length: 1500")
+            repeat(1500) {
+                write(byteArrayOf(32))
+                Thread.sleep(20)
+            }
+        }
+
+        /** An answer of 64 MiB; it ends, so that a client that reads it all is seen as one. */
+        fun long() {
+            head(200, "Content-Length: ${64 * 1024 * 1024}")
+            repeat(1024) { write(ByteArray(65536) { 'x'.code.toByte() }) }
+        }
+
+        fun untilLeft() {
+            if (socket.getInputStream().read() < 0) throw IOException("the client has gone")
+        }
+    }
+
+    private val requests = AtomicInteger()
+    private val gone = Semaphore(0)
+    private val threads = Executors.newCachedThreadPool()
+    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val client = LlmGateway(LlmConfig.of("http://127.0.0.1:${server.localPort}", "ttrk-key", "orders-1")!!)
+
+    init {
+        threads.execute {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                threads.execute { socket.use(::serve) }
+            }
+        }
+    }
+
+    /** Whether so many clients have gone before their answer was whole. */
+    fun left(clients: Int) = gone.tryAcquire(clients, 20, TimeUnit.SECONDS)
+
+    private fun serve(socket: Socket) {
+        val input = socket.getInputStream()
+        while (true) {
+            val head = StringBuilder()
+            while (!head.endsWith("\r\n\r\n")) head.append(input.read().also { if (it < 0) return }.toChar())
+            input.readNBytes(Regex("(?i)content-length: (\\d+)").find(head)!!.groupValues[1].toInt())
+            try {
+                act(Exchange(socket, requests.incrementAndGet()))
+            } catch (_: IOException) {
+                gone.release()
+                return
+            }
+        }
+    }
+
+    override fun close() {
+        server.close()
+        threads.shutdownNow()
+    }
+}
+
+/** Answers of more bytes than the heap has: one of an error, and one that is no error. */
+internal object LargeAnswers {
+    const val HEAP_MIB = 96
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        fun ask(status: Int): String =
+            BareGateway { exchange ->
+                exchange.head(status, "Content-Length: ${2L * HEAP_MIB * 1024 * 1024}")
+                val part = ByteArray(1024 * 1024) { 'x'.code.toByte() }
+                repeat(2 * HEAP_MIB) { exchange.write(part) }
+            }.use { gateway ->
+                runBlocking {
+                    runCatching { gateway.client.ask(question(sends = 1), RUN, Duration.ofSeconds(60)) }
+                }.exceptionOrNull().let { (it as? LlmFailure)?.code ?: "$it" }
+            }
+        println("refused: ${ask(500)}, too long: ${ask(200)}")
+        System.exit(0)
+    }
 }
