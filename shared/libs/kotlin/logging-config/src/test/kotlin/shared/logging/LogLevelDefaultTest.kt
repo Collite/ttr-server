@@ -2,6 +2,7 @@
 package shared.logging
 
 import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.LoggerContext
 import ch.qos.logback.classic.joran.JoranConfigurator
 import io.kotest.core.spec.style.StringSpec
@@ -45,6 +46,15 @@ class LogLevelDefaultTest :
                 levels(file, loggers, set = "warn") shouldBe all(Level.WARN)
                 // a library without a rule of its own
                 levels(file, listOf("some.library"), set = null) shouldBe mapOf("some.library" to Level.INFO)
+            }
+        }
+
+        "services/resolver: the libraries in it stay at INFO whatever LOG_LEVEL says" {
+            val file = reading.getValue("services/resolver")
+            val loggers = listOf(Logger.ROOT_LOGGER_NAME, "some.library")
+
+            listOf(null, "DEBUG", "WARN").forEach { set ->
+                levels(file, loggers, set) shouldBe loggers.associateWith { Level.INFO }
             }
         }
     }) {

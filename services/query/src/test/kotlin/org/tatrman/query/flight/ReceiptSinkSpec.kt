@@ -1,13 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.query.flight
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
+import ch.qos.logback.core.read.ListAppender
 import com.google.protobuf.ByteString
 import com.typesafe.config.ConfigFactory
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -17,6 +28,8 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -26,6 +39,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.apache.arrow.flight.FlightRuntimeException
 import org.apache.arrow.memory.RootAllocator
+import org.slf4j.LoggerFactory
 import org.tatrman.common.v1.ResponseMessage
 import org.tatrman.common.v1.Severity
 import org.tatrman.query.flight.FlightTestKit.RunningEdge
@@ -38,10 +52,13 @@ import org.tatrman.validate.v1.SecurityRuleApplied
 import org.tatrman.worker.v1.ExecutionReceipt
 import org.tatrman.worker.v1.Notice
 import org.tatrman.worker.v1.ResultBatch
+import java.sql.Connection
+import java.sql.SQLException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.sql.DataSource
 
 /**
  * BI (contracts C-6) — every edge statement leaves one receipt: who, which world, what the door ran and the row rules
@@ -241,6 +258,105 @@ class ReceiptSinkSpec :
             }
             sink.close()
             store.rows.map { it.statement } shouldContainExactly listOf("SELECT 2")
+        }
+
+        /** Every line that the process logs, whatever its logger, while [store] is given one receipt. */
+        fun logOfOneReceipt(
+            store: ReceiptStore,
+            level: Level,
+            correlationId: String = "run-7",
+        ): List<ILoggingEvent> {
+            val root = LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger
+            val logger = LoggerFactory.getLogger(ReceiptSink::class.java) as Logger
+            val before = logger.level
+            val lines = ListAppender<ILoggingEvent>().apply { start() }
+            root.addAppender(lines)
+            logger.level = level
+            try {
+                val sink = ReceiptSink(store, clock = clock)
+                sink.onStatementDone(
+                    StatementOutcome(
+                        correlationId = correlationId,
+                        session = session,
+                        statement = "SELECT 1",
+                        status = StatementOutcome.Status.OK,
+                    ),
+                )
+                sink.close()
+            } finally {
+                logger.level = before
+                root.detachAppender(lines)
+            }
+            return lines.list.toList()
+        }
+
+        fun logOfFailure(
+            failure: Exception,
+            level: Level,
+            correlationId: String = "run-7",
+        ): List<ILoggingEvent> {
+            val store =
+                object : ReceiptStore {
+                    override fun insert(receipt: Receipt) = throw failure
+
+                    override fun find(query: ReceiptQuery): List<Receipt> = emptyList()
+                }
+            return logOfOneReceipt(store, level, correlationId)
+        }
+
+        val mark = "Zanzibar"
+        val databaseError =
+            SQLException("Failing row contains ($mark).", "23514", IllegalStateException("row was ($mark)"))
+
+        "a receipt that is not written is one warning with the run, the error's class and the database's code" {
+            val event = logOfFailure(databaseError, Level.INFO).single()
+            event.level shouldBe Level.WARN
+            event.formattedMessage shouldBe
+                "BI receipts: receipt not written correlation_id=run-7 : java.sql.SQLException sqlstate=23514"
+            event.throwableProxy shouldBe null
+        }
+
+        "a receipt that is not written has the error's message and the exception at DEBUG" {
+            val events = logOfFailure(databaseError, Level.DEBUG)
+            val warning = events.single { it.level == Level.WARN }
+            warning.formattedMessage shouldNotContain mark
+            warning.throwableProxy shouldBe null
+            val detail = events.single { it.level == Level.DEBUG }
+            detail.formattedMessage shouldContain "correlation_id=run-7"
+            detail.formattedMessage shouldContain databaseError.message!!
+            ThrowableProxyUtil.asString(detail.throwableProxy) shouldContain databaseError.cause!!.message!!
+        }
+
+        "the code of a wrapped database error is found along the causes; a missing one and an empty id are said" {
+            val wrapped = IllegalStateException("wrapped $mark", SQLException("no code $mark", databaseError))
+            logOfFailure(wrapped, Level.INFO).single().formattedMessage shouldBe
+                "BI receipts: receipt not written correlation_id=run-7 : java.lang.IllegalStateException sqlstate=23514"
+
+            val round = IllegalStateException("first $mark")
+            round.initCause(IllegalArgumentException("second $mark", round))
+            logOfFailure(round, Level.INFO, correlationId = "").single().formattedMessage shouldBe
+                "BI receipts: receipt not written correlation_id=(empty) : " +
+                "java.lang.IllegalStateException sqlstate=(none)"
+        }
+
+        "an error that breaks a pooled connection is the sink's one warning, with its code" {
+            val connection = mockk<Connection>(relaxed = true)
+            every { connection.isValid(any()) } returns true
+            every { connection.metaData } throws SQLException("connection lost at ($mark)", "08006")
+            val driver = mockk<DataSource>(relaxed = true)
+            every { driver.connection } returns connection
+            val pool =
+                HikariDataSource(
+                    HikariConfig().apply {
+                        dataSource = driver
+                        maximumPoolSize = 1
+                    },
+                )
+            pool.use {
+                val lines = logOfOneReceipt(PostgresReceiptStore(it), Level.INFO)
+                lines.filter { e -> mark in e.formattedMessage || e.throwableProxy != null }.shouldBeEmpty()
+                lines.single { e -> e.level == Level.WARN }.formattedMessage shouldEndWith "sqlstate=08006"
+            }
         }
 
         // review-123 R4 — the chart reads the password from an OPTIONAL Secret, so a missing one reaches the service as

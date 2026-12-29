@@ -27,8 +27,10 @@ import org.tatrman.worker.v1.StatementKind
  *
  * **Bounded.** A statement over [MAX_STATEMENT_CHARS] is *omitted* and replaced by a
  * `statement_ref`, never truncated: a half-statement is worse than none, because it reads like a
- * whole one. The full text goes to the worker log at DEBUG, where Loki carries it and the
- * protocol's service-logs section can quote it (ES architecture §2, the A-10 shape).
+ * whole one (ES architecture §2, the A-10 shape). The `statement_ref` names the run by its
+ * correlation id; it does not promise that the text is kept anywhere. The worker log says at DEBUG
+ * which run it was and how long the statement is, not the statement: a translated one can hold the
+ * plan's literals.
  *
  * **Masked.** ⚑ES-2 — names, types and the bound count always; the value never. Whether a value
  * is ever shown is the BFF's decision under the protocol profile, and a worker that emitted one
@@ -100,11 +102,10 @@ object ExecutionReceiptBuilder {
                         .setStatementTruncated(true)
                     log.debug(
                         "Execution receipt: statement of {} chars exceeds the {} cap for " +
-                            "correlation_id={} — omitted from the receipt. Statement: {}",
+                            "correlation_id={} — omitted from the receipt.",
                         sql.length,
                         MAX_STATEMENT_CHARS,
                         correlationId,
-                        sql,
                     )
                 }
                 else -> builder.setStatement(sql)

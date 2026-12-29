@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.put
 import org.flywaydb.core.Flyway
 import org.slf4j.LoggerFactory
+import java.sql.SQLException
 import java.sql.Timestamp
 import java.time.Clock
 import java.time.Instant
@@ -130,9 +131,35 @@ class ReceiptSink(
             try {
                 store.insert(receipt)
             } catch (e: Exception) {
-                log.warn("BI receipts: receipt {} not written: {}", receipt.correlationId, e.message)
+                logNotWritten(receipt, e)
             }
         }
+    }
+
+    /**
+     * The warning names the run and the error. The error's message is at DEBUG: a database quotes the row it refuses,
+     * and this row holds the caller's statement.
+     */
+    private fun logNotWritten(
+        receipt: Receipt,
+        failure: Exception,
+    ) {
+        val correlationId = receipt.correlationId.ifEmpty { "(empty)" }
+        // Causes can go round in a circle.
+        val causes = generateSequence<Throwable>(failure) { it.cause }.take(MAX_CAUSES)
+        val state = causes.filterIsInstance<SQLException>().firstNotNullOfOrNull { it.sqlState?.ifEmpty { null } }
+        log.warn(
+            "BI receipts: receipt not written correlation_id={} : {} sqlstate={}",
+            correlationId,
+            failure.javaClass.name,
+            state ?: "(none)",
+        )
+        log.debug(
+            "BI receipts: receipt not written correlation_id={} : {}",
+            correlationId,
+            failure.message,
+            failure,
+        )
     }
 
     /** Writes what is queued (for up to [drainMillis]), then stops. */
@@ -145,6 +172,9 @@ class ReceiptSink(
 
     companion object {
         private val log = LoggerFactory.getLogger(ReceiptSink::class.java)
+
+        /** How far a failure's causes are searched for the database's error. */
+        private const val MAX_CAUSES = 20
     }
 }
 

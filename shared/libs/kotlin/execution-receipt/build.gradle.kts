@@ -31,4 +31,6 @@ dependencies {
     implementation(libs.slf4j.api)
 
     testImplementation(libs.bundles.kotest)
+    // The spec reads what the builder logs.
+    testImplementation(libs.logback.classic)
 }

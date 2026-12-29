@@ -30,4 +30,6 @@
     <logger name="io.grpc.netty.shaded" level="INFO"/>
     <logger name="io.grpc.netty" level="INFO"/>
     <logger name="io.ktor" level="INFO"/>
+    <!-- The service writes its own line for the same failure. -->
+    <logger name="com.zaxxer.hikari.pool.ProxyConnection" level="ERROR"/>
 </configuration>

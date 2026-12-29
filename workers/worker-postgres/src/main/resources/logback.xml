@@ -1,7 +1,8 @@
 <configuration>
     <define name="LOG_LEVEL" class="shared.logging.LogLevelDefiner"/>
     <!--
-      LOG_LEVEL env var controls verbosity of OUR code + the gRPC call interceptors.
+      LOG_LEVEL env var controls verbosity of OUR code, of the gRPC call interceptors and of every library without a
+      logger of its own below.
       Default INFO: every incoming RPC is logged by method (no payload).
       Set LOG_LEVEL=DEBUG to additionally log requests and answers (secrets and values masked) and outgoing gRPC calls.
       Library loggers (hikari, arrow) stay pinned below to keep noise out of the default view.
@@ -30,6 +31,8 @@
 
     <!-- Libraries: pinned, immune to LOG_LEVEL / root DEBUG. -->
     <logger name="com.zaxxer.hikari" level="INFO"/>
+    <!-- The worker writes its own line for the same failure. -->
+    <logger name="com.zaxxer.hikari.pool.ProxyConnection" level="ERROR"/>
     <logger name="org.apache.arrow" level="WARN"/>
     <logger name="io.netty" level="INFO"/>
     <logger name="io.ktor" level="INFO"/>
