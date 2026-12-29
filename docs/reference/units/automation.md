@@ -155,9 +155,14 @@ exception details and inherited diagnostic context.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/automation/ops/package.ttrm` | The bundled automation ops TTR-M package; `Accept: application/x-tar+gzip` returns it as a tarball. ETag and `If-None-Match`. |
-| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` substituted. |
+| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` substituted: for the entities `run` and `deployment`, and for every table of the service's own schemas `automation`, `engine` and `pgmq`. A rule on an entity does not cover its table. A caller without a role in `ops.roles` is refused with `access_denied`. |
 
 Both need a role in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
+
+In the schema that `AUTOMATION_PG_SCHEMAS` names for a world, the service makes a view `approvals` onto its own table. The
+ops policies do not cover the view, because the workflows read it under their own identity. An estate that wants it closed
+to others names it in a rule of its own, with that identity exempt: `exact` with `db..approvals`, for the model gives it no
+schema.
 
 **The pause**
 
