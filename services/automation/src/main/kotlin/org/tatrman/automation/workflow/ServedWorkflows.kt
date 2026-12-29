@@ -6,12 +6,15 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.staging.StagingStore
+import java.sql.Connection
 import java.util.UUID
 
 /** Carries out one step. What it throws is no answer: the step is entered again. */
@@ -120,8 +123,24 @@ class ServedWorkflows(
                 ?: return null
         if (end.kind != WorkflowStep.RETURN) return WorkflowEnd.Fail(end.message.orEmpty())
         val place = place(run, bundle, piece, path)
-        return WorkflowEnd.Return { c -> Returns.of(c, run, place, end) }
+        return WorkflowEnd.Return { c -> returned(c, run, place, end, path) }
     }
+
+    /** When the memory runs out here, that is the end's failure: no step is performed that could have it. */
+    private fun returned(
+        c: Connection,
+        run: UUID,
+        place: Place,
+        end: WorkflowStep,
+        path: String,
+    ): JsonObject =
+        try {
+            Returns.of(c, run, place, end)
+        } catch (e: Throwable) {
+            if (!e.byLackOfMemory()) throw e
+            log.error("run {}: the memory ran out in the return {}", run, path, e)
+            throw ValueException(FailureTexts.OUT_OF_MEMORY, FailureCode.OWN)
+        }
 
     override fun given(
         run: UUID,
@@ -230,6 +249,10 @@ class ServedWorkflows(
         activity: String,
     ): Pair<LoadedPiece, WorkflowStep>? =
         pieces.values.firstNotNullOfOrNull { piece -> piece.stepAt(processKey, activity)?.let { piece to it } }
+
+    private companion object {
+        val log: Logger = LoggerFactory.getLogger(ServedWorkflows::class.java)
+    }
 }
 
 /** What the engine is given of a bundle. */

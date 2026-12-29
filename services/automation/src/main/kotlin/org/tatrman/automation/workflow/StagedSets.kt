@@ -14,6 +14,7 @@ import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.StagingRefused
 import org.tatrman.automation.staging.StagingStore
+import java.nio.file.NoSuchFileException
 import java.security.MessageDigest
 import java.time.OffsetDateTime
 import java.util.HexFormat
@@ -51,7 +52,7 @@ internal object StagedSets {
 
     /**
      * The one value that the set at [path] has for [of]: null when the set has no row, and a failure when it has several,
-     * for nothing says which of them is meant. [output] is what [stage] gave, null for a step that did not run. The set
+     * for nothing says which of them is meant. That is told without a read of the store. [output] is what [stage] gave, null for a step that did not run. The set
      * may be [released] already, and then it may be there or not.
      */
     fun one(
@@ -68,15 +69,13 @@ internal object StagedSets {
         if (rows > 1) {
             throw ValueException("$named is to be one value, and the step $path answered $rows rows", FailureCode.OWN)
         }
-        if (released()) {
-            throw ValueException(
-                "$named cannot be read: the rows of the step $path are no longer kept",
-                FailureCode.OWN,
-            )
-        }
+        val gone = "$named cannot be read: the rows of the step $path are no longer kept"
+        if (released()) throw ValueException(gone, FailureCode.OWN)
         val table =
             try {
                 ArrowTables.decode(listOf(staging.get(ref)))
+            } catch (_: NoSuchFileException) {
+                throw ValueException(gone, FailureCode.OWN)
             } catch (e: Exception) {
                 throw StagingFailed(e)
             }

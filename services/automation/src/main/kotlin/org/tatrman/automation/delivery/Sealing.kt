@@ -131,7 +131,8 @@ class Sealing(
     /**
      * The reason the workflow names is refined from the ledger. A cancel wins over everything. A step that was held ends the
      * run by what held it, and a run past its deadline is never done. No text from outside is in it ([FailureTexts]).
-     * A failure inside a called workflow is named by where it was and as it was there, a `fail` of a text among them.
+     * A failure inside a called workflow is named by where it was and as it was there, a `fail` of a text among them. That
+     * one ends the run whichever end comes here, for nothing goes on after it.
      */
     private fun failure(
         steps: List<StepRow>,
@@ -140,10 +141,10 @@ class Sealing(
         run: LockedRun,
         message: String?,
     ): Failure? {
-        val named = steps.firstOrNull { it.path == at }
-        val inside = named?.failedAt?.takeIf { end == STEP }
-        val step = inside ?: at
-        val kind = if (inside != null && named.kind == FAIL) FAIL else end
+        val ended = steps.firstOrNull { it.failedAt != null && it.kind == FAIL }
+        val named = ended ?: steps.firstOrNull { it.path == at }
+        val step = named?.failedAt?.takeIf { ended != null || end == STEP } ?: at
+        val kind = if (ended != null) FAIL else end
         // An end of the called workflow has no row, and the step that runs it has its words.
         val row = steps.firstOrNull { it.path == step } ?: named
         val cause =

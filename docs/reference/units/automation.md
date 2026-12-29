@@ -302,7 +302,8 @@ the late answer says that the write was done.
 
 <a id="when-memory-runs-out"></a>
 **When memory runs out in a step.** The step fails at once and is not entered again, now or after a restart: the next entry would need
-as much. The message is `the service ran out of memory while it performed the step`, and the run ends by that step. A write that was
+as much. The message is `the service ran out of memory while it performed the step`, and the run ends by that step. The same holds for a
+`return`. A write that was
 sent and not answered is `done_not_confirmed`; one that never left has no entry in `effects`. A step that already had its end, and a run
 that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again when its lock has
 run out.
@@ -526,7 +527,7 @@ does not have and a value of a step that did not run are null.
 - **One value of a set.** A step may read one column of a set of rows as a single value, `block.block_type` for one. No row gives
   null, and one row gives its value. **More than one row fails the step that reads it**: the message names the value, the step that
   answered the set and the number of rows. The rows are read from the staging store at that moment. When they are no longer kept
-  (`retention.stagingHours`), the step fails at once. A set as a whole cannot be read by a step yet, and a workflow that
+  (`retention.stagingHours`), the step fails at once. When the store does not answer, the step is tried again until the run's deadline. A set as a whole cannot be read by a step yet, and a workflow that
   does so is not admitted.
 - **`let`, `if`, `switch`.** The expression is the SQL the compiler wrote, evaluated in a DuckDB database of its own, in memory,
   that reaches no file. An `if` without a true answer takes its `else`. A `switch` takes the first case with the same value, else its

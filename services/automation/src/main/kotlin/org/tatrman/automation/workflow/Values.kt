@@ -196,8 +196,13 @@ internal object RunValues {
                 inputs[name] = reader.read(caller.place, Reference(caller.place.piece, input.ref))
             } catch (e: ValueException) {
                 unread[name] = JsonPrimitive(e.message)
-            } catch (_: StagingFailed) {
-                unread[name] = JsonPrimitive("the staging store did not answer")
+            } catch (e: Throwable) {
+                unread[name] =
+                    when {
+                        e.byLackOfMemory() -> JsonPrimitive("the service ran out of memory")
+                        e is StagingFailed -> JsonPrimitive("the staging store did not answer")
+                        else -> throw e
+                    }
             }
         }
         return Given(JsonObject(inputs), JsonObject(unread))
