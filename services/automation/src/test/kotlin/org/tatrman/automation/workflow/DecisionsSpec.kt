@@ -366,6 +366,45 @@ class DecisionsSpec :
             told shouldBe listOf(first + second)
         }
 
+        "a decision that has read much and then fails is known as large, by whatever it fails" {
+            val nobody =
+                object : WaitingJobs {
+                    override fun waits(
+                        job: String,
+                        pause: Duration,
+                    ) = error("no job waits")
+
+                    override fun wake(job: String) = error("no job waits")
+                }
+            val reader = Evaluated.Reader("hero", "svc")
+            val what = Evaluated("release_payment_block", listOf("f", "m"), keyed = true, reader)
+            val ends =
+                mapOf<String, suspend () -> Unit>(
+                    "refused" to { throw ValueException("the second part is refused", FailureCode.OWN) },
+                    "out of time" to { delay(60_000) },
+                    "out of memory" to { throw OutOfMemoryError("Java heap space") },
+                )
+            for ((name, end) in ends) {
+                val place = LargePlace(nobody, smallBytes = 1_000)
+                val blocks = List(100) { listOf(it + 1L, 10L, "active", 7L) }
+                val door = PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to emptyList())
+                door.onRead = { if (door.asked.size == 2) end() }
+                val first = place.enter("a", UUID.randomUUID(), what)
+                shouldThrow<Throwable> {
+                    val time = Duration.ofSeconds(5)
+                    decide(door, "release_payment_block", timeout = time, large = true, sized = first::sized)
+                }
+                door.asked.size shouldBe 2
+                first.end()
+                // Another key, with few rows.
+                place.enter("b", UUID.randomUUID(), what).run {
+                    sized(10)
+                    end()
+                }
+                withClue(name) { place.enter("c", UUID.randomUUID(), what).large shouldBe true }
+            }
+        }
+
         "a statement that finds no memory is no fault of the recipe" {
             val full =
                 shouldThrow<SQLException> {
