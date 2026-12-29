@@ -348,6 +348,10 @@ service is updated to it is told as `step-broken`.
 | `identity-unmapped` | the token of the run's identity names nobody |
 | `invalid-result` | the answer could not be read |
 | `join_unconditioned` | a join in the statement has no condition, and the model gives none |
+| `llm-answer-unfit` | the answer of the LLM does not have the form that the call asks for |
+| `llm-busy` | the LLM gateway has no capacity left |
+| `llm-refused` | the LLM gateway refused the call |
+| `llm-unavailable` | the LLM gateway gave no answer |
 | `message-too-large` | the request or its answer is larger than the services take in one message |
 | `metadata_unavailable` | the model could not be read |
 | `no_procedure_worker` | no worker that can do this is ready |
