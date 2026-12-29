@@ -172,7 +172,7 @@ Both need a role in `ops.pauseRoles`, else `403 identity`; it is empty by defaul
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/automation/dev/approvals` | Record one approval of a served object's current fingerprints. `objectKind`: `recipe` and `workflow` (each with the kinds of its own name and `values`), `rule_set`, `context`, `deployment`. `program` is refused with `400`. `scripts/approve-all.sh` sends one for everything the descriptor names. |
+| POST | `/automation/dev/approvals` | Record one approval of a served object's current fingerprints. `objectKind`: `recipe` and `workflow` (each with the kinds of its own name and `values`), `rule_set`, `context`, `llm_call`, `deployment`. `program` is refused with `400`. `scripts/approve-all.sh` sends one for everything the descriptor names. |
 
 ### No longer served
 

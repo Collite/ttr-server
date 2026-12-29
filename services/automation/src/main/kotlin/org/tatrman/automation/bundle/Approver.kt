@@ -157,7 +157,7 @@ class Approver(
         kind: String,
     ): PieceManifest? = bundle.pieces[name]?.manifest?.takeIf { it.kind == kind }
 
-    /** A rule set and a shared context have no bundle of their own: the pieces that use them say what they are. */
+    /** A rule set, a shared context and an LLM call have no bundle of their own: the pieces that use them say what they are. */
     private fun used(
         bundle: Bundle,
         kind: String,
@@ -207,6 +207,7 @@ class Approver(
                 "workflow" to setOf("workflow", "values"),
                 "rule_set" to setOf("rule_set"),
                 "context" to setOf("context"),
+                "llm_call" to setOf("llm_call"),
                 "deployment" to setOf("deployment"),
             )
     }

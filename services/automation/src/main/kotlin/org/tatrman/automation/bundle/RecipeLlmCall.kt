@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.bundle
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import org.tatrman.ttr.metadata.model.AutomationSchema
+import org.tatrman.ttr.metadata.model.CallRetry
+import org.tatrman.ttr.metadata.world.AutomationFingerprints
+import java.time.Duration
+
+/** One LLM call of a recipe: a call for each row of [input], and the answers as the relation [island]. */
+@Serializable
+data class ManifestLlmCall(
+    val island: String,
+    val llmCall: NamedFingerprint,
+    /** The JSON schema of an answer. */
+    val schema: JsonObject,
+    @SerialName("in") val input: ManifestLlmInput,
+    val out: ManifestLlmOutput,
+) {
+    val fields: List<ManifestLlmColumn> get() = out.columns.filter { it.of != KEY }
+
+    /** Whether each field is an item of a closed list or a free text; nothing else can be read here. */
+    val readable: Boolean get() = fields.all { it.of == FREE || (it.of == CLOSED && items(it.name) != null) }
+
+    /** The items of the closed list that the field [name] is one of; null for a free text. */
+    fun items(name: String): Set<String>? {
+        val record = if (out.rows) schema["items"] as? JsonObject else schema
+        val field = (record?.get("properties") as? JsonObject)?.get(name) as? JsonObject
+        return (field?.get("enum") as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            ?.toSet()
+            ?.minus(UNKNOWN)
+    }
+
+    companion object {
+        const val KEY = "key"
+        const val CLOSED = "closed"
+        const val FREE = "free"
+
+        /** A member of every closed list. */
+        const val UNKNOWN = "unknown"
+    }
+}
+
+@Serializable
+data class ManifestLlmInput(
+    val island: String,
+    val params: List<ManifestLlmParam>,
+)
+
+/** A parameter of the prompt, and the column it is filled from. */
+@Serializable
+data class ManifestLlmParam(
+    val name: String,
+    val column: String,
+    val type: String,
+)
+
+@Serializable
+data class ManifestLlmOutput(
+    /** Whether one text has several answers. */
+    val rows: Boolean,
+    val columns: List<ManifestLlmColumn>,
+)
+
+@Serializable
+data class ManifestLlmColumn(
+    val name: String,
+    val type: String,
+    /** `key` · `closed` · `free` · `templated`. */
+    @SerialName("class") val of: String,
+)
+
+/** What the model's text says of an LLM call, and the manifest does not. */
+data class LlmCallText(
+    val model: String,
+    /** With its parameters as `{name}`. */
+    val prompt: String,
+    /** Null when the text does not say it. */
+    val sends: Int?,
+    val timeout: Duration?,
+)
+
+/** Where the rows are that a call asks about. */
+sealed interface TypingRows {
+    /** They are read for the call alone. */
+    data class Read(
+        val part: ManifestPart,
+    ) : TypingRows
+
+    /** They are those of a part of the decision. */
+    data class Part(
+        val name: String,
+    ) : TypingRows
+
+    /** A statement over several parts finds them. */
+    data class Combined(
+        val combine: ManifestCombine,
+    ) : TypingRows
+}
+
+/** A relation the decision reads, whose rows are an LLM's answers. */
+class Typing(
+    val call: ManifestLlmCall,
+    val rows: TypingRows,
+)
+
+/** The LLM calls of a recipe, read from its manifest. */
+internal object Typings {
+    /** Those that the decision reads; what is wrong with one of them goes to [problems]. */
+    fun of(
+        body: RecipeBody,
+        decision: ManifestCombine,
+        problems: MutableList<String> = mutableListOf(),
+    ): List<Typing> {
+        val calls = body.recipe.llmCalls.associateBy { it.island }
+        // A set that is handed to the recipe stands among the contexts too.
+        if (body.recipe.given.isEmpty()) {
+            problems +=
+                (decision.contexts - calls.keys).map { "its decision reads $it, which is the answer of no LLM call" }
+        }
+        return decision.contexts.mapNotNull { calls[it] }.mapNotNull { call ->
+            val asks = "the rows that its LLM call ${call.llmCall.name} asks about"
+            val output =
+                body.islands
+                    .filter { it.name == call.input.island }
+                    .flatMap { it.outputs }
+                    .singleOrNull()
+            val rows = output?.let { rows(body, decision, call.input.island, it) }
+            if (output == null || rows == null) {
+                problems += "$asks cannot be found"
+                return@mapNotNull null
+            }
+            val lacking =
+                body.recipe.keyColumns + call.input.params.map { it.column } - output.columns.map { it.name }.toSet()
+            if (lacking.isNotEmpty()) problems += "$asks have no ${lacking.joinToString()}"
+            Typing(call, rows)
+        }
+    }
+
+    private fun rows(
+        body: RecipeBody,
+        decision: ManifestCombine,
+        island: String,
+        output: ManifestOutput,
+    ): TypingRows? {
+        output.combine?.let { of ->
+            return TypingRows.Combined(of).takeIf {
+                body.recipe.parts
+                    .map { it.name }
+                    .containsAll(of.parts)
+            }
+        }
+        val storage = output.storage ?: return null
+        // The statement may be a part of the decision: the same rows are not read twice.
+        val part =
+            body.recipe.parts.firstOrNull {
+                it.sha256 == output.sha256 && it.storage == storage && it.name in decision.parts
+            }
+        if (part != null) return TypingRows.Part(part.name)
+        return TypingRows.Read(
+            ManifestPart(
+                name = island,
+                storage = storage,
+                file = output.file,
+                sha256 = output.sha256,
+                columns = output.columns,
+                params = output.params,
+                keyed = output.keyed,
+            ),
+        )
+    }
+
+    /** What [model] says of the calls the decision reads, by the relation. It must be what the recipe was compiled with. */
+    fun texts(
+        recipe: RecipePiece,
+        model: AutomationSchema,
+        problems: MutableList<String>,
+    ): Map<String, LlmCallText> =
+        recipe.decision
+            ?.typings
+            .orEmpty()
+            .mapNotNull { typing ->
+                val named = typing.call.llmCall
+                val own = model.llmCalls.filter { it.qname.name == named.name }
+                val call = own.firstOrNull { fingerprint(model, it) == named.fingerprint }
+                val text = call?.model
+                val prompt = call?.prompt
+                val timeout = call?.timeout?.let(BundleLoader::duration)
+                when {
+                    own.isEmpty() -> problems += "its LLM call ${named.name} is not in the model"
+                    call == null ->
+                        problems +=
+                            "its LLM call ${named.name} is not the one it was compiled with; compile the recipe again"
+                    text == null || prompt == null ->
+                        problems += "its LLM call ${named.name} names no model or has no prompt"
+                    call.timeout != null && timeout == null ->
+                        problems += "its LLM call ${named.name} has a time-out this Server cannot read"
+                    else ->
+                        return@mapNotNull typing.call.island to
+                            LlmCallText(text, prompt, sends(call.retry), timeout)
+                }
+                null
+            }.toMap()
+
+    /** Null for a call that names a list which is not there. */
+    private fun fingerprint(
+        model: AutomationSchema,
+        call: org.tatrman.ttr.metadata.model.AutomationLlmCall,
+    ): String? = runCatching { AutomationFingerprints.llmCall(call, model) }.getOrNull()
+
+    private fun sends(retry: CallRetry?): Int? =
+        when (retry) {
+            null -> null
+            CallRetry.None -> 1
+            is CallRetry.Sends -> retry.count.coerceAtLeast(1)
+        }
+}

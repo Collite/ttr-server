@@ -108,6 +108,7 @@ open class BundleLoader(
         val model = reconciled(automationRoot, result.model)
 
         val automation = model.schemas["automation"] as? AutomationSchema ?: AutomationSchema()
+        val pieces = read.pieces.mapValues { (_, piece) -> withLlmTexts(piece, automation, findings) }
         val worlds = (model.schemas["world"] as? WorldSchema)?.worlds?.values.orEmpty()
         val programs = automation.programs.associateBy { it.qname.name }
 
@@ -177,7 +178,7 @@ open class BundleLoader(
                     loadedAt = clock.instant(),
                     model = model,
                     recipes = recipes,
-                    pieces = read.pieces,
+                    pieces = pieces,
                     passedOver = read.passedOver.keys,
                     programs = programs,
                     deployments = deployments,
@@ -215,6 +216,19 @@ open class BundleLoader(
                 )
                 read.passedOver.values.forEach { why -> log.warn("automation: {}", why) }
             }
+    }
+
+    /** The recipe with what the model says of its LLM calls. */
+    private fun withLlmTexts(
+        piece: LoadedPiece,
+        automation: AutomationSchema,
+        findings: MutableList<String>,
+    ): LoadedPiece {
+        val recipe = piece.recipe?.takeIf { it.recipe.llmCalls.isNotEmpty() } ?: return piece
+        val problems = mutableListOf<String>()
+        val texts = Typings.texts(recipe, automation, problems)
+        findings += problems.map { "bundle ${piece.name}: $it" }
+        return LoadedPiece(piece.manifest, piece.bpmn, recipe.with(texts))
     }
 
     /** What is wrong with the clients and the deployments of workflows; [declared] are the deployments' names so far. */
