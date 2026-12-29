@@ -507,9 +507,13 @@ When the ledger cannot be read, no write leaves and a request fails as at any fa
 ### Values between steps
 
 A step reads single values: fields of the request, and what earlier steps gave, from the journal. A field that the request
-does not have and a value of a step that did not run are null. A step that reads a set of rows, or one value of a set, cannot
-be carried out yet, and its workflow is not admitted.
+does not have and a value of a step that did not run are null.
 
+- **One value of a set.** A step may read one column of a set of rows as a single value, `block.block_type` for one. No row gives
+  null, and one row gives its value. **More than one row fails the step that reads it**: the message names the value, the step that
+  answered the set and the number of rows. The rows are read from the staging store at that moment. When they are no longer kept
+  (`retention.stagingHours`), the step fails at once. A set as a whole cannot be read by a step yet, and a workflow that
+  does so is not admitted.
 - **`let`, `if`, `switch`.** The expression is the SQL the compiler wrote, evaluated in a DuckDB database of its own, in memory,
   that reaches no file. An `if` without a true answer takes its `else`. A `switch` takes the first case with the same value, else its
   `else`; null is equal to no case.
@@ -531,6 +535,25 @@ be carried out yet, and its workflow is not admitted.
 The branch a step took is kept with its answer, so a step that is entered again takes the same one. The run's protocol has the
 `inputs` and the `value` of each step.
 
+### A workflow that runs another
+
+A `do` runs another workflow of the same bundle as a part of the run, and that one may run others in turn. A `do` inside a loop is
+not carried out yet, as no loop is.
+
+- **The path.** A step of the called workflow stands under the step that runs it: `answer/message` is the step `message` of the
+  workflow that the step `answer` runs. Results, failures, the protocol, `why` and `automation.effects` all name it so. In the address of
+  `why` the `/` is written `%2F`. A workflow that runs twice in one run has each step twice, with rows, sets and keys of its own.
+- **The request.** Inside, `request` has what the `do` gives in `in`, and nothing else of the run's own request. A field
+  the `do` does not give is null, also where the called workflow requires it. A value is read when a step inside reads it, so a
+  value that cannot be read fails that step, not the `do`.
+- **What it gives.** The fields of the called workflow's `return` are the outputs of the `do`. When the called workflow ends without a
+  `return`, the outputs are null.
+- **When it fails, the run ends there,** as at any failed step. `failure` in the result names the step inside, with its own kind and message:
+  `answer/ttr_fail_1` with the kind `fail`, or `answer/ttr_return_1` when a required field of the called `return` has no value.
+- **The deadline, the cancel and the pause** are the run's, and hold inside as they do outside.
+- **In the protocol** the `do` has an entry when it ends, with the `inputs` it gave. `unread` has the ones that could not be read, each
+  with the reason, and `failedAt` the path of what failed inside.
+
 ### Calls
 
 A `call` performs an operation of the model. This version makes the calls of operations of the kind `query`, and of the kind
@@ -543,8 +566,8 @@ Of a query:
   roles they had when the run was asked for, and with the row security of whom it runs as. The world must route exactly
   one storage beside the service's own. A query that is not in SQL cannot be called. Nor can an operation whose name two
   packages have: the workflow is not admitted, and the warnings of the load name both.
-- **The answer is a set.** It is staged as one file, and the journal keeps its reference and its number of rows. No later step
-  can read a set yet. An answer with more than `query.maxLimit` rows, or larger than `staging.maxOutputBytes`, fails the
+- **The answer is a set.** It is staged as one file, and the journal keeps its reference and its number of rows. A later step
+  can read [one value of it](#values-between-steps). An answer with more than `query.maxLimit` rows, or larger than `staging.maxOutputBytes`, fails the
   step, which names itself and the limit; a set is never cut. So does an answer without a declared column.
 - **Numbers.** `query` takes a number as a 64-bit float. A decimal that this would change fails the step.
 
@@ -694,7 +717,7 @@ handed to it is not admitted. Where its verdicts are kept is said by `verdicts.s
   step fails with the kind `refused_candidate`. A key that names no candidate fails it with `no_candidate`. In a table with
   `mode: all` a candidate that no row matches has no verdict, and is not refused.
 - **What comes of it.** With a key the steps after it read `route`, `because` and the values. Without one the verdicts are a set, and
-  no later step can read a set yet. `decisions` in the result names each verdict; for more than 500 candidates it has
+  a later step can read [one value of it](#values-between-steps). `decisions` in the result names each verdict; for more than 500 candidates it has
   numbers per route, and `refused` numbers per reason.
 - **What is kept.** A row per verdict: with `verdicts.sink: door`, the default, in the model's verdict table, and with `direct` in
   `automation.verdict_rows`. The service never removes the rows of a run. The protocol has the reads, each
@@ -913,7 +936,7 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
 | `admission` | who was let in, by which grant, and to which settings |
 | `cancel` | who asked for the cancel of the running run, and when |
 | `pins` | what the run is performed from |
-| `step` | each step's end; for a `let`, an `if`, a `switch`, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
+| `step` | each step's end; for a `let`, an `if`, a `switch`, a `do`, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
 | `result` | the result, as the client reads it |
 | `addendum` | what came after the end: a `late_answer`, a cancel |
 

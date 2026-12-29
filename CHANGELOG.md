@@ -61,6 +61,11 @@ outside this repo could notice is in.
   V29 adds columns to the runs that every step reads; a replica of an older version does not read them and must not perform a step
   of a trial. **Before going back to an older version**, let the trials that are under way end, and withdraw the stored ones: an older
   version does not know trials.
+- **`automation`: a workflow can run another one, and a step can read one value of a set.** Both were answered `501` before the
+  run until now. The called workflow has as its request what the `do` gives it, and its `return` is what the `do` gives. A
+  failure inside is told with its path, `answer/ttr_fail_1`. A step that reads one column of a set gets null for no row and the
+  value for one row, and fails for more. A set as a whole is still not read. More in the
+  [reference](docs/reference/units/automation.md#a-workflow-that-runs-another).
 - **`automation`: a dry run passes over a user its deployment does not take.** Under a named identity without `user: gates_writes` it was
   `422 user_not_accepted`; it still is when the run is not dry.
 - **`automation`: the descriptor's `workflows` have each deployment's own properties**: `runAs`, `user`, `deadline`, `enabled`,

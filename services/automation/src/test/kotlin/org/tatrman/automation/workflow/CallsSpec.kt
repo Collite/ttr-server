@@ -224,7 +224,8 @@ class CallsSpec :
             lacks("decide_by_switch") shouldBe
                 "the recipe switch_block decides by a switch of its own, and only a rule set can be performed yet"
             lacks("decide_typed") shouldBe "the recipe release_comment_block asks an LLM, and none can be asked yet"
-            lacks("decide_given") shouldBe "the recipe missing_given is given a set, and no step reads a set yet"
+            lacks("decide_given") shouldBe
+                "the recipe missing_given is given a set as a whole, and a step can only read one value of a set yet"
             lacks("decide_state", decides = false) shouldBe "nothing says where its verdicts go"
             val table = VerdictTable(NoDoor, { _, _ -> true }, emptySet(), 1)
             val older =

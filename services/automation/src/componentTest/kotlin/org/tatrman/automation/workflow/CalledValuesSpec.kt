@@ -17,9 +17,13 @@ import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.BundleSource
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.CallerVerifier
+import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.runner.CallOutcome
@@ -35,6 +39,8 @@ import org.tatrman.automation.runner.StandInDoor.Meets
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingStore
+import org.tatrman.mcp.identity.HttpJwksKeySource
+import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -70,6 +76,20 @@ class CalledValuesSpec :
         }
 
         /** Every run is, as admission leaves it, one of a deployment that runs as its caller. */
+        fun performers(
+            door: Door,
+            storeOf: (StagingStore) -> StagingStore = { it },
+        ): Performers {
+            val staging = storeOf(LocalStagingStore(Files.createTempDirectory("called-values")))
+            val routes = mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main"))
+            return ServicePerformers(
+                QueryCall(door, setOf("hero/erp"), staging, 100),
+                CallDefaults(),
+                DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60)),
+                ProcedureCall(door, routes),
+            )
+        }
+
         fun served(
             door: Door,
             wrap: (Performers) -> Performers = { it },
@@ -84,17 +104,8 @@ class CalledValuesSpec :
                 "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
                     "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
             )
-            val staging = storeOf(LocalStagingStore(Files.createTempDirectory("called-values")))
-            val routes = mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main"))
-            val performers =
-                ServicePerformers(
-                    QueryCall(door, setOf("hero/erp"), staging, 100),
-                    CallDefaults(),
-                    DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60)),
-                    ProcedureCall(door, routes),
-                )
             try {
-                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, wrap(performers)).use {
+                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, wrap(performers(door, storeOf))).use {
                     it.refresh()
                     it.rig.engine.start()
                     block(it)
@@ -208,6 +219,53 @@ class CalledValuesSpec :
                         } shouldBe written
                         b.paths(run).takeLast(3) shouldContainExactly
                             listOf("answer", "answer/outcome", "answer/message")
+                    }
+                }
+            }
+        }
+
+        "a request that is admitted as any other gets the words of the called workflow" {
+            // Nothing asks a language model yet, so here the step for a comment decides as the one for a payment.
+            val recipes = """"name": "(release_\\w+_block)",\\s*"fingerprint": "([^"]+)"""".toRegex()
+            dir.resolve(WorkflowBundles.manifest("release_blocked_order")).let { file ->
+                val text = file.readText()
+                val prints = recipes.findAll(text).associate { it.groupValues[1] to it.groupValues[2] }
+                file.writeText(
+                    text
+                        .replace("release_comment_block", "release_payment_block")
+                        .replace(prints.getValue("release_comment_block"), prints.getValue("release_payment_block")),
+                )
+            }
+            dir.resolve("model/worlds/hero.ttrm").let {
+                val chat = """keycloak_client: "chat", delivery: poll, may_impersonate: true"""
+                val desk = "def client chat { $chat, user_roles: [role.order_desk] }"
+                it.writeText(it.readText().trimEnd().removeSuffix("}") + "$desk\n}\n")
+            }
+            val door =
+                WholeDoor(PartsDoor(STOCK_BLOCKS to listOf(listOf(7L, 10L, "active", null)), MISSING to emptyList())) {
+                    listOf(listOf("stock", null))
+                }
+            val performers = performers(door)
+            TestRealm().use { realm ->
+                val verifier =
+                    CallerVerifier(JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), issuer = TestRealm.ISSUER))
+                val source = BundleSource { WorkflowBundles.checkout(dir) }
+                BundleReplica("r0", source, performers, callers = verifier) { bundles ->
+                    ServedAdmission({ bundles.served }, performers, { _, _, _ -> true }, verifier, bundles::previewAt)
+                }.use { b ->
+                    b.refresh()
+                    b.rig.engine.start()
+                    val chat = checkNotNull(Caller.of(realm.service("chat", listOf(DESK))))
+                    val body =
+                        """{"workflow": "release_blocked_order", "requestId": "one", "key": {"order": 10, "block": 7}}"""
+                    val run =
+                        b.rig.runs
+                            .request(chat, body, realm.person("maya", listOf(DESK)))
+                            .id
+                    val result = b.result(run)
+                    withClue("$result") {
+                        result.getValue("returned") shouldBe
+                            json("""{"outcome": "resolved", "message": "every line is in stock"}""")
                     }
                 }
             }
@@ -584,6 +642,8 @@ private class WholeDoor(
 
 /** Stands for what the installation has set up, and no caller may read. */
 private const val HOST = "db1.internal"
+
+private const val DESK = "hartland-order-desk"
 
 private val BLOCKS = listOf("block_id", "order_number", "state")
 private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")

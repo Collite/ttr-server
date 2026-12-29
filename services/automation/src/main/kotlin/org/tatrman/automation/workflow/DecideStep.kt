@@ -39,11 +39,11 @@ class DecideStep(
         val name = step.recipe?.name
         val recipe = bundle.pieces[name]?.recipe?.recipe
         return when {
-            step.given.orEmpty().isNotEmpty() -> "the recipe $name is given a set, and no step reads a set yet"
+            step.given.orEmpty().isNotEmpty() -> wholeSet(name)
             // One that is not served has no approval either, and the refusal says so.
             recipe == null -> null
             recipe.llmCalls.isNotEmpty() -> "the recipe $name asks an LLM, and none can be asked yet"
-            recipe.given.isNotEmpty() -> "the recipe $name is given a set, and no step reads a set yet"
+            recipe.given.isNotEmpty() -> wholeSet(name)
             recipe.decision.ruleSets.isEmpty() ->
                 "the recipe $name decides by a switch of its own, and only a rule set can be performed yet"
             recipe.decision.engine != RecipeDecision.DUCKDB ->
@@ -58,6 +58,9 @@ class DecideStep(
             else -> ValuePerformers.unreadable(piece, step)
         }
     }
+
+    private fun wholeSet(recipe: String?) =
+        "the recipe $recipe is given a set as a whole, and a step can only read one value of a set yet"
 
     internal fun perform(
         bundle: Bundle,
