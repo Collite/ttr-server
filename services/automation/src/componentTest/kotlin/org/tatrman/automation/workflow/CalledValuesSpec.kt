@@ -1,0 +1,581 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotContain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.ManifestColumn
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.runner.CallOutcome
+import org.tatrman.automation.runner.Door
+import org.tatrman.automation.runner.DoorCall
+import org.tatrman.automation.runner.DoorQuery
+import org.tatrman.automation.runner.DoorRead
+import org.tatrman.automation.runner.PartsDoor
+import org.tatrman.automation.runner.ProcedureRoute
+import org.tatrman.automation.runner.QueryAnswer
+import org.tatrman.automation.runner.StandInDoor
+import org.tatrman.automation.runner.StandInDoor.Meets
+import org.tatrman.automation.runner.Table
+import org.tatrman.automation.staging.LocalStagingStore
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/** Compiled workflows that run other workflows, and read one value of a set, with the service's own performers. */
+class CalledValuesSpec :
+    StringSpec({
+        lateinit var dir: Path
+        beforeEach {
+            WorkflowRig.reset()
+            dir = WorkflowBundles.compiledNow()
+        }
+        afterEach { dir.toFile().deleteRecursively() }
+
+        fun ledger(sql: String) = LedgerTestDb.ready().getDataSource().readCommitted { it.exec(sql) }
+
+        fun manifest(
+            name: String,
+            vararg changes: Pair<String, String>,
+        ) = dir.resolve(WorkflowBundles.manifest(name)).let { file ->
+            var text = file.readText()
+            for ((from, to) in changes) {
+                check(from in text) { "$name has no $from" }
+                text = text.replace(from, to)
+            }
+            file.writeText(text)
+        }
+
+        /** Every run is, as admission leaves it, one of a deployment that runs as its caller. */
+        fun served(
+            door: Door,
+            wrap: (Performers) -> Performers = { it },
+            block: (BundleReplica) -> Unit,
+        ) {
+            ledger(
+                "CREATE OR REPLACE FUNCTION automation.as_caller() RETURNS trigger LANGUAGE plpgsql AS " +
+                    "'BEGIN NEW.deployment := ''release_blocked_order''; NEW.mode := ''caller''; RETURN NEW; END'",
+            )
+            ledger(
+                "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
+                    "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
+            )
+            val staging = LocalStagingStore(Files.createTempDirectory("called-values"))
+            val routes = mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main"))
+            val performers =
+                ServicePerformers(
+                    QueryCall(door, setOf("hero/erp"), staging, 100),
+                    CallDefaults(),
+                    DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60)),
+                    ProcedureCall(door, routes),
+                )
+            try {
+                BundleReplica("r0", { WorkflowBundles.checkout(dir) }, wrap(performers)).use {
+                    it.refresh()
+                    it.rig.engine.start()
+                    block(it)
+                }
+            } finally {
+                ledger("DROP FUNCTION automation.as_caller() CASCADE")
+            }
+        }
+
+        fun BundleReplica.ask(
+            workflow: String,
+            key: String,
+            more: String = "",
+        ): UUID =
+            rig.runs
+                .request(WorkflowRig.CALLER, """{"workflow": "$workflow", "requestId": "one", "key": $key$more}""")
+                .id
+
+        /** What the caller gets, and that nothing of what is behind the door is in it. */
+        fun BundleReplica.result(run: UUID): JsonObject = rig.sealed(run).also { "$it" shouldNotContain HOST }
+
+        fun BundleReplica.output(
+            run: UUID,
+            path: String,
+        ): JsonObject =
+            rig
+                .rows("SELECT output::text FROM automation.effects WHERE run_id = ? AND step_path = ?", run, path) {
+                    json(it.getString(1))
+                }.single()
+
+        fun BundleReplica.paths(run: UUID) = steps(run).map { it.substringBefore(' ') }
+
+        fun BundleReplica.record(
+            run: UUID,
+            path: String,
+        ) = rig.protocol(run).single { it.text("step") == path }
+
+        fun JsonObject.failure() =
+            getValue("failure").jsonObject.let { Triple(it.text("step"), it.text("kind"), it.text("message")) }
+
+        /** [then] is done in the transaction in which the journal gets the end of the step at [path]. */
+        fun BundleReplica.atTheEndOf(
+            path: String,
+            then: String,
+            block: () -> Unit,
+        ) {
+            rig.execute(
+                "CREATE FUNCTION automation.at_end() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN $then; RETURN NEW; END'",
+            )
+            rig.execute(
+                "CREATE TRIGGER at_end AFTER UPDATE ON automation.effects FOR EACH ROW " +
+                    "WHEN (NEW.step_path = '$path' AND NEW.state = 'finished') EXECUTE FUNCTION automation.at_end()",
+            )
+            try {
+                block()
+            } finally {
+                rig.execute("DROP FUNCTION automation.at_end() CASCADE")
+            }
+        }
+
+        val expired =
+            "UPDATE automation.runs SET deadline = clock_timestamp() - interval ''1 second'' WHERE id = NEW.run_id"
+
+        "a block of each type runs from its request to the words of the workflow they share" {
+            /** The recipe for a comment asks a language model, which nothing can do yet: here the step has its verdict. */
+            fun Performers.withComment(): Performers =
+                object : Performers by this {
+                    override fun within(bundle: Bundle) = this@withComment.within(bundle).withComment()
+
+                    override fun of(kind: String): Performer {
+                        val own = this@withComment.of(kind)
+                        return Performer { piece, step, call ->
+                            if (step.kind == WorkflowStep.DECIDE && step.name == "comment") {
+                                val said = "the customer asks to wait"
+                                StepAnswer.Done(json("""{"block_id": 7, "route": "keep", "because": "$said"}"""))
+                            } else {
+                                own.perform(piece, step, call)
+                            }
+                        }
+                    }
+                }
+            val cases =
+                mapOf(
+                    "comment" to ("not resolved" to "the customer asks to wait"),
+                    "payment" to ("not resolved" to "1 overdue invoices, 90.00 owed"),
+                    "stock" to ("resolved" to "every line is in stock"),
+                    // No case, so no verdict and no write: what each would have given is read as null.
+                    "credit" to ("to be finished by a worker" to "no rule covers this block"),
+                )
+            for ((type, words) in cases) {
+                WorkflowRig.reset()
+                val door =
+                    WholeDoor(
+                        PartsDoor(
+                            PAYMENT_BLOCKS to listOf(listOf(7L, 10L, "active", 3L)),
+                            INVOICES to listOf(listOf(7L, 3L, 100L, "90.00".toBigDecimal())),
+                            STOCK_BLOCKS to listOf(listOf(7L, 10L, "active", null)),
+                            MISSING to emptyList(),
+                        ),
+                    ) { listOf(listOf(type, null)) }
+                served(door, { it.withComment() }) { b ->
+                    val run = b.ask("release_blocked_order", """{"order": 10, "block": 7}""")
+                    val result = b.result(run)
+                    withClue("$type: $result") {
+                        result.text("status") shouldBe "done"
+                        result.getValue("returned") shouldBe
+                            json("""{"outcome": "${words.first}", "message": "${words.second}"}""")
+                        val written = if (type == "stock") listOf("release" to "done_confirmed") else emptyList()
+                        result.getValue("effects").jsonArray.map {
+                            it.jsonObject.text("step") to it.jsonObject.text("effect")
+                        } shouldBe written
+                        b.paths(run).takeLast(3) shouldContainExactly
+                            listOf("answer", "answer/outcome", "answer/message")
+                    }
+                }
+            }
+        }
+
+        "a workflow that another one runs reads that a dry run has skipped the write" {
+            val parts =
+                PartsDoor(STOCK_BLOCKS to listOf(listOf(7L, 10L, "active", null)), MISSING to emptyList())
+            served(WholeDoor(parts) { listOf(listOf("stock", null)) }) { b ->
+                val run = b.ask("release_blocked_order", """{"order": 10, "block": 7}""", """, "dryRun": true""")
+                b
+                    .result(run)
+                    .getValue("returned")
+                    .jsonObject
+                    .text("outcome") shouldBe "dry run, nothing written"
+            }
+        }
+
+        "each run of one workflow reads its own request and its own rows, two levels down" {
+            val types = mapOf(1L to "payment", 2L to "stock")
+            val door =
+                WholeDoor { listOf(listOf(types.getValue(it.bindings.getValue("block_id").value as Long), null)) }
+            served(door) { b ->
+                val run = b.ask("two_blocks", """{"first": 1, "second": 2, "note": "n"}""")
+                val result = b.result(run)
+                withClue("$result") {
+                    result.text("status") shouldBe "done"
+                    result.getValue("returned") shouldBe
+                        json("""{"first": "payment", "second": "stock", "note": "n"}""")
+                }
+                b.rig.journal(run) shouldContainExactly
+                    listOf("one", "one/if_1", "one/said", "one/said/block").map { "$it finished ok - 1" } +
+                    listOf("other", "other/if_1", "other/said", "other/said/block").map { "$it finished ok - 1" }
+                // Not given to the workflow that asks for it: it is null there, and no failure.
+                b.output(run, "one/said") shouldBe json("""{"kind": "payment", "note": null}""")
+                val blocks = listOf("one/said/block", "other/said/block")
+                blocks.map { b.output(run, it).text("ref") } shouldContainExactly
+                    blocks.map { "runs/$run/steps/$it.1.arrow" }
+                door.queries.map { it.label } shouldContainExactly blocks
+                b.record(run, "one").getValue("inputs") shouldBe json("""{"block": 1, "note": "n"}""")
+                b.record(run, "other/said").getValue("inputs") shouldBe json("""{"block": 2}""")
+            }
+        }
+
+        "a workflow without a step takes one value of a set, and the run ends right after it" {
+            served(WholeDoor { listOf(listOf("payment", "at noon")) }) { b ->
+                val run = b.ask("words_passed", """{"block": 7}""")
+                b.result(run).getValue("returned") shouldBe json("""{"kind": "payment", "note": "at noon"}""")
+                b.rig.journal(run) shouldContainExactly listOf("block finished ok - 1", "said finished ok - 1")
+                b.record(run, "said").getValue("inputs") shouldBe json("""{"kind": "payment", "note": "at noon"}""")
+            }
+        }
+
+        "no row is null as an argument, in an expression, in a branch and in what is returned" {
+            val door = WholeDoor { emptyList() }
+            served(door) { b ->
+                val result = b.result(b.ask("one_of_a_set", """{"order": 3}"""))
+                result.getValue("returned") shouldBe json("""{"block": null, "kind": "none", "route": null}""")
+                door.queries
+                    .last()
+                    .bindings
+                    .getValue("block_id")
+                    .value shouldBe null
+            }
+        }
+
+        "one row is its value as an argument, as a key, in an expression, in a branch and in what is returned" {
+            val door =
+                WholeDoor(PartsDoor(BLOCKS to listOf(listOf(5L, 3L, "active"), listOf(6L, 3L, "removed")))) {
+                    if (it.label == "blocks") listOf(listOf(5L, 2L)) else listOf(listOf("stock", null))
+                }
+            served(door) { b ->
+                val result = b.result(b.ask("one_of_a_set", """{"order": 3}"""))
+                withClue("$result") {
+                    result.getValue("returned") shouldBe json("""{"block": 5, "kind": "stock", "route": "active"}""")
+                    door.queries.map { q ->
+                        q.bindings.values
+                            .single()
+                            .value
+                    } shouldContainExactly listOf(3L, 5L)
+                }
+            }
+        }
+
+        "two rows fail the step that reads one value of them, and the message has the reference and the number" {
+            val blocks = "blocks.block_id is to be one value, and the step blocks answered 2 rows"
+            val argument = "\"ref\": \"blocks.block_id\"" to "\"ref\": \"request.order\""
+            val key = "\"block_id\": \"blocks.block_id\"" to "\"block_id\": \"request.order\""
+            val cases =
+                listOf(
+                    Triple("block", blocks, emptyList()),
+                    Triple("verdict", blocks, listOf(argument)),
+                    Triple("ttr_return_1", blocks, listOf(argument, key)),
+                )
+            for ((step, message, changes) in cases) {
+                WorkflowRig.reset()
+                dir.toFile().deleteRecursively()
+                dir = WorkflowBundles.compiledNow()
+                manifest("one_of_a_set", *changes.toTypedArray())
+                val door =
+                    WholeDoor(PartsDoor(BLOCKS to listOf(listOf(3L, 3L, "active")))) {
+                        if (it.label ==
+                            "blocks"
+                        ) {
+                            listOf(listOf(5L, 2L), listOf(6L, 2L))
+                        } else {
+                            listOf(listOf("stock", null))
+                        }
+                    }
+                served(door) { b ->
+                    b.result(b.ask("one_of_a_set", """{"order": 3}""")).failure() shouldBe Triple(step, "step", message)
+                }
+            }
+            WorkflowRig.reset()
+            val door =
+                WholeDoor {
+                    if (it.label ==
+                        "blocks"
+                    ) {
+                        listOf(listOf(5L, 2L))
+                    } else {
+                        listOf(listOf("stock", null), listOf("a", null))
+                    }
+                }
+            served(door) { b ->
+                b.result(b.ask("one_of_a_set", """{"order": 3}""")).failure() shouldBe
+                    Triple("kind", "step", "block.block_type is to be one value, and the step block answered 2 rows")
+            }
+        }
+
+        "two rows behind what a workflow is given fail the step inside, by the caller's reference" {
+            served(WholeDoor { listOf(listOf("payment", null), listOf("stock", null)) }) { b ->
+                val run = b.ask("words_passed", """{"block": 7}""")
+                b.result(run).failure() shouldBe
+                    Triple(
+                        "said/ttr_return_1",
+                        "step",
+                        "request.kind, which the step said gives as block.block_type, is to be one value, " +
+                            "and the step block answered 2 rows",
+                    )
+                b.rig.journal(run).last() shouldBe "said failed failed - 1"
+                val record = b.record(run, "said")
+                record.getValue("inputs") shouldBe json("{}")
+                record.getValue("unread").jsonObject.keys shouldBe setOf("kind", "note")
+                record.text("failedAt") shouldBe "said/ttr_return_1"
+            }
+        }
+
+        "a fail of the text ends the run where it stands, also after the deadline" {
+            for (late in listOf(false, true)) {
+                WorkflowRig.reset()
+                served(WholeDoor { listOf(listOf("payment", null)) }) { b ->
+                    lateinit var run: UUID
+                    b.atTheEndOf("other/if_1", if (late) expired else "NULL") {
+                        run = b.ask("two_blocks", """{"first": 1, "second": -1}""")
+                        val result = b.result(run)
+                        result.failure() shouldBe
+                            Triple("other/ttr_fail_1", "fail", "no block has a number below zero")
+                        ("returned" in result) shouldBe false
+                    }
+                    b.rig.journal(run).takeLast(2) shouldContainExactly
+                        listOf("other failed failed - 1", "other/if_1 finished ok - 1")
+                }
+            }
+        }
+
+        "a value that is missing where the called workflow's result requires one fails at its return" {
+            served(WholeDoor { emptyList() }) { b ->
+                val run = b.ask("words_passed", """{"block": 7}""")
+                b.result(run).failure() shouldBe
+                    Triple("said/ttr_return_1", "step", "the result requires kind, and there is no value for it")
+                b.record(run, "said").getValue("inputs") shouldBe json("""{"kind": null, "note": null}""")
+            }
+        }
+
+        "the same after the deadline is the deadline's" {
+            served(WholeDoor { emptyList() }) { b ->
+                b.atTheEndOf("block", expired) {
+                    val run = b.ask("words_passed", """{"block": 7}""")
+                    b
+                        .result(run)
+                        .getValue("failure")
+                        .jsonObject
+                        .text("kind") shouldBe "deadline"
+                }
+            }
+        }
+
+        "a step that fails, one level down and two, ends the run by its own path and words" {
+            for ((workflow, key, path) in listOf(
+                Triple("checked_block", """{"block": 1}""", "said/block"),
+                Triple("two_blocks", """{"first": 1, "second": 2}""", "one/said/block"),
+            )) {
+                WorkflowRig.reset()
+                val door = WholeDoor { refuse("PERMISSION_DENIED", "$HOST said no") }
+                served(door) { b ->
+                    val run = b.ask(workflow, key)
+                    b.result(run).failure() shouldBe
+                        Triple(path, "step", "PERMISSION_DENIED: the policy does not allow it")
+                    // Every step that runs another has failed with it, and nothing after it was performed.
+                    b.rig
+                        .journal(run)
+                        .filterNot { "if_1" in it }
+                        .map { it.substringBefore(" -") } shouldContainExactly
+                        generateSequence(path) { it.substringBeforeLast('/', "").ifEmpty { null } }
+                            .toList()
+                            .reversed()
+                            .map { "$it failed failed" }
+                    door.queries.size shouldBe 1
+                }
+            }
+        }
+
+        "a candidate that is refused inside makes the run partial, and when all are, it fails by the decision's path" {
+            val lines = LINES to listOf(listOf(1L, 5L, 1L), listOf(2L, 5L, 2L))
+            for ((limits, status) in listOf(
+                listOf(listOf(1L, 6L, 9L)) to "partial",
+                emptyList<List<Any?>>() to "failed",
+            )) {
+                WorkflowRig.reset()
+                served(WholeDoor(PartsDoor(lines, LIMITS to limits)) { error("nothing is queried") }) { b ->
+                    val run = b.ask("lines_inside", """{"order": 3}""")
+                    val result = b.result(run)
+                    withClue("$result") {
+                        result.text("status") shouldBe status
+                        result
+                            .getValue("refused")
+                            .jsonArray
+                            .map { it.jsonObject.text("step") }
+                            .distinct() shouldBe
+                            listOf("seen/verdicts")
+                        if (status == "partial") {
+                            result.getValue("returned") shouldBe json("""{"order": 3}""")
+                        } else {
+                            result.failure().let { it.first to it.second } shouldBe
+                                ("seen/verdicts" to "refused_candidate")
+                        }
+                    }
+                }
+            }
+        }
+
+        "a write inside has the key of its own path, and what became of it is returned through the caller" {
+            val door = WholeDoor { error("nothing is queried") }
+            served(door) { b ->
+                val run = b.ask("write_inside", """{"block": 7}""")
+                val result = b.result(run)
+                withClue("$result") {
+                    result.getValue("returned") shouldBe json("""{"effect": "done_confirmed", "reason": null}""")
+                    result.getValue("effects").jsonArray.map { it.jsonObject.text("step") } shouldContainExactly
+                        listOf("wrote/release")
+                }
+                door.calls.sends.map { it.key } shouldContainExactly listOf("$run/wrote/release")
+            }
+        }
+
+        "the pause and a cancel inside keep their kind, with the path of the step they held" {
+            val stops =
+                mapOf<String, (BundleReplica, UUID) -> Unit>(
+                    "paused" to { b, _ -> b.rig.pause.set(true, null, "maya") },
+                    "cancelled" to { b, run -> b.rig.cancel(run) },
+                )
+            for ((kind, stop) in stops) {
+                WorkflowRig.reset()
+                val door = WholeDoor { error("nothing is queried") }
+                lateinit var replica: BundleReplica
+
+                /** Before the first entry into the write, which is the first step that is performed. */
+                fun Performers.stopped(): Performers =
+                    object : Performers by this {
+                        override fun within(bundle: Bundle) = this@stopped.within(bundle).stopped()
+
+                        override fun of(kind: String): Performer {
+                            val own = this@stopped.of(kind)
+                            return Performer { piece, step, call ->
+                                stop(replica, call.run)
+                                own.perform(piece, step, call)
+                            }
+                        }
+                    }
+                served(door, { it.stopped() }) { b ->
+                    replica = b
+                    val run = b.ask("write_inside", """{"block": 7}""")
+                    b.result(run).failure().let { it.first to it.second } shouldBe ("wrote/release" to kind)
+                    door.calls.sends.size shouldBe 0
+                }
+            }
+        }
+
+        "a set that is no longer kept fails the step that reads it, at once" {
+            val door = WholeDoor { if (it.label == "blocks") listOf(listOf(5L, 2L)) else error("no value was read") }
+            served(door) { b ->
+                b.atTheEndOf(
+                    "blocks",
+                    "UPDATE automation.runs SET staging_released_at = clock_timestamp() WHERE id = NEW.run_id",
+                ) {
+                    val run = b.ask("one_of_a_set", """{"order": 3}""")
+                    b.result(run).failure() shouldBe
+                        Triple(
+                            "block",
+                            "step",
+                            "blocks.block_id cannot be read: the rows of the step blocks are no longer kept",
+                        )
+                    door.queries.size shouldBe 1
+                }
+            }
+        }
+
+        "a run that was inside a called workflow before such a step had a row goes on and ends" {
+            val reading = CountDownLatch(1)
+            val go = CountDownLatch(1)
+            val door =
+                WholeDoor {
+                    reading.countDown()
+                    go.await()
+                    listOf(listOf("payment", null))
+                }
+            served(door) { b ->
+                try {
+                    val run = b.ask("two_blocks", """{"first": 1, "second": 2}""")
+                    reading.await()
+                    b.rig.execute("DELETE FROM automation.effects WHERE run_id = ? AND kind = 'do'", run)
+                    go.countDown()
+                    b.result(run).getValue("returned") shouldBe
+                        json("""{"first": "payment", "second": "payment", "note": null}""")
+                    b.rig.journal(run) shouldContain "one/said finished ok - 1"
+                } finally {
+                    go.countDown()
+                }
+            }
+        }
+    })
+
+/** The service's door with everything behind it: rows for the queries, a recipe's parts, and a procedure that says 0. */
+private class WholeDoor(
+    private val parts: PartsDoor = PartsDoor(),
+    private val rows: (DoorQuery) -> List<List<Any?>>,
+) : Door {
+    val queries = CopyOnWriteArrayList<DoorQuery>()
+    val calls = StandInDoor("action_id").apply { script(Meets.Answer(CallOutcome.Returned(0, emptyMap()))) }
+
+    override suspend fun read(read: DoorRead) = parts.read(read)
+
+    override suspend fun call(call: DoorCall) = calls.call(call)
+
+    override suspend fun query(query: DoorQuery): QueryAnswer {
+        queries += query
+        val columns =
+            if ("order_number" in query.bindings) {
+                listOf(ManifestColumn("block_id", "int"), ManifestColumn("short_quantity", "int"))
+            } else {
+                listOf(ManifestColumn("block_type", "text"), ManifestColumn("remark", "text"))
+            }
+        return QueryAnswer(Table(columns, rows(query)), false, emptySet(), "hero_world")
+    }
+}
+
+/** Stands for what the installation has set up, and no caller may read. */
+private const val HOST = "db1.internal"
+
+private val BLOCKS = listOf("block_id", "order_number", "state")
+private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
+private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")
+private val STOCK_BLOCKS = listOf("block_id", "order_number", "state", "substitute_agreed")
+private val MISSING = listOf("block_id", "line_id", "short_quantity")
+private val LINES = listOf("line_id", "quantity", "item")
+private val LIMITS = listOf("line_id", "low", "high")
+
+private fun refuse(
+    code: String,
+    text: String,
+): Nothing = throw AutomationException(ErrorCode.DOOR_REFUSED, text, buildJsonObject { put("code", code) })
+
+private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject

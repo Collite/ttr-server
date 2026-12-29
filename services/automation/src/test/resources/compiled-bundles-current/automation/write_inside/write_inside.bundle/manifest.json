@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "write_inside",
+  "fingerprints": {
+    "text": "sha256:8213e2a688a766d6a54e25a10f461cc11e03b4256b4c8354c8bc164803484dfa",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "workflow",
+      "name": "write_release",
+      "fingerprint": "sha256:a3e5fd64d667dd125e1ce6bb3c9c4dedf99b23a4eb40ce493e551373d9336ff0"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/write_inside.bpmn",
+      "sha256": "sha256:9122ca06f2145836cddade9d67d6dc8a4f15a1c31765e3b8a18249c4a0ccf190"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/write_inside.bpmn",
+      "sha256": "sha256:9122ca06f2145836cddade9d67d6dc8a4f15a1c31765e3b8a18249c4a0ccf190",
+      "binding": 1,
+      "processKey": "wf_write_inside_752c4b0a6a7c"
+    },
+    "steps": [
+      {
+        "kind": "do",
+        "name": "wrote",
+        "path": "wrote",
+        "workflow": {
+          "name": "write_release",
+          "fingerprint": "sha256:a3e5fd64d667dd125e1ce6bb3c9c4dedf99b23a4eb40ce493e551373d9336ff0",
+          "processKey": "wf_write_release_43f87eb204ca"
+        },
+        "in": {
+          "block": {
+            "ref": "request.block",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "effect"
+          ],
+          "properties": {
+            "effect": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "effect": "wrote.effect",
+          "reason": "wrote.reason"
+        }
+      }
+    ]
+  }
+}

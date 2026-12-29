@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "checked_block",
+  "fingerprints": {
+    "text": "sha256:69ecbdfcbbe81148c02bb7f862c980fbd0f24d8bb59f12d82b6bd598a382880a",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "workflow",
+      "name": "block_words",
+      "fingerprint": "sha256:5b78f7c2d2c482ee6408d6b4d59a02565360d6c5c36ff170de38eebf5ce4f2b9"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/checked_block.bpmn",
+      "sha256": "sha256:696adc4571946ebe728f62939c2103c2c1073cb77a0fd135d20ec8b9836836a3"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/checked_block.bpmn",
+      "sha256": "sha256:696adc4571946ebe728f62939c2103c2c1073cb77a0fd135d20ec8b9836836a3",
+      "binding": 1,
+      "processKey": "wf_checked_block_5ed00f146823"
+    },
+    "steps": [
+      {
+        "kind": "if",
+        "name": "if_1",
+        "path": "if_1",
+        "expr": "CAST((CAST(:request_block AS BIGINT) < CAST(0 AS BIGINT)) AS BOOLEAN)",
+        "in": {
+          "request_block": {
+            "ref": "request.block",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": true,
+            "branch": "then",
+            "steps": [
+              {
+                "kind": "fail",
+                "id": "ttr_fail_1",
+                "message": "no block has a number below zero"
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": []
+          }
+        ]
+      },
+      {
+        "kind": "do",
+        "name": "said",
+        "path": "said",
+        "workflow": {
+          "name": "block_words",
+          "fingerprint": "sha256:5b78f7c2d2c482ee6408d6b4d59a02565360d6c5c36ff170de38eebf5ce4f2b9",
+          "processKey": "wf_block_words_985953508a6f"
+        },
+        "in": {
+          "block": {
+            "ref": "request.block",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "kind": "said.kind",
+          "note": "request.note"
+        }
+      }
+    ]
+  }
+}

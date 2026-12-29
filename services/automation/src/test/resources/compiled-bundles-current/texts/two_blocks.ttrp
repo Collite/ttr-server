@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// Runs one workflow twice, and that one runs another.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow two_blocks {
+    request: two_asked
+    result:  two_given
+
+    one   := do checked_block(block: request.first, note: request.note)
+    other := do checked_block(block: request.second)
+    return { first: one.kind, second: other.kind, note: one.note }
+}

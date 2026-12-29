@@ -9,6 +9,9 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.workflow.WorkflowRig.Companion.replicas
 import org.tatrman.automation.workflow.WorkflowRig.Companion.rig
 import java.time.Duration
@@ -63,8 +66,8 @@ class CalledWorkflowSpec :
 
         val journals =
             mapOf(
-                CALLED_1 to listOf("read_type", "fetch/read_a", "fetch/write_y", "release"),
-                CALLED_2 to listOf("read_type", "fetch/read_a", "fetch/read_b", "fetch/write_y", "release"),
+                CALLED_1 to listOf("read_type", "fetch", "fetch/read_a", "fetch/write_y", "release"),
+                CALLED_2 to listOf("read_type", "fetch", "fetch/read_a", "fetch/read_b", "fetch/write_y", "release"),
             )
 
         fun WorkflowRig.steps(run: UUID) = journal(run).map { it.substringBefore(' ') }
@@ -164,6 +167,34 @@ class CalledWorkflowSpec :
                 failure.text("message") shouldBe "no such order"
                 it.engineIsEmpty()
                 calls shouldContainExactly listOf("$run fetch/write_y")
+            }
+        }
+
+        "what a called workflow ends with, without a failure and without a value, the caller ends with too" {
+            // As a write that waits for somebody's approval: the ledger has the step's end, and the engine is told so.
+            val waits =
+                counted {
+                    LedgerTestDb.ready().getDataSource().readCommitted { c ->
+                        c.exec(
+                            "UPDATE automation.effects SET state = 'needs_approval', outcome = 'end', " +
+                                "effect = 'needs_approval' WHERE run_id = ? AND step_path = ?",
+                            it.run,
+                            it.path,
+                        )
+                    }
+                    StepAnswer.Settled("end")
+                }
+            val served = served(write = waits)
+            rig(served, start = false) {
+                served.all().forEach(it.engine::deploy)
+                val run = it.request("r")
+                pinned[run] = CALLED_1
+                it.engine.start()
+                val result = it.sealed(run)
+                result.text("status") shouldBe "done"
+                it.steps(run) shouldContainExactly journals.getValue(CALLED_1).dropLast(1)
+                it.journal(run)[1] shouldBe "fetch finished end - 1"
+                it.engineIsEmpty()
             }
         }
     })

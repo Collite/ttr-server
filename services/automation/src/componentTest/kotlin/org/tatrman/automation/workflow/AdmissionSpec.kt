@@ -828,16 +828,15 @@ class AdmissionSpec :
                     answer.status.value to answer.code() shouldBe (501 to "workflow_not_supported")
                     answer.detail().text("step") shouldBe step
                 }
-                // The other workflow would run; the step that runs it is what cannot be carried out.
-                val first = ask(plain.copy(workflow = "ask_first", key = TEXTS, more = """, "deployment": "ask_a""""))
-                first.detail().text("step") shouldBe "answer"
                 r.nothingStarted()
                 ask(plain).status.value shouldBe 202
                 ask(plain.copy(id = "r-2", workflow = "answer_only", key = TEXTS)).status.value shouldBe 202
+                val runs = plain.copy(workflow = "ask_first", key = TEXTS, more = """, "deployment": "ask_a"""")
+                ask(runs.copy(id = "r-3")).status.value shouldBe 202
             }
         }
 
-        "a step that reads a set, or one value of a set, is refused before the run, also when the set can be read" {
+        "a step that reads a set as a whole is refused before the run, and one that reads one value of it is not" {
             val reads =
                 object : Performers by ValuePerformers {
                     override fun within(bundle: Bundle) = this
@@ -851,12 +850,10 @@ class AdmissionSpec :
                 val whole = ask(Ask(chat, workflow = "trailing_names", key = ORDER, more = PLAIN_NAMES))
                 whole.status.value to whole.code() shouldBe (501 to "workflow_not_supported")
                 whole.detail().text("step") shouldBe "b_"
-                whole.detail().text("lacks") shouldBe "it reads the set a_, and no step reads a set yet"
-                val one = ask(blocked)
-                one.status.value to one.code() shouldBe (501 to "workflow_not_supported")
-                one.detail().text("step") shouldBe "by_type"
-                one.detail().text("lacks") shouldBe "it reads block.block_type from a set, and no step reads a set yet"
+                whole.detail().text("lacks") shouldBe
+                    "it reads the set a_ as a whole, and a step can only read one value of a set yet"
                 r.nothingStarted()
+                ask(blocked).status.value shouldBe 202
             }
         }
 
