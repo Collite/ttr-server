@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
@@ -85,9 +86,74 @@ class StepsOutOfMemorySpec :
         "a write that never left has no effect, and the step fails" {
             rig(StandIns(mapOf("a" to step(write = true, counted = true) { noMemory() }))) {
                 val run = it.request("r")
-                it.sealed(run).failedOf("a")
+                val result = it.sealed(run)
+                result.failedOf("a")
                 it.journal(run) shouldContainExactly listOf("a not_sent failed - 0")
+                result.getValue("effects").jsonArray.shouldBeEmpty()
+                it.rows("SELECT effect_detail::text FROM automation.effects") { r -> r.getString(1) } shouldBe
+                    listOf(null)
                 calls.size shouldBe 1
+            }
+        }
+
+        "a run that was sealed meanwhile keeps its result, and what became of the write goes beside it" {
+            for (counted in listOf(false, true)) {
+                lateinit var rig: WorkflowRig
+                val write =
+                    step(write = true, counted) {
+                        if (counted) it.sends(null).leave(1, SoFar())
+                        rig.due(it.run)
+                        rig.sealed(it.run)
+                        noMemory()
+                    }
+                rig(StandIns(mapOf("a" to write)), start = false) {
+                    rig = it
+                    it.engine.start()
+                    val run = it.request("r")
+                    val result = it.sealed(run)
+                    val failure = result.getValue("failure").jsonObject
+                    failure.text("kind") shouldBe "deadline"
+                    failure.text("message") shouldBe "the run's deadline passed"
+                    val late = await("the late answer is recorded") { it.protocol(run, "addendum").singleOrNull() }
+                    listOf("what", "step", "state", "effect", "error").map(late::text) shouldBe
+                        listOf(
+                            "late_answer",
+                            "a",
+                            "not_confirmed",
+                            "done_not_confirmed",
+                            "the service ran out of memory while it performed the step",
+                        )
+                    it.result(run) shouldBe result
+                }
+            }
+        }
+
+        "a run that was cancelled meanwhile ends as cancelled" {
+            lateinit var rig: WorkflowRig
+            val read =
+                step(write = false) {
+                    rig.cancel(it.run)
+                    noMemory()
+                }
+            rig(StandIns(mapOf("a" to read)), start = false) {
+                rig = it
+                it.engine.start()
+                val run = it.request("r")
+                val failure = it.sealed(run).getValue("failure").jsonObject
+                failure.text("kind") shouldBe "cancelled"
+                failure.text("message") shouldBe "the run was cancelled"
+                it.engineIsEmpty()
+            }
+        }
+
+        "the engine says that it works, from before its start until after its stop" {
+            rig(StandIns(mapOf("a" to read())), start = false) {
+                it.engine.working() shouldBe true
+                it.engine.start()
+                it.engine.working() shouldBe true
+                it.sealed(it.request("r")).text("status") shouldBe "done"
+                it.engine.drain()
+                it.engine.working() shouldBe true
             }
         }
 
