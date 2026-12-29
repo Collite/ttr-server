@@ -22,6 +22,10 @@ class StepCall(
     val run: UUID,
     val path: String,
     val attempt: Int,
+    /** Of a step that [evaluates][Step.evaluates]: it may be large, and has this process's one place for such a one. */
+    val large: Boolean = false,
+    /** Of a step that [evaluates][Step.evaluates]: told the bytes of what it has read, null when they are not known. */
+    val sized: (bytes: Long) -> Unit = {},
     /** What the ledger keeps of the sends that leave with this key; for a step that is [counted][Step.counted]. */
     val sends: (key: String?) -> Counting = { error("this step's sends are not counted") },
 )
@@ -85,7 +89,7 @@ sealed interface WorkflowEnd {
         val message: String,
     ) : WorkflowEnd
 
-    /** [values] reads them on the connection that seals the run. */
+    /** [values] reads them on the connection it is given: at the run's own end that is the one which seals the run. */
     class Return(
         val values: (Connection) -> JsonObject,
     ) : WorkflowEnd
@@ -102,6 +106,8 @@ class Step(
     val operation: String? = null,
     /** The step counts each of its sends before it leaves. Otherwise every entry into it counts as one. */
     val counted: Boolean = false,
+    /** For a decision, which may be too large to be made beside another one. */
+    val evaluates: Evaluated? = null,
     val perform: (StepCall) -> StepAnswer,
 ) {
     init {
@@ -132,7 +138,15 @@ interface Workflows {
         run: UUID,
         processKey: String,
         event: String,
+        /** Where the end stands in the run: `answer/ttr_return_1` is an end of the workflow that the step `answer` runs. */
+        path: String,
     ): WorkflowEnd? = null
+
+    /** For the protocol: what the step at [path] gives the workflow it runs. */
+    fun given(
+        run: UUID,
+        path: String,
+    ): JsonObject = JsonObject(emptyMap())
 
     /**
      * The process that the `do` behind an activity runs, for this run: two runs of one file may be pinned to different

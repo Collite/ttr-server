@@ -5,6 +5,7 @@ import org.tatrman.charon.core.ImmutableBlobStore
 import software.amazon.awssdk.core.sync.RequestBody
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.*
+import java.nio.file.NoSuchFileException
 
 /** Compare-and-create on a conditional-write-capable SeaweedFS/S3 gateway; never temp-copy-overwrite. */
 class S3BlobStore(
@@ -45,14 +46,18 @@ class S3BlobStore(
     }
 
     override fun get(key: String): ByteArray =
-        client
-            .getObjectAsBytes(
-                GetObjectRequest
-                    .builder()
-                    .bucket(bucket)
-                    .key(key)
-                    .build(),
-            ).asByteArray()
+        try {
+            client
+                .getObjectAsBytes(
+                    GetObjectRequest
+                        .builder()
+                        .bucket(bucket)
+                        .key(key)
+                        .build(),
+                ).asByteArray()
+        } catch (e: NoSuchKeyException) {
+            throw NoSuchFileException("staged blob is missing").apply { initCause(e) }
+        }
 
     override fun delete(key: String) {
         client.deleteObject(

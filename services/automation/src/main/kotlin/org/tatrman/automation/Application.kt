@@ -268,15 +268,8 @@ fun Application.module(
     install(Authentication) { AutomationBearerProvider.register(this, callers) }
     val metadataStatus = GrpcMetadataStatus(automation.door.metadataUrl)
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
-    val query = queryRun(automation)
-    val door =
-        QueryDoor(
-            query,
-            automation.door.routes.toMap(),
-            tokens,
-            automation.door.writeRoutes,
-            automation.door.procedureRoutes,
-        )
+    val opened = OpenedDoor(automation, tokens)
+    val door = opened.door
     val typist =
         automation.llm?.let {
             Typist(
@@ -287,7 +280,13 @@ fun Application.module(
             )
         }
     val decisions =
-        Decisions(door, automation.query.maxLimit, automation.staging.maxOutputBytes, typist = typist)
+        Decisions(
+            door,
+            automation.query.maxLimit,
+            automation.staging.maxOutputBytes,
+            Runtime.getRuntime().maxMemory() / 100 * automation.workflow.maxHeldShare,
+            typist = typist,
+        )
     val performers =
         ServicePerformers(
             QueryCall(
@@ -324,7 +323,7 @@ fun Application.module(
         // Before the database goes: a request that still comes is refused, not answered with its failure.
         draining.set(true)
         try {
-            query.close()
+            opened.close()
         } finally {
             try {
                 metadataStatus.close()
@@ -551,3 +550,30 @@ private class LedgerHealthSources(
 }
 
 internal fun queryRun(automation: AutomationConfig) = GrpcQueryRun(automation.door.queryUrl, automation.maxMessageBytes)
+
+/** The door as the configuration has it, with the two connections it opens to `query`. */
+internal class OpenedDoor(
+    automation: AutomationConfig,
+    tokens: ServiceTokens,
+) : AutoCloseable {
+    private val writes = queryRun(automation)
+    private val reads = queryRun(automation)
+
+    val door =
+        QueryDoor(
+            writes,
+            automation.door.routes.toMap(),
+            tokens,
+            automation.door.writeRoutes,
+            automation.door.procedureRoutes,
+            reads,
+        )
+
+    override fun close() {
+        try {
+            writes.close()
+        } finally {
+            reads.close()
+        }
+    }
+}

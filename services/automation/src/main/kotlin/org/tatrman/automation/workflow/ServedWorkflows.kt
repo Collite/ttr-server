@@ -3,19 +3,25 @@ package org.tatrman.automation.workflow
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.journal.query
+import org.tatrman.automation.staging.StagingStore
+import java.sql.Connection
 import java.util.UUID
 
 /** Carries out one step. What it throws is no answer: the step is entered again. */
 fun interface Performer {
-    /** [piece] is the workflow the step belongs to. */
+    /** [place] is the workflow the step belongs to, and where that one stands in the run. */
     fun perform(
-        piece: LoadedPiece,
+        place: Place,
         step: WorkflowStep,
         call: StepCall,
     ): StepAnswer
@@ -25,6 +31,12 @@ fun interface Performer {
 interface Performers {
     /** These, for the workflows of [bundle]. */
     fun within(bundle: Bundle): Performers = this
+
+    /** What [step] evaluates, known before it is entered; null when it decides nothing. */
+    fun evaluates(step: WorkflowStep): Evaluated? = null
+
+    /** Where the sets are that the steps of a run answered; null when no step answers one. */
+    val sets: StagingStore? get() = null
 
     /** Whether a step of a [kind][WorkflowStep.kind] counts its sends itself. */
     fun counts(kind: String): Boolean = false
@@ -97,21 +109,69 @@ class ServedWorkflows(
             retryable = !write || step.retryable == true,
             operation = step.operation,
             counted = bound.counts(step.kind),
-        ) { performer.perform(piece, step, it) }
+            evaluates = bound.evaluates(step),
+        ) { performer.perform(place(run, bundle, piece, it.path), step, it) }
     }
 
     override fun end(
         run: UUID,
         processKey: String,
         event: String,
+        path: String,
     ): WorkflowEnd? {
         // A direct call returns nothing.
         if (processKey == DirectProcess.PROCESS) return null
-        val pieces = pinned(run).pieces.values
+        val bundle = pinned(run)
         val (piece, end) =
-            pieces.firstNotNullOfOrNull { piece -> piece.endAt(processKey, event)?.let { piece to it } } ?: return null
+            bundle.pieces.values.firstNotNullOfOrNull { piece -> piece.endAt(processKey, event)?.let { piece to it } }
+                ?: return null
         if (end.kind != WorkflowStep.RETURN) return WorkflowEnd.Fail(end.message.orEmpty())
-        return WorkflowEnd.Return { c -> Returns.of(c, run, piece, end) }
+        val place = place(run, bundle, piece, path)
+        return WorkflowEnd.Return { c -> returned(c, run, place, end, path) }
+    }
+
+    /** When the memory runs out here, that is the end's failure: no step is performed that could have it. */
+    private fun returned(
+        c: Connection,
+        run: UUID,
+        place: Place,
+        end: WorkflowStep,
+        path: String,
+    ): JsonObject =
+        try {
+            Returns.of(c, run, place, end)
+        } catch (e: Throwable) {
+            if (!e.byLackOfMemory()) throw e
+            log.error("run {}: the memory ran out in the return {}", run, path, e)
+            throw ValueException(FailureTexts.OUT_OF_MEMORY, FailureCode.OWN)
+        }
+
+    override fun given(
+        run: UUID,
+        path: String,
+    ): JsonObject {
+        val inside = place(run, pinned(run), null, "$path/")
+        val given = RunValues.given(EngineInternals.connection(), run, checkNotNull(inside.caller))
+        return buildJsonObject {
+            put("inputs", given.inputs)
+            if (given.unread.isNotEmpty()) put("unread", given.unread)
+        }
+    }
+
+    /** Of the step or the end at [path] of [piece]; that one need not be of the bundle when it is the run's own. */
+    private fun place(
+        run: UUID,
+        bundle: Bundle,
+        piece: LoadedPiece?,
+        path: String,
+    ): Place {
+        if ('/' !in path) return Place(checkNotNull(piece), performers.sets)
+        val root =
+            EngineInternals
+                .connection()
+                .query("SELECT workflow FROM automation.runs WHERE id = ?", run) { it.getString(1) }
+                .single()
+        return Place.of(bundle, root, path, performers.sets)
     }
 
     override fun called(
@@ -193,6 +253,10 @@ class ServedWorkflows(
         activity: String,
     ): Pair<LoadedPiece, WorkflowStep>? =
         pieces.values.firstNotNullOfOrNull { piece -> piece.stepAt(processKey, activity)?.let { piece to it } }
+
+    private companion object {
+        val log: Logger = LoggerFactory.getLogger(ServedWorkflows::class.java)
+    }
 }
 
 /** What the engine is given of a bundle. */

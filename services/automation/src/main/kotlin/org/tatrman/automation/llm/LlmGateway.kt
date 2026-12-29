@@ -86,7 +86,10 @@ class LlmGateway(
         ) : Sent
     }
 
-    /** The answer to [question], within [time]. */
+    /**
+     * The answer to [question], within [time]: after it nothing is sent any more. An answer that comes just then is still
+     * given, and it is for the caller, who has the time, to say that it is over.
+     */
     suspend fun ask(
         question: LlmQuestion,
         run: UUID,
@@ -105,7 +108,9 @@ class LlmGateway(
                     "the call ${question.call}: its time was over before it was sent",
                 )
             }
-            val sent = send(question, body, run, rest, fresh, ++sends)
+            // Clocks count whole milliseconds. Without these few a send would by chance end before the caller's time does,
+            // and be told as the gateway's fault.
+            val sent = send(question, body, run, rest + PAST_THE_END, fresh, ++sends)
             if (sent is Sent.Answered) return sent.answer.also { told(question.model, it.served) }
             sent as Sent.Again
             val wait = maxOf(pause, sent.after ?: Duration.ZERO)
@@ -277,6 +282,7 @@ class LlmGateway(
         const val LATE = "deadline-exceeded"
 
         private val FIRST_PAUSE: Duration = Duration.ofMillis(200)
+        private val PAST_THE_END: Duration = Duration.ofMillis(5)
 
         /** A day: no step waits so long. */
         private const val LONGEST_PAUSE = 86_400L

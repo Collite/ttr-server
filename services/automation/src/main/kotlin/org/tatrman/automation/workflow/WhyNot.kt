@@ -18,8 +18,10 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
+import java.sql.SQLException
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.Semaphore
 import javax.sql.DataSource
 
 /**
@@ -52,6 +54,9 @@ class WhyNot(
                 .single()
         }
 
+    /** The kept rows of one answer are in memory several times, so that there is one at a time. */
+    private val place = Semaphore(1)
+
     /** Null when there is no such workflow run. [key] is the candidate's, as JSON. */
     fun of(
         run: UUID,
@@ -59,6 +64,20 @@ class WhyNot(
         key: String,
     ): JsonObject? {
         val asked = parsed(key)
+        // Nobody waits here: it is a request's thread.
+        if (!place.tryAcquire()) refuse(RequestErrorCode.WHY_BUSY, "another such question is being answered; ask again")
+        try {
+            return answer(run, path, asked)
+        } finally {
+            place.release()
+        }
+    }
+
+    private fun answer(
+        run: UUID,
+        path: String,
+        asked: JsonObject,
+    ): JsonObject? {
         val (pinned, record) = db.readCommitted { c -> stored(c, run, path) } ?: return null
         if (record == null) refuse(RequestErrorCode.STEP_UNKNOWN, "the run has no decision at this step")
         // A decision over every candidate has no key, and one asked with an empty key read nothing: no rows were kept.
@@ -76,6 +95,9 @@ class WhyNot(
                 decisions.again(name, recipe, record, timeout) ?: notKept()
             } catch (e: NotDecided) {
                 throw AutomationException(ErrorCode.INTERNAL, e.message.orEmpty())
+            } catch (e: SQLException) {
+                // The only one that is not made a NotDecided.
+                throw AutomationException(ErrorCode.INTERNAL, "the service had no memory left to decide again")
             }
         if (!again.found) unknown()
         return buildJsonObject {

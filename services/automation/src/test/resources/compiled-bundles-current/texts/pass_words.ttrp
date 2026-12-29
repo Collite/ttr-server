@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+// It has no step.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow pass_words {
+    request: words_given
+    result:  words_given
+
+    return { kind: request.kind, note: request.note }
+}

@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "lines_inside",
+  "fingerprints": {
+    "text": "sha256:606fde67cb93b6e59853f335bd25cb02200fc79f39060aac90e3692c072c2527",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "workflow",
+      "name": "decide_lines",
+      "fingerprint": "sha256:46eaab4e325ded0177d9705394656b29a29a3d0e1e65a60bec2e487c28575dcf"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/lines_inside.bpmn",
+      "sha256": "sha256:91ad1e2e344ef3eaaddd4b0e5c3ec20809e5da7bbb6f5eb6968115cdb1d4f1f2"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/lines_inside.bpmn",
+      "sha256": "sha256:91ad1e2e344ef3eaaddd4b0e5c3ec20809e5da7bbb6f5eb6968115cdb1d4f1f2",
+      "binding": 1,
+      "processKey": "wf_lines_inside_269a3411573f"
+    },
+    "steps": [
+      {
+        "kind": "do",
+        "name": "seen",
+        "path": "seen",
+        "workflow": {
+          "name": "decide_lines",
+          "fingerprint": "sha256:46eaab4e325ded0177d9705394656b29a29a3d0e1e65a60bec2e487c28575dcf",
+          "processKey": "wf_decide_lines_ca317c1bf91a"
+        },
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "order"
+          ],
+          "properties": {
+            "order": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "order": "seen.order"
+        }
+      }
+    ]
+  }
+}

@@ -10,19 +10,19 @@
   "name": "release_order",
   "fingerprints": {
     "text": "sha256:2206479d032c4ae8626638907c63c17649a9e54e7092671dcaf3fe83e587f322",
-    "values": "sha256:7c861ca0ed1639293ca4c5c7031acd2029fd74ce2b19c6f66e7fba33bc15b8a1",
+    "values": "sha256:4c2ab36b0d2b7b96121ebb10bb608d5540c207f4290ef5e1c8dcf5da1f1ede17",
     "labels": "sha256:971758f987ea2a6aff1870ea541796a9087e70d9423609874f921e575b69cb38"
   },
   "uses": [
     {
       "kind": "operation",
       "name": "read_order",
-      "fingerprint": "sha256:b40046e19b9a09ebd764c56218ddff9b70ab73e2275ba1ec3194376576ca89ad"
+      "fingerprint": "sha256:3453faf51cda4b53a1cc089899eda98b79aab47cbf706022dffe16c9569c420b"
     },
     {
       "kind": "operation",
       "name": "release_order",
-      "fingerprint": "sha256:daaa2850fd6c4451781563d2581e01c3e3d9abbf88ed15a2a8b5d8671b2c5137"
+      "fingerprint": "sha256:c6631ff44d25da2f4eecf0d840adcb644353b5e9e8d1e6d25fcbc8ba25b8de2c"
     }
   ],
   "files": [

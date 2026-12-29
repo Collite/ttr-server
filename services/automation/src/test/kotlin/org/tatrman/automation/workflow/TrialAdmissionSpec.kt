@@ -8,6 +8,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -64,10 +65,10 @@ class TrialAdmissionSpec :
         val main = bundle()
         val payment = main.text("release_payment_block")
 
-        /** The recipe with another text. */
+        /** The recipe with another text, and what uses it compiled again. */
         val changed =
             bundle { dir ->
-                dir.resolve(WorkflowBundles.manifest("release_payment_block")).let {
+                for (it in dir.toFile().walk().filter { it.name == "manifest.json" }) {
                     it.writeText(it.readText().replace(payment, "sha256:" + "0".repeat(64)))
                 }
             }.preview()
@@ -211,7 +212,7 @@ class TrialAdmissionSpec :
         "a piece that the preview does not have is unknown, and so is one of another kind" {
             val without =
                 bundle { dir ->
-                    for (gone in listOf("line_fits", "decide_line", "decide_lines")) {
+                    for (gone in listOf("line_fits", "decide_line", "decide_lines", "line_inside", "lines_inside")) {
                         dir.resolve("automation/$gone").toFile().deleteRecursively()
                     }
                 }.preview()
@@ -255,21 +256,14 @@ class TrialAdmissionSpec :
             Trials(changed, served = other).admit().workflow.bundle shouldBe PREVIEW
         }
 
-        "a workflow that runs one which only the preview has is refused for the step that does it" {
+        "a workflow that runs one which only the preview has is tried, and no approval is asked of that one" {
             val whole = bundle(ASKING, WorkflowBundles::compiled)
             val served = whole.copy(pieces = whole.pieces - "answer_only")
-            val refused =
-                Trials(whole.preview(), served)
-                    .refused(""""workflow": "ask_first"""", key = """{"outcome": "x", "message": "y"}""")
-            refused.code.code shouldBe "workflow_not_supported"
-            whole.pieces
-                .getValue("ask_first")
-                .steps
-                .map { it.path } shouldContain
-                refused.detail
-                    ?.get("step")
-                    ?.jsonPrimitive
-                    ?.content
+            val trials = Trials(whole.preview(), served)
+            val admitted = trials.admit(""""workflow": "ask_first"""", key = """{"outcome": "x", "message": "y"}""")
+            admitted.trial?.slot shouldBe SLOT
+            trials.asked.filter { it.endsWith(" ask_first") } shouldNotBe emptyList<String>()
+            trials.asked.filter { it.endsWith(" answer_only") }.shouldBeEmpty()
         }
 
         "no approval is asked of what the preview changed" {

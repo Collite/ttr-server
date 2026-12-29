@@ -91,6 +91,28 @@ class WorkflowJournalSpec :
             }
         }
 
+        "a step is over when it has its end, or its run has one or has to end, and nothing is written for that" {
+            rig(StandIns(mapOf("a" to read())), start = false) {
+                it.engine.deploy(it.workflows.all().single())
+                val journal = Journal(it.db, "replica-0", it.pause)
+                val new = it.request("new")
+                val begun = it.request("begun").also { run -> it.enteredBefore(run, "started", write = false) }
+                val finished =
+                    it.request("finished").also { run ->
+                        it.enteredBefore(run, "finished", "ok", write = false)
+                    }
+                val cancelled = it.request("cancelled").also { run -> it.cancel(run) }
+                val late = it.request("late").also { run -> it.due(run) }
+                val sealed = it.request("sealed")
+                it.execute("UPDATE automation.runs SET sealed_at = now(), result = '{}' WHERE id = ?", sealed)
+                val runs = listOf(new, begun, finished, cancelled, late, sealed)
+                runs.map { run -> journal.isOver(run, "a") } shouldBe listOf(false, false, true, true, true, true)
+                // The end of one step is not that of another.
+                journal.isOver(finished, "b") shouldBe false
+                it.journal(new).shouldBeEmpty()
+            }
+        }
+
         "a started row of a retryable step: performed again, counted as a further attempt" {
             rig(StandIns(mapOf("a" to counted(write(retryable = true)))), start = false) {
                 it.engine.deploy(it.workflows.all().single())

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// A decision for one key, in the workflow that this one runs.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow line_inside {
+    request: line_asked
+    result:  block_decided
+
+    seen := do decide_line(line: request.line)
+    return { route: seen.route, because: seen.because }
+}

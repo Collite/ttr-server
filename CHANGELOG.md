@@ -25,6 +25,34 @@ outside this repo could notice is in.
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
   pod's memory limit, and the number of the C library's arenas. A chart that sets neither renders as before, and an own
   `JDK_JAVA_OPTIONS` or `MALLOC_ARENA_MAX` in `extraEnv` stands alone.
+- **`automation`: one large decision at a time.** Two decisions over the largest parts did not fit in the memory of a pod together. Now
+  each replica makes one large `decide` at a time, and the others wait their turn without taking a thread. Large is one whose parts held
+  more than `decide.smallBytes` (2 MiB) together in the heap the last time, or that this process has not made yet. More in the
+  reference: [Large decisions](docs/reference/units/automation.md#large-decisions).
+- **`automation`: a decision that holds too much fails with its own words**, before the memory is full: above `decide.maxHeldShare` (55)
+  percent of the largest heap. The message names the recipe, what it held and the most. The protocol keeps the rows of a decision
+  for a key up to 500,000 values, beside the limit in bytes.
+- **`automation`: a question "why not" is answered one at a time in each replica.** Meanwhile another one gets `503 why_busy` with `Retry-After`.
+- **`automation`: a lack of memory in the service itself has the code `out-of-memory`** where a call's answer was lost to it. It read
+  as a failure of `query` before.
+- **`automation`: reads have a connection to `query` of their own.** On the one connection that all calls shared, a large read that ran
+  out of memory could take a procedure call under way with it, whose answer was then lost.
+- **`automation`: a commit loads when its manifests fit its model.** Every piece that a manifest names stands in its `uses` with one
+  fingerprint. The fingerprints of operations, LLM calls, closed and template lists, and of a piece's `values`, are the ones the
+  service computes from the model of the commit, and a used recipe or workflow has the one of its own manifest. A difference is
+  `422 bundle-invalid`, and the served bundle stays. **Commit a change of the model together with the pieces that were compiled again
+  for it**; the finding names them, the compiler's version and the service's. Bundles that are stored are not compared again.
+  More in the [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
+- **`llm-gateway` chart: a seeded key can have limits of its own.** An entry of `keySeed.teams` takes `budgetUsd` (US
+  dollars a month) and `rpmLimit` (requests a minute). The gateway takes the smaller of the team's number and the key's.
+  A value that is not a number above 0 is refused. An entry without the two fields leaves its key's row as it is. The
+  seed's log shows both numbers of each row. An entry with any other field than `team`, `vaultKey`, `budgetUsd` and
+  `rpmLimit` is now refused (before, it was ignored), so a misspelled limit is not taken for none.
+- **`llm-gateway`: a team `automation`, for the LLM calls of the `automation` service.** A key can be issued for it. Its
+  cost centre begins with `automation/`. It has a budget of 100 USD a month, which is hard: once it is used up, a call is
+  answered `429` with `x-gateway-reason: budget_exceeded`. Its limit is 300 requests a minute. Both numbers are the most
+  a key of this team can have; a key may set less, and a key without a budget of its own
+  has the team's. No key comes with it.
 - **`worker-postgres`, `worker-mssql`: the warning for a failed statement names the run and the error.** It has the connection id,
   the number of parameters, the statement's length, the correlation id, the error's class and the database's code (SQLSTATE, for
   SQL Server its error number too). The statement, the database's message and the exception are at DEBUG, where they can hold
@@ -94,6 +122,13 @@ outside this repo could notice is in.
   V29 adds columns to the runs that every step reads; a replica of an older version does not read them and must not perform a step
   of a trial. **Before going back to an older version**, let the runs that are under way end, and withdraw the stored trials, as the
   [reference](docs/reference/units/automation.md#going-back-to-a-version-without-trials) says: an older version does not know trials.
+- **`automation`: a workflow can run another one, and a step can read one value of a set.** Both were answered `501` before the
+  run until now. The called workflow has as its request what the `do` gives it, and its `return` is what the `do` gives. A
+  failure inside is told with its path, `answer/ttr_fail_1`. A step that reads one column of a set gets null for no row and the
+  value for one row, and fails for more. A set as a whole is still not read. More in the
+  [reference](docs/reference/units/automation.md#a-workflow-that-runs-another). **Update with all replicas stopped (`Recreate`)**: a
+  replica of an older version cannot perform such a workflow and would fail its run. Before going back to an older version, let these
+  runs end.
 - **`automation`: a dry run passes over a user its deployment does not take.** Under a named identity without `user: gates_writes` it was
   `422 user_not_accepted`; it still is when the run is not dry.
 - **`automation`: the descriptor's `workflows` have each deployment's own properties**: `runAs`, `user`, `deadline`, `enabled`,
@@ -133,6 +168,8 @@ outside this repo could notice is in.
   OpenAI-compatible gateway. The answer is one of the items the call lists, and the rule set decides over them. **Set
   `AUTOMATION_LLM_GATEWAY_URL`, `AUTOMATION_LLM_GATEWAY_KEY` and `AUTOMATION_LLM_COST_CENTER`** (in the chart `llm.*`, the key by a
   secret); without them such a recipe is still refused. Every LLM call needs an approval of its own, with the new kind `llm_call`.
+  A trial on a preview asks a changed prompt without one, but only at a model that an approved call of the served bundle asks;
+  otherwise it is `409 not_approved`.
   The result's `decisions` have the `remarks`, each text with what it was taken for, and the protocol has every prompt and
   answer. New codes of a failed step are `llm-unavailable`, `llm-busy`, `llm-refused` and `llm-answer-unfit`. More in the
   [reference](docs/reference/units/automation.md#what-an-llm-is-asked).

@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "two_blocks",
+  "fingerprints": {
+    "text": "sha256:dcf536928eda43312033657e1bd1889daf014b5a2fd5595d03031d162ae99fbe",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "workflow",
+      "name": "checked_block",
+      "fingerprint": "sha256:69ecbdfcbbe81148c02bb7f862c980fbd0f24d8bb59f12d82b6bd598a382880a"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/two_blocks.bpmn",
+      "sha256": "sha256:cbf3f6e9572b970091a585a6d918dc55c99afce6759cbf1a144d27f8af325251"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "first",
+        "second"
+      ],
+      "properties": {
+        "first": {
+          "type": "integer"
+        },
+        "second": {
+          "type": "integer"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "first",
+        "second"
+      ],
+      "properties": {
+        "first": {
+          "type": "string"
+        },
+        "second": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/two_blocks.bpmn",
+      "sha256": "sha256:cbf3f6e9572b970091a585a6d918dc55c99afce6759cbf1a144d27f8af325251",
+      "binding": 1,
+      "processKey": "wf_two_blocks_af137b7c3b91"
+    },
+    "steps": [
+      {
+        "kind": "do",
+        "name": "one",
+        "path": "one",
+        "workflow": {
+          "name": "checked_block",
+          "fingerprint": "sha256:69ecbdfcbbe81148c02bb7f862c980fbd0f24d8bb59f12d82b6bd598a382880a",
+          "processKey": "wf_checked_block_5ed00f146823"
+        },
+        "in": {
+          "block": {
+            "ref": "request.first",
+            "set": false
+          },
+          "note": {
+            "ref": "request.note",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "do",
+        "name": "other",
+        "path": "other",
+        "workflow": {
+          "name": "checked_block",
+          "fingerprint": "sha256:69ecbdfcbbe81148c02bb7f862c980fbd0f24d8bb59f12d82b6bd598a382880a",
+          "processKey": "wf_checked_block_5ed00f146823"
+        },
+        "in": {
+          "block": {
+            "ref": "request.second",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "first": "one.kind",
+          "second": "other.kind",
+          "note": "one.note"
+        }
+      }
+    ]
+  }
+}

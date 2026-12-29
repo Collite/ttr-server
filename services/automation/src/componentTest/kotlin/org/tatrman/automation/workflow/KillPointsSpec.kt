@@ -128,6 +128,122 @@ class KillPointsSpec :
             )
         }
 
+        /** As [killed], with another instance at work when the process dies: it takes the run up by itself. */
+        fun killedBeside(
+            hold: String,
+            until: (HeldProcess, WorkflowRig, UUID) -> Any?,
+            /** Before the process starts, and after the run was asked for. */
+            prepare: (WorkflowRig) -> Unit = {},
+            killed: (WorkflowRig) -> Unit = {},
+            then: (WorkflowRig, UUID, Path) -> Unit,
+        ) {
+            WorkflowRig.reset()
+            val dir = Files.createTempDirectory("kill-beside")
+            WorkflowRig(HeldProcess.workflows(dir), WorkflowConfig("replica-1")).use { rig ->
+                rig.workflows.all().forEach(rig.engine::deploy)
+                val run = rig.request("killed")
+                prepare(rig)
+                HeldProcess(dir, hold).use {
+                    until(it, rig, run)
+                    rig.engine.start()
+                    it.kill()
+                    killed(rig)
+                }
+                // The dead one's lock has to lapse first.
+                rig.sealed(run, Duration.ofSeconds(90))
+                then(rig, run, dir)
+                rig.engineIsEmpty()
+            }
+        }
+
+        val journal =
+            listOf("read_type", "fetch", "fetch/read_a", "fetch/write_y", "release", "read_tail").map { "$it finished" }
+
+        fun WorkflowRig.states(run: UUID) = journal(run).map { it.split(' ').take(2).joinToString(" ") }
+
+        for (time in 1..3) {
+            "beside another instance, before the called workflow begins: it begins there, with one row ($time)" {
+                LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { other ->
+                    other.autoCommit = false
+                    killedBeside(
+                        hold = "",
+                        until = { process, rig, run ->
+                            process.awaiting("the row is there, and the engine waits to commit") {
+                                rig.waitsForLock()?.takeIf { rig.journal(run).size == 2 }
+                            }
+                            rig.journal(run) shouldContainExactly
+                                listOf("read_type finished ok - 1", "fetch started - 1")
+                        },
+                        prepare = {
+                            other.createStatement().use { s -> s.execute("SELECT pg_advisory_xact_lock(42)") }
+                            it.execute(
+                                "CREATE FUNCTION automation.held() RETURNS trigger LANGUAGE plpgsql AS " +
+                                    "'BEGIN PERFORM pg_advisory_xact_lock(42); RETURN NEW; END'",
+                            )
+                            // The called process gets its time in the transaction that begins it.
+                            it.execute(
+                                "CREATE TRIGGER held BEFORE INSERT ON engine.act_ru_variable FOR EACH ROW " +
+                                    "WHEN (NEW.name_ = 'ttr_deadline') EXECUTE FUNCTION automation.held()",
+                            )
+                        },
+                        killed = {
+                            other.rollback()
+                            it.execute("DROP FUNCTION automation.held() CASCADE")
+                        },
+                        then = { rig, run, dir ->
+                            rig.result(run)?.text("status") shouldBe "done"
+                            rig.states(run) shouldContainExactly journal
+                            writes(dir, run) shouldContainExactly listOf("fetch/write_y", "release")
+                        },
+                    )
+                }
+            }
+
+            "beside another instance, inside the called workflow: its write is not sent again ($time)" {
+                killedBeside(
+                    hold = "fetch/write_y",
+                    until = { process, _, run ->
+                        process.awaiting("the called write is in flight") { writes(process.dir, run).firstOrNull() }
+                    },
+                    then = { rig, run, dir ->
+                        rig.result(run)?.text("status") shouldBe "done"
+                        rig.result(run)?.effects() shouldBe
+                            listOf("fetch/write_y done_not_confirmed", "release done_confirmed")
+                        rig.states(run) shouldContainExactly
+                            journal.map { if ("write_y" in it) "fetch/write_y not_confirmed" else it }
+                        writes(dir, run) shouldContainExactly listOf("fetch/write_y", "release")
+                    },
+                )
+            }
+
+            "beside another instance, after its last step: the caller goes on, and nothing is done twice ($time)" {
+                LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { other ->
+                    other.autoCommit = false
+                    killedBeside(
+                        hold = "fetch/write_y",
+                        until = { process, rig, run ->
+                            process.awaiting("the called write is in flight") { writes(process.dir, run).firstOrNull() }
+                            other.createStatement().use {
+                                it.execute("SELECT id_ FROM engine.act_ru_job WHERE type_ <> 'timer' FOR UPDATE")
+                            }
+                            process.open()
+                            process.awaiting("the called workflow has its end in the journal") {
+                                rig.journal(run).firstOrNull { it == "fetch finished ok - 1" }
+                            }
+                            process.awaiting("the engine waits to commit") { rig.waitsForLock() }
+                        },
+                        killed = { other.rollback() },
+                        then = { rig, run, dir ->
+                            rig.result(run)?.effects() shouldBe
+                                listOf("fetch/write_y done_confirmed", "release done_confirmed")
+                            rig.states(run) shouldContainExactly journal
+                            writes(dir, run) shouldContainExactly listOf("fetch/write_y", "release")
+                        },
+                    )
+                }
+            }
+        }
+
         "the deadline passes while no process runs: the next one seals the run and sends nothing" {
             killed(
                 hold = "release",

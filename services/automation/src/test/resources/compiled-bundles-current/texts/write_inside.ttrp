@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// The one write is in the workflow it runs.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow write_inside {
+    request: block_asked
+    result:  block_written
+
+    wrote := do write_release(block: request.block)
+    return { effect: wrote.effect, reason: wrote.reason }
+}

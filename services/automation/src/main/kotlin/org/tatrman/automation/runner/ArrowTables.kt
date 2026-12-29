@@ -15,6 +15,7 @@ import org.apache.arrow.vector.types.pojo.Schema
 import org.tatrman.automation.bundle.ManifestColumn
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.math.BigDecimal
 import java.nio.channels.Channels
 import java.time.Instant
@@ -28,20 +29,28 @@ object ArrowTables {
     fun decode(
         streams: List<ByteArray>,
         expected: List<ManifestColumn> = emptyList(),
+        held: HeldRows? = null,
+    ): Table = decode(streams.asSequence().filter { it.isNotEmpty() }.map(::ByteArrayInputStream), expected, held)
+
+    /** Each of the [streams] is asked for when the one before it has become rows, so that its bytes need not be kept. */
+    fun decode(
+        streams: Sequence<InputStream>,
+        expected: List<ManifestColumn>,
+        held: HeldRows?,
     ): Table {
         var columns: List<ManifestColumn>? = null
         val rows = mutableListOf<List<Any?>>()
         RootAllocator().use { allocator ->
             // Query workers emit self-contained IPC streams. A stream may itself hold several record batches.
-            for (bytes in streams.filter { it.isNotEmpty() }) {
-                ArrowStreamReader(ByteArrayInputStream(bytes), allocator).use { reader ->
+            for (stream in streams) {
+                ArrowStreamReader(stream, allocator).use { reader ->
                     val root = reader.vectorSchemaRoot
                     val current = root.schema.fields.map { ManifestColumn(it.name, type(it.type)) }
                     require(columns == null || current == columns) { "door changed Arrow schema mid-output" }
                     columns = current
                     while (reader.loadNextBatch()) {
                         for (row in 0 until root.rowCount) {
-                            rows +=
+                            val values =
                                 root.fieldVectors.map { vector ->
                                     if (vector.isNull(row)) {
                                         null
@@ -89,6 +98,8 @@ object ArrowTables {
                                         }
                                     }
                                 }
+                            held?.add(values)
+                            rows += values
                         }
                     }
                 }

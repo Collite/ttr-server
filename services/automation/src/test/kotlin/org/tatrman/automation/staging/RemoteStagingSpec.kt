@@ -10,6 +10,7 @@ import software.amazon.awssdk.core.ResponseBytes
 import software.amazon.awssdk.core.sync.RequestBody
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.*
+import java.nio.file.NoSuchFileException
 import java.util.UUID
 
 class RemoteStagingUnitSpec :
@@ -37,6 +38,19 @@ class RemoteStagingUnitSpec :
             verify(
                 exactly = 3,
             ) { client.putObject(match<PutObjectRequest> { it.ifNoneMatch() == "*" }, any<RequestBody>()) }
+        }
+
+        "an object that is not there is told apart from a store that fails" {
+            val client = mockk<S3Client>()
+            val store = S3BlobStore(client, "bucket")
+            every { client.getObjectAsBytes(any<GetObjectRequest>()) } throws
+                NoSuchKeyException.builder().statusCode(404).build()
+            shouldThrow<NoSuchFileException> { store.get("k") }
+            // As when the bucket is missing: that says nothing of the object.
+            for (status in listOf(403, 404, 503)) {
+                every { client.getObjectAsBytes(any<GetObjectRequest>()) } throws failure(status)
+                shouldThrow<S3Exception> { store.get("k") }.statusCode() shouldBe status
+            }
         }
 
         "conditional conflict retries stay bounded and never fall back to an unconditional write" {
