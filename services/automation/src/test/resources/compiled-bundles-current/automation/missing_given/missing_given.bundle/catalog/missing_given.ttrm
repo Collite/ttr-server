@@ -11,5 +11,5 @@ def recipe missing_given {
     routes: [release, hand_over],
     kinds: ["given", "sql"],
     mode: "per-candidate",
-    fingerprints: { text: "sha256:c933dc5c9fc056a65e7b9184d6d5103d30c94c4cc38fb6b36ee4c2b461230202", values: "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f", labels: "sha256:c5985d4819d01c27144228b6f91efd7151c6400f12fd6860a81e45070da767fc" }
+    fingerprints: { text: "sha256:2c79ce1e80e4f0cc18972ef1e882a1bdc94f40d876584df974573d3ecde83d91", values: "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f", labels: "sha256:c5985d4819d01c27144228b6f91efd7151c6400f12fd6860a81e45070da767fc" }
 }

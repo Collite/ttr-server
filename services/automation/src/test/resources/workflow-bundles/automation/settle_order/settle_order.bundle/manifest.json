@@ -10,14 +10,14 @@
   "name": "settle_order",
   "fingerprints": {
     "text": "sha256:a3670cc7e6a5b42e7965f375000ece6698832a13239e369f74dc8fdb16fc787c",
-    "values": "sha256:86d4e6b747791ab502acc4effb357ed0c10faab7b4ee5ea58c831c4a81bb3f2b",
+    "values": "sha256:0f1734f9ab56f26470bd5133e31bbf75fb9885347dc35b1e31aad1de17943a07",
     "labels": "sha256:0041a2a82a4e05f152b9605b6f79c620b21fcbf7fc6e7bbd4a3357b2e063c143"
   },
   "uses": [
     {
       "kind": "operation",
       "name": "read_order",
-      "fingerprint": "sha256:3453faf51cda4b53a1cc089899eda98b79aab47cbf706022dffe16c9569c420b"
+      "fingerprint": "sha256:46ecc134a917442b739dab634398e52afaeb8d02a99de3d0f61193b4193c84b8"
     },
     {
       "kind": "workflow",

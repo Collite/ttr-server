@@ -16,6 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
+  covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
+  commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every
+  workflow and every recipe of the model's repository with 0.23.3 and commit them; after it, refresh and approve them again:** they
+  have new fingerprints. The served bundle and the runs that began with it go on. The finding ends with "and approve it again", and one
+  for a name that leads to nothing says which folders the service reads. More in the
+  [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
+- **`automation`: `409 recipe-stale` names two compilers.** When the approved text of a recipe is another compiler's, `detail.toolchain` has
+  `approved` and `current`, the two versions, and the message says to look at what changed. The field `detail.rebuild` is gone.
 - **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
   only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
   SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in

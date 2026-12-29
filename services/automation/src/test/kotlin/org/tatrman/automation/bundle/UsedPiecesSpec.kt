@@ -6,6 +6,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldEndWith
@@ -143,19 +144,71 @@ class UsedPiecesSpec :
         }
 
         "a changed column of what an operation is asked with or answers refuses the commit" {
-            val calling = listOf("release_blocked_order", "write_once", "write_release")
             for ((from, to) in listOf(
                 "def column block_id { type: int }, def column action_id" to
                     "def column block_id { type: text }, def column action_id",
                 "def column result_code { type: int }" to "def column result_code { type: int, optional: true }",
             )) {
                 withClue(to) {
-                    findings { it.change(operations, from, to) } shouldBe
-                        calling.map {
-                            "bundle $it: $columns"
+                    findings { it.change(operations, from, to) } shouldContainExactlyInAnyOrder
+                        listOf("release_order_block", "release_block_once").flatMap { name ->
+                            callers(name).map { notTheOne(it, "operation $name") }
                         }
                 }
             }
+        }
+
+        "what the query of an operation reads belongs to the operation" {
+            val binding = "model/er2db.ttrm"
+            val column = "target: { column: db.dbo.order_block."
+            val state = "state, $column"
+            val type = "block_type, $column"
+            val table = "order_block, target: { table: db.dbo."
+            val byState = listOf("read_blocks_of_order", "read_missing_lines")
+
+            fun refused(
+                file: String,
+                from: String,
+                to: String,
+                operations: List<String>,
+            ) = withClue(to) {
+                findings { it.change(file, from, to) } shouldContainExactlyInAnyOrder
+                    operations.flatMap { name -> callers(name).map { notTheOne(it, "operation $name") } }
+            }
+            refused(
+                "model/queries/order_block.ttrm",
+                "select block_type, remark",
+                "select remark, block_type",
+                listOf("read_order_block"),
+            )
+            // The query of read_order_block does not name the state.
+            refused(binding, "${state}ob_state", "${state}ob_block_type", byState)
+            refused(binding, "${type}ob_block_type", "${type}ob_state", byState + "read_order_block")
+            refused(binding, "${table}order_block", "${table}order_line", byState + "read_order_block")
+        }
+
+        "an operation whose query the commit does not have refuses it, and the finding says what is read" {
+            findings {
+                it.change("model/queries/order_block.ttrm", "def query order_block_type", "def query another")
+            }.filter { "bundle" in it } shouldBe
+                callers("read_order_block").map {
+                    "bundle $it: its operation read_order_block cannot be compared: operation 'read_order_block' " +
+                        "names no query 'order_block_type' " +
+                        "(the service reads the model from `model/` and `automation/` alone)"
+                }
+        }
+
+        "an entity with two bindings refuses the commit, with every workflow that reads it" {
+            val found =
+                findings {
+                    it.resolve("model/second.ttrm").writeText(
+                        "package hartland.other\nmodel binding\n\ndef er2db_entity order_block_second " +
+                            "{ entity: er.entity.order_block, target: { table: db.dbo.order_line } }\n",
+                    )
+                }
+            val reading = listOf("read_order_block", "read_blocks_of_order", "read_missing_lines")
+            found.map { it.substringBefore(" cannot be compared: ") } shouldContainExactlyInAnyOrder
+                reading.flatMap { name -> callers(name).map { "bundle $it: its operation $name" } }
         }
 
         "of two schemas with one name an operation is called by the one of its own package" {
@@ -168,7 +221,7 @@ class UsedPiecesSpec :
             findings {
                 it.second()
                 it.change(operations, "def column action_id { type: text }]", "def column action_id { type: int }]")
-            } shouldContain "bundle write_release: $columns"
+            } shouldContain notTheOne("write_release", "operation release_order_block")
         }
 
         "the value of a parameter is compared as the compiler writes it" {
@@ -336,12 +389,13 @@ class UsedPiecesSpec :
 
         "the finding says what to do, and names the two versions that may differ" {
             val dir = WorkflowBundles.compiledNow()
-            dir.change(WorkflowBundles.manifest("write_release"), "org.tatrman:ttrp:0.23.2", "org.tatrman:ttrp:0.23.0")
+            dir.change(WorkflowBundles.manifest("write_release"), "org.tatrman:ttrp:0.23.3", "org.tatrman:ttrp:0.23.0")
             dir.change(operations, "erp.release_order_block", "erp.another")
             shouldThrow<BundleInvalidException> { WorkflowBundles.load(dir) }
                 .diagnostics
                 .last() shouldEndWith
-                "; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.2)"
+                "; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.3) " +
+                "and approve it again"
         }
 
         "a refused commit leaves what is served as it is, and a service that starts serves the one before" {

@@ -9,6 +9,7 @@ import org.tatrman.ttr.metadata.model.AutomationParameter
 import org.tatrman.ttr.metadata.model.AutomationSchema
 import org.tatrman.ttr.metadata.model.LlmFieldClass
 import org.tatrman.ttr.metadata.model.Model
+import org.tatrman.ttr.metadata.model.QualifiedName
 import org.tatrman.ttr.metadata.model.RowSchemaRecord
 import org.tatrman.ttr.metadata.world.AutomationFingerprints
 import org.tatrman.ttr.parser.model.AutoValue
@@ -44,7 +45,8 @@ internal class UsedPieces(
         pieces.values.flatMap { piece ->
             val manifest = piece.manifest
             val compiler = manifest.toolchain.ifBlank { "an unknown version" }
-            val again = "compile the ${manifest.kind} again (compiled by $compiler, read here with $LIBRARY)"
+            val again =
+                "compile the ${manifest.kind} again (compiled by $compiler, read here with $LIBRARY) and approve it again"
             problems(piece).distinct().map { "bundle ${piece.name}: $it; $again" }
         }
 
@@ -132,7 +134,14 @@ internal class UsedPieces(
     ): String? {
         val found =
             when (used.kind) {
-                OPERATION -> model.operations(used.name).map(AutomationFingerprints::operation)
+                OPERATION -> {
+                    val all = model.operations(used.name).map(::computed)
+                    val problem = all.firstNotNullOfOrNull { it.problem }
+                    if (problem != null && all.none { it.fingerprint == fingerprint }) {
+                        return "its $used cannot be compared: $problem ($ROOTS)"
+                    }
+                    all.map { it.fingerprint }
+                }
                 LLM_CALL -> automation.llmCalls.filter { it.qname.name == used.name }.map(::ofCall)
                 CLOSED_LIST -> automation.closedLists.named(used.name).map(AutomationFingerprints::list)
                 TEMPLATE_LIST -> automation.templateLists.named(used.name).map(AutomationFingerprints::list)
@@ -153,6 +162,24 @@ internal class UsedPieces(
     }
 
     private fun <T : AutomationObject> List<T>.named(name: String) = filter { it.qname.name == name }
+
+    /** The [fingerprint] of an operation, or the [problem] for which it has none. */
+    private class Computed(
+        val fingerprint: String?,
+        val problem: String?,
+    )
+
+    private val operations = mutableMapOf<QualifiedName, Computed>()
+
+    /** An operation has no fingerprint when something that it names, or that its query reads, is not clear. */
+    private fun computed(operation: AutomationOperation): Computed =
+        operations.getOrPut(operation.qname) {
+            try {
+                Computed(AutomationFingerprints.operation(operation, model), null)
+            } catch (e: IllegalArgumentException) {
+                Computed(null, e.message)
+            }
+        }
 
     /** Null for a call that names a list which is not there. */
     private fun ofCall(call: AutomationLlmCall): String? =
@@ -183,7 +210,7 @@ internal class UsedPieces(
                 // One that is not the used one has its own finding.
                 model
                     .operations(name)
-                    .firstOrNull { AutomationFingerprints.operation(it) in uses[Named(OPERATION, name)].orEmpty() }
+                    .firstOrNull { computed(it).fingerprint in uses[Named(OPERATION, name)].orEmpty() }
                     ?: return emptyList()
             }
         return if (said == ofOperations(operations)) {
@@ -219,7 +246,7 @@ internal class UsedPieces(
                     val words = o.operationKind == GOLEM && o.response == null
                     val schemas =
                         listOfNotNull(columns(o, o.request), if (words) WORDS_ANSWER else columns(o, o.response))
-                    "${o.qname.name} ${AutomationFingerprints.operation(o)} ${schemas.joinToString(" ")}"
+                    "${o.qname.name} ${computed(o).fingerprint} ${schemas.joinToString(" ")}"
                 },
         )
 
@@ -252,6 +279,9 @@ internal class UsedPieces(
         const val RULE_SET = "rule_set"
         const val CONTEXT = "context"
         const val GOLEM = "golem"
+
+        /** What a commit's model is read from; the compiler reads every root that the project names. */
+        const val ROOTS = "the service reads the model from `model/` and `automation/` alone"
 
         /** What an agent answers that is asked for its words. */
         const val WORDS_ANSWER = "schema words { text: text }"

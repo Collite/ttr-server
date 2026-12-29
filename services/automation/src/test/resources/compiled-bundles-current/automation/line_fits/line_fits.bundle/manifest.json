@@ -2,14 +2,14 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
   },
   "name": "line_fits",
   "fingerprints": {
-    "text": "sha256:a2a181f483c6571fa8cbd00379f0494a58a6f77d772d6f12fe94d4e3b92aeef6",
+    "text": "sha256:0b495e15778207b4c9a60630976f0259a45b8a8e61444f2ff6589b0d4ce1b200",
     "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
     "labels": "sha256:88d07d18769ec875a611a21a48d215f776790846f787c72b4af0814ff45d06f7"
   },
@@ -27,7 +27,7 @@
     },
     {
       "path": "catalog/line_fits.ttrm",
-      "sha256": "sha256:c80c0834a98c4fa0ff2e4fb00832f798116ce7e8434e9542ad12b239db54d70b"
+      "sha256": "sha256:844fd2728e438f5635a35de607baf350419a8176e1a372a492712ff4eb4f87d3"
     },
     {
       "path": "catalog/line_fits_verdict.ttrm",
@@ -306,7 +306,7 @@
       "er.entity.stock"
     ],
     "fingerprints": {
-      "text": "sha256:a2a181f483c6571fa8cbd00379f0494a58a6f77d772d6f12fe94d4e3b92aeef6",
+      "text": "sha256:0b495e15778207b4c9a60630976f0259a45b8a8e61444f2ff6589b0d4ce1b200",
       "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
       "labels": "sha256:88d07d18769ec875a611a21a48d215f776790846f787c72b4af0814ff45d06f7"
     },
