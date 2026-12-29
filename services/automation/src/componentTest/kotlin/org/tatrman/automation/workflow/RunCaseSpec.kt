@@ -353,17 +353,27 @@ class RunCaseSpec :
             }
         }
 
-        "a batch whose rows were not kept has no case" {
+        "a batch whose rows were not kept has no case, and neither has a run that asked an LLM" {
             served { b ->
-                val run = b.done(STATE, "{}")
-                b.rig.execute(
-                    "INSERT INTO automation.run_protocol (run, section, seq, payload) " +
-                        "SELECT run, section, seq + 100, " +
-                        "payload || '{\"inputsRef\": {\"notKept\": true, \"why\": \"too large\"}}' " +
-                        "FROM automation.run_protocol WHERE run = ? AND section = 'step'",
-                    run,
-                )
-                b.case(run).first shouldBe "409 inputs_not_kept"
+                fun with(
+                    more: String,
+                    id: String,
+                ): Triple<String, String, String?> {
+                    val run = b.done(STATE, "{}", id = id)
+                    b.case(run).first shouldBe "200"
+                    b.rig.execute(
+                        "INSERT INTO automation.run_protocol (run, section, seq, payload) " +
+                            "SELECT run, section, seq + 100, payload || '$more' " +
+                            "FROM automation.run_protocol WHERE run = ? AND section = 'step'",
+                        run,
+                    )
+                    return b.case(run)
+                }
+                with("""{"inputsRef": {"notKept": true, "why": "too large"}}""", "large").first shouldBe
+                    "409 inputs_not_kept"
+                val (status, text) = with("""{"llmCalls": [{"relation": "typing", "asked": []}]}""", "typed")
+                status shouldBe "409 case_not_available"
+                text shouldContain "the step decide asked an LLM"
             }
         }
 

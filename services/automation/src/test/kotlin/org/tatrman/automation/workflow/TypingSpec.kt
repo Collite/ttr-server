@@ -42,7 +42,9 @@ import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.Table
+import org.tatrman.automation.staging.LocalStagingStore
 import java.math.BigDecimal
+import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -610,6 +612,39 @@ class TypingSpec :
             }
             gateway.asked shouldHaveSize asked
             door.asked shouldHaveSize 2
+        }
+
+        "why each candidate of a batch has its route is told again from what was staged, with the gateway gone" {
+            val gateway = StandInGateway()
+            gateway.answering = { type(if ("wait" in it) "hold" else "release_now") }
+            val door =
+                PartsDoor(
+                    BLOCKS to listOf(BLOCK, listOf(2L) + BLOCK.drop(1)),
+                    REMARKS to listOf(listOf(1L, "wait"), listOf(2L, "come")),
+                )
+            val decisions = decisions(gateway, door)
+            val batch = decisions.decide(ask(compiled, null, Duration.ofSeconds(120)))
+            gateway.close()
+            batch.record.containsKey("inputs") shouldBe false
+            val staging = LocalStagingStore(Files.createTempDirectory("typed-batch"))
+            val ref = "runs/$RUN/steps/verdict.1.inputs.jsonl"
+            checkNotNull(batch.inputs).stage(staging, ref, Duration.ofSeconds(30)).keys shouldBe
+                setOf("ref", "rows", "bytes", "sha256")
+            val kept =
+                RecordedDecision(
+                    RECIPE,
+                    compiled,
+                    json("${batch.record}").jsonObject,
+                    BatchInputs.tables(staging.get(ref)),
+                )
+            batch.verdicts.rows.map { it.route } shouldBe listOf("keep", "release")
+            for ((id, given) in listOf(1, 2).zip(batch.verdicts.rows)) {
+                val key = checkNotNull(kept.candidate(json("""{"block_id": $id}""").jsonObject))
+                decisions
+                    .again(kept, key, Duration.ofSeconds(30))!!
+                    .verdicts.rows
+                    .map { it.route to it.because } shouldBe listOf(given.route to given.because)
+            }
         }
 
         "rows that a statement over several storages finds, and those of a part, are asked about too" {

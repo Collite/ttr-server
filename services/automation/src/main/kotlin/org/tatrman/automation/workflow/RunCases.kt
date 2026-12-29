@@ -151,6 +151,8 @@ class RunCases(
         ok: Boolean,
     ): Answer {
         val record = StepRecords.decision(c, run, path) ?: unanswered(path)
+        // Without the answers the case would look whole and not be: what an LLM typed stands among the rows that were read.
+        if ("llmCalls" in record) unavailable("the step $path asked an LLM, and a case does not have such answers yet")
         StepRecords.inputs(record)?.let { return Answer.Keyed(path, it) }
         StepRecords.staged(record)?.let { return Answer.Batch(path, it) }
         if (!ok && "inputs" !in record && DecideStep.INPUTS !in record) unanswered(path)

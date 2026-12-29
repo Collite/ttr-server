@@ -1014,7 +1014,7 @@ check the same piece again without a database:
 | Status, code | When |
 |---|---|
 | `404 request_unknown` | the run is not this client's, or nobody has made it |
-| `409 case_not_available` | the run has not ended, was not a dry one, or is a [direct call](#a-direct-call); a step of it has no answer, because it failed or was not performed; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
+| `409 case_not_available` | the run has not ended, was not a dry one, or is a [direct call](#a-direct-call); a step of it has no answer, because it failed or was not performed; a decision of it [asked an LLM](#what-an-llm-is-asked), whose answers a case does not have yet; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
 | `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not) |
 | `410 staging-released` | what a step read [is no longer there](#how-long-staged-rows-are-kept) |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer |
