@@ -73,6 +73,13 @@ class StepOutOfMemorySpec :
             verify(exactly = 0) { journal.broke(any(), any(), any(), any()) }
         }
 
+        "a step that had its answer when the memory ran out is told as one that had" {
+            every { journal.finish(any(), any(), any(), any(), any()) } throws OutOfMemoryError("Java heap space")
+            val step = Step("query", write = false) { StepAnswer.Done(null, null) }
+            enter(step)
+            verify(exactly = 1) { journal.outOfMemory(run, "a", step, 1, 1, 1, came = true) }
+        }
+
         "an exception that a lack of memory caused is told as one, however deep the cause is" {
             val error = OutOfMemoryError("Java heap space")
             val driver = SQLException("Ran out of memory retrieving query results.", "53200", error)
