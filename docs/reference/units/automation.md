@@ -772,6 +772,8 @@ A decision holds all its rows in memory, so each replica makes one large decisio
 - **How long it has the place.** From before its first read until its verdicts are written and the step has its end. One that turns out
   small gives the place back after its reads. A large one that [asks an LLM](#what-an-llm-is-asked) keeps it while it waits for the answers,
   up to the step's own time of 120 seconds by default, and the other large ones wait as long.
+- **How it reads.** One that has the place reads its parts one after the other, so that at most one message lies beside the rows. One known
+  as small reads up to four at once.
 - **What a waiting run looks like.** It is `running`, and neither its `effects` nor its protocol has the step yet. The log says once for
   each: `the decision of the recipe … in the run … waits for the large one of the recipe … in the run …; … wait(s)`. A run without this
   line, whose `decide` has not ended, does not wait for the place. A waiting step takes no thread, and its own time has not begun; the run's

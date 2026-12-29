@@ -172,7 +172,10 @@ internal class LargePlace(
         /** It has no place, and evaluates nothing. */
         val over: Boolean = false,
     ) {
-        /** The parts have come, and hold [bytes] together in the heap. */
+        /** It was given the place, whether or not it still has it. */
+        val large = holds
+
+        /** What it has read holds [bytes] together in the heap; the last one told is what counts the next time. */
         fun sized(bytes: Long) {
             val isSmall = bytes <= smallBytes
             synchronized(this@LargePlace) { if (isSmall) small += what else small -= what }

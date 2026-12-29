@@ -231,14 +231,17 @@ class LargeDecisionsSpec :
         "one seen small is made beside a large one, and gives the place back while it still works" {
             val large = gate()
             val small = gate()
+            val alone = CopyOnWriteArrayList<Boolean>()
             val lines =
                 decision("demo.orders.lines") {
+                    alone += it.large
                     it.sized(1_000)
                     small.held()
                     StepAnswer.Done()
                 }
             val orders =
                 decision("demo.orders.all") {
+                    alone += it.large
                     it.sized(30_000_000)
                     large.held()
                     StepAnswer.Done()
@@ -253,6 +256,8 @@ class LargeDecisionsSpec :
                 val d = it.request("d", workflow = "orders")
                 it.waits(1, atOnce = 3)
                 begun shouldContainExactly listOf(a, b, c)
+                // Only one that is known as small goes past the place, and may read its parts together.
+                alone shouldContainExactly listOf(true, true, false)
                 small.countDown()
                 large.countDown()
                 listOf(a, b, c, d).forEach { run -> it.sealed(run).text("status") shouldBe "done" }

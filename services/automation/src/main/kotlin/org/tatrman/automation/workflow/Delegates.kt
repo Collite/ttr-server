@@ -97,7 +97,13 @@ internal class TtrStep(
                 var came = false
                 try {
                     val call =
-                        StepCall(run, path, entry.attempt, { bytes -> turn?.sized(bytes) }) { key ->
+                        StepCall(
+                            run,
+                            path,
+                            entry.attempt,
+                            turn?.large == true,
+                            { bytes -> turn?.sized(bytes) },
+                        ) { key ->
                             journal.sends(run, path, step, key).also { sends = it }
                         }
                     val answer = step.perform(call)

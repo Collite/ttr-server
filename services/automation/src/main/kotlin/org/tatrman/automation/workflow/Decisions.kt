@@ -95,7 +95,7 @@ internal class NotDecided(
 
 /**
  * Performs the decision of a recipe that has a rule set. The parts it is made from are read through the door, at most
- * [READS] at once, each once; the compiler's statement then decides over them, in a database of its own in memory. A
+ * [READS] at once and those of a large decision one after the other, each once; the compiler's statement then decides over them, in a database of its own in memory. A
  * decision sees the whole picture or there is none: a read that row security narrowed, or that came to the ceiling,
  * ends the evaluation. It keeps nothing: another evaluation reads and decides anew.
  */
@@ -120,11 +120,16 @@ class Decisions(
     /** Whether a recipe with an LLM call can be decided. */
     val asksLlm: Boolean get() = typist != null
 
-    /** [sized] is told what all parts together hold in the heap, as soon as they have come. */
+    /**
+     * [large]: it may be, and reads its parts one after the other, each when the message of the one before has gone. The
+     * messages of several, beside the rows, are more than the heap is sure to hold. [sized] is told what it holds in the
+     * heap, as soon as its parts have come.
+     */
     fun decide(
         ask: DecisionAsk,
+        large: Boolean = false,
         sized: (bytes: Long) -> Unit = {},
-    ): Decided = settled(Evaluation(ask)) { run(sized) }
+    ): Decided = settled(Evaluation(ask, if (large) 1 else READS, sized)) { run() }
 
     /**
      * The decision of one candidate made again from what its [record] kept; nothing is read. Null when the rows it was
@@ -163,6 +168,8 @@ class Decisions(
 
     private inner class Evaluation(
         private val ask: DecisionAsk,
+        private val readsAtOnce: Int = READS,
+        private val sized: (Long) -> Unit = {},
     ) {
         private val recipe = ask.recipe.recipe
         private val island: DecisionIsland = checkNotNull(ask.recipe.decision) { "the recipe has no rule set" }
@@ -206,7 +213,7 @@ class Decisions(
                 }
         }
 
-        fun run(sized: (Long) -> Unit): Decided {
+        fun run(): Decided {
             bind()
             val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
             sized(held.bytes)
@@ -373,7 +380,7 @@ class Decisions(
 
         private suspend fun read(): Map<ManifestPart, Table> =
             coroutineScope {
-                val slots = Semaphore(READS)
+                val slots = Semaphore(readsAtOnce)
                 (island.parts + island.beside)
                     .map { part -> async { part to slots.withPermit { read(part) } } }
                     .awaitAll()

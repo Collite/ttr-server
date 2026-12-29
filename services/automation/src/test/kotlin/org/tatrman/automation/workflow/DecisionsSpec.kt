@@ -75,6 +75,7 @@ class DecisionsSpec :
             performed: RecipePiece? = null,
             now: () -> Long = System::nanoTime,
             most: Long = Long.MAX_VALUE,
+            large: Boolean = false,
             change: (RecipeBlock) -> RecipeBlock = { it },
         ): Decided {
             val piece = bundle.pieces.getValue(recipe).recipe!!
@@ -83,7 +84,7 @@ class DecisionsSpec :
             val by = key?.mapValues { BoundValue("INTEGER", it.value) }
             val ask =
                 DecisionAsk(recipe, "sha256:f", asked, run, "verdict", bundle.modelFp, by, start, timeout)
-            return Decisions(door, ceiling, keep, most, now).decide(ask)
+            return Decisions(door, ceiling, keep, most, now).decide(ask, large)
         }
 
         fun Decided.said() = verdicts.rows.map { "${it.candidate.values.single()} ${it.route}: ${it.because}" }
@@ -678,7 +679,7 @@ class DecisionsSpec :
             decided.said() shouldBe listOf("1 active: the block is active")
         }
 
-        "at most four parts are read at once" {
+        "at most four parts are read at once, and those of a large decision one after the other" {
             val open = AtomicInteger()
             val most = AtomicInteger()
             val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
@@ -696,10 +697,15 @@ class DecisionsSpec :
                     val outputs = island.outputs.map { it.copy(combine = it.combine?.copy(parts = names)) }
                     island.copy(outputs = outputs)
                 }
-            decide(door, "still_blocked", performed = recipe.with(body.copy(islands = islands), null)).said() shouldBe
-                listOf("1 active: the block is active")
-            door.asked.size shouldBe 8
-            most.get() shouldBe 4
+            for ((large, together) in listOf(false to 4, true to 1)) {
+                door.asked.clear()
+                most.set(0)
+                val performed = recipe.with(body.copy(islands = islands), null)
+                decide(door, "still_blocked", performed = performed, large = large).said() shouldBe
+                    listOf("1 active: the block is active")
+                door.asked.size shouldBe 8
+                most.get() shouldBe together
+            }
         }
 
         "a statement is given the start of the run, and a parameter only as exactly as the door takes it" {
