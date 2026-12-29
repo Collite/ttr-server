@@ -16,6 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the chart sets the heap's share, and a larger memory limit.** The limit is 1536Mi instead of 1Gi, the heap gets 40
+  percent of it (`jvm.maxRamPercentage`), the C library uses two arenas (`jvm.mallocArenas`), and the request is 448Mi instead of 384Mi.
+  Before, the heap was a quarter of the limit, by Java's own default. **An estate that sets its own memory limit for `automation` keeps
+  it, and the heap gets 40 percent of that one:** take the new limit too, or measure values of your own and set the
+  share with the limit. An own request stays as well; 448Mi is what the service holds at rest.
+  More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
+- **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
+  pod's memory limit, and the number of the C library's arenas. A chart that sets neither renders as before, and an own
+  `JDK_JAVA_OPTIONS` or `MALLOC_ARENA_MAX` in `extraEnv` stands alone.
 - **`automation`: one large decision at a time.** Two decisions over the largest parts did not fit in the memory of a pod together. Now
   each replica makes one large `decide` at a time, and the others wait their turn without taking a thread. Large is one whose parts held
   more than `decide.smallBytes` (2 MiB) together in the heap the last time, or that this process has not made yet. More in the

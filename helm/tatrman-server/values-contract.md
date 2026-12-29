@@ -217,6 +217,8 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `automation.replicaCount` | int | `1` | Above 1 only with a shared `staging.kind`; the render fails otherwise. The service gets it as `AUTOMATION_REPLICAS`, so change it here, not with `kubectl scale` or an autoscaler. |
+| `automation.jvm.maxRamPercentage` | number | `40` | The heap's share of the pod's memory limit, in percent (`automation.resources.limits.memory`, 1536Mi). They were measured together, with `jvm.mallocArenas`: change none of them alone. A pod without a memory limit takes its share of the whole node. An own `JDK_JAVA_OPTIONS` in `extraEnv` replaces it. |
+| `automation.jvm.mallocArenas` | int | `2` | How many arenas the C library may use for the memory outside the heap (`MALLOC_ARENA_MAX`). With its own default the pod holds more after large decisions. An own `MALLOC_ARENA_MAX` in `extraEnv` replaces it. |
 | `automation.strategy.type` | string | `Recreate` | Stay on `Recreate`, with several replicas too: the service is then away for a short time at every update. `RollingUpdate` is not supported yet, though it renders with a shared `staging.kind`. |
 | `automation.terminationGracePeriodSeconds` | int | `150` | On a stop the service waits for the steps in flight. Less than `engine.longestStepSeconds` and 30 more fails the render. |
 | `automation.engine.longestStepSeconds` | int | `120` | The longest a workflow step's call may take. A commit with a longer step is refused when it is first loaded; a bundle that is stored already stays served. |

@@ -42,6 +42,7 @@ import org.tatrman.automation.workflow.VerdictRow
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.worker.v1.ResultBatch
+import java.lang.ref.WeakReference
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -73,6 +74,10 @@ class VerdictMessageSizeSpec :
             because: String = "it is owed",
             columns: List<Pair<String, String>> = verdictColumns,
             values: JsonObject = buildJsonObject { put("amount_owed", Json.parseToJsonElement("110.50")) },
+            rows: List<VerdictRow> =
+                List(count) {
+                    VerdictRow(JsonObject(mapOf("block_id" to JsonPrimitive(1000 + it))), 0, "keep", because, values)
+                },
         ) = VerdictWrite(
             bundle,
             NAME,
@@ -93,15 +98,7 @@ class VerdictMessageSizeSpec :
             "each/verdict",
             2,
             now,
-            List(count) {
-                VerdictRow(
-                    JsonObject(mapOf("block_id" to JsonPrimitive(1000 + it))),
-                    0,
-                    "keep",
-                    because,
-                    values,
-                )
-            },
+            rows,
         )
 
         /** The step's table has [there] rows of an entry before. Time passes only where it is waited. */
@@ -175,6 +172,13 @@ class VerdictMessageSizeSpec :
             withClue("only the empty request was measured") { rig.measured shouldBe listOf(0) }
             rig.reads shouldBe 0
             rig.query.requests.shouldBeEmpty()
+        }
+
+        "the bytes of a decide are added up without keeping its rows" {
+            val passing = PassingRows(200)
+            val rig = Rig(1000)
+            rig.replace(writing(200, rows = passing)).failure!!.message shouldContain "need a message of at least"
+            withClue("a row that the sum has gone past can be collected") { passing.heldAtTheEnd shouldBeLessThan 5 }
         }
 
         "a decide whose replacing request is half of the limit is written, and one byte more is not sent" {
@@ -273,6 +277,29 @@ class VerdictMessageSizeSpec :
             rig.reads shouldBe 1
         }
     })
+
+/**
+ * Makes each row when it is asked for, and counts at the last one how many of the earlier rows somebody holds. What is
+ * watched is the name of the key's column, a text of its own in each row: a message keeps it as it is.
+ */
+private class PassingRows(
+    override val size: Int,
+) : AbstractList<VerdictRow>() {
+    private val names = mutableListOf<WeakReference<String>>()
+    var heldAtTheEnd = -1
+        private set
+
+    override fun get(index: Int): VerdictRow {
+        if (index == size - 1) {
+            System.gc()
+            heldAtTheEnd = names.count { it.get() != null }
+        }
+        val name = "block_id".toCharArray().concatToString()
+        names += WeakReference(name)
+        val candidate = JsonObject(mapOf(name to JsonPrimitive(1000 + index)))
+        return VerdictRow(candidate, 0, "keep", "it is owed", JsonObject(emptyMap()))
+    }
+}
 
 private const val NAME = "release_payment_block"
 private val AT_LEAST = Regex("need a message of at least (\\d+) bytes to be replaced")
