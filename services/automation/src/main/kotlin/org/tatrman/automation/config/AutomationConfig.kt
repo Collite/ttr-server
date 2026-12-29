@@ -4,6 +4,7 @@ package org.tatrman.automation.config
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigValueFactory
 import org.tatrman.automation.identity.ClientCredential
+import org.tatrman.automation.llm.LlmConfig
 import org.tatrman.automation.runner.ProcedureRoute
 import java.net.URI
 import java.time.Duration
@@ -452,6 +453,8 @@ data class AutomationConfig(
     val verdictSink: VerdictSink = VerdictSink.DOOR,
     /** Whether a procedure that no model names can be called. */
     val rawEnabled: Boolean = true,
+    /** Null where no gateway is set up: no recipe can ask an LLM. */
+    val llm: LlmConfig? = null,
     /** The release this process is of, as its image names it. */
     val version: String = "dev",
     /** How many processes serve this ledger together. The chart sets it; a process cannot count the others. */
@@ -593,6 +596,15 @@ data class AutomationConfig(
                 verdictSink =
                     if (c.hasPath("verdicts.sink")) VerdictSink.of(c.getString("verdicts.sink")) else VerdictSink.DOOR,
                 rawEnabled = !c.hasPath("raw.enabled") || c.getBoolean("raw.enabled"),
+                llm =
+                    LlmConfig.of(
+                        c.optString("llm.gatewayUrl"),
+                        c.optString("llm.gatewayKey"),
+                        c.optString("llm.costCenter"),
+                        c.optString("llm.completionsPath"),
+                        if (c.hasPath("llm.callsAtOnce")) c.getInt("llm.callsAtOnce") else 4,
+                        if (c.hasPath("llm.maxCallsPerStep")) c.getInt("llm.maxCallsPerStep") else 500,
+                    ),
                 version = if (c.hasPath("version")) c.getString("version") else "dev",
                 calls = CallsConfig(if (c.hasPath("calls.defaultRetry")) c.getInt("calls.defaultRetry") else 3),
                 query =
@@ -788,11 +800,12 @@ data class AutomationConfig(
         private fun Config.stringOrNull(path: String): String? = if (hasPath(path)) getString(path) else null
     }
 
-    /** Never prints [connections]' values or the bundle token. */
+    /** Never prints [connections]' values, the bundle token or the gateway's key. */
     override fun toString(): String =
         "AutomationConfig(door=$door, auth=$auth, bundleGit=${bundleGit.copy(
             token = bundleGit.token?.let { "***" },
         )}, " +
             "previews=$previews, staging=$staging, engine=$engine, retention=$retention, budgets=$budgets, " +
-            "paused=$paused, policiesFragment=$policiesFragment, clockSkew=$clockSkew, devRoutes=$devRoutes, connections=${connections.keys})"
+            "paused=$paused, policiesFragment=$policiesFragment, clockSkew=$clockSkew, devRoutes=$devRoutes, " +
+            "llm=$llm, connections=${connections.keys})"
 }

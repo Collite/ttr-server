@@ -185,6 +185,8 @@ data class ManifestCombine(
     val params: List<String> = emptyList(),
     val engine: String = "duckdb",
     val dialect: String = "duckdb",
+    /** What it reads as tables of their own name beside the [parts]: the answers of LLM calls, and sets that are given. */
+    val contexts: List<String> = emptyList(),
 )
 
 @Serializable

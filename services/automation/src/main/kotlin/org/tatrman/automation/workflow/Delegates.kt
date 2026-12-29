@@ -12,6 +12,7 @@ import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity
 import org.cibseven.bpm.engine.variable.VariableMap
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.byLackOfMemory
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.CalledEnd

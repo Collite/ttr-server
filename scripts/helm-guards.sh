@@ -116,6 +116,26 @@ expect_refusal "automation: a preview's refresh roles in the wrong place" "it is
 expect_lines "automation: who may refresh a preview" \
   "$(automation_deployment --set 'automation.previews.refreshRoles={analysts,studio}')" \
   '- name: AUTOMATION_PREVIEWS_REFRESH_ROLES~ +value: "analysts,studio"~'
+# An LLM gateway is of use only with its key and the cost centre, and without one nothing of it is rendered.
+LLM=(--set automation.llm.gatewayUrl=http://llm-gateway:7280)
+expect_refusal "automation: an LLM gateway without its key" "automation: llm.gatewayKeySecret.name is required" \
+  "${AUTOMATION[@]}" "${LLM[@]}" --set automation.llm.costCenter=orders-1
+expect_refusal "automation: an LLM gateway without a cost centre" "automation: llm.costCenter is required" \
+  "${AUTOMATION[@]}" "${LLM[@]}" --set automation.llm.gatewayKeySecret.name=llm
+if [ -z "$(automation_deployment)" ] || grep -q AUTOMATION_LLM_ <<<"$(automation_deployment)"; then
+  echo "✗ automation: a service without an LLM gateway has settings of one" >&2
+  rc=1
+else
+  echo "✓ automation: no LLM gateway by default"
+fi
+expect_lines "automation: an LLM gateway with its key from a Secret" \
+  "$(automation_deployment "${LLM[@]}" --set automation.llm.gatewayKeySecret.name=llm --set automation.llm.costCenter=orders-1)" \
+  '- name: AUTOMATION_LLM_GATEWAY_URL~ +value: "http://llm-gateway:7280"~' \
+  '- name: AUTOMATION_LLM_COMPLETIONS_PATH~ +value: "/v1/chat/completions"~' \
+  '- name: AUTOMATION_LLM_GATEWAY_KEY~ +valueFrom:~ +secretKeyRef:~ +name: llm~ +key: key~' \
+  '- name: AUTOMATION_LLM_COST_CENTER~ +value: "orders-1"~' \
+  '- name: AUTOMATION_LLM_CALLS_AT_ONCE~ +value: "4"~' \
+  '- name: AUTOMATION_LLM_MAX_CALLS_PER_STEP~ +value: "500"~'
 expect_lines "automation: a rolling update of one replica on a shared store" \
   "$(automation_deployment "${SHARED[@]}" --set automation.strategy.type=RollingUpdate)" \
   '~  replicas: 1~' '~  strategy:~    type: RollingUpdate~'

@@ -42,7 +42,10 @@ class DecideStep(
             step.given.orEmpty().isNotEmpty() -> wholeSet(name)
             // One that is not served has no approval either, and the refusal says so.
             recipe == null -> null
-            recipe.llmCalls.isNotEmpty() -> "the recipe $name asks an LLM, and none can be asked yet"
+            recipe.llmCalls.isNotEmpty() && !decisions.asksLlm ->
+                "the recipe $name asks an LLM, and no LLM gateway is set up"
+            recipe.llmCalls.any { !it.readable } ->
+                "the recipe $name asks an LLM for an answer from a list of templates, and none can be read yet"
             recipe.given.isNotEmpty() -> wholeSet(name)
             recipe.decision.ruleSets.isEmpty() ->
                 "the recipe $name decides by a switch of its own, and only a rule set can be performed yet"
