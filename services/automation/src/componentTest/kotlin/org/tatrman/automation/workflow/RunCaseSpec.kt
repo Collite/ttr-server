@@ -46,6 +46,7 @@ import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.QueryAnswer
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.automation.staging.StagingRefused
 import org.tatrman.automation.staging.StagingStore
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
@@ -381,6 +382,62 @@ class RunCaseSpec :
             }
         }
 
+        "a run that failed by something else than the piece's own word has no case, although every question was answered" {
+            val own = staging
+
+            fun BundleReplica.none(
+                run: UUID,
+                step: String,
+            ) {
+                val failure = sealed(run).getValue("failure").jsonObject
+                withClue("$failure") { failure.text("kind") to failure.text("step") shouldBe ("step" to step) }
+                val (status, text) = case(run)
+                status shouldBe "409 case_not_available"
+                text shouldContain "the step $step failed, and that is not what the piece decides"
+            }
+            // The store takes the rows that a decision was made from, and not its verdicts.
+            staging =
+                object : StagingStore by own {
+                    override fun putIfAbsent(
+                        path: String,
+                        bytes: ByteArray,
+                    ): Boolean {
+                        if (path.endsWith("lines.1.arrow")) throw StagingRefused("no space left")
+                        return own.putIfAbsent(path, bytes)
+                    }
+                }
+            served { it.none(it.done(), "lines") }
+            // The memory runs out where the run returns its values: every step has its answer.
+            WorkflowRig.reset()
+            var reads = 0
+            staging =
+                object : StagingStore by own {
+                    override fun get(path: String): ByteArray =
+                        if (++reads == 4) throw OutOfMemoryError("Java heap space") else own.get(path)
+                }
+            served { it.none(it.done(ONE, """{"order": 3}"""), "ttr_return_1") }
+            // Nor has one that asks for the one value of a set with two rows.
+            WorkflowRig.reset()
+            staging = own
+            served { it.none(it.done(ONE, """{"order": 4}"""), "block") }
+        }
+
+        "a run that failed by the text's own word is a case, and a failure of a kind that nobody knows yet is none" {
+            served { b ->
+                val run = b.done(CHECKED, """{"block": -1}""")
+                val (status, text) = b.case(run)
+                withClue(text) {
+                    status shouldBe "200"
+                    json(text).at("result", "failure", "kind") shouldBe json("\"fail\"")
+                }
+                b.rig.execute(
+                    "UPDATE automation.runs SET result = jsonb_set(result, '{failure,kind}', '\"later\"') WHERE id = ?",
+                    run,
+                )
+                b.case(run).first shouldBe "409 case_not_available"
+            }
+        }
+
         "one case is made at a time, and one over many rows needs the place of a large evaluation too" {
             val long = "x".repeat(600_000)
             val door =
@@ -530,16 +587,35 @@ class RunCaseSpec :
 private class Answering(
     private val parts: PartsDoor,
 ) : Door by parts {
-    override suspend fun query(query: DoorQuery): QueryAnswer =
-        QueryAnswer(
-            Table(
-                listOf(ManifestColumn("block_id", "int"), ManifestColumn("block_type", "text")),
-                listOf(listOf(1L, "payment"), listOf(2L, "a \"stock\" ž")),
-            ),
-            false,
-            emptySet(),
-            "hero_world",
-        )
+    override suspend fun query(query: DoorQuery): QueryAnswer {
+        val asked =
+            query.bindings.values
+                .single()
+                .value
+                .toString()
+        val table =
+            when {
+                "remark" in query.sql ->
+                    table(listOf("block_type" to "text", "remark" to "text"), listOf(listOf("payment", null)))
+                // For one of a set, and of the order 4 there are two.
+                asked == "3" || asked == "4" ->
+                    table(
+                        listOf("block_id" to "int", "short_quantity" to "int"),
+                        listOf(listOf(5L, 2L), listOf(6L, 2L)).take(if (asked == "4") 2 else 1),
+                    )
+                else ->
+                    table(
+                        listOf("block_id" to "int", "block_type" to "text"),
+                        listOf(listOf(1L, "payment"), listOf(2L, "a \"stock\" ž")),
+                    )
+            }
+        return QueryAnswer(table, false, emptySet(), "hero_world")
+    }
+
+    private fun table(
+        columns: List<Pair<String, String>>,
+        rows: List<List<Any?>>,
+    ) = Table(columns.map { (name, type) -> ManifestColumn(name, type) }, rows)
 }
 
 private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
@@ -552,6 +628,8 @@ private val BLOCKS = listOf("block_id", "order_number", "state")
 private const val SLOT = "model/maya/1"
 private const val DRY = """, "dryRun": true"""
 private const val TRY = """"workflow": "try_block""""
+private const val ONE = """"workflow": "one_of_a_set""""
+private const val CHECKED = """"workflow": "checked_block""""
 private const val STATE = """"recipe": "still_blocked""""
 
 private val WORLD =
@@ -561,8 +639,10 @@ private val WORLD =
         may_impersonate: true, user_roles: [role.order_desk]
     }
     def grant { who: role.order_desk, recipe: *, as: caller }
-    def grant { who: role.order_desk, workflow: try_block, as: caller }
+    def grant { who: role.order_desk, workflow: *, as: caller }
     def deployment state { recipe: still_blocked, run_as: caller }
     def deployment lines { recipe: line_fits, run_as: caller }
     def deployment tried { workflow: try_block, run_as: caller }
+    def deployment one { workflow: one_of_a_set, run_as: caller }
+    def deployment checked { workflow: checked_block, run_as: caller }
     """

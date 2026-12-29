@@ -133,20 +133,26 @@ internal class LargePlace(
      * does no harm, it offers the place to the first job.
      */
     fun tryEnter(what: String): AutoCloseable? {
+        // Made before the place is taken: with no memory left for it, nobody could give the place back.
+        var holds = false
+        val asked =
+            AutoCloseable {
+                val held =
+                    synchronized(this) {
+                        holds.also {
+                            if (it) holder = null
+                            holds = false
+                        }
+                    }
+                if (held) passOn()
+            }
         synchronized(this) {
             forget()
             if (holder != null || waiting.isNotEmpty()) return null
             holder = what
+            holds = true
         }
-        var holds = true
-        return AutoCloseable {
-            synchronized(this) {
-                if (!holds) return@AutoCloseable
-                holds = false
-                holder = null
-            }
-            passOn()
-        }
+        return asked
     }
 
     /** One that does not ask any more has another end; the others must not wait for it. */

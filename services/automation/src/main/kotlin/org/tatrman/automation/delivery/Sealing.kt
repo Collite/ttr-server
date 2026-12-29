@@ -312,11 +312,13 @@ class Sealing(
 
     private fun instant(at: OffsetDateTime): String = at.toInstant().toString()
 
-    private companion object {
-        const val STEP = "step"
+    internal companion object {
+        private const val STEP = "step"
+
+        /** The kind of a failure that the text itself says. */
         const val FAIL = "fail"
 
         /** The status of a run that reached its end with candidates that got no route. */
-        const val PARTIAL = "partial"
+        private const val PARTIAL = "partial"
     }
 }

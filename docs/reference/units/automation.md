@@ -1109,10 +1109,11 @@ check the same piece again without a database:
   A step that only computes has none. A row has its values by the names of the columns, each written as in the protocol.
   Rows that were read after a write was skipped have `"afterSkippedWrite": true` beside them: with the write done they might have been others.
 - **`asOf`** is when the run started. Its decisions took this as the time, and a check of the case has to do so too.
-- **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects. A run that failed because its
-  candidates were refused, or because there was none, has a case too.
-- **A run that was stopped has none**: one that was cancelled, ran out of its time or was ended by the pause. A case holds what the
-  piece decides.
+- **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects.
+- **A case holds what the piece decides.** So a run that failed has one only when the piece itself said so: by a `fail` of its text, because
+  its candidates were refused, or because there was none. Every other failed run has none: one that was cancelled, ran out of its time or
+  was ended by the pause, and one in which a step failed, be it by a database, the staging store, a lack of memory or an expression that
+  has no value.
 - **Who reads it.** Who may ask [why not](#why-not): a caller with a role in `ops.roles`, and of [a trial](#a-trial-on-a-preview) also its person, with
   their token. The client that made the request reads the result and not the case, which has rows as the deployment's identity read
   them. **It holds live data**: where it is kept, and who reads it there, is up to whoever keeps it.
@@ -1123,7 +1124,7 @@ check the same piece again without a database:
 |---|---|
 | `403 identity`, `404 request_unknown` | as for [why not](#why-not) |
 | `503 why_busy` | another case is made or another question answered at this moment, or the place of a large decision is taken; with `Retry-After` |
-| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or was cancelled, ran out of its time or was ended by the pause; a step of it has no answer, because it failed or was not performed; a decision of it [asked an LLM](#what-an-llm-is-asked), whose answers a case does not have yet; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
+| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or failed by something else than what the piece decides: a cancel, the end of its time, the pause or a step that failed; a step of it has no answer; a decision of it [asked an LLM](#what-an-llm-is-asked), whose answers a case does not have yet; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
 | `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not) |
 | `410 staging-released` | what a step read [is no longer there](#how-long-staged-rows-are-kept) |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer |

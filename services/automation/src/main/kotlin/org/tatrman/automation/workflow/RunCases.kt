@@ -15,6 +15,7 @@ import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.Cause
 import org.tatrman.automation.journal.OUTCOME_OK
 import org.tatrman.automation.journal.query
@@ -137,7 +138,7 @@ class RunCases(
                 if (row.getString(1) != RUN_KIND_WORKFLOW) unavailable("it is a direct call")
                 val result = row.getString(6)?.let(::json) ?: unavailable("it has not ended")
                 if (!row.getBoolean(5)) unavailable("it was not a dry one")
-                stopped(result)
+                decided(result)
                 Stored(
                     buildJsonObject {
                         put("kind", if (row.getString(3) == SingleRecipe.WORKFLOW) "recipe" else "workflow")
@@ -152,12 +153,22 @@ class RunCases(
                 )
             }.singleOrNull()
 
-    /** A case holds what the piece decides, and not that somebody or the clock ended the run. */
-    private fun stopped(result: JsonObject) {
-        when (((result["failure"] as? JsonObject)?.get("kind") as? JsonPrimitive)?.contentOrNull) {
+    /**
+     * A case holds what the piece decides. So a run that failed has one only when the piece itself says so ([DECIDED]), and
+     * not when somebody, the clock, a store, the memory or whatever else ended it.
+     */
+    private fun decided(result: JsonObject) {
+        val failure = result["failure"] as? JsonObject ?: return
+        when ((failure["kind"] as? JsonPrimitive)?.contentOrNull) {
+            in DECIDED -> return
             Cause.CANCEL.kind -> unavailable("it was cancelled")
             Cause.DEADLINE.kind -> unavailable("it ran out of its time")
             Cause.PAUSE.kind -> unavailable("the pause of the service ended it")
+            else -> {
+                val step = (failure["step"] as? JsonPrimitive)?.contentOrNull
+                val what = if (step == null) "it failed" else "the step $step failed"
+                unavailable("$what, and that is not what the piece decides")
+            }
         }
     }
 
@@ -329,6 +340,9 @@ class RunCases(
     internal companion object {
         private const val SKIPPED = "skipped"
         private val NOBODY_KNOWS = JsonObject(mapOf("outcome" to JsonNull))
+
+        /** The kinds of a failure that are the piece's own word: its `fail`, and what a decision says of its candidates. */
+        private val DECIDED = setOf(Sealing.FAIL, DecideStep.REFUSED_CANDIDATE, DecideStep.NO_CANDIDATE)
 
         /** Who asked, and where the answer goes, whose address can hold a secret. */
         private val NOT_ASKED = setOf("client", "user", "callback")
