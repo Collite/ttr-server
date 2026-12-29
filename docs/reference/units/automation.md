@@ -653,9 +653,9 @@ is read and cancelled at `/automation/requests/{runId}`, and its result has `cal
 reads and cancels it, by the run id or by the request id. To everybody else, also to another person of the same client, it is
 `404 request_unknown`, like an id that nobody has used. An operator reads its [protocol](#the-protocol-of-a-workflow-run), as of every run.
 
-The principal is a name: a person's user name in the realm, or the client id of a client's own token. So a person whose user name is the
-id of the client they sign in through counts as that client. And a person who is renamed in the realm no longer finds the runs of the
-former name; whoever has that name next does. A grant goes by the name too.
+The principal is a name: a person's user name in the realm, or the client id of a client's own token. So the realm must not give
+a person the id of a client as their user name, and must not let people choose their own user names. And a person who is renamed in the
+realm no longer finds the runs of the former name; whoever has that name next does. A grant goes by the name too.
 
 **The request id** is one per client over these routes and `/automation/requests`. The same id with the same content is the same run, and
 nothing is sent again. Another content, another route or another person is `409 request_id_conflict`. The content of a raw call is
