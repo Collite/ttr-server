@@ -111,11 +111,21 @@ class TrialModelSpec :
             of: String = """"recipe": "$RECIPE", "key": {}""",
             on: String = """"slot": "$SLOT", """,
         ): Admitted {
-            val approvals = ApprovalReader { kind, _, fingerprint -> kind != "llm_call" || fingerprint !in unapproved }
+            fun approvals(read: Collection<String>?): ApprovalReader =
+                object : ApprovalReader {
+                    override fun approved(
+                        kind: String,
+                        obj: String,
+                        fp: String,
+                    ) = (read == null || obj in read) && (kind != "llm_call" || fp !in unapproved)
+
+                    // As the ledger does: of what was not asked for nothing is known.
+                    override fun snapshot(objects: Collection<String>) = approvals(objects)
+                }
             val request =
                 RunRequest.parse("""{$of, "requestId": "r", $on"dryRun": true}""")
             val client =
-                ServedAdmission({ serving }, performers, approvals, verifier) { _, _ ->
+                ServedAdmission({ serving }, performers, approvals(null), verifier) { _, _ ->
                     PreviewAccess(preview.copy(id = PREVIEW, branch = SLOT), PROOF) {}
                 }.client(chat)
             return client.admit(request, client.user(maya))
