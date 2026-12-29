@@ -428,9 +428,15 @@ class TrialRunsSpec :
                     statuses(maya) shouldBe List(4) { 404 }
                     a.rig.execute("UPDATE automation.runs SET slot_issuer = replace(slot_issuer, '/other', '')")
                     statuses(maya) shouldBe List(4) { 200 }
-                    // Withdrawn, as before going back to a version without trials.
-                    a.rig.execute("UPDATE automation.runs SET client = 'withdrawn ' || client WHERE slot IS NOT NULL")
-                    statuses(maya) shouldBe List(4) { 404 }
+                    // Withdrawn, as before going back to a version without trials. The person can ask with the same id
+                    // again, and that one is withdrawn too, whichever row the statement comes to first.
+                    repeat(3) {
+                        a.rig.execute(WITHDRAW)
+                        statuses(maya) shouldBe List(4) { 404 }
+                        a.ask(WRITES, KEY)
+                        // A row that is written again lies behind the new one.
+                        a.rig.execute("UPDATE automation.runs SET status = status WHERE id = ?", run)
+                    }
                 }
             }
         }
@@ -484,6 +490,10 @@ private const val TRIAL = """, "slot": "$SLOT", "dryRun": true"""
 private const val STATE = """"recipe": "still_blocked""""
 private const val WRITES = """"workflow": "write_release""""
 private const val KEY = """{"block": 7}"""
+
+/** As the reference has it, for going back to a version without trials. */
+private const val WITHDRAW =
+    "UPDATE automation.runs SET client = 'withdrawn ' || id || ' ' || client WHERE slot IS NOT NULL"
 private const val WORLDS = "model/worlds/hero.ttrm"
 private val BLOCKS = listOf("block_id", "order_number", "state")
 
