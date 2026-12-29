@@ -537,6 +537,11 @@ does not have and a value of a step that did not run are null.
 - **`let`, `if`, `switch`.** The expression is the SQL the compiler wrote, evaluated in a DuckDB database of its own, in memory,
   that reaches no file. An `if` without a true answer takes its `else`. A `switch` takes the first case with the same value, else its
   `else`; null is equal to no case.
+- **Blanks at the end of a text do not count.** A `let`, an `if` and a `switch` read every text without them, from a `call`, from the
+  request or from an earlier step. A column of a fixed width, such as `char(10)`, fills its texts up with blanks, and `status = 'open'`
+  would be false. The case of a `switch` may be written with them. A constant that an expression compares may not: the step fails and
+  says so. The journal and the protocol have the text as it was given, and so has a `call`, and a `return` that takes it straight. What a `let`
+  gives has none.
 - **Numbers are exact, and the text's type rounds them.** A `let` has the type its text gives it, `DECIMAL(19,2)` when it gives a
   decimal none, so `1.005` in a request is `1.01` in such a `let`. A number too large for the type fails the step, and so does one
   with more than 38 digits. What a `return` takes straight from the request is passed on as it came, also
@@ -726,6 +731,18 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   combines it with others. A part that is read whole must stay below `query.maxLimit` rows. The compiler's statement then decides
   over the rows, in a DuckDB database of its own, in memory, which reads no file and no network. With a key, only the verdict of
   that candidate counts.
+- **Blanks at the end of a text do not count,** in any column that was read: not in a key, not where the rows of two databases meet, and
+  not where a rule compares a text with its own or with a parameter. So `A1` in one table and `A1` in a `char(10)` of another are one key,
+  as they are for the databases they come from. The key in a verdict has none, nor has a text among its values. The rows in the protocol are as they were read, and a
+  parameter goes to a source as it was given. Blanks in front, other blank characters and capital letters count. **Write a constant of a
+  rule without blanks at its end:** `status = 'open  '` would be true of no text, so the step of a recipe with such a comparison fails
+  and says so.
+- **A row that nobody can place stops the decision or is counted.** This is about the reads that have every column of the recipe's key. A
+  database that is asked for the rows of one candidate may take two keys for one, such as `A1` and `a1`; the decision does not. When it gives
+  such a row for a candidate that is there, the step fails, with the number of the rows and without their keys. In a decision about all
+  candidates such a row may rightly belong to nobody: there the read in the protocol counts them, as `withoutCandidate`, and as
+  `withoutKey` those that have no key. What there is none of is not written. Nothing is counted of a part that is read whole for one
+  candidate, for it has the rows of all the others.
 - **The whole picture or none.** The step fails when row security narrowed a read, when a read came to `query.maxLimit` rows, or
   when a read was refused. It is not sent again; only a read that had no token yet, because the identity provider was not
   reached, is tried again. A refused read is told by [its code](#workflow-runs), as any text from outside. It fails too when two candidates have one key (`duplicate-key`), or one has none (`null-key`); nothing is
@@ -783,7 +800,8 @@ refused with every setting.
 - **What is kept.** The protocol's `llmCalls` has every prompt, the answer, the model that was asked for and the one that answered, and how
   often it was sent, up to `staging.maxOutputBytes`. A question without an answer has the code in `failed`, or `given-up` when another one
   had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
-  rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none. No text is in the service's log.
+  rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none; the last two are left out when there
+  are none. No text is in the service's log.
   **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
 - **Entered again.** A step that is entered again before it ended asks again, and may get other answers. What is decided is what
   its last entry read.

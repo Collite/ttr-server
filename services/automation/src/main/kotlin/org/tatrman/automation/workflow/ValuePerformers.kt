@@ -11,6 +11,7 @@ import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowBranch
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.runner.BoundValue
+import org.tatrman.automation.runner.unpadded
 import java.sql.Connection
 import java.util.UUID
 
@@ -102,7 +103,7 @@ object ValuePerformers : Performers {
         value: JsonElement,
     ) = JsonObject(mapOf(checkNotNull(step.name) to value))
 
-    private fun branch(
+    internal fun branch(
         step: WorkflowStep,
         value: JsonElement,
     ): JsonObject {
@@ -115,7 +116,7 @@ object ValuePerformers : Performers {
     private fun WorkflowBranch.matches(of: JsonElement): Boolean {
         val case = value as? JsonPrimitive ?: return false
         if (of !is JsonPrimitive || case == JsonNull || of == JsonNull || case.isString != of.isString) return false
-        if (case.isString) return case.content == of.content
+        if (case.isString) return unpadded(case.content) == unpadded(of.content)
         val number = of.content.toBigDecimalOrNull() ?: return case.content == of.content
         return case.content.toBigDecimalOrNull()?.compareTo(number) == 0
     }

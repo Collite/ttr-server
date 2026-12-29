@@ -637,7 +637,7 @@ class TypingSpec :
                 call - "fingerprint" - "asked" shouldBe
                     json(
                         """{"relation": "typing", "call": "order_remark_type", "model": "typing-small", "rows": 3,
-                            "withoutText": 1, "withoutCandidate": 0, "withoutKey": 0}""",
+                            "withoutText": 1}""",
                     )
                 record.calls().single() shouldBe
                     json(
@@ -900,7 +900,7 @@ private fun JsonObject.strays(): Pair<Int, Int> {
             .jsonArray
             .single()
             .jsonObject
-    return listOf("withoutCandidate", "withoutKey").map { call.getValue(it).jsonPrimitive.int }.let { (a, b) -> a to b }
+    return listOf("withoutCandidate", "withoutKey").map { call[it]?.jsonPrimitive?.int ?: 0 }.let { (a, b) -> a to b }
 }
 
 private fun type(item: String) = """{"remark_type": "$item"}"""
