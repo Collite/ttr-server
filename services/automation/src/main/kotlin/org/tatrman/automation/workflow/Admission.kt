@@ -281,14 +281,14 @@ class ServedAdmission(
         ): JsonArray {
             val asked = NeededApprovals.piecesOf(deployment, decides) + NeededApprovals.itself(deployment, bundle)
             val same = if (decides === bundle) asked.toSet() else NeededApprovals.ofAll(bundle) + asked.last()
-            val calls = if (decides === bundle) emptyList() else same.filter { it.kind == LLM_CALL }
+            val calls = if (decides === bundle) emptyList() else same.filter { it.kind == NeededApprovals.LLM_CALL }
             val given = approvals.snapshot((asked + calls).map { it.name }.distinct())
             val models by lazy {
                 calls.filter { given.approved(it.kind, it.name, it.fingerprint) }.mapNotNull(bundle::modelOf)
             }
 
             fun needed(piece: NeededApproval) =
-                piece in same || (piece.kind == LLM_CALL && decides.modelOf(piece) !in models)
+                piece in same || (piece.kind == NeededApprovals.LLM_CALL && decides.modelOf(piece) !in models)
             val missing =
                 asked.firstOrNull {
                     !it.served || (needed(it) && !given.approved(it.kind, it.name, it.fingerprint))
@@ -455,8 +455,6 @@ internal object WorkflowPieces {
         return null
     }
 }
-
-private const val LLM_CALL = "llm_call"
 
 /** The model that [call] asks; null when no recipe here says it. Its fingerprint covers it, so there is one at most. */
 private fun Bundle.modelOf(call: NeededApproval): String? =

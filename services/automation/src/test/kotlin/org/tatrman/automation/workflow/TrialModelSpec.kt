@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
@@ -194,6 +195,32 @@ class TrialModelSpec :
             val unnamed = main.with(LoadedPiece(piece.manifest, piece.bpmn, piece.recipe!!.with(emptyMap())))
             refused(unnamed) shouldBe notApproved()
             admit(unnamed, unapproved = emptySet()).workflow.bundle shouldBe PREVIEW
+        }
+
+        "every call that a recipe makes needs its approval, on a preview and as it is served" {
+            val compiled = main.pieces.getValue(RECIPE)
+            val made = compiled.asking(LARGE, CHANGED)
+            for (uses in listOf(compiled.manifest.uses, compiled.manifest.uses - served)) {
+                val piece = main.with(LoadedPiece(compiled.manifest.copy(uses = uses), made.bpmn, made.recipe))
+                withClue("it names ${uses.size}") {
+                    refused(piece) shouldBe notApproved()
+                    refused(piece, of = """"workflow": "decide_typed", "key": {"block": 1}""") shouldBe notApproved()
+                    val onMain =
+                        listOf(
+                            "not_approved",
+                            "the llm_call ${served.name} is not approved as it is served",
+                            "llm_call",
+                            served.name,
+                            CHANGED,
+                        )
+                    refused(main, piece, on = "") shouldBe onMain
+                    refused(main, piece, of = """"workflow": "decide_typed", "key": {"block": 1}""", on = "") shouldBe
+                        onMain
+                    // Nor is a model in use because such a call asks it.
+                    val another = main.with(made.asking(LARGE, OTHER))
+                    refused(another, piece, setOf(CHANGED, OTHER)) shouldBe notApproved(OTHER)
+                }
+            }
         }
 
         "a dry run of what is served asks for the approval of its call, as before" {

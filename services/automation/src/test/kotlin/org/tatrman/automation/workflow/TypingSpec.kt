@@ -530,6 +530,31 @@ class TypingSpec :
             }
         }
 
+        "a text that waits for its place when the step's time is over is not sent" {
+            StandInGateway().use { gateway ->
+                val over = AtomicBoolean()
+                gateway.answering = {
+                    over.set(true)
+                    type("hold")
+                }
+                val limit = Duration.ofSeconds(120)
+                val start = System.nanoTime()
+                val texts = door(listOf(1L, "come"), listOf(1L, "wait"), listOf(1L, "go"))
+                // From the first answer on the step's end is a millisecond ago.
+                val late =
+                    Decisions(
+                        texts,
+                        1000,
+                        1_000_000,
+                        now = { if (over.get()) start + limit.toNanos() + 1_000_000 else start },
+                        typist = Typist(gateway.client, 1, 500, 3),
+                    )
+                shouldThrow<NotDecided> { late.decide(ask(compiled, 1, limit)) }.message shouldBe
+                    "the recipe $RECIPE was not decided within 120000 ms"
+                gateway.asked shouldHaveSize 1
+            }
+        }
+
         "a call without a number of sends has the service's own" {
             StandInGateway().use { gateway ->
                 repeat(3) { gateway.says("no") }

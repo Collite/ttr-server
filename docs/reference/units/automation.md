@@ -267,7 +267,8 @@ under a named identity without `user: gates_writes`: the token is still checked 
 others. No deployment runs without a grant, one as its caller included.
 
 **The approvals.** Asked of are the workflow, the deployment, and everything the workflow uses, at any depth: a workflow and
-a recipe on their text and on their values, a rule set, a shared context and an LLM call on their fingerprint. The fingerprint
+a recipe on their text and on their values, a rule set, a shared context and an LLM call on their fingerprint. Every LLM call that a
+recipe makes needs its approval, as the recipe's own list of calls has it (for a trial see [there](#a-trial-on-a-preview)). The fingerprint
 of an LLM call covers its prompt, its model, its form and the lists it answers from. Any change of a deployment's property needs
 a new approval, and so does its move to another world. [What must be approved](#what-must-be-approved) can be read beforehand.
 
