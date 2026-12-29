@@ -46,7 +46,7 @@ internal object StagedSets {
             put("ref", ref)
             put("rows", table.rows.size)
             put("bytes", bytes.size)
-            put("sha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
+            put("sha256", sum(bytes))
         }
     }
 
@@ -71,18 +71,26 @@ internal object StagedSets {
         }
         val gone = "$named cannot be read: the rows of the step $path are no longer kept"
         if (released()) throw ValueException(gone, FailureCode.OWN)
-        val table =
+        val bytes =
             try {
-                ArrowTables.decode(listOf(staging.get(ref)))
+                staging.get(ref)
             } catch (_: NoSuchFileException) {
                 throw ValueException(gone, FailureCode.OWN)
             } catch (e: Exception) {
                 throw StagingFailed(e)
             }
+        // Another try would read the same. Bytes that are no set can also ask the decoder for any amount of memory.
+        if (sum(bytes) != output["sha256"]?.jsonPrimitive?.content) {
+            throw ValueException("$named cannot be read: what is stored of the step $path is broken", FailureCode.OWN)
+        }
+        val table = ArrowTables.decode(listOf(bytes))
         val value = table.rows.single()[table.columns.indexOfFirst { it.name == of.field }]
         // A column may have a time with a zone, which an expression never gives.
         return Values.json((value as? OffsetDateTime)?.let(ValueType::utc) ?: value, named)
     }
+
+    private fun sum(bytes: ByteArray): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
     /** The columns the manifest declares, in its order. */
     private fun declared(

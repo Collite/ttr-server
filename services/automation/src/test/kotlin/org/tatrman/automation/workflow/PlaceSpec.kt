@@ -14,9 +14,11 @@ import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingStore
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.util.HexFormat
 import java.util.UUID
 
 /** What a name of a workflow's text means where the workflow stands, and one value of a set. */
@@ -64,9 +66,17 @@ class PlaceSpec :
                     listOf(ManifestColumn("remark", "text"), ManifestColumn("block_type", type)),
                     values.map { listOf("r", it) },
                 )
-            store.putIfAbsent("runs/a.arrow", ArrowTables.encode(table))
+            val bytes = ArrowTables.encode(table)
+            store.putIfAbsent("runs/a.arrow", bytes)
+            val sum = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
             return store to
-                JsonObject(mapOf("ref" to JsonPrimitive("runs/a.arrow"), "rows" to JsonPrimitive(values.size)))
+                JsonObject(
+                    mapOf(
+                        "ref" to JsonPrimitive("runs/a.arrow"),
+                        "rows" to JsonPrimitive(values.size),
+                        "sha256" to JsonPrimitive(sum),
+                    ),
+                )
         }
 
         fun one(
@@ -117,6 +127,18 @@ class PlaceSpec :
                     override fun get(path: String): ByteArray = error("away")
                 }
             shouldThrow<StagingFailed> { one(away to set) }
+        }
+
+        "a stored set that cannot be read as one is a failure at once: another try reads the same" {
+            val (store, set) = staged("text", "a")
+            for (broken in listOf("no set".toByteArray(), store.get("runs/a.arrow").copyOf(40), ByteArray(0))) {
+                val other =
+                    object : StagingStore by store {
+                        override fun get(path: String) = broken
+                    }
+                shouldThrow<ValueException> { one(other to set) }.message shouldBe
+                    "said.block cannot be read: what is stored of the step a/block is broken"
+            }
         }
 
         "a set is named by the step's path in the run" {
