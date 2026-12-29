@@ -1194,12 +1194,16 @@ A finding names the bundle and what differs, and ends with what to do:
 bundle release_blocked_order: its operation release_order_block is not the one it was compiled with; compile the workflow again (compiled by org.tatrman:ttrp:0.23.2, read here with 0.23.3) and approve it again
 ```
 
+When a used recipe or workflow is not the one that the piece was compiled with, the finding names both, each with its compiler: the
+older of the two is the one to compile first.
+
 Compile the named pieces again, commit them with the model, and refresh. The first version is the compiler's, from the manifest;
 the second is that of the library in the service. When the model has not changed, compile with the service's version: two
 versions may write a fingerprint differently, as 0.23.2 and 0.23.3 do for an operation that names a schema or a query.
 
 The service reads the model from `model/` and `automation/` of the commit, and the compiler every root that the project names. Keep
-what an operation names, and what its query reads, in these two folders: with a part of it elsewhere the two never agree.
+what an operation names, and what its query reads, in these two folders: with a part of it elsewhere the two never agree. An operation
+whose query reads the verdicts of a recipe is compiled once that recipe's bundle is in its place, for the bundle has the entity.
 
 A bundle that is stored is not compared again, neither at a restart nor for the runs that began with it. Where its model has two LLM
 calls of one name, the recipe's own must be among them, by its fingerprint; without it the bundle does not load.

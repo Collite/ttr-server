@@ -44,13 +44,23 @@ internal class UsedPieces(
     fun findings(): List<String> =
         pieces.values.flatMap { piece ->
             val manifest = piece.manifest
-            val compiler = manifest.toolchain.ifBlank { "an unknown version" }
-            val again =
-                "compile the ${manifest.kind} again (compiled by $compiler, read here with $LIBRARY) and approve it again"
-            problems(piece).distinct().map { "bundle ${piece.name}: $it; $again" }
+            problems(piece).distinct().map { problem ->
+                val first = problem.also?.let { "$it and " }.orEmpty()
+                val them = if (problem.also == null) "it" else "them"
+                "bundle ${piece.name}: ${problem.text}; compile ${first}the ${manifest.kind} again " +
+                    "(compiled by ${compiler(piece)}, read here with $LIBRARY) and approve $them again"
+            }
         }
 
-    private fun problems(piece: LoadedPiece): List<String> {
+    /** What is wrong with a piece; [also] is a piece that it uses and that may be the old one of the two. */
+    private data class Problem(
+        val text: String,
+        val also: String? = null,
+    )
+
+    private fun compiler(piece: LoadedPiece) = piece.manifest.toolchain.ifBlank { "an unknown version" }
+
+    private fun problems(piece: LoadedPiece): List<Problem> {
         val uses =
             piece.manifest.uses
                 .groupBy(
@@ -63,19 +73,19 @@ internal class UsedPieces(
                 .map { it.copy(fingerprint = null) }
                 .distinct()
                 .filter { it !in uses }
-                .map { "its $it does not stand in its uses" }
+                .map { Problem("its $it does not stand in its uses") }
                 .toMutableList()
         for ((used, fingerprints) in uses) {
             val one = fingerprints.singleOrNull()
             val said = named.filter { it.kind == used.kind && it.name == used.name }.mapNotNull { it.fingerprint }
             problems +=
                 when {
-                    one == null -> "its $used stands in its uses with several fingerprints"
-                    said.any { it != one } -> notTheOne(used)
+                    one == null -> Problem("its $used stands in its uses with several fingerprints")
+                    said.any { it != one } -> Problem(notTheOne(used))
                     else -> ofCommit(used, one) ?: continue
                 }
         }
-        return problems + values(piece, uses)
+        return problems + values(piece, uses).map { Problem(it) }
     }
 
     private fun notTheOne(what: Any) = "its $what is not the one it was compiled with"
@@ -131,14 +141,15 @@ internal class UsedPieces(
     private fun ofCommit(
         used: Named,
         fingerprint: String,
-    ): String? {
+    ): Problem? {
+        val other = pieces[used.name]?.takeIf { it.manifest.kind == used.kind }
         val found =
             when (used.kind) {
                 OPERATION -> {
                     val all = model.operations(used.name).map(::computed)
                     val problem = all.firstNotNullOfOrNull { it.problem }
                     if (problem != null && all.none { it.fingerprint == fingerprint }) {
-                        return "its $used cannot be compared: $problem ($ROOTS)"
+                        return Problem("its $used cannot be compared: $problem ($ROOTS)")
                     }
                     all.map { it.fingerprint }
                 }
@@ -147,16 +158,14 @@ internal class UsedPieces(
                 TEMPLATE_LIST -> automation.templateLists.named(used.name).map(AutomationFingerprints::list)
                 PieceManifest.RECIPE, PieceManifest.WORKFLOW ->
                     // One that the commit does not have is not served, and a run that needs it is refused for that.
-                    listOf(
-                        (pieces[used.name]?.takeIf { it.manifest.kind == used.kind } ?: return null)
-                            .manifest.fingerprints.text,
-                    )
+                    listOf((other ?: return null).manifest.fingerprints.text)
                 else -> return null
             }
         return when {
-            found.isEmpty() -> "its $used is not in the model"
+            found.isEmpty() -> Problem("its $used is not in the model")
             // Of several with one name, none is called.
-            fingerprint !in found -> notTheOne(used)
+            fingerprint !in found ->
+                Problem(notTheOne(used), also = other?.let { "the $used (compiled by ${compiler(it)})" })
             else -> null
         }
     }

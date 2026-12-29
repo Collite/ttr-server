@@ -20,8 +20,9 @@ outside this repo could notice is in.
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every
   workflow and every recipe of the model's repository with 0.23.3 and commit them; after it, refresh and approve them again:** they
-  have new fingerprints. The served bundle and the runs that began with it go on. The finding ends with "and approve it again", and one
-  for a name that leads to nothing says which folders the service reads. More in the
+  have new fingerprints. **What an operation names, and what its query reads, must stand in `model/` or `automation/`;** with a part of
+  it in a third model root no new commit loads until that part is moved. The served bundle and the runs that began with it go on. The
+  finding ends with "and approve it again", and one for a name that leads to nothing says which folders the service reads. More in the
   [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
 - **`automation`: `409 recipe-stale` names two compilers.** When the approved text of a recipe is another compiler's, `detail.toolchain` has
   `approved` and `current`, the two versions, and the message says to look at what changed. The field `detail.rebuild` is gone.

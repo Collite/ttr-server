@@ -398,6 +398,22 @@ class UsedPiecesSpec :
                 "and approve it again"
         }
 
+        "a finding for a used piece of the commit names its compiler too" {
+            val dir = WorkflowBundles.compiledNow()
+            dir.change(WorkflowBundles.manifest("format_release"), "org.tatrman:ttrp:0.23.3", "org.tatrman:ttrp:0.23.2")
+            dir.manifest("format_release") { m ->
+                val own = m.getValue("fingerprints").jsonObject
+                m + ("fingerprints" to JsonObject(own + ("text" to other.second)))
+            }
+            shouldThrow<BundleInvalidException> { WorkflowBundles.load(dir) }.diagnostics shouldBe
+                listOf(
+                    notTheOne("release_blocked_order", "workflow format_release") +
+                        "; compile the workflow format_release (compiled by org.tatrman:ttrp:0.23.2) and the " +
+                        "workflow again (compiled by org.tatrman:ttrp:0.23.3, read here with 0.23.3) " +
+                        "and approve them again",
+                )
+        }
+
         "a refused commit leaves what is served as it is, and a service that starts serves the one before" {
             val good = WorkflowBundles.compiledNow()
             val bad =
