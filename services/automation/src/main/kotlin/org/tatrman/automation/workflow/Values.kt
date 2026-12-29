@@ -17,7 +17,9 @@ import org.tatrman.automation.journal.query
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.JdbcTables
+import org.tatrman.automation.runner.PaddedConstants
 import org.tatrman.automation.runner.bindable
+import org.tatrman.automation.runner.padded
 import org.tatrman.automation.runner.unpadded
 import java.math.BigDecimal
 import java.sql.Connection
@@ -308,8 +310,9 @@ internal object Expressions {
         expression: String,
         inputs: Map<String, BoundValue>,
         settings: List<String> = DuckDb.CLOSED,
-    ): JsonElement =
-        DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD).use { c ->
+    ): JsonElement {
+        PaddedConstants.first(expression)?.let { throw ValueException("the expression ${padded(it)}", FailureCode.OWN) }
+        return DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD).use { c ->
             c.createStatement().use { st -> settings.forEach(st::execute) }
             val answer =
                 try {
@@ -321,6 +324,7 @@ internal object Expressions {
                 }
             Values.json(answer.rows.single().single(), "the expression")
         }
+    }
 
     private val ONE_THREAD = Properties().apply { setProperty("threads", "1") }
 }

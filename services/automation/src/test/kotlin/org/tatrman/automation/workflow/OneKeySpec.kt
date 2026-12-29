@@ -9,8 +9,10 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.types.shouldBeSameInstanceAs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -34,6 +36,7 @@ import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.Table
+import org.tatrman.automation.runner.unpadded
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
@@ -211,6 +214,63 @@ class OneKeySpec :
             for ((of, reference) in listOf(workflow to "block.block_type", release to "request.route")) {
                 argument(Reference(of, reference), JsonPrimitive("A1  ")).value shouldBe "A1  "
             }
+        }
+
+        "a case of a switch that is written with blanks at its end is the same case" {
+            val step =
+                bundle.pieces
+                    .getValue("release_blocked_order")
+                    .steps
+                    .single { it.name == "by_type" }
+            val padded =
+                step.copy(
+                    branches =
+                        step.branches!!.map { b ->
+                            val case = b.value as? JsonPrimitive
+                            if (case?.isString == true) b.copy(value = JsonPrimitive(case.content + "  ")) else b
+                        },
+                )
+            padded.branches shouldNotBe step.branches
+            for (type in listOf("payment", "payment ", "stock", " payment", "none")) {
+                withClue("'$type'") {
+                    ValuePerformers.branch(padded, JsonPrimitive(type)).getValue("branch") shouldBe
+                        ValuePerformers.branch(step, JsonPrimitive(type.trimEnd(' '))).getValue("branch")
+                }
+            }
+        }
+
+        "a rule that compares a text with a constant that has blanks at its end is not decided" {
+            val plain = piece("still_blocked")
+            val file = plain.decision!!.combine.file
+            val padded = plain.statement(file).replace("= 'active'", "= 'active  '")
+            padded shouldNotBe plain.statement(file)
+            for (state in listOf("active", "active  ")) {
+                val source = Source(STATES to listOf(listOf(1L, 10L, state)))
+                shouldThrow<NotDecided> { decide(source, plain.changed(mapOf(file to padded))) }.message shouldBe
+                    "the recipe r compares a text with 'active  ', which has blanks at its end and is equal to no " +
+                    "text: write it without them"
+                withClue("nothing is read for it") { source.given.size shouldBe 0 }
+            }
+        }
+
+        "an expression that compares a text with such a constant is not computed" {
+            val step =
+                bundle.pieces
+                    .getValue("release_blocked_order")
+                    .steps
+                    .single { it.name == "if_1" }
+            val inputs = mapOf("route" to BoundValue("VARCHAR", "release"))
+            Expressions.evaluate(step.expr!!, inputs) shouldBe JsonPrimitive(true)
+            shouldThrow<ValueException> {
+                Expressions.evaluate(step.expr.replace("'release'", "'release  '"), inputs)
+            }.message shouldBe
+                "the expression compares a text with 'release  ', which has blanks at its end and is equal to no " +
+                "text: write it without them"
+        }
+
+        "a text without blanks at its end is not copied" {
+            val text = String(charArrayOf('A', ' ', '1'))
+            unpadded(text) shouldBeSameInstanceAs text
         }
 
         "what is read whole for one candidate is not counted, and for all candidates it is" {

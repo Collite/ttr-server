@@ -46,10 +46,12 @@ import org.tatrman.automation.runner.DuckDbCombiner
 import org.tatrman.automation.runner.HeldRows
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
 import org.tatrman.automation.runner.MESSAGE_TOO_LARGE
+import org.tatrman.automation.runner.PaddedConstants
 import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.RecipeBindings
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.runner.TooMuchHeld
+import org.tatrman.automation.runner.padded
 import java.math.BigDecimal
 import java.sql.SQLException
 import java.time.Duration
@@ -200,7 +202,20 @@ class Decisions(
             return failed(own("the recipe ${ask.name} cannot be performed as its manifest has it"))
         }
 
+        /** A rule that no text can fulfil decides wrongly and says nothing, so the recipe is not performed. */
+        private fun comparable() {
+            val combined = island.typings.mapNotNull { (it.rows as? TypingRows.Combined)?.combine }
+            val constant =
+                (combined + island.combine).firstNotNullOfOrNull {
+                    PaddedConstants.first(
+                        ask.recipe.statement(it.file),
+                    )
+                }
+            if (constant != null) throw own("the recipe ${ask.name} ${padded(constant)}")
+        }
+
         private fun bind() {
+            comparable()
             val read = ManifestRecipe(ask.name, parameters = recipe.parameters, bindings = recipe.bindings)
             bindings =
                 try {
