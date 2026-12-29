@@ -247,7 +247,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `422 user_required` | the deployment runs `on_behalf_of`, and there is no user |
 | `422 user_not_accepted` | there is a user, the run is not dry, and the deployment runs as a named identity without `user: gates_writes`. In a dry run the user is passed over |
 | `403 no_grant` | no `def grant` on the workflow, or on the recipe (or `*` of the same), matches the caller with the deployment's `run_as` as its `as` |
-| `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint`. In a trial it is not asked of what the preview changed |
+| `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint`. In a trial it is not asked of what the preview changed, except of an LLM call that [asks another model](#a-trial-on-a-preview) |
 | `422 key_invalid` | the key does not fit the workflow's declared request, or has only some of a recipe's key columns, or another name; `detail.problems` lists why. A decimal with more digits than its declaration allows does not fit (*Decimals* below) |
 | `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port), or the client's `delivery` is `poll` |
 | `503 bundle_not_loaded` | the replica serves no bundle (answered before the client is looked up), or the files of the one it serves are gone; with `Retry-After` |
@@ -735,8 +735,9 @@ refused with every setting.
   protocol counts it.
 - **A candidate without any row of a text** has no remark, and a rule of the form "every remark is …" holds for it. Let the rule set
   say what follows when there is none.
-- **A dry run and a trial ask as well.** The calls are real, and are paid for. In a [trial](#a-trial-on-a-preview) a prompt or a model that the
-  preview changed gets the texts of real customers before anybody has approved it.
+- **A dry run and a trial ask as well.** The calls are real, and are paid for. In a [trial](#a-trial-on-a-preview) a prompt that the
+  preview changed gets the texts of real customers before anybody has approved it, but only at a model that an approved call of the
+  served bundle asks already.
 - **A text can try to steer its own type**, for it stands in the prompt. The answer stays within the list, but the item can be the one
   that the text asks for. What may follow from an item is for the rule set to say.
 - **What is sent.** `POST` to the gateway's chat completions with the call's `model`, the prompt as one message and the
@@ -917,6 +918,12 @@ A person can try a workflow or a recipe of [their own preview](#who-refreshes-wh
 - **No approval is asked of a piece the preview changed or added.** A piece that a workflow or a recipe of the served bundle uses
   too, as it is there, needs its approval as in every run, and so does the deployment. A rule set or a context that is served, but
   that nothing served uses, is asked for none when the preview begins to use it.
+- **An LLM call may only go to a model that is asked already,** for a trial does send live texts. A call that the preview changed or added,
+  or that nothing served uses, needs no approval when a served and approved call asks the same model; the prompt may be another. Otherwise
+  the call needs its own approval, and without it the answer is `409 not_approved`, before anything is read or sent. So does a call whose
+  model cannot be told. The names of the models are compared as the model repository writes them.
+  **A first call to a new model cannot be approved on a preview.** It comes to the served branch first, where it is refused until it is
+  approved. After that the model can be tried.
 - **The run stays with the bundle the preview had.** A later refresh of the preview does not change it. A caller that wants to try
   exactly what it looked at sends that bundle's id as `bundleId`, and gets `409 preview_moved` when the preview has another one.
 - **The result** has two more fields, `slot` and `bundleId`.
