@@ -12,6 +12,7 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -32,6 +33,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -304,6 +307,71 @@ class VerdictTableStepsSpec :
                 "$result" shouldNotContain "db1"
                 b.table(run).text("outcome") shouldBe "no_answer"
                 rows(run, "still_blocked").shouldBeEmpty()
+            }
+        }
+
+        /** Another run asks for the same decision while [first] holds it; [free] then lets that one end. */
+        fun BundleReplica.behind(
+            first: UUID,
+            parts: PartsDoor,
+            free: () -> Unit,
+        ): JsonObject {
+            val second = ask("decide_state", """{"block": 1}""", "two")
+            await("the second one's job has gone back to the engine") {
+                rig
+                    .rows(
+                        "SELECT count(*) FROM engine.act_ru_job " +
+                            "WHERE type_ = 'message' AND lock_owner_ IS NULL AND duedate_ IS NOT NULL",
+                    ) { it.getInt(1) }
+                    .single()
+                    .takeIf { it == 1 }
+            }
+            parts.asked.map { it.run } shouldBe listOf(first)
+            rig.journal(second).shouldBeEmpty()
+            free()
+            // Without `ended`, which would offer the job itself.
+            rig.sealed(second).text("status") shouldBe "done"
+            parts.asked.map { it.run } shouldBe listOf(first, second)
+            return rig.sealed(first)
+        }
+
+        "a decision that runs out of time gives the place to the one that waits" {
+            val parts = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            served(parts, longest = Duration.ofSeconds(4)) { b, _ ->
+                parts.onRead = { if (parts.asked.size == 1) awaitCancellation() }
+                val first = b.ask("decide_state", """{"block": 1}""")
+                await("the first one reads") { parts.asked.firstOrNull() }
+                b
+                    .behind(first, parts) {}
+                    .getValue("failure")
+                    .jsonObject
+                    .text("message") shouldContain
+                    "was not decided within"
+            }
+        }
+
+        "a decision keeps the place until its write is over, also when that fails" {
+            val parts = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
+            served(parts) { b, door ->
+                val writing = CountDownLatch(1)
+                val go = CountDownLatch(1)
+                door.answers += Answer.REFUSED
+                door.onWrite = {
+                    writing.countDown()
+                    check(go.await(60, TimeUnit.SECONDS)) { "the spec never let the write go" }
+                }
+                try {
+                    val first = b.ask("decide_state", """{"block": 1}""")
+                    writing.await(20, TimeUnit.SECONDS) shouldBe true
+                    b
+                        .behind(first, parts, go::countDown)
+                        .getValue("failure")
+                        .jsonObject
+                        .text("message") shouldContain
+                        "access_denied"
+                } finally {
+                    go.countDown()
+                }
             }
         }
 

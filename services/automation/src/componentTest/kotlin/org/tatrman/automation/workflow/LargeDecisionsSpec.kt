@@ -1,0 +1,570 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.AppenderBase
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.longs.shouldBeLessThan
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlinx.serialization.json.jsonObject
+import org.cibseven.bpm.engine.OptimisticLockingException
+import org.slf4j.LoggerFactory
+import org.tatrman.automation.Logged
+import org.tatrman.automation.config.WorkflowConfig
+import org.tatrman.automation.journal.Pause
+import org.tatrman.automation.journal.query
+import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.workflow.WorkflowRig.Companion.replicas
+import org.tatrman.automation.workflow.WorkflowRig.Companion.rig
+import shared.libs.db.common.DatabaseConnection
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.exists
+import kotlin.io.path.readLines
+
+/** Large decisions wait for each other in the engine, on its own tables. It fails when an upgrade changes how a job goes back. */
+class LargeDecisionsSpec :
+    StringSpec({
+        val begun = CopyOnWriteArrayList<UUID>()
+        val now = AtomicInteger()
+        val most = AtomicInteger()
+        val gates = CopyOnWriteArrayList<CountDownLatch>()
+
+        fun gate() = CountDownLatch(1).also(gates::add)
+        beforeEach {
+            begun.clear()
+            gates.clear()
+            now.set(0)
+            most.set(0)
+        }
+
+        fun decision(
+            recipe: String = "demo.orders.lines",
+            work: (StepCall) -> StepAnswer,
+        ) = Step("decide", write = false, evaluates = Evaluated(recipe, listOf("f"), keyed = false)) {
+            most.accumulateAndGet(now.incrementAndGet(), ::maxOf)
+            begun += it.run
+            try {
+                work(it)
+            } finally {
+                now.decrementAndGet()
+            }
+        }
+
+        /** Workflows of one decision each, and `let`, which has none. */
+        fun served(vararg decisions: Pair<String, Step>) =
+            Served(
+                *decisions
+                    .mapIndexed { i, (name, step) ->
+                        StandIns(linkedMapOf("pick" to step), Duration.ofMinutes(5), name, "wf_demo_${i}_000000000000")
+                    }.toTypedArray(),
+                StandIns(linkedMapOf("a" to read()), Duration.ofMinutes(5), "let", "wf_demo_let_000000000000"),
+            )
+
+        fun WorkflowRig.waiting(): Int =
+            rows(
+                "SELECT count(*) FROM engine.act_ru_job " +
+                    "WHERE type_ = 'message' AND lock_owner_ IS NULL AND duedate_ IS NOT NULL",
+            ) { it.getInt(1) }.single()
+
+        /** The jobs of runs whose decision has not begun, and that nobody else can take: `run seconds`. */
+        fun WorkflowRig.locked(): List<String> =
+            rows(
+                "SELECT e.business_key_, extract(epoch FROM j.lock_exp_time_ - now())::int FROM engine.act_ru_job j " +
+                    "JOIN engine.act_ru_execution e ON e.id_ = j.process_instance_id_ " +
+                    "WHERE j.type_ = 'message' AND j.lock_owner_ IS NOT NULL",
+            ) { it.getString(1) to it.getInt(2) }
+                .filter { (run, _) -> begun.none { "$it" == run } }
+                .map { (run, seconds) -> "$run $seconds" }
+
+        /** Says at once why the jobs do not wait: they are being made, or they are left locked. */
+        fun WorkflowRig.waits(
+            jobs: Int,
+            atOnce: Int = 1,
+        ) {
+            var since = System.nanoTime()
+            await("$jobs job(s) wait") {
+                check(most.get() <= atOnce) { "${most.get()} decisions are made at once" }
+                val locked = locked()
+                if (locked.isEmpty()) since = System.nanoTime()
+                check(System.nanoTime() - since < 4_000_000_000) { "still locked, for so many s: $locked" }
+                waiting().takeIf { it == jobs }
+            }
+        }
+
+        /** Soon enough that it was offered when the place came free, and not only after its pause. */
+        fun WorkflowRig.wokenAt(
+            run: UUID,
+            from: Long,
+        ) {
+            sealed(run).text("status") shouldBe "done"
+            withClue("the next one was not offered when the place came free, ms") {
+                Duration.ofNanos(System.nanoTime() - from).toMillis() shouldBeLessThan 3_000
+            }
+        }
+
+        /** Whatever comes of [block], what was made to stand goes on: the engine waits for it when it closes. */
+        fun large(
+            workflows: Workflows,
+            block: (WorkflowRig) -> Unit,
+        ) = rig(workflows) {
+            try {
+                block(it)
+            } finally {
+                gates.forEach(CountDownLatch::countDown)
+            }
+        }
+
+        fun CountDownLatch.held() = check(await(60, TimeUnit.SECONDS)) { "the spec never opened the gate" }
+
+        "two at once run one after the other, and the second has no row before it begins" {
+            val gate = gate()
+            val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
+            large(served("lines" to lines)) {
+                val first = it.request("r1", workflow = "lines")
+                await("the first is made") { begun.firstOrNull() }
+                val second = it.request("r2", workflow = "lines")
+                it.waits(1)
+                it.journal(second).shouldBeEmpty()
+                it.journal(first) shouldContainExactly listOf("pick started - 1")
+                gate.countDown()
+                // Offered at once, long before its pause is over.
+                it.wokenAt(second, System.nanoTime())
+                it.sealed(first).text("status") shouldBe "done"
+                it.journal(second) shouldContainExactly listOf("pick finished ok - 1")
+                begun shouldContainExactly listOf(first, second)
+                most.get() shouldBe 1
+                it.engineIsEmpty()
+            }
+        }
+
+        "twelve at once all end, one at a time, and a run without a decision passes them" {
+            val lines =
+                decision {
+                    Thread.sleep(400)
+                    StepAnswer.Done()
+                }
+            large(served("lines" to lines)) {
+                Logged().use { logged ->
+                    val runs = (1..12).map { n -> it.request("r$n", workflow = "lines") }
+                    await("the first is made") { begun.firstOrNull() }
+                    val from = System.nanoTime()
+                    it.sealed(it.request("let", workflow = "let")).text("status") shouldBe "done"
+                    Duration.ofNanos(System.nanoTime() - from).toMillis() shouldBeLessThan 3_000
+                    runs.forEach { run -> it.sealed(run, Duration.ofSeconds(60)).text("status") shouldBe "done" }
+                    most.get() shouldBe 1
+                    begun shouldHaveSize 12
+                    it.rows("SELECT max(attempt) FROM automation.effects") { r -> r.getInt(1) } shouldBe listOf(1)
+                    // Not one warning for the many times that a job went back.
+                    logged.of(ENGINE_LOG).shouldBeEmpty()
+                    it.engineIsEmpty()
+                }
+            }
+        }
+
+        "another conflict over a job is still in the log" {
+            val conflict = AtomicInteger()
+            val steps =
+                read {
+                    if (conflict.incrementAndGet() == 1) throw OptimisticLockingException("somebody else was first")
+                    StepAnswer.Done()
+                }
+            rig(StandIns(linkedMapOf("a" to steps))) {
+                Logged().use { logged ->
+                    it.sealed(it.request("r"), Duration.ofSeconds(60)).text("status") shouldBe "done"
+                    logged.of(ENGINE_LOG).joinToString() shouldContain "OptimisticLockingException"
+                }
+            }
+        }
+
+        "a lack of memory on a thread of the engine is still in the log" {
+            val steps = StandIns(linkedMapOf("a" to read()))
+            val times = AtomicInteger()
+            val scarce =
+                object : Workflows by steps {
+                    override fun step(
+                        run: UUID,
+                        processKey: String,
+                        activity: String,
+                    ): Step? {
+                        // Before the step has begun, so that nothing of the step's own takes it.
+                        if (times.incrementAndGet() == 1) throw OutOfMemoryError("Java heap space")
+                        return steps.step(run, processKey, activity)
+                    }
+                }
+            rig(scarce) {
+                Logged().use { logged ->
+                    it.sealed(it.request("r"), Duration.ofSeconds(60)).text("status") shouldBe "done"
+                    logged.thrown(ENGINE_LOG) shouldContain "java.lang.OutOfMemoryError"
+                }
+            }
+        }
+
+        "one seen small is made beside a large one, and gives the place back while it still works" {
+            val large = gate()
+            val small = gate()
+            val lines =
+                decision("demo.orders.lines") {
+                    it.sized(1_000)
+                    small.held()
+                    StepAnswer.Done()
+                }
+            val orders =
+                decision("demo.orders.all") {
+                    it.sized(30_000_000)
+                    large.held()
+                    StepAnswer.Done()
+                }
+            large(served("lines" to lines, "orders" to orders)) {
+                val a = it.request("a", workflow = "lines")
+                await("the small one is made") { begun.takeIf { it.size == 1 } }
+                val b = it.request("b", workflow = "orders")
+                await("the large one is made beside it") { begun.takeIf { it.size == 2 } }
+                val c = it.request("c", workflow = "lines")
+                await("another small one too") { begun.takeIf { it.size == 3 } }
+                val d = it.request("d", workflow = "orders")
+                it.waits(1, atOnce = 3)
+                begun shouldContainExactly listOf(a, b, c)
+                small.countDown()
+                large.countDown()
+                listOf(a, b, c, d).forEach { run -> it.sealed(run).text("status") shouldBe "done" }
+            }
+        }
+
+        val ends =
+            mapOf<String, () -> StepAnswer>(
+                "done" to { StepAnswer.Done() },
+                "failed" to { StepAnswer.Failed("no", FailureCode.OWN) },
+                "out of memory" to { throw OutOfMemoryError("Java heap space") },
+                "broken" to { error("the ledger is away") },
+            )
+        for ((end, answer) in ends) {
+            "the place is free after one that ends as: $end" {
+                val gate = gate()
+                val lines =
+                    decision {
+                        if (begun.size > 1) return@decision StepAnswer.Done()
+                        gate.held()
+                        answer()
+                    }
+                large(served("lines" to lines)) {
+                    it.request("r1", workflow = "lines")
+                    await("the first is made") { begun.firstOrNull() }
+                    val second = it.request("r2", workflow = "lines")
+                    it.waits(1)
+                    gate.countDown()
+                    it.sealed(second).text("status") shouldBe "done"
+                    most.get() shouldBe 1
+                }
+            }
+        }
+
+        "a run whose deadline passes while its job waits ends by it, and holds up nobody" {
+            val gate = gate()
+            val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
+            large(served("lines" to lines)) {
+                it.request("r1", workflow = "lines")
+                await("the first is made") { begun.firstOrNull() }
+                val late = it.request("r2", workflow = "lines")
+                it.waits(1)
+                val next = it.request("r3", workflow = "lines")
+                it.waits(2)
+                it.due(late)
+                it
+                    .sealed(late, Duration.ofSeconds(10))
+                    .getValue("failure")
+                    .jsonObject
+                    .text("kind") shouldBe "deadline"
+                gate.countDown()
+                it.wokenAt(next, System.nanoTime())
+                (late in begun) shouldBe false
+            }
+        }
+
+        "the first that waits is cancelled, and the next is still offered at once" {
+            val gate = gate()
+            val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
+            large(served("lines" to lines)) {
+                val held = it.request("r1", workflow = "lines")
+                await("the first is made") { begun.firstOrNull() }
+                val gone = it.request("r2", workflow = "lines")
+                it.waits(1)
+                val next = it.request("r3", workflow = "lines")
+                it.waits(2)
+                it.cancel(gone)
+                it
+                    .sealed(gone)
+                    .getValue("failure")
+                    .jsonObject
+                    .text("kind") shouldBe "cancelled"
+                gate.countDown()
+                it.wokenAt(next, System.nanoTime())
+                begun shouldContainExactly listOf(held, next)
+            }
+        }
+
+        "the place comes free before the engine has finished with a job that goes back: it is offered at once" {
+            val gate = gate()
+            val goesBack = gate()
+            val engine = gate()
+            val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
+            // The place says that a job waits just before it throws: the thread stands there, with the job not yet back.
+            val place = LoggerFactory.getLogger("org.tatrman.automation.workflow.LargePlace") as Logger
+            val stop =
+                object : AppenderBase<ILoggingEvent>() {
+                    override fun append(event: ILoggingEvent) {
+                        goesBack.countDown()
+                        engine.held()
+                    }
+                }.apply { start() }
+            large(served("lines" to lines)) {
+                val first = it.request("r1", workflow = "lines")
+                await("the first is made") { begun.firstOrNull() }
+                place.addAppender(stop)
+                try {
+                    val second = it.request("r2", workflow = "lines")
+                    goesBack.held()
+                    gate.countDown()
+                    it.sealed(first).text("status") shouldBe "done"
+                    engine.countDown()
+                    it.wokenAt(second, System.nanoTime())
+                    most.get() shouldBe 1
+                } finally {
+                    engine.countDown()
+                    place.detachAppender(stop)
+                }
+            }
+        }
+
+        "the place comes free while a job is being freed: it is offered at once" {
+            val gate = gate()
+            val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
+            large(served("lines" to lines)) {
+                val first = it.request("r1", workflow = "lines")
+                await("the first is made") { begun.firstOrNull() }
+                it.execute(
+                    "CREATE FUNCTION engine.stop_here() RETURNS trigger LANGUAGE plpgsql AS " +
+                        "'BEGIN PERFORM pg_advisory_xact_lock(312); RETURN NEW; END'",
+                )
+                it.execute(
+                    "CREATE TRIGGER stop_here BEFORE UPDATE ON engine.act_ru_job FOR EACH ROW WHEN " +
+                        "(OLD.lock_owner_ IS NOT NULL AND NEW.lock_owner_ IS NULL AND NEW.duedate_ IS NOT NULL) " +
+                        "EXECUTE FUNCTION engine.stop_here()",
+                )
+                try {
+                    val second =
+                        it.db.readCommitted { c ->
+                            c.query("SELECT pg_advisory_xact_lock(312)") {}
+                            val second = it.request("r2", workflow = "lines")
+                            await("the job is being freed") {
+                                it
+                                    .rows(
+                                        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+                                    ) { r ->
+                                        r.getInt(1)
+                                    }.single()
+                                    .takeIf { n -> n == 1 }
+                            }
+                            gate.countDown()
+                            it.sealed(first).text("status") shouldBe "done"
+                            second
+                        }
+                    it.wokenAt(second, System.nanoTime())
+                    most.get() shouldBe 1
+                } finally {
+                    it.execute("DROP TRIGGER stop_here ON engine.act_ru_job")
+                    it.execute("DROP FUNCTION engine.stop_here()")
+                }
+            }
+        }
+
+        /** What happened to a run while its decision waited, and what is seen of its end without a turn. */
+        val overs =
+            mapOf<String, Pair<(WorkflowRig, UUID) -> Unit, (WorkflowRig, UUID) -> Any?>>(
+                "cancelled" to
+                    Pair({ rig, run -> rig.cancel(run) }) { rig, run ->
+                        rig.result(run)?.takeIf { it.getValue("failure").jsonObject.text("kind") == "cancelled" }
+                    },
+                "sealed" to
+                    Pair(
+                        { rig, run ->
+                            rig.execute("UPDATE automation.runs SET sealed_at = now(), result = '{}' WHERE id = ?", run)
+                        },
+                    ) { rig, run ->
+                        rig
+                            .rows("SELECT 1 FROM engine.act_ru_execution WHERE business_key_ = ?", "$run") {}
+                            .takeIf { it.isEmpty() }
+                    },
+                "answered" to
+                    Pair(
+                        { rig, run ->
+                            rig.execute(
+                                "INSERT INTO automation.effects (run_id, step_path, kind, write, retryable, state, " +
+                                    "outcome, replica) VALUES (?, 'pick', 'decide', false, true, 'finished', 'ok', 'gone')",
+                                run,
+                            )
+                        },
+                    ) { rig, run -> rig.result(run)?.takeIf { it.text("status") == "done" } },
+            )
+        for ((over, how) in overs) {
+            "one that is $over while it waits goes on without a turn, and evaluates nothing" {
+                val gate = gate()
+                val lines =
+                    decision {
+                        if (begun.size ==
+                            1
+                        ) {
+                            gate.held().let { StepAnswer.Done() }
+                        } else {
+                            StepAnswer.Done()
+                        }
+                    }
+                large(served("lines" to lines)) {
+                    val first = it.request("r1", workflow = "lines")
+                    await("the first is made") { begun.firstOrNull() }
+                    val second = it.request("r2", workflow = "lines")
+                    it.waits(1)
+                    how.first(it, second)
+                    // The first still has the place.
+                    await("the second goes on") { how.second(it, second) }
+                    begun shouldContainExactly listOf(first)
+                    gate.countDown()
+                    it.sealed(first).text("status") shouldBe "done"
+                }
+            }
+        }
+
+        "a replica stops while several wait: another one makes them, each once" {
+            val gate = gate()
+            val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
+            replicas(served("lines" to lines), start = false) { a, b ->
+                a.engine.start()
+                val held = a.request("r1", workflow = "lines")
+                await("the first is made") { begun.firstOrNull() }
+                val runs = (2..5).map { a.request("r$it", workflow = "lines") }
+                a.waits(4)
+                val stopping = Thread { a.engine.drain() }.apply { start() }
+                b.engine.start()
+                // The first replica still holds its place; the second has one of its own.
+                runs.forEach { b.sealed(it).text("status") shouldBe "done" }
+                a.result(held) shouldBe null
+                gate.countDown()
+                stopping.join(20_000)
+                b.sealed(held).text("status") shouldBe "done"
+                a.rows("SELECT max(attempt) FROM automation.effects") { it.getInt(1) } shouldBe listOf(1)
+                a.rows("SELECT DISTINCT replica FROM automation.effects WHERE run_id <> ?", held) {
+                    it.getString(1)
+                } shouldBe listOf("replica-1")
+            }
+        }
+
+        "a process dies with the place: another one makes those that waited, and the one it had" {
+            WorkflowRig.reset()
+            val dir = tempdir().toPath()
+            WorkflowRig(LargeProcess.workflows(dir, hold = false), WorkflowConfig("replica-1")).use { rig ->
+                rig.engine.deploy(rig.workflows.all().single())
+                HeldProcess(dir, main = LargeProcess::class.java).use { process ->
+                    val runs = (1..3).map { rig.request("r$it") }
+                    process.awaiting("one is made and two wait") {
+                        (LargeProcess.begun(dir).size == 1 && rig.waiting() == 2).takeIf { it }
+                    }
+                    process.kill()
+                    rig.engine.start()
+                    runs.forEach { rig.sealed(it, Duration.ofSeconds(60)).text("status") shouldBe "done" }
+                    val had = LargeProcess.begun(dir).first()
+                    LargeProcess.begun(dir).sorted() shouldContainExactly (runs.map { "$it" } + had).sorted()
+                    rig
+                        .rows("SELECT run_id::text, attempt FROM automation.effects ORDER BY attempt DESC") {
+                            it.getString(1) to it.getInt(2)
+                        }.map { (run, attempt) -> if (run == had) attempt == 2 else attempt == 1 } shouldBe
+                        listOf(true, true, true)
+                }
+            }
+        }
+
+        "the next one cannot be offered, because the database refuses: its pause brings it" {
+            val gate = gate()
+            val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
+            large(served("lines" to lines)) {
+                it.request("r1", workflow = "lines")
+                await("the first is made") { begun.firstOrNull() }
+                val second = it.request("r2", workflow = "lines")
+                it.waits(1)
+                // Refuses only what offers a job earlier than it was to be offered.
+                it.execute(
+                    "CREATE FUNCTION engine.no_wake() RETURNS trigger LANGUAGE plpgsql AS " +
+                        "'BEGIN RAISE EXCEPTION ''away''; END'",
+                )
+                it.execute(
+                    "CREATE TRIGGER no_wake BEFORE UPDATE ON engine.act_ru_job FOR EACH ROW " +
+                        "WHEN (NEW.duedate_ < OLD.duedate_) EXECUTE FUNCTION engine.no_wake()",
+                )
+                try {
+                    Logged().use { logged ->
+                        gate.countDown()
+                        it.sealed(second, Duration.ofSeconds(20)).text("status") shouldBe "done"
+                        logged.of("org.tatrman.automation.workflow.EngineInternals").single() shouldContain
+                            "could not be offered again"
+                    }
+                } finally {
+                    it.execute("DROP TRIGGER no_wake ON engine.act_ru_job")
+                    it.execute("DROP FUNCTION engine.no_wake()")
+                }
+            }
+        }
+    }) {
+    private companion object {
+        const val ENGINE_LOG = "org.cibseven.bpm.engine.jobexecutor"
+    }
+}
+
+/** A replica whose one large decision never ends, for a spec that kills it. */
+object LargeProcess {
+    fun workflows(
+        dir: Path,
+        hold: Boolean,
+    ) = StandIns(
+        linkedMapOf(
+            "pick" to
+                Step("decide", write = false, evaluates = Evaluated("demo.orders.lines", listOf("f"), keyed = false)) {
+                    Files.writeString(
+                        dir.resolve("begun"),
+                        "${it.run}\n",
+                        StandardOpenOption.CREATE,
+                        StandardOpenOption.APPEND,
+                    )
+                    if (hold) Thread.sleep(Long.MAX_VALUE)
+                    StepAnswer.Done()
+                },
+        ),
+        Duration.ofMinutes(5),
+    )
+
+    /** The runs whose decision was begun, one for each time. */
+    fun begun(dir: Path): List<String> = dir.resolve("begun").let { if (it.exists()) it.readLines() else emptyList() }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val (host, port, dir) = args
+        val db = HeldProcess.database(host, port)
+        val service = DatabaseConnection(db).also { it.init() }.getDataSource()
+        val short = WorkflowConfig("replica-0", lockTime = Duration.ofSeconds(5), lockRenew = Duration.ofSeconds(1))
+        WorkflowEngine(db, service, workflows(Path.of(dir), hold = true), short, Pause(service)).start()
+        Thread.sleep(Long.MAX_VALUE)
+    }
+}

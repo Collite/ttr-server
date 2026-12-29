@@ -366,6 +366,7 @@ service is updated to it is told as `step-broken`.
 | `no_procedure_worker` | no worker that can do this is ready |
 | `no_stateful_worker_available` | no worker that can do this is ready |
 | `no_worker_for_connection` | no worker that can do this is ready |
+| `out-of-memory` | this service had no memory left for the answer |
 | `parameter_in_string_literal` | a parameter stands inside a quoted text of the statement |
 | `parameter_unbound` | a parameter of the statement has no value |
 | `parameter_unknown` | the statement has a parameter that was not given |
@@ -716,6 +717,26 @@ handed to it is not admitted. Where its verdicts are kept is said by `verdicts.s
   were read. Rows larger than `staging.maxOutputBytes` are not kept; the protocol then has their size.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
 
+### Large decisions
+
+A decision holds all its rows in memory, so each replica makes one large decision at a time.
+
+- **What is large.** A `decide` whose parts have more than `decide.smallBytes` message bytes together. The size is known only after the
+  reads, so the service goes by the last time: the same recipe, unchanged and in an unchanged model, with a key or without one. One that this
+  process has not made yet counts as large. A small one is made beside any other.
+- **How long it has the place.** From before its first read until its verdicts are written and the step has its end. One that turns
+  out small gives the place back after its reads.
+- **What a waiting run looks like.** It is `running`, and neither its `effects` nor its protocol has the step yet. The log says once
+  for each: `a decision of the recipe … waits: another large one is under way in this process; … wait(s)`. A run without this line, whose `decide` has
+  not ended, does not wait for the place. A waiting step takes no thread, and its own time has not begun; the run's time goes on. The
+  waiting ones get the place in the order in which they first asked. A cancel ends such a run within about ten seconds.
+- **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come. A number
+  counts about 30 bytes and more, a text one or two bytes for each character. A decision over that fails and is not tried again, and the
+  message names the recipe, what it held and the most: read fewer columns or rows, or give the service more memory.
+- **What is not bounded:** the `call`s of queries. Each may hold an answer up to the [message limit](#the-size-of-a-message), and several
+  of them at once can fill the memory. Their reads and those of a `decide` have a connection to `query` of their own, so that they do not break a procedure
+  call or a write of verdicts that is under way.
+
 ### The verdict table
 
 With `verdicts.sink: door` the verdicts of a recipe go to the table of its entity `<recipe>_verdict`, which the compiler generates. The
@@ -911,6 +932,7 @@ decision that was made, and not one on the data of today.
 | `404 step_unknown` | the run has no decision at this path |
 | `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer. The role is asked first; a run that has not ended does not expire |
+| `503 why_busy` | the replica answers another such question at this moment; `Retry-After` says when to ask again |
 | `409 inputs_not_kept` | the rows were not kept: the decision had no key or one without a value, or they were larger than `staging.maxOutputBytes` |
 
 ### What a run was performed from
@@ -1136,6 +1158,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
+| `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `2097152` | A `decide` whose parts have at most so many message bytes together is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
+| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `70` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). Any other value stops the start. |
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |

@@ -40,11 +40,14 @@ import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.DuckDbCombiner
+import org.tatrman.automation.runner.HeldRows
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
 import org.tatrman.automation.runner.MESSAGE_TOO_LARGE
 import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.RecipeBindings
 import org.tatrman.automation.runner.Table
+import org.tatrman.automation.runner.TooMuchHeld
+import org.tatrman.automation.runner.byLackOfMemory
 import java.math.BigDecimal
 import java.sql.SQLException
 import java.time.Duration
@@ -100,10 +103,16 @@ class Decisions(
     private val readCeiling: Int,
     /** The size up to which the rows a decision was given are kept with it. */
     private val maxRecordBytes: Long,
+    /** What the parts of one decision may hold in the heap, in bytes. */
+    private val maxHeldBytes: Long = Long.MAX_VALUE,
     /** The clock that a decision's time is measured by, in nanoseconds. */
     private val now: () -> Long = System::nanoTime,
 ) {
-    fun decide(ask: DecisionAsk): Decided = settled(Evaluation(ask)) { run() }
+    /** [sized] is told the bytes of all parts together as soon as they have come. */
+    fun decide(
+        ask: DecisionAsk,
+        sized: (bytes: Long?) -> Unit = {},
+    ): Decided = settled(Evaluation(ask)) { run(sized) }
 
     /**
      * The decision of one candidate made again from what its [record] kept; nothing is read. Null when the rows it was
@@ -128,6 +137,8 @@ class Decisions(
             evaluation.work()
         } catch (e: ValueException) {
             throw evaluation.failed(e)
+        } catch (e: TooMuchHeld) {
+            throw evaluation.failed(evaluation.tooMuch(e))
         } catch (_: TimeoutCancellationException) {
             throw evaluation.failed(evaluation.late())
         } catch (e: CancellationException) {
@@ -145,6 +156,12 @@ class Decisions(
         private val island: DecisionIsland = checkNotNull(ask.recipe.decision) { "the recipe has no rule set" }
         private val end = now() + ask.timeout.toNanos()
         private val reads = ConcurrentHashMap<String, JsonObject>()
+
+        /** Of all parts together. */
+        private val held = HeldRows(maxHeldBytes)
+
+        /** Of each part's messages, where the door has counted them. */
+        private val bytes = ConcurrentHashMap<String, Long>()
 
         /** The parameters, and what the run gives a statement; none until they are read. */
         private var bindings: Map<String, BoundValue> = emptyMap()
@@ -177,9 +194,11 @@ class Decisions(
                 }
         }
 
-        fun run(): Decided {
+        fun run(sized: (Long?) -> Unit): Decided {
             bind()
-            return decided(runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } })
+            val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
+            sized(bytes.values.takeIf { it.size == parts.size }?.sum())
+            return decided(parts)
         }
 
         /** [parts] are the rows that a decision was given before. */
@@ -203,6 +222,8 @@ class Decisions(
                     }
                 } catch (e: SQLException) {
                     if (over()) throw late()
+                    // Not the recipe's fault, and not in its words.
+                    if (e.byLackOfMemory()) throw e
                     // Behind an empty line the database repeats the statement.
                     cause = e.message.orEmpty().substringBefore("\n\n")
                     throw own("the decision of the recipe ${ask.name} cannot be computed")
@@ -240,6 +261,16 @@ class Decisions(
         }
 
         private fun over() = now() - end >= 0
+
+        /** The next evaluation would come to the same, so nothing is tried again. */
+        fun tooMuch(e: TooMuchHeld) =
+            own(
+                "the recipe ${ask.name} reads more than one decision may hold in memory: " +
+                    "${e.bytes.megabytes()} MB when it was stopped, and ${e.most.megabytes()} MB is the most",
+            )
+
+        /** Rounded up, so that what is over the most is seldom told as the same number. */
+        private fun Long.megabytes() = (this + 999_999) / 1_000_000
 
         fun late() = own("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
 
@@ -340,6 +371,7 @@ class Decisions(
                 columns = part.columns,
                 timeout = ask.timeout,
                 objectsRead = recipe.objectsRead.toSet(),
+                held = held,
             )
         }
 
@@ -348,6 +380,7 @@ class Decisions(
             given: Map<String, BoundValue>,
             answer: ReadResult,
         ): Table {
+            answer.messageBytes?.let { bytes[part.name] = it }
             reads[part.name] =
                 buildJsonObject {
                     put("part", part.name)

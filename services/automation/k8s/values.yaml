@@ -95,6 +95,13 @@ door:
 grpc:
   maxMessageSizeBytes: 33554432
 
+# The memory of large decisions. One whose parts have at most `smallBytes` message bytes together is made beside any other;
+# of the larger ones one at a time in each replica. `maxHeldShare`: what the parts of one may hold in the heap, in percent
+# of the largest heap; more fails the step. A higher share needs a larger heap, or the memory runs out before it is reached.
+decide:
+  smallBytes: 2097152
+  maxHeldShare: 70
+
 # Bearer verification (§7, LR-14): RS256 against the realm's JWKS; `iss` must equal `issuer`; `aud`
 # must contain `audience` when one is set. ⚑ Without an audience a token the realm issued to ANY
 # client is accepted (the service logs a warning at start) — set it once the realm has this service's

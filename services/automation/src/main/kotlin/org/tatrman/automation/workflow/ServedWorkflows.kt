@@ -26,6 +26,9 @@ interface Performers {
     /** These, for the workflows of [bundle]. */
     fun within(bundle: Bundle): Performers = this
 
+    /** What [step] evaluates, known before it is entered; null when it decides nothing. */
+    fun evaluates(step: WorkflowStep): Evaluated? = null
+
     /** Whether a step of a [kind][WorkflowStep.kind] counts its sends itself. */
     fun counts(kind: String): Boolean = false
 
@@ -97,6 +100,7 @@ class ServedWorkflows(
             retryable = !write || step.retryable == true,
             operation = step.operation,
             counted = bound.counts(step.kind),
+            evaluates = bound.evaluates(step),
         ) { performer.perform(piece, step, it) }
     }
 

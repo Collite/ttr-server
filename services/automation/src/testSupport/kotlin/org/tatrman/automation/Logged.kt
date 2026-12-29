@@ -8,14 +8,16 @@ import ch.qos.logback.core.AppenderBase
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** What the service and its libraries log at WARN and above while a spec runs. */
-class Logged : AutoCloseable {
+/** What the service and its libraries log at WARN and above, or at [from] and above, while a spec runs. */
+class Logged(
+    private val from: Level = Level.WARN,
+) : AutoCloseable {
     private val events = CopyOnWriteArrayList<ILoggingEvent>()
     private val root = LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger
     private val appender =
         object : AppenderBase<ILoggingEvent>() {
             override fun append(event: ILoggingEvent) {
-                if (event.level.isGreaterOrEqual(Level.WARN)) events += event
+                if (event.level.isGreaterOrEqual(from)) events += event
             }
         }
 
@@ -31,7 +33,13 @@ class Logged : AutoCloseable {
     fun ofDeadlines(): List<String> =
         events.filter { it.loggerName.endsWith(".DeadlineThreads") }.map { it.formattedMessage }
 
-    fun of(source: Class<*>): List<String> = events.filter { it.loggerName == source.name }.map { it.formattedMessage }
+    fun of(source: Class<*>): List<String> = of(source.name)
+
+    fun of(source: String): List<String> = events.filter { it.loggerName == source }.map { it.formattedMessage }
+
+    /** The classes of what was thrown, where a line has it beside its text. */
+    fun thrown(source: String): List<String> =
+        events.filter { it.loggerName == source }.mapNotNull { it.throwableProxy?.className }
 
     override fun close() {
         root.detachAppender(appender)

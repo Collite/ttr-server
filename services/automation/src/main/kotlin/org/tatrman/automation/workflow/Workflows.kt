@@ -22,6 +22,8 @@ class StepCall(
     val run: UUID,
     val path: String,
     val attempt: Int,
+    /** Of a step that [evaluates][Step.evaluates]: told the bytes of what it has read, null when they are not known. */
+    val sized: (bytes: Long?) -> Unit = {},
     /** What the ledger keeps of the sends that leave with this key; for a step that is [counted][Step.counted]. */
     val sends: (key: String?) -> Counting = { error("this step's sends are not counted") },
 )
@@ -102,6 +104,8 @@ class Step(
     val operation: String? = null,
     /** The step counts each of its sends before it leaves. Otherwise every entry into it counts as one. */
     val counted: Boolean = false,
+    /** For a decision, which may be too large to be made beside another one. */
+    val evaluates: Evaluated? = null,
     val perform: (StepCall) -> StepAnswer,
 ) {
     init {

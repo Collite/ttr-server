@@ -62,6 +62,11 @@ class ServicePerformers(
 
         override fun counts(kind: String) = kind == WorkflowStep.CALL
 
+        override fun evaluates(step: WorkflowStep) =
+            step.recipe?.takeIf { step.kind == WorkflowStep.DECIDE }?.let {
+                Evaluated(it.name, listOf(it.fingerprint, bundle.modelFp), keyed = !step.key.isNullOrEmpty())
+            }
+
         override fun lacks(
             piece: LoadedPiece,
             step: WorkflowStep,

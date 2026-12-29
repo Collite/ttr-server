@@ -17,6 +17,7 @@ import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.JdbcTables
 import org.tatrman.automation.runner.bindable
+import org.tatrman.automation.runner.byLackOfMemory
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.DriverManager
@@ -234,6 +235,7 @@ internal object Expressions {
                 try {
                     JdbcTables.query(c, "SELECT $expression", inputs)
                 } catch (e: SQLException) {
+                    if (e.byLackOfMemory()) throw e
                     // Behind an empty line the database repeats the statement.
                     throw ValueException(e.message.orEmpty().substringBefore("\n\n"), FailureCode.OWN)
                 }

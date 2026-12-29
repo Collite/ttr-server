@@ -69,11 +69,12 @@ class DecisionsSpec :
             key: Map<String, Any?>? = null,
             ceiling: Int = 1000,
             keep: Long = 1_000_000,
-            timeout: Duration = Duration.ofSeconds(20),
+            timeout: Duration = AMPLE,
             identified: RunIdentity = identity,
             statement: String? = null,
             performed: RecipePiece? = null,
             now: () -> Long = System::nanoTime,
+            most: Long = Long.MAX_VALUE,
             change: (RecipeBlock) -> RecipeBlock = { it },
         ): Decided {
             val piece = bundle.pieces.getValue(recipe).recipe!!
@@ -82,7 +83,7 @@ class DecisionsSpec :
             val by = key?.mapValues { BoundValue("INTEGER", it.value) }
             val ask =
                 DecisionAsk(recipe, "sha256:f", asked, run, "verdict", bundle.modelFp, by, start, timeout)
-            return Decisions(door, ceiling, keep, now).decide(ask)
+            return Decisions(door, ceiling, keep, most, now).decide(ask)
         }
 
         fun Decided.said() = verdicts.rows.map { "${it.candidate.values.single()} ${it.route}: ${it.because}" }
@@ -329,9 +330,27 @@ class DecisionsSpec :
             decide(door, "still_blocked", now = clock(late = false)).said() shouldBe
                 listOf("1 active: the block is active")
             asked.getAndSet(0) shouldBe 2
-            val late = failure { decide(door, "still_blocked", now = clock(late = true)) }
+            val late = failure { decide(door, "still_blocked", now = clock(late = true), timeout = TIME) }
             late.message shouldBe "the recipe still_blocked was not decided within 20000 ms"
             late.code shouldBe FailureCode.OWN
+        }
+
+        "what the parts of a decision hold is counted over all of them, and too much of it fails with its own words" {
+            val blocks = List(100) { listOf(it + 1L, 10L, "active", 7L) }
+            val invoices = List(100) { listOf(it + 1L, 7L, 100L, "90.00".toBigDecimal()) }
+            // Three whole numbers and a short text; three whole numbers and a decimal one.
+            val first = 100L * (3 * 30 + 14 + 40 + 6)
+            val second = 100L * (3 * 30 + 14 + 104)
+
+            fun over(most: Long) =
+                decide(PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to invoices), "release_payment_block", most = most)
+            over(first + second).verdicts.rows.size shouldBe 100
+            val failed = failure { over(first + second - 1) }
+            failed.message shouldBe
+                "the recipe release_payment_block reads more than one decision may hold in memory: " +
+                "1 MB when it was stopped, and 1 MB is the most"
+            failed.code shouldBe FailureCode.OWN
+            failed.record.text("recipe") shouldBe "release_payment_block"
         }
 
         "a decision reads nothing but its parts" {
@@ -424,7 +443,7 @@ class DecisionsSpec :
                         val reads = door.asked.size
                         val again =
                             Decisions(door, 1000, 1_000_000)
-                                .again(recipe, piece, first.kept(), Duration.ofSeconds(20))!!
+                                .again(recipe, piece, first.kept(), AMPLE)!!
                         again.verdicts shouldBe first.verdicts
                         again.record.getValue("explain") shouldBe first.record.getValue("explain")
                         door.asked.size shouldBe reads
@@ -916,6 +935,9 @@ class DecisionsSpec :
     })
 
 private val TIME: Duration = Duration.ofSeconds(20)
+
+/** For what shows no time: the first case of a process also loads the database, which takes a while on a busy machine. */
+private val AMPLE: Duration = Duration.ofMinutes(2)
 private val BLOCKS = listOf("block_id", "order_number", "state")
 private val PAYMENT_BLOCKS = listOf("block_id", "order_number", "state", "customer")
 private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount")

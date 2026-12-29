@@ -94,6 +94,8 @@ class AutomationConfigSpec :
             load(required + replica).workflow shouldBe WorkflowConfig("pod-1")
             load(required).calls shouldBe CallsConfig()
             load(required + "\nautomation.calls.defaultRetry = 5").calls.defaultRetry shouldBe 5
+            load(required + "\nautomation.decide.smallBytes = 0").workflow.smallBytes shouldBe 0
+            load(required + "\nautomation.decide.maxHeldShare = 50").workflow.maxHeldShare shouldBe 50
             load(required + "\nautomation.engine.replica = \"\"").workflow.replica.isNotBlank() shouldBe true
             for ((bad, message) in listOf(
                 "engine.threads = 0" to "automation.engine.threads must be in 1..256",
@@ -103,6 +105,9 @@ class AutomationConfigSpec :
                 "engine.acquireWaitMs = 5001" to "automation.engine.acquireWaitMs must be positive and at most",
                 "engine.longestStepSeconds = 0" to "automation.engine.longestStepSeconds must be positive",
                 "calls.defaultRetry = 0" to "automation.calls.defaultRetry must be positive",
+                "decide.smallBytes = -1" to "automation.decide.smallBytes must not be negative",
+                "decide.maxHeldShare = 0" to "automation.decide.maxHeldShare is a percentage from 1 to 100",
+                "decide.maxHeldShare = 101" to "automation.decide.maxHeldShare is a percentage from 1 to 100",
                 "requests.defaultDeadline = 0s" to "automation.requests.defaultDeadline must be positive",
             )) {
                 shouldThrow<IllegalArgumentException> { load(required + "\nautomation.$bad") }.message shouldContain

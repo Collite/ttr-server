@@ -28,6 +28,7 @@ object ArrowTables {
     fun decode(
         streams: List<ByteArray>,
         expected: List<ManifestColumn> = emptyList(),
+        held: HeldRows? = null,
     ): Table {
         var columns: List<ManifestColumn>? = null
         val rows = mutableListOf<List<Any?>>()
@@ -41,7 +42,7 @@ object ArrowTables {
                     columns = current
                     while (reader.loadNextBatch()) {
                         for (row in 0 until root.rowCount) {
-                            rows +=
+                            val values =
                                 root.fieldVectors.map { vector ->
                                     if (vector.isNull(row)) {
                                         null
@@ -89,6 +90,8 @@ object ArrowTables {
                                         }
                                     }
                                 }
+                            held?.add(values)
+                            rows += values
                         }
                     }
                 }
