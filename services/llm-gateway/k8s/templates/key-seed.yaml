@@ -12,6 +12,13 @@ Caller-key seed (values `keySeed`): the vault's `ttrk-` keys → sha256 rows in 
 {{- $budgets := list }}
 {{- $rpmLimits := list }}
 {{- range $ks.teams }}
+{{- /* A field that is not known is refused: a misspelled limit would leave the key with none. */}}
+{{- $entry := . }}
+{{- range $field, $_ := . }}
+{{- if not (has $field (list "team" "vaultKey" "budgetUsd" "rpmLimit")) }}
+{{- fail (printf "keySeed.teams, team %s: unknown field %s; an entry has team, vaultKey, budgetUsd and rpmLimit" $entry.team $field) }}
+{{- end }}
+{{- end }}
 {{- if hasKey . "budgetUsd" }}
 {{- $n := -1.0 }}
 {{- if or (kindIs "float64" .budgetUsd) (kindIs "int64" .budgetUsd) (kindIs "int" .budgetUsd) }}{{ $n = float64 .budgetUsd }}{{ end }}

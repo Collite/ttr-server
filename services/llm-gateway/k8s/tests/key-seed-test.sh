@@ -90,6 +90,13 @@ for bad in 'budgetUsd:' 'rpmLimit:' 'budgetUsd: 0' 'budgetUsd: -1' 'budgetUsd: "
 done
 [ "$refused" = 16 ] && pass "the chart refuses a field left empty, 0, less, a text and the rest, naming the team and the field (16 cases)" || true
 
+if out=$(render "$(entry automation 'budgetUSD: 20')"); then
+  fail "the chart renders with a misspelled field"
+else
+  grep -q "team automation: unknown field budgetUSD" <<<"$out" && pass "the chart refuses a field it does not know, naming the team and the field" ||
+    fail "the unknown field is refused without naming the team and the field: $out"
+fi
+
 # --- a key's own limits: what the script writes --------------------------------------------------------------------
 mkdir -p "$work/seedbin"
 cat >"$work/seedbin/psql" <<'PSQL'
@@ -100,7 +107,9 @@ case " $* " in
   *" -tA "*) cat >/dev/null; echo "${FAKE_OWNER:-$(cat "$LOG.team")}" ;;
   *" -c "*) echo "$*" >>"$LOG" ;;
   *)
-    if grep -q '^INSERT' ; then
+    sql=$(cat)
+    echo "$sql" >>"$LOG.sql"
+    if grep -q '^INSERT' <<<"$sql"; then
       for arg in "$@"; do case "$arg" in team=*) echo "${arg#team=}" >"$LOG.team" ;; esac; done
       echo "insert $*" >>"$LOG"
     fi
@@ -108,7 +117,7 @@ case " $* " in
 esac
 PSQL
 chmod +x "$work/seedbin/psql"
-seed() { : >"$work/log"; PATH="$work/seedbin:$PATH" LOG="$work/log" KEYS_DIR="$work/keys" TEAMS="golem docwh-pipeline" \
+seed() { : >"$work/log"; : >"$work/log.sql"; PATH="$work/seedbin:$PATH" LOG="$work/log" KEYS_DIR="$work/keys" TEAMS="golem docwh-pipeline" \
   VAULT_KEYS="golem=ttrk-golem docwh-pipeline=ttrk-docwh-pipeline" REVOKE_STALE=true WAIT_TRIES=2 WAIT_SECONDS=0 \
   timeout 20 bash files/key-seed.sh 2>&1; }
 
@@ -121,6 +130,19 @@ grep -q 'budget_usd, rpm_limit' "$work/log" && pass "the final list shows both l
 out=$(seed) || fail "the seed without limits failed: $out"
 [ "$(grep -cE '^insert .* budget= -v rpm=$' "$work/log")" = 2 ] && pass "without BUDGETS and RPM_LIMITS no limit is named" ||
   fail "the inserts without limits: $(cat "$work/log")"
+
+# A limit that is not named stays. The stand-in runs no SQL, so the statements themselves are held to it: a key that
+# is there keeps its own value where none is given, and nothing else assigns the two columns.
+sql=$(tr -s ' \n' ' ' <"$work/log.sql")
+for column in budget_usd rpm_limit; do
+  kept=$(grep -oF "$column = COALESCE(EXCLUDED.$column, virtual_keys.$column)" <<<"$sql" | wc -l || true)
+  assigned=$(grep -oE "$column *=" <<<"$sql" | wc -l || true)
+  if [ "$kept" -gt 0 ] && [ "$assigned" -eq "$kept" ]; then
+    pass "a limit that is not named stays: $column"
+  else
+    fail "the statements do not keep $column where none is named"
+  fi
+done
 
 refused=0
 for bad in BUDGETS=golem=0 BUDGETS=golem=0.0 BUDGETS=golem=-1 BUDGETS=golem=abc BUDGETS=golem= BUDGETS=golem=0.0000001 \

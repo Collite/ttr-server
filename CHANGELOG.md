@@ -19,7 +19,8 @@ outside this repo could notice is in.
 - **`llm-gateway` chart: a seeded key can have limits of its own.** An entry of `keySeed.teams` takes `budgetUsd` (US
   dollars a month) and `rpmLimit` (requests a minute). The gateway takes the smaller of the team's number and the key's.
   A value that is not a number above 0 is refused. An entry without the two fields leaves its key's row as it is. The
-  seed's log shows both numbers of each row.
+  seed's log shows both numbers of each row. An entry with any other field than `team`, `vaultKey`, `budgetUsd` and
+  `rpmLimit` is now refused (before, it was ignored), so a misspelled limit is not taken for none.
 - **`llm-gateway`: a team `automation`, for the LLM calls of the `automation` service.** A key can be issued for it. Its
   cost centre begins with `automation/`. It has a budget of 100 USD a month, which is hard: once it is used up, a call is
   answered `429` with `x-gateway-reason: budget_exceeded`. Its limit is 300 requests a minute. Both numbers are the most
