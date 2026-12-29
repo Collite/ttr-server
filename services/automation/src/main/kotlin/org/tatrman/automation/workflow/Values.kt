@@ -228,9 +228,10 @@ internal object Expressions {
     fun evaluate(
         expression: String,
         inputs: Map<String, BoundValue>,
+        settings: List<String> = DuckDb.CLOSED,
     ): JsonElement =
         DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD).use { c ->
-            c.createStatement().use { st -> DuckDb.CLOSED.forEach(st::execute) }
+            c.createStatement().use { st -> settings.forEach(st::execute) }
             val answer =
                 try {
                     JdbcTables.query(c, "SELECT $expression", inputs)

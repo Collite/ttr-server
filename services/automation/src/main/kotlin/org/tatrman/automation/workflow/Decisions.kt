@@ -95,9 +95,9 @@ internal class NotDecided(
 
 /**
  * Performs the decision of a recipe that has a rule set. The parts it is made from are read through the door, at most
- * [READS] at once and those of a large decision one after the other, each once; the compiler's statement then decides over them, in a database of its own in memory. A
- * decision sees the whole picture or there is none: a read that row security narrowed, or that came to the ceiling,
- * ends the evaluation. It keeps nothing: another evaluation reads and decides anew.
+ * [READS] at once and those of a large decision one after the other, each once; the compiler's statement then decides over
+ * them, in a database of its own in memory. A decision sees the whole picture or there is none: a read that row security
+ * narrowed, or that came to the ceiling, ends the evaluation. It keeps nothing: another evaluation reads and decides anew.
  */
 class Decisions(
     private val door: Door,
@@ -116,6 +116,8 @@ class Decisions(
     private val maxRecordValues: Long = 500_000,
     /** Who asks an LLM; null where no gateway is set up. */
     private val typist: Typist? = null,
+    /** Of the database that a decision is made in. */
+    private val settings: List<String> = DuckDb.CLOSED,
 ) {
     /** Whether a recipe with an LLM call can be decided. */
     val asksLlm: Boolean get() = typist != null
@@ -123,7 +125,7 @@ class Decisions(
     /**
      * [large]: it may be, and reads its parts one after the other, each when the message of the one before has gone. The
      * messages of several, beside the rows, are more than the heap is sure to hold. [sized] is told what it holds in the
-     * heap, as soon as its parts have come, and again after an LLM's answers.
+     * heap, as soon as its parts have come, again after an LLM's answers, and when it is stopped because that is too much.
      */
     fun decide(
         ask: DecisionAsk,
@@ -155,6 +157,7 @@ class Decisions(
         } catch (e: ValueException) {
             throw evaluation.failed(e)
         } catch (e: TooMuchHeld) {
+            evaluation.sized(e.bytes)
             throw evaluation.failed(evaluation.tooMuch(e))
         } catch (_: TimeoutCancellationException) {
             throw evaluation.failed(evaluation.late())
@@ -169,7 +172,7 @@ class Decisions(
     private inner class Evaluation(
         private val ask: DecisionAsk,
         private val readsAtOnce: Int = READS,
-        private val sized: (Long) -> Unit = {},
+        val sized: (Long) -> Unit = {},
     ) {
         private val recipe = ask.recipe.recipe
         private val island: DecisionIsland = checkNotNull(ask.recipe.decision) { "the recipe has no rule set" }
@@ -237,7 +240,7 @@ class Decisions(
             var typed = before.orEmpty()
             val answer =
                 try {
-                    DuckDbCombiner(DuckDb.CLOSED).use { db ->
+                    DuckDbCombiner(settings).use { db ->
                         inTime(db) {
                             parts.forEach { (part, table) ->
                                 db.load(part.name, table)

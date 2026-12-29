@@ -175,16 +175,24 @@ internal class LargePlace(
         /** It was given the place, whether or not it still has it. */
         val large = holds
 
+        /** Whether it has told what it holds. */
+        private var told = false
+
         /** What it has read holds [bytes] together in the heap; the last one told is what counts the next time. */
         fun sized(bytes: Long) {
             val isSmall = bytes <= smallBytes
-            synchronized(this@LargePlace) { if (isSmall) small += what else small -= what }
+            synchronized(this@LargePlace) {
+                told = true
+                if (isSmall) small += what else small -= what
+            }
             if (isSmall) end()
         }
 
         /** On every way out; more than once does no harm. */
         fun end() {
             synchronized(this@LargePlace) {
+                // Refused, out of time or broken before anything was known of it: it may be large by now.
+                if (!told) small -= what
                 if (!holds) return
                 holds = false
                 holder = null

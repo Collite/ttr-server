@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import java.sql.SQLException
+import org.tatrman.automation.byLackOfMemory
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -78,6 +80,12 @@ class ValuesSpec :
             evaluate("current_setting('autoload_known_extensions')") shouldBe "false"
             evaluate("current_setting('lock_configuration')") shouldBe "true"
             evaluate("current_setting('TimeZone')") shouldBe "\"UTC\""
+        }
+
+        "an expression that finds no memory is no fault of the workflow" {
+            val sql = "(SELECT max(t) FROM (SELECT DISTINCT md5(range::VARCHAR) AS t FROM range(3000000)))"
+            val small = listOf("SET memory_limit = '8MB'", "SET temp_directory = ''")
+            shouldThrow<SQLException> { Expressions.evaluate(sql, emptyMap(), small) }.byLackOfMemory() shouldBe true
         }
 
         "a float is written as a number, and one that is none fails" {

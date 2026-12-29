@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.serialization.json.JsonObject
+import org.cibseven.bpm.engine.impl.context.Context
+import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity
+import org.tatrman.automation.journal.Entry
+import org.tatrman.automation.journal.Journal
+import java.sql.Connection
+import java.sql.PreparedStatement
+import javax.sql.DataSource
 import ch.qos.logback.classic.Level
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
@@ -134,6 +144,54 @@ class LargePlaceSpec :
             place.refused("d", of("lines"))
             large.end()
             place.enter("c", RUN, of("lines")).end()
+        }
+
+        "one known as small that ends before its size is known needs the place the next time" {
+            val place = place()
+            val first = place.enter("a", RUN, of("lines"))
+            first.sized(10)
+            first.end()
+            val large = place.enter("l", RUN, of("orders"))
+            // The end of the one before did not take the mark away; the end of this one does.
+            place.enter("b", RUN, of("lines")).end()
+            place.refused("c", of("lines"))
+            large.end()
+            place.enter("c", RUN, of("lines")).end()
+        }
+
+        "the place is held until the journal has the end of the step" {
+            val place = place()
+            val journal = mockk<Journal>()
+            var waited = false
+            every { journal.enter(RUN, "a", any(), any()) } returns Entry.Perform(1)
+            every { journal.finish(RUN, "a", any(), any(), any()) } answers {
+                place.refused("other")
+                waited = true
+                "ok"
+            }
+            val statement = mockk<PreparedStatement>(relaxed = true) { every { executeUpdate() } returns 1 }
+            val connection = mockk<Connection>(relaxed = true) { every { prepareStatement(any()) } returns statement }
+            val locks = mockk<DataSource> { every { this@mockk.connection } returns connection }
+            val step =
+                Step("decide", write = false, evaluates = of("lines")) { StepAnswer.Done(JsonObject(emptyMap())) }
+            val execution =
+                mockk<ExecutionEntity>(relaxed = true) {
+                    every { currentActivityId } returns "a"
+                    every { processBusinessKey } returns "$RUN"
+                    every { processDefinition.key } returns "p"
+                    every { processInstance.superExecution } returns null
+                    every { processInstanceId } returns "i"
+                }
+            Context.setCommandContext(mockk { every { currentJob } returns mockk { every { id } returns "job" } })
+            try {
+                EngineInternals(locks, "replica-0", Duration.ofSeconds(30), Duration.ofSeconds(10)).use {
+                    TtrStep(mockk { every { step(RUN, "p", "a") } returns step }, journal, it, place).execute(execution)
+                }
+            } finally {
+                Context.removeCommandContext()
+            }
+            waited shouldBe true
+            place.enter("other", RUN, of("other")).end()
         }
 
         "the first in the queue is cancelled, or another replica has it: the next one is offered" {

@@ -41,7 +41,9 @@ import org.tatrman.query.v1.ErReadScope
 import org.tatrman.query.v1.QueryServiceGrpcKt
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.worker.v1.ResultBatch
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -122,6 +124,24 @@ class ReadsChannelSpec :
                         hold.getValue("procedure").complete(Unit)
                         calling.await() shouldBe CallOutcome.Returned(0, emptyMap())
                     }
+                }
+            }
+        }
+
+        "nobody can be reached for a read, and a call is still sent and answered" {
+            val gone = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+            GrpcQueryRun("127.0.0.1:${server.port}", 1_000_000).use { query ->
+                GrpcQueryRun("127.0.0.1:$gone", 1_000_000).use { reads ->
+                    val door =
+                        QueryDoor(
+                            query,
+                            mapOf("demo/erp_db" to "r"),
+                            NO_TOKENS,
+                            procedureRoutes = mapOf(PROCEDURE),
+                            reads = reads,
+                        )
+                    shouldThrow<AutomationException> { door.read(read) }
+                    door.call(call) shouldBe CallOutcome.Returned(0, emptyMap())
                 }
             }
         }

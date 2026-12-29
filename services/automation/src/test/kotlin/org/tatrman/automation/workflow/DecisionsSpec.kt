@@ -11,6 +11,7 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
+import java.sql.SQLException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -27,6 +28,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.byLackOfMemory
+import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.RecipeBlock
@@ -76,6 +79,8 @@ class DecisionsSpec :
             now: () -> Long = System::nanoTime,
             most: Long = Long.MAX_VALUE,
             large: Boolean = false,
+            settings: List<String> = DuckDb.CLOSED,
+            sized: (Long) -> Unit = {},
             change: (RecipeBlock) -> RecipeBlock = { it },
         ): Decided {
             val piece = bundle.pieces.getValue(recipe).recipe!!
@@ -84,7 +89,7 @@ class DecisionsSpec :
             val by = key?.mapValues { BoundValue("INTEGER", it.value) }
             val ask =
                 DecisionAsk(recipe, "sha256:f", asked, run, "verdict", bundle.modelFp, by, start, timeout)
-            return Decisions(door, ceiling, keep, most, now).decide(ask, large)
+            return Decisions(door, ceiling, keep, most, now, settings = settings).decide(ask, large, sized)
         }
 
         fun Decided.said() = verdicts.rows.map { "${it.candidate.values.single()} ${it.route}: ${it.because}" }
@@ -343,8 +348,13 @@ class DecisionsSpec :
             val first = 100L * (3 * 5 + 53)
             val second = 100L * (3 * 5 + 109)
 
-            fun over(most: Long) =
-                decide(PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to invoices), "release_payment_block", most = most)
+            val told = mutableListOf<Long>()
+
+            fun over(most: Long): Decided {
+                told.clear()
+                val door = PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to invoices)
+                return decide(door, "release_payment_block", most = most, sized = { told += it })
+            }
             over(first + second).verdicts.rows.size shouldBe 100
             val failed = failure { over(first + second - 1) }
             failed.message shouldBe
@@ -352,6 +362,21 @@ class DecisionsSpec :
                 "1 MB when it was stopped, and 1 MB is the most"
             failed.code shouldBe FailureCode.OWN
             failed.record.text("recipe") shouldBe "release_payment_block"
+            // Also the one that is refused tells its size: it may have been small the last time.
+            told shouldBe listOf(first + second)
+        }
+
+        "a statement that finds no memory is no fault of the recipe" {
+            val full =
+                shouldThrow<SQLException> {
+                    decide(
+                        PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active"))),
+                        "still_blocked",
+                        statement = "SELECT max(t) FROM (SELECT DISTINCT md5(range::VARCHAR) AS t FROM range(3000000))",
+                        settings = listOf("SET memory_limit = '8MB'", "SET temp_directory = ''"),
+                    )
+                }
+            withClue("$full") { full.byLackOfMemory() shouldBe true }
         }
 
         "a decision reads nothing but its parts" {
