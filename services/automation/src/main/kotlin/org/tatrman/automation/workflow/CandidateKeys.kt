@@ -10,6 +10,12 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
+/** Rows that belong to no candidate of a decision. */
+internal class Strays(
+    val otherKey: Int,
+    val noKey: Int,
+)
+
 /** Which rows of a recipe's candidates, or of its decision, are about which candidate. */
 internal object CandidateKeys {
     /** The rows of the candidate [asked] for; all of them when none is. */
@@ -55,6 +61,18 @@ internal object CandidateKeys {
                 }
             },
         )
+    }
+
+    /** How many rows of [table] are about none of [candidates]: those with another key, and those without one. */
+    fun strays(
+        candidates: Table,
+        table: Table,
+        names: List<String>,
+    ): Strays {
+        val known = keysOf(candidates, names).toSet()
+        val others = keysOf(table, names).filter { it !in known }
+        val without = others.count { null in it }
+        return Strays(others.size - without, without)
     }
 
     private fun places(

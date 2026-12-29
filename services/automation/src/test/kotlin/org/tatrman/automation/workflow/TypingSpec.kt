@@ -20,8 +20,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.LlmCallText
 import org.tatrman.automation.bundle.ManifestColumn
@@ -39,6 +41,7 @@ import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.ReadResult
+import org.tatrman.automation.runner.Table
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
@@ -85,7 +88,7 @@ class TypingSpec :
         ) = Decisions(door, 1000, keep, typist = Typist(gateway.client, atOnce, most, 3))
 
         fun StandInGateway.decide(
-            door: PartsDoor,
+            door: Door,
             key: Long? = 1,
             recipe: RecipePiece = compiled,
             timeout: Duration = Duration.ofSeconds(120),
@@ -221,12 +224,65 @@ class TypingSpec :
                 }
                 val decided =
                     gateway.decide(
-                        door(listOf(1L, "both"), listOf(1L, "")),
+                        door(listOf(1L, "both")),
                         recipe = compiled.split(),
                     )
                 val row = decided.verdicts.rows.single()
                 row.because shouldBe "2 remarks, none asks for a change"
                 row.remarks shouldBe listOf(Remark("come", "release_now"), Remark("thanks", "no_request"))
+            }
+        }
+
+        "a blank text is unknown, whether the call answers with one record or with several, and nobody is asked" {
+            for (recipe in listOf(compiled, compiled.split())) {
+                for (blank in listOf(null, "", " \n")) {
+                    StandInGateway().use { gateway ->
+                        gateway.answering = { """{"rows": [{"part": "thanks", "remark_type": "no_request"}]}""" }
+                        val row =
+                            gateway
+                                .decide(door(listOf(1L, blank)), recipe = recipe)
+                                .verdicts.rows
+                                .single()
+                        withClue("'$blank', several records: ${recipe !== compiled}") {
+                            row.route shouldBe "hand_over"
+                            row.remarks shouldBe listOf(Remark(blank, "unknown"))
+                            gateway.asked.shouldBeEmpty()
+                        }
+                    }
+                }
+            }
+        }
+
+        "a text whose key is not the one that was asked for stops the decision, and nobody is asked" {
+            // A source that takes two keys for one gives such a row.
+            for ((stray, counts) in listOf(2L to (1 to 0), null to (0 to 1))) {
+                StandInGateway().use { gateway ->
+                    gateway.answering = { type("release_now") }
+                    val loose = loose(listOf(1L, "come"), listOf(stray, "please wait"))
+                    val e = shouldThrow<NotDecided> { gateway.decide(loose) }
+                    withClue("the key $stray") {
+                        e.message shouldBe
+                            "the recipe $RECIPE asked for the texts of one candidate, and its input remarks gave " +
+                            "${counts.first} rows with another key and ${counts.second} without one"
+                        e.code shouldBe FailureCode.OWN
+                        e.record.strays() shouldBe counts
+                        gateway.asked.shouldBeEmpty()
+                    }
+                }
+            }
+        }
+
+        "a text of no candidate is counted: with no key, with no candidate, and where the read was not narrowed" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { type("release_now") }
+                val texts = door(listOf(1L, "come"), listOf(3L, "wait"), listOf(4L, "wait"), listOf(null, "wait"))
+                val all = gateway.decide(texts, key = null)
+                all.verdicts.rows.map { it.route } shouldBe listOf("release", "release")
+                all.record.strays() shouldBe (2 to 1)
+                val none = gateway.decide(loose(listOf(9L, "wait")), key = 5)
+                none.verdicts.rows.shouldBeEmpty()
+                none.record.strays() shouldBe (1 to 0)
+                gateway.asked shouldHaveSize 1
             }
         }
 
@@ -466,7 +522,7 @@ class TypingSpec :
                 call - "fingerprint" - "asked" shouldBe
                     json(
                         """{"relation": "typing", "call": "order_remark_type", "model": "typing-small", "rows": 3,
-                            "withoutText": 1}""",
+                            "withoutText": 1, "withoutCandidate": 0, "withoutKey": 0}""",
                     )
                 record.calls().single() shouldBe
                     json(
@@ -664,6 +720,28 @@ private val BLOCK = listOf(1L, 10L, "active")
 /** Two orders, each with a block that is still active, and these remarks. */
 private fun door(vararg remarks: List<Any?>) =
     PartsDoor(BLOCKS to listOf(BLOCK, listOf(2L, 20L, "active")), REMARKS to remarks.toList())
+
+/** The same, from a source that gives these remarks whatever key was asked for. */
+private fun loose(vararg remarks: List<Any?>): Door {
+    val door = door(*remarks)
+    return Door { read ->
+        if (read.columns.none { it.name == "remark" }) {
+            door.read(read)
+        } else {
+            ReadResult(Table(read.columns, remarks.toList()), emptySet())
+        }
+    }
+}
+
+/** How many texts belonged to no candidate, and how many had no key. */
+private fun JsonObject.strays(): Pair<Int, Int> {
+    val call =
+        getValue("llmCalls")
+            .jsonArray
+            .single()
+            .jsonObject
+    return listOf("withoutCandidate", "withoutKey").map { call.getValue(it).jsonPrimitive.int }.let { (a, b) -> a to b }
+}
 
 private fun type(item: String) = """{"remark_type": "$item"}"""
 

@@ -48,6 +48,10 @@ internal class TypingAsk(
     val rows: Table,
     /** The columns that name a candidate. */
     private val key: List<String>,
+    /** The rows that are not in [rows]. */
+    val strays: Strays,
+    /** Whether every row had to be about the candidate: then a stray one is a text that the decision would miss. */
+    val whole: Boolean,
 ) {
     private val at = rows.columns.withIndex().associate { (i, c) -> c.name to i }
     private val texts = call.input.params.filter { it.type.substringBefore('(').lowercase() in TEXTS }
@@ -82,7 +86,7 @@ internal class TypingAsk(
         val made = mutableListOf<List<Any?>>()
         val remarks = mutableListOf<Pair<List<Any?>, Remark>>()
         rows.rows.forEachIndexed { i, row ->
-            for (record in prompts[i]?.let { answers.getValue(it).records } ?: unasked()) {
+            for (record in prompts[i]?.let { answers.getValue(it).records } ?: unasked(row)) {
                 made +=
                     call.out.columns.map { column ->
                         if (column.of == KEY) row[at.getValue(column.name)] else record[column.name]?.let(::clean)
@@ -100,12 +104,17 @@ internal class TypingAsk(
         return Typed(call.island, Table(columns, made), remarks)
     }
 
-    private fun unasked(): List<Map<String, String>> =
-        if (call.out.rows) {
-            emptyList()
-        } else {
-            listOf(call.fields.filter { it.of == CLOSED }.associate { it.name to UNKNOWN })
-        }
+    /** The one record of a row that nobody is asked about. Without it a rule about every text would hold for a blank one. */
+    private fun unasked(row: List<Any?>): List<Map<String, String>> {
+        val blank = texts.firstOrNull()?.let { text(row, it.column) }
+        return listOf(
+            buildMap {
+                for (field in call.fields) {
+                    if (field.of == CLOSED) put(field.name, UNKNOWN) else blank?.let { put(field.name, it) }
+                }
+            },
+        )
+    }
 
     private fun text(
         row: List<Any?>,
@@ -185,6 +194,14 @@ class Typist(
         private var questions: List<Question> = emptyList()
 
         suspend fun type(of: List<TypingAsk>): List<Typed> {
+            asks = of
+            of.firstOrNull { it.whole && it.strays.otherKey + it.strays.noKey > 0 }?.let {
+                throw ValueException(
+                    "the recipe $recipe asked for the texts of one candidate, and its input ${it.call.input.island} " +
+                        "gave ${it.strays.otherKey} rows with another key and ${it.strays.noKey} without one",
+                    FailureCode.OWN,
+                )
+            }
             val rows = of.sumOf { it.withText }
             if (rows > maxCalls) {
                 throw ValueException(
@@ -192,7 +209,6 @@ class Typist(
                     FailureCode.OWN,
                 )
             }
-            asks = of
             questions =
                 of.flatMap { ask ->
                     ask.prompts
@@ -218,8 +234,10 @@ class Typist(
                         put("call", ask.call.llmCall.name)
                         put("fingerprint", ask.call.llmCall.fingerprint)
                         put("model", ask.text.model)
-                        put("rows", ask.prompts.size)
-                        put("withoutText", ask.prompts.count { it == null })
+                        put("rows", ask.rows.rows.size)
+                        put("withoutText", ask.rows.rows.size - ask.withText)
+                        put("withoutCandidate", ask.strays.otherKey)
+                        put("withoutKey", ask.strays.noKey)
                         put("asked", JsonArray(questions.filter { it.ask === ask && it.asked }.map(::told)))
                     }
                 },

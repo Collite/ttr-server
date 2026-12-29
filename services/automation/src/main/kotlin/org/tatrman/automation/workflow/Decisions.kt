@@ -260,11 +260,21 @@ class Decisions(
                             is TypingRows.Part -> rows.getValue(from.name)
                             is TypingRows.Combined -> db.query(ask.recipe.statement(from.combine.file), bindings)
                         }
+                    val source =
+                        when (val from = typing.rows) {
+                            is TypingRows.Read -> from.part
+                            is TypingRows.Part -> read.keys.first { it.name == from.name }
+                            is TypingRows.Combined -> null
+                        }
                     TypingAsk(
                         typing.call,
                         ask.recipe.llmTexts.getValue(typing.call.island),
                         CandidateKeys.about(candidates, all, recipe.keyColumns),
                         recipe.keyColumns,
+                        CandidateKeys.strays(candidates, all, recipe.keyColumns),
+                        // The source took each row's key for the one that was asked for. Without its candidate there is
+                        // nothing to decide.
+                        whole = source != null && narrowed(source) && candidates.rows.isNotEmpty(),
                     )
                 }
             val typist = checkNotNull(typist) { "nobody can ask an LLM" }
@@ -371,9 +381,12 @@ class Decisions(
             }
         }
 
+        /** Whether the source gives the rows of one candidate only. */
+        private fun narrowed(part: ManifestPart) = ask.key != null && part.keyed && part.name !in island.combined
+
         private fun scoped(part: ManifestPart): DoorRead {
             val wrapped =
-                if (ask.key == null || !part.keyed || part.name in island.combined) {
+                if (ask.key == null || !narrowed(part)) {
                     CandidateScope.wrap(ask.recipe.statement(part.file), part.columns, null)
                 } else {
                     val missing = ask.key.keys - part.columns.map { it.name }.toSet()
