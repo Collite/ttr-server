@@ -74,7 +74,7 @@ class WorkflowDescriptorSpec :
         "a workflow's deployment names everything that is asked for a run of it, each once, on what is served" {
             val dir = WorkflowBundles.compiled().also { it.recipes() }
             val entry = described(dir).entry("release_blocked_order")
-            entry.keys shouldBe setOf("deployment", "workflow", "asks")
+            entry.keys shouldBe OWN + setOf("deployment", "workflow", "asks")
             entry["workflow"] shouldBe JsonPrimitive("release_blocked_order")
             entry.asks().map { it.line() } shouldContainExactly
                 listOf(
@@ -122,7 +122,7 @@ class WorkflowDescriptorSpec :
             answer.getValue("workflows").jsonArray.map { it.jsonObject["deployment"]!!.jsonPrimitive.content } shouldBe
                 listOf("pick_payment", "release_blocked_order")
             val entry = answer.entry("pick_payment")
-            entry.keys shouldBe setOf("deployment", "recipe", "asks")
+            entry.keys shouldBe OWN + setOf("deployment", "recipe", "asks")
             entry["recipe"] shouldBe JsonPrimitive("release_payment_block")
             entry.asks().map { it.line() } shouldContainExactly
                 listOf(
@@ -216,6 +216,36 @@ class WorkflowDescriptorSpec :
                 "values of_nothing values"
         }
 
+        "a deployment's own properties stand beside what it asks" {
+            val dir = WorkflowBundles.compiled().also { it.recipes() }
+            dir.world {
+                it.replaceFirst(
+                    "    def grant {",
+                    "    def deployment plain { workflow: format_release, run_as: author, dry_run: true, " +
+                        "enabled: false }\n    def deployment theirs { workflow: format_release, " +
+                        "run_as: on_behalf_of, deadline: 90 seconds }\n    def grant {",
+                )
+            }
+            val answer = described(dir)
+
+            fun own(deployment: String) = JsonObject(answer.entry(deployment).filterKeys { it in OWN })
+            own("release_blocked_order") shouldBe
+                json.parseToJsonElement(
+                    """{"runAs": "identity.automation_decider", "user": "gates_writes", "deadline": "PT10M",
+                        "enabled": true, "dryRun": false, "review": {"released": "released_sample"}}""",
+                )
+            own("plain") shouldBe
+                json.parseToJsonElement(
+                    """{"runAs": "author", "user": null, "deadline": "PT2M", "enabled": false, "dryRun": true,
+                        "review": {}}""",
+                )
+            own("theirs") shouldBe
+                json.parseToJsonElement(
+                    """{"runAs": "on_behalf_of", "user": null, "deadline": "PT1M30S", "enabled": true,
+                        "dryRun": false, "review": {}}""",
+                )
+        }
+
         "a disabled deployment is listed too" {
             val dir = WorkflowBundles.compiled().also { it.recipes() }
             dir.world {
@@ -251,3 +281,6 @@ class WorkflowDescriptorSpec :
                 JsonArray(emptyList())
         }
     })
+
+/** What an entry says of the deployment itself. */
+private val OWN = setOf("runAs", "user", "deadline", "enabled", "dryRun", "review")

@@ -69,7 +69,9 @@ class RecipeAdmissionSpec :
         ): Admitted {
             val approvals = ApprovalReader { kind, name, _ -> "$kind $name" !in unapproved }
             val request = RunRequest.parse("""{$of, "key": $key, "requestId": "r"$more}""")
-            return ServedAdmission({ bundle }, performers, approvals, verifier).client(caller).admit(request, null)
+            return ServedAdmission({ bundle }, performers, approvals, verifier) { _, _ -> null }
+                .client(caller)
+                .admit(request, null)
         }
 
         fun refused(block: () -> Unit) =

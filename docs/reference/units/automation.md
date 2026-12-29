@@ -65,7 +65,7 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/health` | Liveness: `{"status":"UP"}`. |
 | GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`. |
 | GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused` (by either switch; without the ledger, by the installation's own). |
-| GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run; `workflows` has what must be approved for [each deployment of a workflow](#what-must-be-approved). `?bundle=<id>` describes a loaded preview bundle. |
+| GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run; `workflows` has what must be approved for [each deployment of a workflow](#what-must-be-approved). `previews` has the caller's own [previews](#a-trial-on-a-preview), and `"previewsIncomplete": true` stands beside it only when the preview authority gave no answer about one of them in time: ask again. `?bundle=<id>` describes a loaded preview bundle. |
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
 | GET | `/automation/programs/{p}/manifest` | The program's recipe `manifest.json`, byte for byte, with an ETag. `?bundle=<id>` reads a preview bundle. |
@@ -84,12 +84,12 @@ require the bearer. `{id}` is a run UUID.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/automation/requests` | Ask for one run of a workflow, or of [a single recipe](#a-single-recipe): `{workflow, key, requestId, callback?, origin?, deployment?, dryRun?}`, with `recipe` in place of `workflow` for a recipe. `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
+| POST | `/automation/requests` | Ask for one run of a workflow, or of [a single recipe](#a-single-recipe): `{workflow, key, requestId, callback?, origin?, deployment?, dryRun?, slot?, bundleId?}`, with `recipe` in place of `workflow` for a recipe. With the `slot` of a preview it is [a trial](#a-trial-on-a-preview). `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
 | GET | `/automation/requests?requestId=<id>` | The same, for this client's run with that id, when you may read it. It starts nothing. `400` when the query does not name exactly one id. |
 | POST | `/automation/requests/{runId}/cancel` | Ask for the run's end: `{runId, status: "running", cancelled: true}`, or the result when the run has ended. See [The cancel](#the-cancel). |
 | POST | `/automation/requests/cancel?requestId=<id>` | The same, for this client's run with that id, when you may cancel it. |
-| GET | `/automation/runs/{runId}/steps/{path}/why?key=<the candidate's key as JSON>` | Why a `decide` gave a candidate the route it has, and no other: see [Why not](#why-not). For a caller with a role in `ops.roles`; everybody else gets the protocol's `403 identity`, also for a run that does not exist. |
+| GET | `/automation/runs/{runId}/steps/{path}/why?key=<the candidate's key as JSON>` | Why a `decide` gave a candidate the route it has, and no other: see [Why not](#why-not). For a caller with a role in `ops.roles`, and for the person of [a trial](#a-trial-on-a-preview) with their token in `X-Ttr-On-Behalf-Of`; everybody else gets the protocol's `403 identity`, also for a run that does not exist. |
 
 **Direct calls**
 
@@ -99,7 +99,7 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/raw/procedure` | Call a procedure that no model names: `{world, connection, procedure, args, outs?, code?, returns?, onError?, idempotency?, requestId}`. Not there with `raw.enabled = false`. |
 
 A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used. The run of a direct call is
-[its caller's alone](#a-direct-call).
+[its caller's alone](#a-direct-call), and [a trial](#a-trial-on-a-preview) is its person's alone.
 
 A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query` or a `procedure` that writes, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
 
@@ -216,8 +216,8 @@ same process. A caller asks for a run and reads one result. The caller's own `re
 harmless:
 
 - An id belongs to the client the token was issued to (`azp`, else `client_id`). Another client's run is `404 request_unknown`.
-- The same id with the same content is the same run. The content is the workflow or the recipe, the key, the deployment, the user and
-  `dryRun: true`; the order of names and the spelling of a number (`1`, `1.0`) do not matter. A word or number that JSON does not have, such as
+- The same id with the same content is the same run. The content is the workflow or the recipe, the key, the deployment, the user,
+  `dryRun: true` and what belongs to [a trial](#a-trial-on-a-preview); the order of names and the spelling of a number (`1`, `1.0`) do not matter. A word or number that JSON does not have, such as
   `TRUE` or `01`, is `400 bad-request`. The callback and the origin are not part of it.
 - The same id with another content is `409 request_id_conflict`. An id is never freed, also not by a failed run: another
   try is a new request with a new id.
@@ -232,20 +232,26 @@ A request is checked in this order, and the first refusal is the answer. A refus
 |---|---|
 | `401 unauthenticated` | the caller's token does not verify, or does not say clearly [whose it is](#identity) |
 | `403 client_unknown` | no `def client` of the served world has the token's client as its `keycloak_client` |
-| `400 bad-request` | the body is no request; `detail.problem` says why. `slot` is refused too, whatever its value: this version does not have it |
+| `400 bad-request` | the body is no request; `detail.problem` says why. So is `bundleId` without the `slot` of a preview |
 | `403 impersonation_not_allowed` | there is a user, and the client has no `may_impersonate: true` |
 | `401 unauthenticated` | the user's token does not verify, or does not say clearly [whose it is](#identity) |
 | `403 user_not_allowed` | the user's token is a service's, the client's own included, not a person's: `detail.reason` is `not_a_person`. Or the user has none of the client's `user_roles`; a client without `user_roles` admits no user |
+| `422 trial_invalid` | the `slot` is a preview's, and there is no `dryRun: true`, or there is a `callback`; `detail.field` says which |
+| `422 user_required` | the `slot` is a preview's, and there is no user |
 | | *A request id the client has used is answered here, from the run it made; nothing below is asked again.* |
+| `404 slot_unknown` | the `slot` names no preview of this user: there is none, or it is somebody else's, and the answer does not say which |
+| `409 change-head-changed`, `503 change-authority-unavailable` | the preview is this user's, and the preview authority names another state of the change than the one that was loaded (refresh the preview), or gives no answer (send the request again) |
+| `409 preview_moved` | the preview serves another bundle than the request's `bundleId`; `detail.bundleId` names the one it serves |
 | `404 workflow_unknown` | the workflow or the recipe is not served, or the client's world has no enabled deployment of it, or several and the request names none. Also when `recipe` has a workflow's name, or `workflow` a recipe's |
 | `501 workflow_not_supported` | this version cannot perform a step of it, or of a workflow it runs; `detail` has the `step` and what it `lacks`. Or it cannot read how one of them declares a value (*What is loaded* below); `detail` has the `workflow` and the `field`. So is a recipe asked for by a key when the type of one of its key columns is not known here; `workflow` is then the recipe |
 | `422 user_required` | the deployment runs `on_behalf_of`, and there is no user |
-| `422 user_not_accepted` | there is a user, and the deployment runs as a named identity without `user: gates_writes` |
+| `422 user_not_accepted` | there is a user, the run is not dry, and the deployment runs as a named identity without `user: gates_writes`. In a dry run the user is passed over |
 | `403 no_grant` | no `def grant` on the workflow, or on the recipe (or `*` of the same), matches the caller with the deployment's `run_as` as its `as` |
-| `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint` |
+| `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint`. In a trial it is not asked of what the preview changed |
 | `422 key_invalid` | the key does not fit the workflow's declared request, or has only some of a recipe's key columns, or another name; `detail.problems` lists why. A decimal with more digits than its declaration allows does not fit (*Decimals* below) |
 | `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port), or the client's `delivery` is `poll` |
 | `503 bundle_not_loaded` | the replica serves no bundle (answered before the client is looked up), or the files of the one it serves are gone; with `Retry-After` |
+| `422 bundle-invalid` | a trial, and the engine refuses a workflow file of the preview; `detail.diagnostics` names it, as the answer of a refresh does |
 
 **Decimals.** A declared decimal can have a `precision` and a `scale` in the manifest. A value with more digits after the point
 than `scale`, or more before it than `precision` less `scale`, is refused and never rounded. The value counts, not how it is
@@ -253,8 +259,8 @@ written: `12.500` and `1.25e1` fit a scale of 2. A decimal without the two takes
 
 **The user.** A client that may impersonate sends the user's own token in `X-Ttr-On-Behalf-Of`. It is verified as the
 caller's is, and it must be a person's: the token of a service account is refused. The run keeps the user's name and
-roles, never a token. A deployment that runs as its `caller` or as its `author` has no part for a user: the token is still
-checked and the user still belongs to the request's content, but the run does not use the user and keeps nothing of them.
+roles, never a token. A deployment that runs as its `caller` or as its `author` has no part for a user, nor has a dry run
+under a named identity without `user: gates_writes`: the token is still checked and the user still belongs to the request's content, but the run does not use the user and keeps nothing of them.
 
 **The grant.** A client is granted through a role of its service account. The `as` of a grant is `identity.<name>`, `author`,
 `caller` or `on_behalf_of`, and it opens the deployments whose `run_as` is the same, for an identity the same name, and no
@@ -418,6 +424,12 @@ bundle and disabled ones too, and in `asks` everything a request for it is check
 {
   "deployment": "release_blocked_order",
   "workflow": "release_blocked_order",
+  "runAs": "identity.automation_decider",
+  "user": "gates_writes",
+  "deadline": "PT10M",
+  "enabled": true,
+  "dryRun": false,
+  "review": {"released": "released_sample"},
   "asks": [
     {"objectKind": "workflow", "object": "release_blocked_order", "kind": "workflow", "fingerprint": "sha256:5c1e…"},
     {"objectKind": "workflow", "object": "release_blocked_order", "kind": "values", "fingerprint": "sha256:90ab…"},
@@ -427,7 +439,9 @@ bundle and disabled ones too, and in `asks` everything a request for it is check
 }
 ```
 
-A deployment of a single recipe has `recipe` in place of `workflow`. `"served": false` says that
+A deployment of a single recipe has `recipe` in place of `workflow`. The fields before `asks` are the deployment's own
+properties: `user` is `gates_writes` or null, `deadline` is the service's default where the deployment names none, and
+`review` has by route the name of the parameter that says how many are reviewed. `"served": false` says that
 the bundle does not serve this piece as its user names it. If the workflow or the recipe of the deployment is not there at
 all, its entry has no `fingerprint`. The array does not say what is approved already.
 
@@ -639,9 +653,9 @@ is read and cancelled at `/automation/requests/{runId}`, and its result has `cal
 reads and cancels it, by the run id or by the request id. To everybody else, also to another person of the same client, it is
 `404 request_unknown`, like an id that nobody has used. An operator reads its [protocol](#the-protocol-of-a-workflow-run), as of every run.
 
-The principal is a name: a person's user name in the realm, or the client id of a client's own token. So a person whose user name is the
-id of the client they sign in through counts as that client. And a person who is renamed in the realm no longer finds the runs of the
-former name; whoever has that name next does. A grant goes by the name too.
+The principal is a name: a person's user name in the realm, or the client id of a client's own token. So the realm must not give
+a person the id of a client as their user name, and must not let people choose their own user names. And a person who is renamed in the
+realm no longer finds the runs of the former name; whoever has that name next does. A grant goes by the name too.
 
 **The request id** is one per client over these routes and `/automation/requests`. The same id with the same content is the same run, and
 nothing is sent again. Another content, another route or another person is `409 request_id_conflict`. The content of a raw call is
@@ -824,6 +838,36 @@ does not open a recipe, nor the other way.
 - **The result** has `recipe` in place of `workflow`, and no `returned`: what the recipe decided is in `decisions` and `refused`. Its
   verdicts are not staged, so `staging.maxOutputBytes` is no limit for them.
 
+### A trial on a preview
+
+A person can try a workflow or a recipe of [their own preview](#who-refreshes-what) on live data before anybody approves it:
+
+```json
+{"recipe": "still_blocked", "requestId": "8c01", "key": {"block_id": 1}, "slot": "model/pricing/12", "dryRun": true}
+```
+
+`slot` is the branch of the preview; `main`, or no `slot`, is what is served. The client sends the person's own token in
+`X-Ttr-On-Behalf-Of`.
+
+- **It is a dry run without a callback.** Reads are made and decisions are taken; no write is sent, and its effect is `skipped`.
+- **What is decided is the preview's; who may ask, and as whom the run reads, is the served bundle's.** The client, the grant, the
+  deployment with its `run_as` and its deadline, and the identity all come from there, whatever the preview says of them. A
+  workflow or a recipe without an enabled deployment in the served bundle cannot be tried: `404 workflow_unknown`.
+- **No approval is asked of a piece the preview changed or added.** A piece that is as it is served needs its approval as in every
+  run, and so does the deployment.
+- **The run stays with the bundle the preview had.** A later refresh of the preview does not change it. A caller that wants to try
+  exactly what it looked at sends that bundle's id as `bundleId`, and gets `409 preview_moved` when the preview has another one.
+- **The result** has two more fields, `slot` and `bundleId`.
+- **Only that person reads it.** The result, by run id or by request id, the cancel and [why not](#why-not) are answered to the client that
+  asked, with the person's own token in `X-Ttr-On-Behalf-Of` again. Without it, or with somebody else's, the answer is the `404` of
+  a request nobody made; with a token that no longer verifies it is `401`, for a run that is not there too. For a run that is no
+  trial the header is not looked at. An operator reads the protocol and `why` as of every run.
+- **The request id** also belongs to the person: the same id from somebody else of the client is `409 request_id_conflict`.
+  `slot` and `bundleId` are part of its content too.
+
+**Before going back to a version without trials**, let the trials that are under way end, and withdraw the stored trials: such a version
+does not know them.
+
 ### Why not
 
 `GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as is a `/` in the path) answers for the candidate that a `decide` with a key decided about,
@@ -845,6 +889,8 @@ decision that was made, and not one on the data of today.
 
 | Status, code | When |
 |---|---|
+| `403 identity` | the caller has no role in `ops.roles` and sends no token of a person, whatever the run |
+| `404 request_unknown` | a person's token was sent, and the run is no [trial](#a-trial-on-a-preview) of theirs by this client, or there is none |
 | `400 bad-request` | `key` is missing or is no JSON object |
 | `404 step_unknown` | the run has no decision at this path |
 | `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |
@@ -863,7 +909,7 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
 
 | Section | What it has |
 |---|---|
-| `request` | what was asked: the client, the request id, the workflow and the key (of a direct call `call` with its `args`, or `raw` with the body, in their place); the deployment, the origin and the callback where the request has them; the user who takes part in the run. `dryRun` is in `admission` |
+| `request` | what was asked: the client, the request id, the workflow and the key (of a direct call `call` with its `args`, or `raw` with the body, in their place); the deployment, the origin and the callback where the request has them; the user who takes part in the run; of a trial the `slot`, the `bundleId` if it was sent, and the user whose trial it is. `dryRun` is in `admission` |
 | `admission` | who was let in, by which grant, and to which settings |
 | `cancel` | who asked for the cancel of the running run, and when |
 | `pins` | what the run is performed from |

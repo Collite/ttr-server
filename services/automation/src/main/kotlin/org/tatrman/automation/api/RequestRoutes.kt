@@ -34,11 +34,7 @@ fun Route.requestRoutes(
         val caller = call.caller()
         // Read by the runs: who asks is looked at before what is asked.
         val body = call.receiveText()
-        val user =
-            call.request.headers
-                .getAll(ON_BEHALF_OF)
-                ?.joinToString(",")
-        val run = withContext(Dispatchers.IO) { runs.request(caller, body, user) }
+        val run = withContext(Dispatchers.IO) { runs.request(caller, body, call.onBehalfOf()) }
         call.response.header(HttpHeaders.Location, "/automation/requests/${run.id}")
         call.respondRun(if (run.sealed) HttpStatusCode.OK else HttpStatusCode.Accepted, run)
     }.refusedWhilePaused(paused)
@@ -47,6 +43,12 @@ fun Route.requestRoutes(
     post("/automation/requests/{runId}/cancel") { call.respondFound(runs::cancel, call.runId()) }
     post("/automation/requests/cancel") { call.respondFound(runs::cancel, call.requestId()) }
 }
+
+/** Two of them are no token. */
+internal fun RoutingCall.onBehalfOf(): String? =
+    request.headers
+        .getAll(ON_BEHALF_OF)
+        ?.joinToString(",")
 
 private fun RoutingCall.runId() = RunRef.ByRun(parameters["runId"].orEmpty())
 
@@ -59,12 +61,12 @@ private fun RoutingCall.requestId(): RunRef? =
         ?.let(RunRef::ByRequest)
 
 private suspend fun RoutingCall.respondFound(
-    ask: (Caller, RunRef) -> RunView,
+    ask: (Caller, RunRef, String?) -> RunView,
     ref: RunRef?,
 ) {
     val caller = caller()
     if (ref == null) throw AutomationException(ErrorCode.BAD_REQUEST, "the query must name one requestId")
-    respondRun(HttpStatusCode.OK, withContext(Dispatchers.IO) { ask(caller, ref) })
+    respondRun(HttpStatusCode.OK, withContext(Dispatchers.IO) { ask(caller, ref, onBehalfOf()) })
 }
 
 /** As text: the JSON plugin would pass the numbers of the request's key through Double. */

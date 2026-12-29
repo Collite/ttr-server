@@ -23,7 +23,6 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
-import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
@@ -100,7 +99,7 @@ class AdmissionSpec :
             name: String = "r0",
             performers: Performers = BundleReplica.answering(),
         ) = BundleReplica(name, { WorkflowBundles.checkout(dir) }, performers) { bundles ->
-            ServedAdmission({ bundles.served }, performers, LedgerBundles(), verifier)
+            ServedAdmission({ bundles.served }, performers, LedgerBundles(), verifier, bundles::previewAt)
         }
 
         suspend fun BundleReplica.api(block: suspend ApplicationTestBuilder.() -> Unit) =
@@ -215,7 +214,7 @@ class AdmissionSpec :
                     "a named identity that takes no user",
                     422,
                     "user_not_accepted",
-                    Ask(chat, user = maya),
+                    Ask(chat, user = maya, workflow = "trailing_names", key = ORDER, more = PLAIN_NAMES),
                     "chat",
                 ),
                 Refused(
@@ -361,7 +360,12 @@ class AdmissionSpec :
             "workflow_not_supported before user_not_accepted" to
                 Ask(chat, user = maya, workflow = "release_order", key = badKey),
             "user_not_accepted before no_grant" to
-                Ask(realm.service("chat", listOf("hartland-sales")), user = maya),
+                Ask(
+                    realm.service("chat", listOf("hartland-sales")),
+                    user = maya,
+                    workflow = "trailing_names",
+                    more = PLAIN_NAMES,
+                ),
             "user_required before no_grant" to
                 plain.copy(token = noRole, workflow = "trailing_names", more = FOR_USER),
             "no_grant before not_approved" to plain.copy(token = noRole, workflow = "answer_only", key = badKey),
@@ -695,7 +699,9 @@ class AdmissionSpec :
                 val authored = ask(plain.copy(workflow = "answer_only", key = TEXTS, id = "r-2")).json().text("runId")
                 row(authored).slice(2..4) shouldBe listOf("answer_author", "author", "owner")
 
-                ask(Ask(chat, user = maya, id = "r-3")).code() shouldBe "user_not_accepted"
+                val refused =
+                    Ask(chat, user = maya, workflow = "trailing_names", key = ORDER, id = "r-3", more = PLAIN_NAMES)
+                ask(refused).code() shouldBe "user_not_accepted"
                 val stored =
                     listOf("runs", "run_protocol", "admission_refusals", "effects").flatMap { table ->
                         r.rig.rows("SELECT row_to_json(t)::text FROM automation.$table t") { it.getString(1) }
@@ -1048,12 +1054,30 @@ class AdmissionSpec :
             }
         }
 
-        "the fields that are not built are refused, never passed over" {
+        "a request on main is the same with its slot and without it, and names no bundle" {
             served { r ->
-                val answer = ask(plain.copy(more = """, "slot": "main""""))
+                val run = ask(plain).json().text("runId")
+                ask(plain.copy(more = """, "slot": "main"""")).json().text("runId") shouldBe run
+                val answer = ask(plain.copy(id = "r-2", more = """, "slot": "main", "bundleId": "b""""))
                 answer.status.value to answer.code() shouldBe (400 to "bad-request")
-                answer.detail().text("problem") shouldContain "is not taken by this version"
-                r.nothingStarted()
+                r.rig.rows("SELECT slot FROM automation.runs") { it.getString(1) } shouldBe listOf(null)
+            }
+        }
+
+        "a dry run on main ignores a user its named identity does not take, and has its callback" {
+            served { r ->
+                val names = Ask(chat, user = maya, workflow = "format_release")
+                val run = ask(names).json().text("runId")
+                r.rig.rows("SELECT dry_run::text, user_principal FROM automation.runs WHERE id = ?::uuid", run) {
+                    it.getString(1) to it.getString(2)
+                } shouldBe listOf("true" to null)
+
+                val address = "https://process-engine.hartland.example/engine-rest"
+                val called = plain.copy(id = "r-2", more = callback(address) + """, "dryRun": true""")
+                val other = ask(called).json().text("runId")
+                r.rig.rows("SELECT dry_run::text, callback_address FROM automation.runs WHERE id = ?::uuid", other) {
+                    it.getString(1) to it.getString(2)
+                } shouldBe listOf("true" to address)
             }
         }
 

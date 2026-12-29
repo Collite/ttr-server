@@ -332,13 +332,14 @@ fun Application.module(
     }
     workflowEngine.start()
     val served = { bundles.served }
-    val admission = admissionOf(ServedAdmission(served, performers, ledgerBundles, callers))
+    val admission = admissionOf(ServedAdmission(served, performers, ledgerBundles, callers, bundles::previewAt))
     val workflowRuns =
         WorkflowRuns(
             admission,
             workflowEngine,
             db.getDataSource(),
             automation.workflow.defaultDeadline,
+            callers,
             automation.version,
         )
     val directCalls =
@@ -405,6 +406,7 @@ fun Application.module(
                 WhyNot(db.getDataSource(), bundles::bundle, decisions, automation.workflow.longestStep),
                 ProtocolRecorder(ledger),
                 automation.ops.roles,
+                callers,
             )
             devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
             queryRoutes(queryStep, served, ledger, pause::holds)
@@ -422,6 +424,7 @@ fun Application.module(
                     metadata = MetadataHandshake(metadataStatus, automation.bundleGit.metadataSource),
                     paused = pause::holds,
                     refreshRoles = automation.auth.refreshRoles,
+                    defaultDeadline = automation.workflow.defaultDeadline,
                     deploymentDefinitions =
                         automation.engine.url?.let {
                             DeploymentDefinitions(

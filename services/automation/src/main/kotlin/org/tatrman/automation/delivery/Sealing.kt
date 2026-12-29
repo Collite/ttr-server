@@ -248,7 +248,8 @@ class Sealing(
             }
         return c
             .query(
-                "SELECT request_id, workflow, key::text, dry_run, started_at, clock_timestamp(), recipe, kind " +
+                "SELECT request_id, workflow, key::text, dry_run, started_at, clock_timestamp(), recipe, kind, " +
+                    "slot, bundle_id " +
                     "FROM automation.runs WHERE id = ?",
                 run,
             ) { row ->
@@ -266,6 +267,11 @@ class Sealing(
                     put("key", Json.parseToJsonElement(row.getString(3)))
                     put("status", status)
                     put("dryRun", row.getBoolean(4))
+                    // Which commit of the preview was tried; a run of what is served has neither.
+                    row.getString(9)?.let {
+                        put("slot", it)
+                        put("bundleId", row.getString(10))
+                    }
                     put("startedAt", instant(row.getObject(5, OffsetDateTime::class.java)))
                     put("sealedAt", instant(row.getObject(6, OffsetDateTime::class.java)))
                     // Nothing else has a `return`.

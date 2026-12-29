@@ -209,8 +209,8 @@ class FollowSpec :
             val first = a.refresh(branch, owner).bundle
 
             b.previewFor(first.id, owner).id shouldBe first.id
-            b.visiblePreviews(owner).map { it.bundle.id } shouldBe listOf(first.id)
-            b.visiblePreviews(other) shouldBe emptyList()
+            b.visiblePreviews(owner).previews.map { it.bundle.id } shouldBe listOf(first.id)
+            b.visiblePreviews(other).previews shouldBe emptyList()
             shouldThrow<AutomationException> { b.previewFor(first.id, other) }.code shouldBe ErrorCode.BUNDLE_UNKNOWN
             shouldThrow<AutomationException> { b.refresh("model/maya/2", owner) }.code shouldBe ErrorCode.PREVIEWS_FULL
 
@@ -227,7 +227,7 @@ class FollowSpec :
 
             now = now.plus(Duration.ofHours(24))
             a.evictIdlePreviews()
-            b.visiblePreviews(owner) shouldBe emptyList()
+            b.visiblePreviews(owner).previews shouldBe emptyList()
             b.previews() shouldBe emptyList()
         }
     })

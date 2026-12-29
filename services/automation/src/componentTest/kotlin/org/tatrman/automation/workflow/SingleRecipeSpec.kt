@@ -97,7 +97,13 @@ class SingleRecipeSpec :
             val performers =
                 Holding(ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide), held)
             return BundleReplica(name, { WorkflowBundles.checkout(dir) }, performers) { bundles ->
-                ServedAdmission({ bundles.served }, performers, ApprovalReader { _, _, _ -> true }, verifier)
+                ServedAdmission(
+                    { bundles.served },
+                    performers,
+                    ApprovalReader { _, _, _ -> true },
+                    verifier,
+                    bundles::previewAt,
+                )
             }
         }
 
@@ -343,7 +349,11 @@ class SingleRecipeSpec :
                     }
                     val protocol = ProtocolRecorder(Ledger(Duration.ofMinutes(30), clock, window))
                     val why = WhyNot(rig.db, bundles::bundle, decisions(door), Duration.ofSeconds(20))
-                    routing { authenticate(AUTOMATION_AUTH) { whyRoutes(why, protocol, setOf("hartland-ops")) } }
+                    routing {
+                        authenticate(
+                            AUTOMATION_AUTH,
+                        ) { whyRoutes(why, protocol, setOf("hartland-ops"), verifier) }
+                    }
                 }
                 val got =
                     client.get("/automation/runs/$run/steps/${path.encodeURLPathPart()}/why") {

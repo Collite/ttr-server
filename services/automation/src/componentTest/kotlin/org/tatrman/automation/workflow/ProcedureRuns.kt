@@ -117,7 +117,7 @@ class ProcedureRuns : AutoCloseable {
             )
         this.performers = performers
         BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers) { bundles ->
-            ServedAdmission({ bundles.served }, performers, LedgerBundles(), verifier)
+            ServedAdmission({ bundles.served }, performers, LedgerBundles(), verifier, bundles::previewAt)
         }.use {
             it.refresh()
             it.approveWrites()
