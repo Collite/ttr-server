@@ -6,6 +6,9 @@ import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import org.tatrman.plan.v1.ObjectRef
@@ -23,6 +26,7 @@ import org.tatrman.query.client.TranslatorDetectClient
 import org.tatrman.query.client.TranslatorTranslateClient
 import org.tatrman.query.client.ValidatorClient
 import org.tatrman.query.retry.RetryPolicy
+import org.tatrman.query.v1.ErReadScope
 import org.tatrman.query.v1.RunRequest
 import org.tatrman.translate.v1.DetectSchemaResponse
 import org.tatrman.translate.v1.Language
@@ -223,6 +227,34 @@ class MessageSizeRefusalSpec :
                         Asked(place.schema, place.failing, failure).compile(place.request) shouldBe own
                         Asked(place.schema, place.failing, failure).run(place.request) shouldBe own
                     }
+                }
+            }
+        }
+
+        /** What Run and Compile say of a question with a read scope when the look at its reads ends with [failure]. */
+        suspend fun unread(failure: Throwable): List<Pair<String, String>> {
+            val scoped = sql.toBuilder().setAllowedErReads(ErReadScope.getDefaultInstance()).build()
+            val asked = Asked(SchemaCode.ER, "nobody" to 1, failure)
+            mockkObject(ErReads)
+            try {
+                every { ErReads.inspect(any()) } throws failure
+                return listOf(asked.run(scoped), asked.compile(scoped))
+            } finally {
+                unmockkObject(ErReads)
+            }
+        }
+
+        "a lack of memory while query looks at what a question reads does not say that it reads too much" {
+            for (failure in listOf(memory, IllegalStateException("cannot be read", memory))) {
+                val own = "query_unavailable" to "the query service ran out of memory"
+                withClue("$failure") { unread(failure) shouldBe listOf(own, own) }
+            }
+        }
+
+        "reads that cannot be looked at for any other reason are refused" {
+            for (failure in listOf(IllegalStateException("a plan it does not know"), StackOverflowError())) {
+                withClue("$failure") {
+                    unread(failure).map { it.first } shouldBe listOf("out-of-scope-read", "out-of-scope-read")
                 }
             }
         }

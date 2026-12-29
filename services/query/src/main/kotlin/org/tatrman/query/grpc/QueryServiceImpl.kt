@@ -16,6 +16,7 @@ import org.tatrman.plan.v1.QualifiedName
 import org.tatrman.plan.v1.Warning
 import org.tatrman.query.v1.CacheStatus
 import org.tatrman.query.v1.CompileResponse
+import org.tatrman.query.v1.ErReadScope
 import org.tatrman.query.v1.GetStatusRequest
 import org.tatrman.query.v1.GetStatusResponse
 import org.tatrman.query.v1.QueryServiceGrpcKt
@@ -362,7 +363,7 @@ class QueryServiceImpl(
                     if (effectiveSchemaLabel ==
                         SCHEMA_ER
                     ) {
-                        runCatching { ErReads.inspect(erPlan) }.getOrNull()
+                        readsOf(erPlan)
                     } else {
                         null
                     }
@@ -750,6 +751,15 @@ class QueryServiceImpl(
             errorBatch("query_failed", t.message ?: otherwise, context)
         }
 
+    /** Null when the reads of [plan] cannot be told. A lack of memory says nothing of the plan, and is no answer here. */
+    private fun readsOf(plan: PlanNode): ErReadScope? =
+        try {
+            ErReads.inspect(plan)
+        } catch (t: Throwable) {
+            if (t.isLackOfMemory()) throw t
+            null
+        }
+
     /** Also when a library gave an exception of its own for it. */
     private fun Throwable.isLackOfMemory(): Boolean {
         // Causes can form a ring: none is looked at twice.
@@ -895,7 +905,7 @@ class QueryServiceImpl(
                             )
                         }
                 if (erValidated.refused()) return erValidated.refusalResponse(context, resolution.detectionMessages)
-                val erReads = runCatching { ErReads.inspect(erValidated.plan) }.getOrNull()
+                val erReads = readsOf(erValidated.plan)
                 if (request.hasAllowedErReads() &&
                     (erReads == null || !request.allowedErReads.objectsList.containsAll(erReads.objectsList))
                 ) {
