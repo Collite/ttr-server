@@ -297,8 +297,8 @@ the late answer says that the write was done.
 <a id="when-memory-runs-out"></a>
 **When memory runs out in a step.** The step fails at once and is not entered again, now or after a restart: the next entry would need
 as much. The message is `the service ran out of memory while it performed the step`, and the run ends by that step. A write that was
-sent and not answered is `done_not_confirmed`; one that never left has no entry in `effects`. A run that was cancelled or sealed in the
-meantime keeps its own end. When there is not even the memory to write this down, the step is entered again when its lock has
+sent and not answered is `done_not_confirmed`; one that never left has no entry in `effects`. A step that already had its end, and a run
+that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again when its lock has
 run out.
 
 The service's own periodic work goes on after any error: the renewal of locks, the upkeep, the poll of the repository and the
@@ -766,6 +766,8 @@ changes its type. Drop or rename the table then.
 - **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
   is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
   refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
+- **When memory runs out while the rows are being written**, [the step fails](#when-memory-runs-out) and the protocol says nothing of
+  the table: the rows may be there, as a copy of a decision that the journal does not have.
 - **The table is a copy of the journal.** The run's result and `automation.ops` say whether a decision of a run stands. The rows are
   written before the step ends, so a run that was sealed in between, or whose step failed after it, can have rows of a decision that its
   result does not have. Nothing takes them back; when the step is entered again, its new rows replace them.

@@ -75,18 +75,20 @@ internal class TtrStep(
             is Entry.Answered -> entry
             is Entry.Perform -> {
                 var sends: Journal.EntrySends? = null
+                var came = false
                 try {
                     val call =
                         StepCall(run, path, entry.attempt) { key ->
                             journal.sends(run, path, step, key).also { sends = it }
                         }
                     val answer = step.perform(call)
+                    came = true
                     val outcome = journal.finish(run, path, step, entry.attempt, answer)
                     outcome?.let { Entry.Answered(it, (answer as? StepAnswer.Done)?.output) }
                 } catch (e: OutOfMemoryError) {
-                    outOfMemory(run, path, step, entry.attempt, sends, e)
+                    outOfMemory(run, path, step, entry.attempt, sends, came, e)
                 } catch (e: Exception) {
-                    if (e.byLackOfMemory()) return outOfMemory(run, path, step, entry.attempt, sends, e)
+                    if (e.byLackOfMemory()) return outOfMemory(run, path, step, entry.attempt, sends, came, e)
                     val lost = lost(step, entry.attempt, sends)
                     runCatching { journal.broke(run, path, e, lost) }.exceptionOrNull()?.let(e::addSuppressed)
                     throw e
@@ -102,8 +104,8 @@ internal class TtrStep(
     ): Int? = if (step.counted) sends?.open else attempt
 
     /**
-     * The step has failed, and the engine does not enter it again. When there is no memory for that either, [error] goes to
-     * the engine as any other does.
+     * The step has failed, or keeps the end that it has already, and the engine does not enter it again. When there is no
+     * memory for that either, [error] goes to the engine as any other does. [came]: the entry had its answer.
      */
     private fun outOfMemory(
         run: UUID,
@@ -111,17 +113,20 @@ internal class TtrStep(
         step: Step,
         attempt: Int,
         sends: Journal.EntrySends?,
+        came: Boolean,
         error: Throwable,
     ): Entry.Answered? {
-        val outcome =
+        val answered =
             try {
-                journal.outOfMemory(run, path, step, attempt, sends?.last ?: attempt, lost(step, attempt, sends))
+                val own = sends?.last ?: attempt
+                journal.outOfMemory(run, path, step, attempt, own, lost(step, attempt, sends), came)
             } catch (e: Throwable) {
                 error.addSuppressed(e)
                 throw error
             }
-        log.error("run {}: the memory ran out in the step {}, which has failed", run, path, error)
-        return outcome?.let { Entry.Answered(it) }
+        val end = answered?.outcome ?: "left to another entry"
+        log.error("run {}: the memory ran out in the step {}, whose outcome is {}", run, path, end, error)
+        return answered
     }
 
     private companion object {

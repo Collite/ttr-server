@@ -139,7 +139,8 @@ internal data class Row(
 
     /**
      * The answer of an entry that ended without one because the memory ran out: the step fails, and is not entered again.
-     * [own] is the number of the entry's last send. What was sent and not answered may have run.
+     * [own] is the number of the entry's last send. What was sent and not answered may have run. What became of the entry's
+     * own sends is in the row by now, so one that nobody spoke of ended with another process.
      */
     fun outOfMemory(
         write: Boolean,
@@ -147,9 +148,8 @@ internal data class Row(
     ): StepAnswer {
         val failed = StepAnswer.Failed(FailureTexts.OUT_OF_MEMORY, FailureCode.OWN)
         if (!write) return failed
-        return unconfirmed(KnownSends.NO_ANSWER)
-            ?.let { StepAnswer.Wrote(Journal.NOT_CONFIRMED, it, failure = failed, own = own) }
-            ?: StepAnswer.NotSent(failed.message, failed.code, own = own)
+        if (lost == null) return StepAnswer.NotSent(failed.message, failed.code, own = own)
+        return StepAnswer.Wrote(Journal.NOT_CONFIRMED, Journal.why(whyUnconfirmed), failure = failed, own = own)
     }
 
     private companion object {

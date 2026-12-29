@@ -7,8 +7,11 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.journal.Entry
+import org.tatrman.automation.journal.Journal
 import org.tatrman.automation.workflow.WorkflowRig.Companion.rig
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
@@ -93,6 +96,61 @@ class StepsOutOfMemorySpec :
                 it.rows("SELECT effect_detail::text FROM automation.effects") { r -> r.getString(1) } shouldBe
                     listOf(null)
                 calls.size shouldBe 1
+            }
+        }
+
+        "a send whose process ended says restart, also when the memory runs out in the next entry" {
+            val write =
+                Step("call", write = true, retryable = true, operation = "demo.orders.release", counted = true) {
+                    noMemory()
+                }
+            rig(StandIns(mapOf("a" to write)), start = false) {
+                it.engine.deploy(it.workflows.all().single())
+                val run = it.request("r")
+                it.execute(
+                    "INSERT INTO automation.effects " +
+                        "(run_id, step_path, kind, write, retryable, state, attempt, replica) " +
+                        "VALUES (?, 'a', 'call', true, true, 'started', 1, 'gone')",
+                    run,
+                )
+                it.engine.start()
+                val result = it.sealed(run)
+                result.failedOf("a")
+                val effect =
+                    result
+                        .getValue("effects")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                effect.text("effect") shouldBe "done_not_confirmed"
+                effect.text("why") shouldBe "restart"
+            }
+        }
+
+        "a step that already has its end is answered with it; what another entry met is noted beside it" {
+            val output = JsonObject(mapOf("branch" to JsonPrimitive("else")))
+            for (write in listOf(false, true)) {
+                val step = Step("call", write, operation = "demo.orders.release") { StepAnswer.Done(output) }
+                rig(StandIns(mapOf("a" to step)), start = false) {
+                    it.engine.deploy(it.workflows.all().single())
+                    val run = it.request("r")
+                    val journal = Journal(it.db, "replica-0", it.pause)
+                    journal.enter(run, "a", step, "i") shouldBe Entry.Perform(1)
+                    journal.finish(run, "a", step, 1, StepAnswer.Done(output)) shouldBe "ok"
+                    val before = it.journal(run)
+                    val entries = it.protocol(run).size
+                    // It had its answer, so the end is its own.
+                    journal.outOfMemory(run, "a", step, 1, 1, 1, came = true) shouldBe Entry.Answered("ok", output)
+                    it.protocol(run).size shouldBe entries
+                    // It had none: another entry has ended the step.
+                    journal.outOfMemory(run, "a", step, 1, 1, 1, came = false) shouldBe Entry.Answered("ok", output)
+                    val noted =
+                        it.protocol(run).drop(entries).map { entry ->
+                            entry.text("what") to entry.text("effect")
+                        }
+                    noted shouldBe if (write) listOf("other_entry" to "done_not_confirmed") else emptyList()
+                    it.journal(run) shouldBe before
+                }
             }
         }
 
