@@ -304,8 +304,8 @@ the late answer says that the write was done.
 **When memory runs out in a step.** The step fails at once and is not entered again, now or after a restart: the next entry would need
 as much. The message is `the service ran out of memory while it performed the step`, and the run ends by that step. A write that was
 sent and not answered is `done_not_confirmed`; one that never left has no entry in `effects`. A step that already had its end, and a run
-that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again when its lock has
-run out.
+that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again
+when its lock has run out. In rare cases the database's own driver ends the process instead; the runs go on after its restart.
 
 The service's own periodic work goes on after any error: the renewal of locks, the look for due deadlines, the upkeep, the poll of
 the repository and the eviction of previews report a failed pass, and the next one comes. The engine's one thread that takes up jobs
@@ -1225,7 +1225,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
-| `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `8388608` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
+| `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
 | `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `70` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `AUTOMATION_LLM_GATEWAY_URL` (`llm.gatewayUrl`) | unset | The LLM gateway that [recipes ask](#what-an-llm-is-asked). Unset: a workflow or a recipe that asks an LLM is refused. With it the next two are required, or the service does not start. |
 | `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |

@@ -287,7 +287,7 @@ data class WorkflowConfig(
     /** How long the database may leave a statement without an answer before its connection is given up as dead. */
     val databaseSilence: Duration = longestStep.plusSeconds(30),
     /** A decision whose parts hold at most so many bytes together in the heap is small, and is made beside any other. */
-    val smallBytes: Long = 8L shl 20,
+    val smallBytes: Long = 2L shl 20,
     /** What the parts of one decision may hold in the heap, in percent of the largest heap. More fails the step. */
     val maxHeldShare: Int = 70,
 ) {

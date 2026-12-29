@@ -712,7 +712,7 @@ spec:
             - name: AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES
               value: "33554432"
             - name: AUTOMATION_DECIDE_SMALL_BYTES
-              value: "8388608"
+              value: "2097152"
             - name: AUTOMATION_DECIDE_MAX_HELD_SHARE
               value: "70"
             - name: AUTOMATION_AUTH_JWKS_URL

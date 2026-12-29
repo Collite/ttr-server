@@ -99,7 +99,7 @@ grpc:
 # other; of the larger ones one at a time in each replica. `maxHeldShare`: what the parts of one may hold in the heap, in percent
 # of the largest heap; more fails the step. A higher share needs a larger heap, or the memory runs out before it is reached.
 decide:
-  smallBytes: 8388608
+  smallBytes: 2097152
   maxHeldShare: 70
 
 # Bearer verification (§7, LR-14): RS256 against the realm's JWKS; `iss` must equal `issuer`; `aud`
