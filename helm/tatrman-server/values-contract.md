@@ -239,6 +239,10 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | `automation.door.procedureRoutes` | string | `""` | `<model world>/<connection>=<Query world>/<connection id>` entries, comma-separated: where a workflow's procedure calls and the direct calls go. A call without an entry is not made. |
 | `automation.grpc.maxMessageSizeBytes` | int | `33554432` | The largest message, in bytes, that the service takes from `query` and sends to it. `query`, `dispatch` and the workers have the same limit under `grpc.max-message-size-bytes`: raise it in all of them or in none. |
 | `automation.raw.enabled` | bool | `true` | `false` takes the route `POST /automation/raw/procedure` away. Its callers need the role `raw-write` of the client `auth.audience`. |
+| `automation.llm.gatewayUrl` | string | `""` | The LLM gateway that a recipe's LLM calls go to. Empty: a workflow or recipe that asks an LLM is refused when it is asked for. With an address the next two are required, or the render refuses. |
+| `automation.llm.gatewayKeySecret.{name,key}` · `.costCenter` | string | `""` / `key` · `""` | The gateway's key by **Secret ref**, and the cost centre the calls are booked on, which begins with the prefix of the key's team. |
+| `automation.llm.completionsPath` | string | `/v1/chat/completions` | The path of the gateway's chat completions. |
+| `automation.llm.callsAtOnce` · `.maxCallsPerStep` | int | `4` · `500` | The LLM calls under way together for one step, and the most rows one step asks about: more fail the step before its first call. |
 | `automation.bundle.git.{url,branch,path}` · `.tokenSecret.{name,key}` | | `""` / `master` / `""` | The repository the bundles are read from; its token by Secret ref. |
 | `automation.policies.fragment` | string | `""` | The `automation.ops` policy fragment, rendered as ConfigMap `<fullname>-policies` for validate to include. Empty → none. |
 | `automation.configFragment.content` | string | `""` | A HOCON delta over the service's `application.conf` (the library's config fragment). |

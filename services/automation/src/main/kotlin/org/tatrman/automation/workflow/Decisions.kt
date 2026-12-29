@@ -33,7 +33,9 @@ import org.tatrman.automation.bundle.DecisionIsland
 import org.tatrman.automation.bundle.ManifestPart
 import org.tatrman.automation.bundle.ManifestRecipe
 import org.tatrman.automation.bundle.RecipePiece
+import org.tatrman.automation.bundle.TypingRows
 import org.tatrman.automation.journal.NUL
+import org.tatrman.automation.llm.LlmFailure
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.CandidateScope
 import org.tatrman.automation.runner.Door
@@ -104,7 +106,12 @@ class Decisions(
     private val maxRecordBytes: Long,
     /** The clock that a decision's time is measured by, in nanoseconds. */
     private val now: () -> Long = System::nanoTime,
+    /** Who asks an LLM; null where no gateway is set up. */
+    private val typist: Typist? = null,
 ) {
+    /** Whether a recipe with an LLM call can be decided. */
+    val asksLlm: Boolean get() = typist != null
+
     fun decide(ask: DecisionAsk): Decided = settled(Evaluation(ask)) { run() }
 
     /**
@@ -154,6 +161,9 @@ class Decisions(
         private val end = now() + ask.timeout.toNanos()
         private val reads = ConcurrentHashMap<String, JsonObject>()
 
+        /** What an LLM was asked; null when nothing was. */
+        private var typing: Typist.Session? = null
+
         /** The parameters, and what the run gives a statement; none until they are read. */
         private var bindings: Map<String, BoundValue> = emptyMap()
 
@@ -194,13 +204,18 @@ class Decisions(
         /** [parts] are the rows that a decision was given before: they are in its record, and not kept once more. */
         fun over(parts: Map<String, Table>): Decided {
             bind()
-            return decided(island.parts.associateWith { parts.getValue(it.name) }, keep = false)
+            val typed = island.typings.map { Typed(it.call.island, parts.getValue(it.call.island), emptyList()) }
+            return decided(island.parts.associateWith { parts.getValue(it.name) }, keep = false, typed)
         }
 
+        /** [before] is what an LLM answered then; null when it is still to be asked. */
         private fun decided(
-            parts: Map<ManifestPart, Table>,
+            read: Map<ManifestPart, Table>,
             keep: Boolean,
+            before: List<Typed>? = null,
         ): Decided {
+            val parts = read.filterKeys { it in island.parts }
+            var typed = before.orEmpty()
             val answer =
                 try {
                     DuckDbCombiner(DuckDb.CLOSED).use { db ->
@@ -209,7 +224,9 @@ class Decisions(
                                 db.load(part.name, table)
                                 if (over()) throw late()
                             }
-                            known(candidates(parts, db))
+                            val candidates = known(candidates(parts, db))
+                            if (before == null) typed = typed(read, candidates, db)
+                            typed.forEach { db.load(it.name, it.table) }
                             db.query(ask.recipe.statement(island.combine.file), bindings)
                         }
                     }
@@ -219,16 +236,68 @@ class Decisions(
                     cause = e.message.orEmpty().substringBefore("\n\n")
                     throw own("the decision of the recipe ${ask.name} cannot be computed")
                 }
-            val read = Answer(ask.name, recipe.keyColumns, answer, ask.key)
-            val verdicts = Verdicts(ask.name, read.rows)
+            val remarks = typed.flatMap { it.remarks }.groupBy({ it.first }, { it.second })
+            val told = Answer(ask.name, recipe.keyColumns, answer, ask.key, remarks.takeIf { typing != null })
+            val verdicts = Verdicts(ask.name, told.rows)
+            // What it was made from: the rows of the parts, and what an LLM typed.
+            val given = parts.mapKeys { it.key.name } + typed.associate { it.name to it.table }
             val more =
                 mapOf(
                     "decision" to verdicts.counts(),
-                    "explain" to explained(read),
-                ) + if (keep && ask.key != null) mapOf("inputs" to kept(parts)) else emptyMap()
-            val batch =
-                if (keep && ask.key == null) BatchInputs(parts.mapKeys { it.key.name }, maxRecordBytes) else null
-            return Decided(verdicts, read.decided, record(more), read.explained, batch)
+                    "explain" to explained(told),
+                ) + if (keep && ask.key != null) mapOf("inputs" to kept(given)) else emptyMap()
+            val batch = if (keep && ask.key == null) BatchInputs(given, maxRecordBytes) else null
+            return Decided(verdicts, told.decided, record(more), told.explained, batch)
+        }
+
+        /** Asks about the rows of [candidates] and about no others: an answer about another one would decide nothing. */
+        private fun typed(
+            read: Map<ManifestPart, Table>,
+            candidates: Table,
+            db: DuckDbCombiner,
+        ): List<Typed> {
+            if (island.typings.isEmpty()) return emptyList()
+            val rows = read.mapKeys { it.key.name }
+            island.typings
+                .flatMap { (it.rows as? TypingRows.Combined)?.combine?.parts.orEmpty() }
+                .distinct()
+                .filter { name -> island.parts.none { it.name == name } }
+                .forEach { db.load(it, rows.getValue(it)) }
+            val asks =
+                island.typings.map { typing ->
+                    val all =
+                        when (val from = typing.rows) {
+                            is TypingRows.Read -> rows.getValue(from.part.name)
+                            is TypingRows.Part -> rows.getValue(from.name)
+                            is TypingRows.Combined -> db.query(ask.recipe.statement(from.combine.file), bindings)
+                        }
+                    val source =
+                        when (val from = typing.rows) {
+                            is TypingRows.Read -> from.part
+                            is TypingRows.Part -> read.keys.first { it.name == from.name }
+                            is TypingRows.Combined -> null
+                        }
+                    TypingAsk(
+                        typing.call,
+                        ask.recipe.llmTexts.getValue(typing.call.island),
+                        CandidateKeys.about(candidates, all, recipe.keyColumns),
+                        recipe.keyColumns,
+                        CandidateKeys.strays(candidates, all, recipe.keyColumns),
+                        // The source took each row's key for the one that was asked for. Without its candidate there is
+                        // nothing to decide.
+                        whole = source != null && narrowed(source) && candidates.rows.isNotEmpty(),
+                    )
+                }
+            val typist = checkNotNull(typist) { "nobody can ask an LLM" }
+            val run = checkNotNull(ask.scope) { "a decision that asks an LLM has to say for which run" }.run
+            val session = typist.Session(ask.name, run) { Duration.ofNanos(end - now()) }.also { typing = it }
+            return try {
+                runBlocking { session.type(asks) }
+            } catch (e: LlmFailure) {
+                cause = e.message
+                if (over()) throw late()
+                throw ValueException("an LLM call of the recipe ${ask.name} failed: ${e.code}", FailureCode.of(e.code))
+            }
         }
 
         private fun candidates(
@@ -240,10 +309,11 @@ class Decisions(
                 is CandidateSource.Combined -> db.query(ask.recipe.statement(from.combine.file), bindings)
             }
 
-        /** A candidate is known by its key: with a key twice, or without one, a decision would be about the wrong one. */
-        private fun known(candidates: Table) {
+        /** The candidates that are asked for. With a key twice, or without one, a decision would be about the wrong one. */
+        private fun known(candidates: Table): Table {
             val key = recipe.keyColumns
-            val keys = CandidateKeys.keysOf(CandidateKeys.narrowed(candidates, ask.key), key)
+            val asked = CandidateKeys.narrowed(candidates, ask.key)
+            val keys = CandidateKeys.keysOf(asked, key)
             val named = key.joinToString(" and ")
             if (keys.any { null in it }) {
                 throw own("the recipe ${ask.name} finds a candidate without a $named (null-key)")
@@ -251,6 +321,7 @@ class Decisions(
             if (keys.distinct().size < keys.size) {
                 throw own("the recipe ${ask.name} finds two candidates with one $named (duplicate-key)")
             }
+            return asked
         }
 
         private fun over() = now() - end >= 0
@@ -282,7 +353,7 @@ class Decisions(
         private suspend fun read(): Map<ManifestPart, Table> =
             coroutineScope {
                 val slots = Semaphore(READS)
-                island.parts
+                (island.parts + island.beside)
                     .map { part -> async { part to slots.withPermit { read(part) } } }
                     .awaitAll()
                     .toMap()
@@ -321,9 +392,12 @@ class Decisions(
             }
         }
 
+        /** Whether the source gives the rows of one candidate only. */
+        private fun narrowed(part: ManifestPart) = ask.key != null && part.keyed && part.name !in island.combined
+
         private fun scoped(part: ManifestPart): DoorRead {
             val wrapped =
-                if (ask.key == null || !part.keyed || part.name in island.combined) {
+                if (ask.key == null || !narrowed(part)) {
                     CandidateScope.wrap(ask.recipe.statement(part.file), part.columns, null)
                 } else {
                     val missing = ask.key.keys - part.columns.map { it.name }.toSet()
@@ -404,40 +478,42 @@ class Decisions(
                 put("asOf", ask.asOf.toString())
                 ask.key?.let { key -> put("key", JsonObject(key.mapValues { recorded(it.value.value) })) }
                 put("parameters", JsonObject((bindings - "as_of").mapValues { recorded(it.value.value) }))
-                put("reads", JsonArray(island.parts.mapNotNull { reads[it.name] }))
+                put("reads", JsonArray((island.parts + island.beside).mapNotNull { reads[it.name] }))
+                typing?.record()?.takeIf { it.isNotEmpty() }?.let { calls ->
+                    put("llmCalls", bounded(JsonSize.of(calls)) { calls })
+                }
                 more.forEach { (name, value) -> put(name, value) }
                 cause?.let { put("cause", clean(it)) }
             }
 
-        /** The rows of the parts, counted before anything is made of them: they may be far more than is kept. */
-        private fun kept(parts: Map<ManifestPart, Table>): JsonElement {
-            val frame = inputs(parts) { JsonArray(emptyList()) }
-            val bytes = JsonSize.of(frame) + parts.values.sumOf(::tableBytes)
+        /** What the decision was given, counted before anything is made of it: it may be far more than is kept. */
+        private fun kept(tables: Map<String, Table>): JsonElement {
+            val frame = inputs(tables) { JsonArray(emptyList()) }
+            val bytes = JsonSize.of(frame) + tables.values.sumOf(::tableBytes)
             return bounded(bytes) {
-                inputs(parts) { table -> JsonArray(table.rows.map { row -> JsonArray(row.map(::recorded)) }) }
+                inputs(tables) { table -> JsonArray(table.rows.map { row -> JsonArray(row.map(::recorded)) }) }
             }
         }
 
         private fun inputs(
-            parts: Map<ManifestPart, Table>,
+            tables: Map<String, Table>,
             rows: (Table) -> JsonArray,
         ) = JsonObject(
-            parts.entries.associate { (part, table) ->
-                part.name to
-                    buildJsonObject {
-                        put(
-                            "columns",
-                            JsonArray(
-                                table.columns.map { c ->
-                                    buildJsonObject {
-                                        put("name", c.name)
-                                        put("type", c.type)
-                                    }
-                                },
-                            ),
-                        )
-                        put("rows", rows(table))
-                    }
+            tables.mapValues { (_, table) ->
+                buildJsonObject {
+                    put(
+                        "columns",
+                        JsonArray(
+                            table.columns.map { c ->
+                                buildJsonObject {
+                                    put("name", c.name)
+                                    put("type", c.type)
+                                }
+                            },
+                        ),
+                    )
+                    put("rows", rows(table))
+                }
             },
         )
 
@@ -474,6 +550,8 @@ class Decisions(
         answer: Table,
         /** The candidate that was asked for. The decision may have answered others too. */
         asked: Map<String, BoundValue>?,
+        /** By the key as it compares, what an LLM took each text for; null when none was asked. */
+        remarks: Map<List<Any?>, List<Remark>>?,
     ) {
         private val at = answer.columns.withIndex().associate { (i, c) -> c.name to i }
         private val values = answer.columns.map { it.name } - key.toSet() - OWN
@@ -488,7 +566,8 @@ class Decisions(
         val rows: List<VerdictRow> =
             buildList {
                 val seen = mutableMapOf<String, Int>()
-                for (row in table.rows) {
+                val keys = CandidateKeys.keysOf(table, key)
+                for ((i, row) in table.rows.withIndex()) {
                     val verdict =
                         VerdictRow(
                             candidate = JsonObject(key.associateWith { value(row, it) }),
@@ -500,6 +579,7 @@ class Decisions(
                                 text(row, REASON)?.let { reason ->
                                     Refusal(reason, text(row, NAMES).orEmpty().split(", ").filter { it.isNotEmpty() })
                                 },
+                            remarks = remarks?.let { it[keys[i]].orEmpty() },
                         )
                     val ordinal = seen.merge(verdict.hash, 1, Int::plus)!! - 1
                     add(verdict.copy(ordinal = ordinal))
