@@ -6,6 +6,8 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.ThrowableProxyUtil
 import ch.qos.logback.core.read.ListAppender
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
@@ -26,6 +28,7 @@ import org.tatrman.worker.v1.ResultBatch
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.SQLException
+import javax.sql.DataSource
 
 /** What the log says of a run that failed: which run and which error at WARN, the texts at DEBUG. */
 class FailureLogSpec :
@@ -90,6 +93,19 @@ class FailureLogSpec :
             val (more, _) = run(Level.DEBUG, mockk(relaxed = true), unparse = { throw failure })
             more.single { it.level == Level.DEBUG }.formattedMessage shouldContain failure.message!!
         }
+
+        "an error that breaks a pooled connection is the worker's one warning, with its code" {
+            val broken = SQLException("connection lost at ($MARK)", "08006")
+            pooled(statementFails(broken)).use { pool ->
+                val (events, batches) = run(Level.INFO, pool.connection)
+
+                events.single().formattedMessage shouldBe
+                    "Worker pipeline failed for connection_id=ms (bindings=1, sql of ${SQL.length} chars) " +
+                    "correlation_id=run-7 : java.sql.SQLException sqlstate=08006 error=(none)"
+                events.filter(::quotesAValue).shouldBeEmpty()
+                answers(batches, "worker_execution_failed", broken.message, SQL)
+            }
+        }
     }) {
     private companion object {
         /** Stands for a value: a literal of the statement, a parameter, and what the database quotes. */
@@ -105,6 +121,19 @@ class FailureLogSpec :
             val statement = mockk<PreparedStatement>(relaxed = true)
             every { statement.executeQuery() } throws with
             return mockk<Connection>(relaxed = true).also { every { it.prepareStatement(any()) } returns statement }
+        }
+
+        /** A real pool whose driver gives [connection]. */
+        fun pooled(connection: Connection): HikariDataSource {
+            every { connection.isValid(any()) } returns true
+            val driver = mockk<DataSource>(relaxed = true)
+            every { driver.connection } returns connection
+            return HikariDataSource(
+                HikariConfig().apply {
+                    dataSource = driver
+                    maximumPoolSize = 1
+                },
+            )
         }
 
         /** The caller's one batch: the code, the error's whole message and the receipt with its statement. */

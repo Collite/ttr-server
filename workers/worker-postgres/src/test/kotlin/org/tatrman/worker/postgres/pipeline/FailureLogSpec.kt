@@ -6,6 +6,8 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.ThrowableProxyUtil
 import ch.qos.logback.core.read.ListAppender
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
@@ -14,8 +16,13 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
 import org.slf4j.LoggerFactory
+import org.tatrman.common.v1.ResponseMessage
+import org.tatrman.common.v1.Severity
 import org.tatrman.plan.v1.ParameterBinding
 import org.tatrman.plan.v1.PipelineContext
+import org.tatrman.plan.v1.PlanNode
+import org.tatrman.plan.v1.RowWrite
+import org.tatrman.plan.v1.RowWrites
 import org.tatrman.plan.v1.Value
 import org.tatrman.translate.v1.UnparseRequest
 import org.tatrman.translate.v1.UnparseResponse
@@ -27,6 +34,7 @@ import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.SQLException
 import java.sql.Statement
+import javax.sql.DataSource
 
 /** What the log says of a run that failed: which run and which error at WARN, the texts at DEBUG. */
 class FailureLogSpec :
@@ -107,12 +115,74 @@ class FailureLogSpec :
             val (more, _) = run(Level.DEBUG, connection, tenant = TENANT)
             more.single { it.level == Level.DEBUG }.formattedMessage shouldContain DATABASE_ERROR.message!!
         }
+
+        "an error that breaks a pooled connection is the worker's one warning, with its code" {
+            val broken = SQLException("connection lost at ($MARK)", "08006")
+            pooled(statementFails(broken)).use { pool ->
+                val (events, batches) = run(Level.INFO, pool.connection)
+
+                events.single().formattedMessage shouldBe
+                    "Worker pipeline failed for connection_id=pg (bindings=1, sql of ${SQL.length} chars) " +
+                    "correlation_id=run-7 : java.sql.SQLException sqlstate=08006"
+                events.filter(::quotesAValue).shouldBeEmpty()
+                answers(batches, "worker_execution_failed", broken.message, SQL)
+            }
+        }
+
+        "a failed row write has the same warning, and its texts at DEBUG" {
+            val broken = SQLException("connection lost at ($MARK)", "08006")
+            val message = "row_writes seq 0: ${broken.message}"
+            pooled(statementFails(broken)).use { pool ->
+                val (events, batches) = run(Level.INFO, pool.connection, plan = TWO_ROWS)
+
+                events.single().level shouldBe Level.WARN
+                events.single().formattedMessage shouldBe
+                    "Row write failed for connection_id=pg (bindings=1, sql of ${SQL.length} chars) " +
+                    "correlation_id=run-7 : java.sql.SQLException sqlstate=08006"
+                events.filter(::quotesAValue).shouldBeEmpty()
+                answers(batches, "worker_execution_failed", message, SQL)
+            }
+
+            val (more, batches) = run(Level.DEBUG, statementFails(broken), plan = TWO_ROWS)
+            val detail = more.single { it.level == Level.DEBUG }
+            detail.formattedMessage shouldContain "correlation_id=run-7"
+            detail.formattedMessage shouldContain SQL
+            ThrowableProxyUtil.asString(detail.throwableProxy) shouldContain broken.message!!
+            answers(batches, "worker_execution_failed", message, SQL)
+        }
+
+        "a row write that the translator refuses is an answer to the caller, not a line of the log" {
+            val refusal =
+                UnparseResponse
+                    .newBuilder()
+                    .addMessages(
+                        ResponseMessage
+                            .newBuilder()
+                            .setSeverity(Severity.ERROR)
+                            .setCode("row_writes_shape")
+                            .setHumanMessage("refused $MARK"),
+                    ).build()
+            val (events, batches) =
+                run(Level.DEBUG, mockk(relaxed = true), plan = TWO_ROWS, unparse = { refusal })
+
+            events.shouldBeEmpty()
+            answers(batches, "row_writes_shape", "row_writes seq 0: refused $MARK", sql = "")
+        }
     }) {
     private companion object {
         /** Stands for a value: a literal of the statement, a parameter, and what the database quotes. */
         const val MARK = "Zanzibar"
         const val SQL = "INSERT INTO city (name, region) VALUES ('$MARK', ?)"
         const val TENANT = "11111111-1111-1111-1111-111111111111"
+        val TWO_ROWS: PlanNode =
+            PlanNode
+                .newBuilder()
+                .setRowWrites(
+                    RowWrites
+                        .newBuilder()
+                        .addRows(RowWrite.getDefaultInstance())
+                        .addRows(RowWrite.getDefaultInstance()),
+                ).build()
         val DATABASE_ERROR =
             SQLException("Key (name)=($MARK) already exists.", "23505", 0, IllegalStateException("row was ($MARK)"))
 
@@ -123,6 +193,19 @@ class FailureLogSpec :
             val statement = mockk<PreparedStatement>(relaxed = true)
             every { statement.executeQuery() } throws with
             return mockk<Connection>(relaxed = true).also { every { it.prepareStatement(any()) } returns statement }
+        }
+
+        /** A real pool whose driver gives [connection]. */
+        fun pooled(connection: Connection): HikariDataSource {
+            every { connection.isValid(any()) } returns true
+            val driver = mockk<DataSource>(relaxed = true)
+            every { driver.connection } returns connection
+            return HikariDataSource(
+                HikariConfig().apply {
+                    dataSource = driver
+                    maximumPoolSize = 1
+                },
+            )
         }
 
         /** The caller's one batch: the code, the error's whole message and the receipt with its statement. */
@@ -144,12 +227,13 @@ class FailureLogSpec :
             connection: Connection,
             correlationId: String = "run-7",
             tenant: String = "",
+            plan: PlanNode = PlanNode.getDefaultInstance(),
             unparse: (UnparseRequest) -> UnparseResponse = ::unparsed,
         ): Pair<List<ILoggingEvent>, List<ResultBatch>> {
             val pool = mockk<ConnectionPoolManager>()
             every { pool.supportedConnections } returns setOf("pg")
             every { pool.requiresTenantId("pg") } returns tenant.isNotEmpty()
-            every { pool.isReadOnly("pg") } returns true
+            every { pool.isReadOnly("pg") } returns !plan.hasRowWrites()
             every { pool.acquire("pg") } returns connection
             val translator =
                 object : TranslatorClient {
@@ -160,6 +244,7 @@ class FailureLogSpec :
             val request =
                 ExecuteRequest
                     .newBuilder()
+                    .setPlan(plan)
                     .setConnectionId("pg")
                     .setContext(PipelineContext.newBuilder().setCorrelationId(correlationId).setTenantId(tenant))
                     .build()

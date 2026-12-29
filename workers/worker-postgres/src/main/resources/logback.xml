@@ -31,6 +31,8 @@
 
     <!-- Libraries: pinned, immune to LOG_LEVEL / root DEBUG. -->
     <logger name="com.zaxxer.hikari" level="INFO"/>
+    <!-- The worker writes its own line for the same failure. -->
+    <logger name="com.zaxxer.hikari.pool.ProxyConnection" level="ERROR"/>
     <logger name="org.apache.arrow" level="WARN"/>
     <logger name="io.netty" level="INFO"/>
     <logger name="io.ktor" level="INFO"/>

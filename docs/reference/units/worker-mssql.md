@@ -29,8 +29,8 @@ warning without the parameters and the length.
 
 The statement, the error's message and the exception with its trace are at DEBUG. These lines can hold values: a
 statement has the literals of its plan, and a database's message can quote a row. The masking of the
-[call log](../libraries.md#the-call-log) does not reach them. At `LOG_LEVEL=INFO`, the default, they are not written.
-The caller gets the message and the receipt at every level.
+[call log](../libraries.md#the-call-log) does not reach them. At `LOG_LEVEL=INFO`, the default, the worker does not
+write them. The caller gets the message and the receipt at every level.
 
 ## HTTP routes
 

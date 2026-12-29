@@ -78,14 +78,13 @@ output.
 
 **A failed statement in the log.** One warning names the run: the connection id, the number of parameters, the length
 of the statement, the correlation id (`(empty)` when the request has none), the error's class and its SQLSTATE
-(`(none)` when the database gave none). A run that fails before there is a statement, and a failed tenant binding, have
-the same warning without the parameters and the length. A failed row write has none: its message to the caller says
-where it failed.
+(`(none)` when the database gave none). A failed row write has the same warning. A run that fails before there is a
+statement, and a failed tenant binding, have it without the parameters and the length.
 
 The statement, the error's message and the exception with its trace are at DEBUG. These lines can hold values: a
 statement has the literals of its plan, and a database's message can quote a row. The masking of the
-[call log](../libraries.md#the-call-log) does not reach them. At `LOG_LEVEL=INFO`, the default, they are not written.
-The caller gets the message and the receipt at every level.
+[call log](../libraries.md#the-call-log) does not reach them. At `LOG_LEVEL=INFO`, the default, the worker does not
+write them. The caller gets the message and the receipt at every level.
 
 ## HTTP routes
 

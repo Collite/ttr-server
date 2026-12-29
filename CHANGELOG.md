@@ -19,10 +19,14 @@ outside this repo could notice is in.
 - **`worker-postgres`, `worker-mssql`: the warning for a failed statement names the run and the error.** It has the connection id,
   the number of parameters, the statement's length, the correlation id, the error's class and the database's code (SQLSTATE, for
   SQL Server its error number too). The statement, the database's message and the exception are at DEBUG, where they can hold
-  values. Both lines have the correlation id. The caller gets the message and the receipt as before. More in the reference:
+  values. Both lines have the correlation id. A failed row write of `worker-postgres` has the same two lines. The caller gets
+  the message and the receipt as before. More in the reference:
   [worker-postgres](docs/reference/units/worker-postgres.md), [worker-mssql](docs/reference/units/worker-mssql.md).
 - **`worker-postgres`, `worker-mssql`: for a statement over 65,536 characters, which a receipt leaves out, the log at DEBUG has its length
   and the correlation id.**
+- **`query`: the warning for a receipt that could not be written has the correlation id, the error's class and the SQLSTATE.** The
+  error's message and the exception are at DEBUG, where they can hold values.
+- **`worker-postgres`, `worker-mssql`, `query`: the connection pool's logger is at ERROR.**
 - **`logging-config`: the call log masks the `sql_preview` of a grounding result**, unless `GRPC_LOG_SHOW_VALUES=true`.
 - **`automation`, `metadata`: whose token it is.** A token is a client's own when it carries the client's id (`client_id` or
   `clientId`) and the user name of that client's service account. Every other token is a person's, by the user name. Refused with

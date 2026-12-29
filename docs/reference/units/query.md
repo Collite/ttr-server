@@ -126,8 +126,9 @@ ran, the row rules applied, rows, `top_n_applied`, the notices, how it ended (`o
   `Flight edge: receipts off …` at WARN and statements run without receipts. The password is read once at start-up,
   so a rotation needs a restart.
 - **Writing** is best effort, after the stream, on a bounded queue: a full queue or a database outage drops receipts
-  and logs it, never failing a statement. The service creates the table on first use (Flyway); its database user must
-  own the database or schema `query`.
+  and logs it, never failing a statement. The warning for a failed write has the correlation id, the error's class and
+  the SQLSTATE; the error's message and the exception are at DEBUG, where they can hold values. The service creates the
+  table on first use (Flyway); its database user must own the database or schema `query`.
 - **Size.** A row is typically 1-4 KB; 10 000 statements a day is roughly 10-40 MB a day.
 - **Retention.** Nothing is deleted automatically. Prune by time (the `ts` index serves it), for example a nightly
   `DELETE FROM query.bi_receipts WHERE ts < now() - interval '90 days'`.

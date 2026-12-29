@@ -605,6 +605,16 @@ class ExecutePipeline(
                     runCatching { statement?.cancel() }
                     runCatching { connection?.rollback() }
                     if (t is kotlinx.coroutines.CancellationException) throw t
+                    // A refusal answers the caller about its rows: the service has not failed.
+                    if (t !is RowWriteFailure) {
+                        logFailure(
+                            "Row write failed",
+                            request,
+                            t,
+                            statements.takeIf { it.isNotEmpty() }?.joinToString(";\n"),
+                            bindings.size,
+                        )
+                    }
                     errorBatch(
                         (t as? RowWriteFailure)?.code ?: "worker_execution_failed",
                         "row_writes ${if (committing) "commit" else "seq $seq"}: ${t.message ?: t.javaClass.simpleName}",
