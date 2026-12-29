@@ -113,6 +113,11 @@ class StepOutOfMemorySpec :
             shouldThrow<OutOfMemoryError> { enter(Step("query", write = false) { throw error }) } shouldBeSameInstanceAs
                 error
             outcomes shouldBe emptyList()
+
+            // The virtual machine can throw the same one again.
+            every { journal.outOfMemory(any(), any(), any(), any(), any(), any(), any()) } throws error
+            shouldThrow<OutOfMemoryError> { enter(Step("query", write = false) { throw error }) } shouldBeSameInstanceAs
+                error
         }
 
         "any other error goes to the engine and is not told, and an exception is told, as before" {

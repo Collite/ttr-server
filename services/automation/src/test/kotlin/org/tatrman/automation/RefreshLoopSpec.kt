@@ -22,6 +22,10 @@ class RefreshLoopSpec :
             }
         }
 
+        "a refresh whose error cannot be reported ends the poll no more than another" {
+            refreshQuietly { throw Unreportable() }
+        }
+
         "the end of the service ends the poll" {
             shouldThrow<CancellationException> { refreshQuietly { throw CancellationException("stopped") } }
         }

@@ -800,8 +800,8 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   configuration file, or for a JVM service as a system property (`-Dgrpc.max-message-size-bytes=…` in `JAVA_TOOL_OPTIONS`). In
   `worker-polars` the key is `grpc.max-message-bytes`.
 - **A lower limit in `translate` or `validate` is told in the same way.** `query` answers `detector_unavailable`,
-  `translator_unavailable` or `validator_unavailable` with the size in the message, and the step ends at once. Nothing of a write has
-  run then. A `query` from before this version gives no size, and the step is sent again until its time is over.
+  `translator_unavailable` or `validator_unavailable` with the size in the message, and the step ends at once. Only the call of a
+  procedure is sent again, as often as its `retry` says. Nothing of a write has run then. A `query` from before this version gives no size, and the step is sent again until its time is over.
 - **It costs memory.** Each of the services holds a whole message, often more than once, for each answer that is under way.
   - **The default holds a recipe like the sample.** The charts set no heap, so it is a quarter of the pod's memory limit: 256 MiB of
     1 GiB. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written

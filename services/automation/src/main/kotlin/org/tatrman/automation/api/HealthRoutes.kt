@@ -34,7 +34,7 @@ interface HealthSources {
     fun dbReachable(): Boolean
 
     /** False when the service cannot do its work before it is started again. */
-    fun working(): Boolean = true
+    fun working(): Boolean
 
     fun abandoned(): Long
 

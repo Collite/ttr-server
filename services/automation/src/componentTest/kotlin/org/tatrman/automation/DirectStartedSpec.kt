@@ -3,6 +3,7 @@ package org.tatrman.automation
 
 import com.typesafe.config.ConfigFactory
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
+import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -20,6 +21,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import org.cibseven.bpm.engine.ProcessEngines
+import org.cibseven.bpm.engine.impl.cfg.ProcessEngineConfigurationImpl
+import org.cibseven.bpm.engine.impl.interceptor.Command
+import org.cibseven.bpm.engine.impl.interceptor.CommandExecutor
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.journal.exec
@@ -35,6 +40,7 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.file.Files
 import java.sql.Types
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A raw call on the whole service, over HTTP and through its own door to a `query` that is reached by gRPC. That one is a
@@ -131,6 +137,20 @@ class DirectStartedSpec :
             val text = bodyAsText()
             withClue(text) { status shouldBe HttpStatusCode.OK }
             return Json.parseToJsonElement(text).jsonObject
+        }
+
+        "the probe of the whole service tells an engine that has lost its thread" {
+            started {
+                client.get("/health").status shouldBe HttpStatusCode.OK
+                val engine = ProcessEngines.getProcessEngine("automation").processEngineConfiguration
+                (engine as ProcessEngineConfigurationImpl).commandExecutorTxRequired =
+                    object : CommandExecutor {
+                        override fun <T> execute(command: Command<T>): T = throw OutOfMemoryError("Java heap space")
+                    }
+                // The thread asks for jobs again after `engine.acquireMaxWaitMs` at the latest.
+                eventually(30.seconds) { client.get("/health").status shouldBe HttpStatusCode.ServiceUnavailable }
+                client.get("/health").bodyAsText() shouldBe """{"status":"DOWN"}"""
+            }
         }
 
         "a raw call writes once, its caller reads what became of it, and an operator reads its protocol" {

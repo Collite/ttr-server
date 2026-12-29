@@ -577,10 +577,11 @@ internal fun CoroutineScope.launchPreviewEviction(
         try {
             bundles.evictIdlePreviews()
         } catch (e: Throwable) {
-            // An Error too: it would end the evictions until the next start. There may be no memory to report it.
+            // An Error too: it would end the evictions until the next start. There may be no memory to report it, and what
+            // the report ends with, which can be this same error, is let go.
             runCatching {
                 evictionLog.warn("automation: idle previews could not be evicted; the next pass tries again", e)
-            }.exceptionOrNull()?.let(e::addSuppressed)
+            }
         }
     }
 }

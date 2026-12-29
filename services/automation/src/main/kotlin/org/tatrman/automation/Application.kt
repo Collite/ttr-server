@@ -490,10 +490,9 @@ internal suspend fun refreshQuietly(refresh: suspend () -> Unit) {
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
-        // An Error too: it would end the poll. There may be no memory to report it.
+        // An Error too: it would end the poll. There may be no memory to report it, and what the report ends with, which can
+        // be this same error, is let go.
         runCatching { log.error("automation: refresh failed; the poll goes on", e) }
-            .exceptionOrNull()
-            ?.let(e::addSuppressed)
     }
 }
 

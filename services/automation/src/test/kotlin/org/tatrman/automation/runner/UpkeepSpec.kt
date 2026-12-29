@@ -8,6 +8,7 @@ import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import org.tatrman.automation.Unreportable
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
@@ -31,7 +32,7 @@ class UpkeepSpec :
             done shouldBe listOf("first", "second")
 
             // An Error too: the loop would end with it, and nobody would be told.
-            for (error in listOf(OutOfMemoryError("Java heap space"), StackOverflowError())) {
+            for (error in listOf(OutOfMemoryError("Java heap space"), StackOverflowError(), Unreportable())) {
                 done.clear()
                 Upkeep(
                     Duration.ofMillis(10),

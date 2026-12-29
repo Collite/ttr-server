@@ -26,6 +26,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.Logged
+import org.tatrman.automation.Unreportable
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.BundleFixture.edit
@@ -270,7 +271,7 @@ class RefreshSpec :
         }
 
         "an eviction that fails is reported, and the next one happens" {
-            for (thrown in listOf(IllegalStateException("away"), OutOfMemoryError("Java heap space"))) {
+            for (thrown in listOf(IllegalStateException("away"), OutOfMemoryError("Java heap space"), Unreportable())) {
                 var passes = 0
                 val bundles =
                     mockk<Bundles> {
@@ -285,6 +286,7 @@ class RefreshSpec :
                     (passes >= 3) shouldBe true
                     logged.of(Bundles::class.java) shouldBe
                         listOf("automation: idle previews could not be evicted; the next pass tries again")
+                            .filter { thrown !is Unreportable }
                 }
             }
         }

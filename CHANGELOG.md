@@ -39,7 +39,8 @@ outside this repo could notice is in.
   More in the [reference](docs/reference/units/automation.md#when-memory-runs-out).
 - **`query`: a message that is too large for `translate` or `validate` is told as that.** The codes stay `detector_unavailable`,
   `translator_unavailable` and `validator_unavailable`; the message is the gRPC library's own, with the limit and the size, where
-  `Compile` and row writes used to give a sentence without the cause. `automation` ends the step at once.
+  `Compile` and row writes used to give a sentence without the cause. `automation` ends the step at once;
+  only the call of a procedure is sent again, as often as its `retry` says.
 - **`query`: the new code `query_unavailable` when query itself runs out of memory** before anything has gone on to `dispatch`: nothing
   has run, and `automation` sends the step again. It used to be told as a failure of `translate` or `validate`, or as `query_failed`.
 - **`logging-config`: the call log masks the values of parameters and literals.** `GRPC_LOG_SHOW_VALUES=true` shows them. Masked

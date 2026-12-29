@@ -39,10 +39,9 @@ class Upkeep(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                // An Error too: it would end the upkeep until the next start. There may be no memory to report it.
+                // An Error too: it would end the upkeep until the next start. There may be no memory to report it, and what
+                // the report ends with, which can be this same error, is let go.
                 runCatching { log.warn("automation: upkeep failed: {}; the next pass tries again", name, e) }
-                    .exceptionOrNull()
-                    ?.let(e::addSuppressed)
             }
         }
     }
