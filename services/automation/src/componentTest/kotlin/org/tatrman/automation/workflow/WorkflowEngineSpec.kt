@@ -11,12 +11,14 @@ import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.Logged
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.workflow.WorkflowRig.Companion.replicas
 import org.tatrman.automation.workflow.WorkflowRig.Companion.rig
 import java.io.File
 import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.query
 import java.util.concurrent.Executors
 import java.nio.file.Files
 import java.time.Duration
@@ -24,6 +26,8 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.sql.DataSource
 import kotlin.io.path.exists
 
 /** The engine in the service: its start, its sessions, and the places that reach past its public API. */
@@ -81,6 +85,35 @@ class WorkflowEngineSpec :
                 }
             } finally {
                 LedgerTestDb.asSuperuser { s -> limits.forEach { s.execute("ALTER DATABASE automation RESET $it") } }
+            }
+        }
+
+        "a step whose connection breaks is one line with the run, the step, the class and the database's code" {
+            lateinit var db: DataSource
+            val entries = AtomicInteger()
+            val steps =
+                StandIns(
+                    mapOf(
+                        "a" to
+                            read {
+                                if (entries.incrementAndGet() == 1) {
+                                    db.connection.use { c ->
+                                        c.query("SELECT pg_terminate_backend(pg_backend_pid())") {}
+                                    }
+                                }
+                                StepAnswer.Done()
+                            },
+                    ),
+                )
+            Logged().use { logged ->
+                rig(steps, start = false) {
+                    db = it.db
+                    it.engine.start()
+                    val run = it.request("r")
+                    it.sealed(run).text("status") shouldBe "done"
+                    logged.ofSteps() shouldBe
+                        listOf("run $run: the step a broke: org.postgresql.util.PSQLException sqlstate=57P01")
+                }
             }
         }
 

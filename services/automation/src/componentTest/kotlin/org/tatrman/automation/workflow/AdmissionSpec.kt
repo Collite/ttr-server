@@ -60,6 +60,7 @@ import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowBundles.declare
+import org.tatrman.automation.bundle.WorkflowBundles.recipes
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
@@ -98,7 +99,8 @@ class AdmissionSpec :
         fun replica(
             name: String = "r0",
             performers: Performers = BundleReplica.answering(),
-        ) = BundleReplica(name, { WorkflowBundles.checkout(dir) }, performers) { bundles ->
+            compared: Boolean = true,
+        ) = BundleReplica(name, { WorkflowBundles.checkout(dir) }, performers, compared = compared) { bundles ->
             ServedAdmission({ bundles.served }, performers, LedgerBundles(), verifier, bundles::previewAt)
         }
 
@@ -120,8 +122,9 @@ class AdmissionSpec :
         suspend fun served(
             performers: Performers = BundleReplica.answering(),
             approve: Boolean = true,
+            compared: Boolean = true,
             block: suspend ApplicationTestBuilder.(BundleReplica) -> Unit,
-        ) = replica(performers = performers).use { r ->
+        ) = replica(performers = performers, compared = compared).use { r ->
             r.refresh()
             if (approve) r.approveAll()
             r.api { block(r) }
@@ -314,7 +317,7 @@ class AdmissionSpec :
                     "decision_table who_may_release",
             )) {
                 dir.recipes(change)
-                served {
+                served(compared = false) {
                     val answer = ask(blocked)
                     answer.status.value to answer.code() shouldBe (409 to "not_approved")
                     answer.detail().let { "${it.text("kind")} ${it.text("name")}" } shouldBe piece
@@ -733,7 +736,7 @@ class AdmissionSpec :
                 pins.text("service") shouldBe "dev"
                 val pieces = pins.getValue("pieces").jsonArray.map { it.jsonObject }
                 val named = pieces.associateBy { it.text("kind") to it.text("name") }
-                // Two pieces of the fixture use one operation in two versions, and both are named.
+                // Two pieces of the fixture use one operation, and it is named once.
                 pieces.distinctBy { listOf(it.text("kind"), it.text("name"), it.text("fingerprint")) } shouldBe pieces
                 for (name in listOf("release_comment_block", "release_payment_block", "release_stock_block")) {
                     val recipe = named.getValue("recipe" to name)
@@ -812,6 +815,7 @@ class AdmissionSpec :
                         "\"answer_only\"",
                         "\"release_order\"",
                     ).replace(dir.processKey("answer_only"), dir.processKey("release_order"))
+                    .replace(dir.text("answer_only"), dir.text("release_order"))
             }
             served { r ->
                 val caller = ask(plain.copy(workflow = "ask_first", key = TEXTS, more = """, "deployment": "ask_a""""))
@@ -1215,34 +1219,6 @@ private fun lacking(which: (WorkflowStep) -> Boolean): Performers {
     }
 }
 
-/**
- * The compiled sample names three recipes and has none of them. Here they are, by hand: only their heads are read. One
- * uses a rule set and a shared context, which the workflow's own `uses` does not name.
- */
-private fun Path.recipes(change: (String) -> String = { it }) {
-    val workflow = resolve(WorkflowBundles.manifest("release_blocked_order")).readText()
-    for (name in listOf("release_comment_block", "release_payment_block", "release_stock_block")) {
-        val text = Regex("\"name\": \"$name\",\\s*\"fingerprint\": \"([^\"]+)\"").find(workflow)!!.groupValues[1]
-        val uses =
-            if (name != "release_payment_block") {
-                ""
-            } else {
-                """{"kind": "rule_set", "name": "who_may_release", "fingerprint": "sha256:r1"},
-                   {"kind": "context", "name": "payment_history", "fingerprint": "sha256:c1"},
-                   {"kind": "operation", "name": "read_order_block", "fingerprint": "sha256:o1"}"""
-            }
-        val file = resolve(WorkflowBundles.manifest(name))
-        file.parent.toFile().mkdirs()
-        file.writeText(
-            change(
-                """{"schemaVersion": 5, "kind": "recipe", "name": "$name", "files": [], "tests": ["one"], "uses": [$uses],
-                    "islands": [], "recipe": {"roles": {}, "decision": {}},
-                    "fingerprints": {"text": "$text", "values": "sha256:v-$name", "labels": ""}}""",
-            ),
-        )
-    }
-}
-
 private suspend fun HttpResponse.json(): JsonObject = Json.parseToJsonElement(bodyAsText()).jsonObject
 
 private suspend fun HttpResponse.error(): JsonObject = json().getValue("error").jsonObject
@@ -1259,6 +1235,11 @@ private fun Path.manifest(
     name: String,
     change: (String) -> String,
 ) = resolve(WorkflowBundles.manifest(name)).let { it.writeText(change(it.readText())) }
+
+private fun Path.text(name: String): String =
+    Regex(
+        "\"text\": \"(sha256:[0-9a-f]{64})\"",
+    ).find(resolve(WorkflowBundles.manifest(name)).readText())!!.groupValues[1]
 
 private fun Path.processKey(name: String): String =
     Regex(

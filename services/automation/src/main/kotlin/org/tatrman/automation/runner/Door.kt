@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import org.tatrman.automation.byLackOfMemory
 import com.auth0.jwt.JWT
+import com.google.protobuf.ByteString
 import io.grpc.ConnectivityState
 import io.grpc.ManagedChannelBuilder
 import io.grpc.Status
@@ -61,6 +63,8 @@ data class DoorRead(
     val columns: List<ManifestColumn>,
     val timeout: Duration,
     val objectsRead: Set<String> = emptySet(),
+    /** Counts the rows as they come, and stops the read that brings too many. */
+    val held: HeldRows? = null,
 )
 
 data class ReadResult(
@@ -312,6 +316,7 @@ private val OVER_LIMIT = Regex("gRPC message exceeds maximum size (\\d+)(?:: (\\
  * Never fall back to Query's default connection: that could read ERP instead of the ledger.
  */
 class QueryDoor(
+    /** For what changes something: writes of rows and calls of procedures. */
     private val query: QueryRun,
     private val routes: Map<String, String>,
     private val tokens: ServiceTokens,
@@ -319,6 +324,11 @@ class QueryDoor(
     private val writeRoutes: Map<String, String> = emptyMap(),
     /** By `<world>/<connection>`. A call without its entry is not made: it takes no other route. */
     private val procedureRoutes: Map<String, ProcedureRoute> = emptyMap(),
+    /**
+     * For what only reads: a large answer that finds no memory breaks its connection, and with it everything under way
+     * there. A write or a call whose answer is lost so may have been done, and nobody can say it.
+     */
+    private val reads: QueryRun = query,
 ) : Door {
     /** Claims of a token obtained from the configured IdP, never the initiating caller's roles. */
     private suspend fun roles(identity: RunIdentity): List<String> {
@@ -360,9 +370,10 @@ class QueryDoor(
                     if (name !in read.bindings) refuse("parameter-unbound", "unbound recipe parameter $name")
                     "{$name}"
                 }
-            val streams = mutableListOf<ByteArray>()
+            val messages = ArrayDeque<ByteString>()
             val warnings = linkedSetOf<String>()
             var rows = 0L
+            var bytes = 0L
             // The identity provider is asked within the time too.
             kotlinx.coroutines.withTimeout(read.timeout.toMillis()) {
                 val context =
@@ -385,7 +396,7 @@ class QueryDoor(
                         .setRowWindow(RowWindow.newBuilder().setLimit(read.readCeiling.toLong()))
                         .setAllowedErReads(ErReadScope.newBuilder().addAllObjects(read.objectsRead.sorted()))
                         .build()
-                val compiled = query.compile(request)
+                val compiled = reads.compile(request)
                 compiled.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
                     if (it.code == "out-of-scope-read") scopeRefusal(read.island)
                     refuse(it)
@@ -394,7 +405,7 @@ class QueryDoor(
                     refuse("er-read-scope-unavailable", "Query did not provide validated ER read evidence")
                 }
                 if (!read.objectsRead.containsAll(compiled.erReads.objectsList)) scopeRefusal(read.island)
-                query.run(request).collect { batch ->
+                reads.run(request).collect { batch ->
                     batch.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
                         if (it.code == "out-of-scope-read") scopeRefusal(read.island)
                         refuse(it)
@@ -404,18 +415,19 @@ class QueryDoor(
                     warnings += batch.noticesList.map { it.code }
                     rows += batch.batchRowCount
                     if (rows > read.readCeiling) refuse("read-ceiling", "door exceeded the requested read ceiling")
-                    if (!batch.arrowIpc.isEmpty) {
-                        streams += batch.arrowIpc.toByteArray()
-                    }
+                    if (!batch.arrowIpc.isEmpty) messages += batch.arrowIpc
                 }
             }
-            val table =
-                withContext(Dispatchers.IO) {
-                    ArrowTables.decode(streams, read.columns)
-                }
+            // Each message goes when it has become rows: both together are more than the heap is sure to hold.
+            val streams = generateSequence { messages.removeFirstOrNull()?.newInput() }
+
+            suspend fun decoded() = withContext(Dispatchers.IO) { ArrowTables.decode(streams, read.columns, read.held) }
+            val table = if (read.held == null) decoded() else read.held.oneAtATime { decoded() }
             if (table.rows.size > read.readCeiling) refuse("read-ceiling", "door exceeded the requested read ceiling")
             return ReadResult(table, warnings)
         } catch (e: AutomationException) {
+            throw e
+        } catch (e: TooMuchHeld) {
             throw e
         } catch (
             e: kotlinx.coroutines.TimeoutCancellationException,
@@ -424,10 +436,11 @@ class QueryDoor(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: StatusException) {
-            refuse(e.status)
+            refuse(e, e.status)
         } catch (e: StatusRuntimeException) {
-            refuse(e.status)
+            refuse(e, e.status)
         } catch (e: Exception) {
+            if (e.byLackOfMemory()) refuse(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
             refuse("invalid-result", "door result or identity could not be read")
         }
     }
@@ -462,13 +475,12 @@ class QueryDoor(
                         .setRowWindow(RowWindow.newBuilder().setLimit(query.limit.toLong() + 1))
                         .build()
                 // The validator's verdict on the statement (translate → validate [RLS]) is the caller's to read.
-                this@QueryDoor
-                    .query
+                reads
                     .compile(request)
                     .messagesList
                     .firstOrNull { it.severity == Severity.ERROR }
                     ?.let { statement(it) }
-                this@QueryDoor.query.run(request).collect { batch ->
+                reads.run(request).collect { batch ->
                     batch.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
                         refuse(it)
                     }
@@ -493,10 +505,11 @@ class QueryDoor(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: StatusException) {
-            refuse(e.status)
+            refuse(e, e.status)
         } catch (e: StatusRuntimeException) {
-            refuse(e.status)
+            refuse(e, e.status)
         } catch (e: Exception) {
+            if (e.byLackOfMemory()) refuse(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
             refuse("invalid-result", "door result or identity could not be read")
         }
     }
@@ -562,10 +575,11 @@ class QueryDoor(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: StatusException) {
-            throw lost(e.status)
+            throw lost(e, e.status)
         } catch (e: StatusRuntimeException) {
-            throw lost(e.status)
+            throw lost(e, e.status)
         } catch (e: Exception) {
+            if (e.byLackOfMemory()) throw DoorWriteFailure.Unknown(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
             throw DoorWriteFailure.Unknown("door-transport", "the door call failed after the request was sent")
         }
         val answers =
@@ -672,8 +686,17 @@ class QueryDoor(
     }
 
     /** The call broke off with a status, after the request was sent. */
-    private fun lost(status: Status): DoorWriteFailure =
+    private fun lost(
+        error: Exception,
+        status: Status,
+    ): DoorWriteFailure =
         tooLarge(status)?.let { DoorWriteFailure.TooLarge(sent = true, it) }
+            ?: OUT_OF_MEMORY.takeIf { error.byLackOfMemory() }?.let {
+                DoorWriteFailure.Unknown(
+                    it,
+                    NO_MEMORY_FOR_ANSWER,
+                )
+            }
             ?: DoorWriteFailure.Unknown(status.code.name, status.description ?: "the door call failed")
 
     private fun failure(message: org.tatrman.common.v1.ResponseMessage): DoorWriteFailure {
@@ -734,8 +757,13 @@ class QueryDoor(
         refuse(message.code, message.humanMessage)
     }
 
-    private fun refuse(status: Status): Nothing {
+    private fun refuse(
+        error: Exception,
+        status: Status,
+    ): Nothing {
         tooLarge(status)?.let { refuse(MESSAGE_TOO_LARGE, it) }
+        // Its status would read as if `query` had failed.
+        if (error.byLackOfMemory()) refuse(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
         refuse(status.code.name, status.description ?: "door refused")
     }
 

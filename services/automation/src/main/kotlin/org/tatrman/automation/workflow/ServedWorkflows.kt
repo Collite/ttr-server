@@ -32,6 +32,9 @@ interface Performers {
     /** These, for the workflows of [bundle]. */
     fun within(bundle: Bundle): Performers = this
 
+    /** What [step] evaluates, known before it is entered; null when it decides nothing. */
+    fun evaluates(step: WorkflowStep): Evaluated? = null
+
     /** Where the sets are that the steps of a run answered; null when no step answers one. */
     val sets: StagingStore? get() = null
 
@@ -106,6 +109,7 @@ class ServedWorkflows(
             retryable = !write || step.retryable == true,
             operation = step.operation,
             counted = bound.counts(step.kind),
+            evaluates = bound.evaluates(step),
         ) { performer.perform(place(run, bundle, piece, it.path), step, it) }
     }
 

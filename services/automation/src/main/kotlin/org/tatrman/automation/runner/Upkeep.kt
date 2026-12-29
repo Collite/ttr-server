@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.databaseError
 import org.tatrman.automation.onePass
 import org.tatrman.automation.pause
 import org.tatrman.automation.rest
@@ -47,7 +48,7 @@ class Upkeep(
                 // An Error too: it would end the upkeep until the next start. There may be no memory to report it, and what
                 // the report ends with, which can be this same error, is let go.
                 try {
-                    log.warn("automation: upkeep failed: {}; the next pass tries again", name, e)
+                    log.warn("automation: upkeep failed: {}; the next pass tries again{}", name, e.databaseError(), e)
                 } catch (_: Throwable) {
                     // Not runCatching: it needs memory itself, for its result.
                 }

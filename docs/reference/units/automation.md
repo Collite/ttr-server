@@ -306,8 +306,8 @@ the late answer says that the write was done.
 as much. The message is `the service ran out of memory while it performed the step`, and the run ends by that step. The same holds for a
 `return`. A write that was
 sent and not answered is `done_not_confirmed`; one that never left has no entry in `effects`. A step that already had its end, and a run
-that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again when its lock has
-run out.
+that was cancelled or sealed in the meantime, keep it. When there is not even the memory to write this down, the step is entered again
+when its lock has run out. In rare cases the database's own driver ends the process instead; the runs go on after its restart.
 
 The service's own periodic work goes on after any error: the renewal of locks, the look for due deadlines, the upkeep, the poll of
 the repository and the eviction of previews report a failed pass, and the next one comes. The engine's one thread that takes up jobs
@@ -372,6 +372,7 @@ service is updated to it is told as `step-broken`.
 | `no_procedure_worker` | no worker that can do this is ready |
 | `no_stateful_worker_available` | no worker that can do this is ready |
 | `no_worker_for_connection` | no worker that can do this is ready |
+| `out-of-memory` | this service had no memory left for the answer |
 | `parameter_in_string_literal` | a parameter stands inside a quoted text of the statement |
 | `parameter_unbound` | a parameter of the statement has no value |
 | `parameter_unknown` | the statement has a parameter that was not given |
@@ -536,6 +537,11 @@ does not have and a value of a step that did not run are null.
 - **`let`, `if`, `switch`.** The expression is the SQL the compiler wrote, evaluated in a DuckDB database of its own, in memory,
   that reaches no file. An `if` without a true answer takes its `else`. A `switch` takes the first case with the same value, else its
   `else`; null is equal to no case.
+- **Blanks at the end of a text do not count.** A `let`, an `if` and a `switch` read every text without them, from a `call`, from the
+  request or from an earlier step. A column of a fixed width, such as `char(10)`, fills its texts up with blanks, and `status = 'open'`
+  would be false. The case of a `switch` may be written with them. A constant that an expression compares may not: the step fails and
+  says so. The journal and the protocol have the text as it was given, and so has a `call`, and a `return` that takes it straight. What a `let`
+  gives has none.
 - **Numbers are exact, and the text's type rounds them.** A `let` has the type its text gives it, `DECIMAL(19,2)` when it gives a
   decimal none, so `1.005` in a request is `1.01` in such a `let`. A number too large for the type fails the step, and so does one
   with more than 38 digits. What a `return` takes straight from the request is passed on as it came, also
@@ -725,6 +731,18 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   combines it with others. A part that is read whole must stay below `query.maxLimit` rows. The compiler's statement then decides
   over the rows, in a DuckDB database of its own, in memory, which reads no file and no network. With a key, only the verdict of
   that candidate counts.
+- **Blanks at the end of a text do not count,** in any column that was read: not in a key, not where the rows of two databases meet, and
+  not where a rule compares a text with its own or with a parameter. So `A1` in one table and `A1` in a `char(10)` of another are one key,
+  as they are for the databases they come from. The key in a verdict has none, nor has a text among its values. The rows in the protocol are as they were read, and a
+  parameter goes to a source as it was given. Blanks in front, other blank characters and capital letters count. **Write a constant of a
+  rule without blanks at its end:** `status = 'open  '` would be true of no text, so the step of a recipe with such a comparison fails
+  and says so.
+- **A row that nobody can place stops the decision or is counted.** This is about the reads that have every column of the recipe's key. A
+  database that is asked for the rows of one candidate may take two keys for one, such as `A1` and `a1`; the decision does not. When it gives
+  such a row for a candidate that is there, the step fails, with the number of the rows and without their keys. In a decision about all
+  candidates such a row may rightly belong to nobody: there the read in the protocol counts them, as `withoutCandidate`, and as
+  `withoutKey` those that have no key. What there is none of is not written. Nothing is counted of a part that is read whole for one
+  candidate, for it has the rows of all the others.
 - **The whole picture or none.** The step fails when row security narrowed a read, when a read came to `query.maxLimit` rows, or
   when a read was refused. It is not sent again; only a read that had no token yet, because the identity provider was not
   reached, is tried again. A refused read is told by [its code](#workflow-runs), as any text from outside. It fails too when two candidates have one key (`duplicate-key`), or one has none (`null-key`); nothing is
@@ -741,7 +759,7 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
 - **What is kept.** A row per verdict: with `verdicts.sink: door`, the default, in the model's verdict table, and with `direct` in
   `automation.verdict_rows`. The service never removes the rows of a run. The protocol has the reads, each
   with its statement's file and checksum and what it was given, the parameters, and why each row of the table fired. For a key it has also why the others did not, and the rows that
-  were read. Rows larger than `staging.maxOutputBytes` are not kept; the protocol then has their size.
+  were read. Rows larger than `staging.maxOutputBytes`, or with more than 500,000 values, are not kept; the protocol then has both counts.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
 
 #### What an LLM is asked
@@ -782,10 +800,40 @@ refused with every setting.
 - **What is kept.** The protocol's `llmCalls` has every prompt, the answer, the model that was asked for and the one that answered, and how
   often it was sent, up to `staging.maxOutputBytes`. A question without an answer has the code in `failed`, or `given-up` when another one
   had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
-  rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none. No text is in the service's log.
+  rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none; the last two are left out when there
+  are none. No text is in the service's log.
   **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
 - **Entered again.** A step that is entered again before it ended asks again, and may get other answers. What is decided is what
   its last entry read.
+
+### Large decisions
+
+A decision holds all its rows in memory, so each replica makes one large decision at a time.
+
+- **What is large.** A `decide` whose parts hold more than `decide.smallBytes` together in the heap. The size is known only after the reads,
+  so the service goes by the last time: the same recipe, unchanged and in an unchanged model, with a key or without one. One that this
+  process has not made yet counts as large. A small one is made beside any other.
+- **How long it has the place.** From before its first read until its verdicts are written and the step has its end. One that turns out
+  small gives the place back after its reads. A large one that [asks an LLM](#what-an-llm-is-asked) keeps it while it waits for the answers,
+  up to the step's own time of 120 seconds by default, and the other large ones wait as long.
+- **How it reads.** One that has the place reads its parts one after the other, so that at most one message lies beside the rows. One known
+  as small reads up to four at once.
+- **What a waiting run looks like.** It is `running`, and neither its `effects` nor its protocol has the step yet. The log says once for
+  each: `the decision of the recipe … in the run … waits for the large one of the recipe … in the run …; … wait(s)`. A run without this
+  line, whose `decide` has not ended, does not wait for the place. A waiting step takes no thread, and its own time has not begun; the run's
+  time goes on. The waiting ones get the place in the order in which they first asked. A cancel ends such a run at its next offer, about
+  seven seconds later. With several replicas, a free one takes a decision that a busy one gave back only after 5 to 20 seconds, because
+  the busy one often takes it again first and gives it back once more.
+- **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come.
+  A number or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more.
+  What an LLM was asked and has answered counts as well. A decision over that fails and is not tried again, and the message names the
+  recipe, what it held and the most: read fewer columns or rows, or give the service more memory.
+- **One under that bound can still run out of its time.** In our runs, with a heap of 595 MiB, a decision that held 334 MB took 35 to 45
+  seconds alone. Beside nine small ones without a pause it was not made in 100 seconds. The step then fails with its own words, and the
+  small ones are made.
+- **What is not bounded:** the `call`s of queries. Each may hold an answer up to the [message limit](#the-size-of-a-message), and several of
+  them at once can fill the memory. Their reads and those of a `decide` have a connection to `query` of their own, so that they do not break
+  a procedure call or a write of verdicts that is under way.
 
 ### The verdict table
 
@@ -833,13 +881,14 @@ changes its type. Drop or rename the table then.
   `grpc.max-message-size-bytes`, 32 MiB unless you change it: see [The size of a message](#the-size-of-a-message).
   - **A `decide` may fill half of it.** Before its first send the service measures the request that would replace the rows of the
     step, which deletes and inserts each of them. When it is over half of the limit, the step fails before anything is sent, and the
-    message names both sizes. So no verdicts are stored that a later entry of the step could not replace.
+    message names both sizes. So no verdicts are stored that a later entry of the step could not replace for their size.
   - **That is 16 MiB, or about 1,670 bytes a candidate at 9,999 candidates.** With the 13 columns of the sample recipe
     `release_stock_block` and short reasons a candidate takes about 870 bytes, 580 for the new row and 290 for the deleted one, so
     all 9,999 go in 8.5 MiB. Longer reasons and more columns take more. A letter outside ASCII, as `ž`, takes four bytes.
   - The rows that an earlier entry left can be more than this one gives. The real request is measured too, before each send, against
     the whole limit: over it nothing is sent, and the step fails with the size named.
-  - The answer is smaller than the request: 45 % of it for a recipe like the sample, and up to 99 % for one with 200 integer columns.
+  - The answer is about 45 % of the request for a recipe like the sample, and about 99 % for one with 200 integer columns. With more
+    columns than that it can be the larger one, by an eighth at most, so a `decide` under the half still has room.
   - A `decide` that gives `query.maxLimit` rows (10,000) or more fails before anything is sent. In a table with `mode: all` one
     candidate can have several rows.
 - **How long it takes.** With `query`, `dispatch` and `worker-postgres` on one machine, a request with 1,000 new rows took 2.2 s, and one
@@ -888,8 +937,18 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   `translator_unavailable` or `validator_unavailable` with the size in the message, and the step ends at once. Only the call of a
   procedure is sent again, as often as its `retry` says. Nothing of a write has run then. A `query` from before this version gives no size, and the step is sent again until its time is over.
 - **It costs memory.** Each of the services holds a whole message, often more than once, for each answer that is under way.
-  - **The default holds a recipe like the sample.** The charts set no heap, so it is a quarter of the pod's memory limit: 256 MiB of
-    1 GiB. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written
+  - **`automation`'s chart sets the heap's share.** The memory limit is 1.5 GiB, and the heap gets 40 percent of it, about 595 MiB
+    (`jvm.maxRamPercentage`). The share follows the limit: another limit gives another heap, and a pod without a limit takes its share
+    of the whole node. The rest is for what lies outside the heap: the database that a decision is made in, and the buffers of
+    messages on their way. A message is in the heap too while it becomes rows.
+  - **It also sets the arenas of the C library to two** (`jvm.mallocArenas`, `MALLOC_ARENA_MAX`), which holds what is outside the heap. With
+    the library's own default a pod of 1.5 GiB came to its limit over twenty large decisions in a row; with two and the same heap it stayed
+    below 1.25 GiB.
+  - **The three values were measured together.** If you set a memory limit of your own, set the heap's share with it.
+  - **What the pod holds.** About 412 MiB after its start, which is where the chart's request of 448 MiB comes from. In our runs it
+    came to about 1.45 GiB under the largest decisions, file cache included, so an alert on its memory has to reckon with that.
+  - **The other services' charts set no heap**, so there it is a quarter of the pod's memory limit: 256 MiB of 1 GiB. That holds a recipe
+    like the sample. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written
     and replaced; `translate` and `validate` were stand-ins inside the test's process.
   - **A wide `decide` needs more, also when it is under half of the limit.** Many small columns take many times their message in memory,
     in `automation` and in `query` alike. At 256 MiB a `decide` of 9,999 candidates ran out of memory in `query` with 20 more integer
@@ -897,11 +956,12 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   - **The rest of the process needs room beside the heap.** With one answer of 32 MiB on its way `automation` used about 430 MiB
     outside its heap, and more with each further answer at the same time. When the heap's share is too large, the kernel ends the pod,
     and with it every step that is under way.
-  - **What was seen in a pod of 1 GiB**, with that `decide` of 16 MB, a decision under evaluation and answers of 32 MiB at the same time,
-    `query` a stand-in, one to three runs of each: with a quarter for the heap the writes failed for lack of memory; with 40 % all
-    was done, with one such answer and with three; with half of it all was done with one or two answers, and with three the pod was
-    ended in one of three runs. The runs with 40 % were two, one of each kind.
-  - **To set a share of your own**, put `JDK_JAVA_OPTIONS` with `-XX:MaxRAMPercentage=…` in the chart's `extraEnv`. Not
+  - **What `automation` did in a pod of 1 GiB**, the limit of its chart before, with that `decide` of 16 MB, a decision under evaluation and
+    answers of 32 MiB at the same time, `query` a stand-in, one to three runs of each: with a quarter for the heap the writes failed for
+    lack of memory; with 40 % all was done, with one such answer and with three; with half of it all was done with one or two answers, and
+    with three the pod was ended in one of three runs. The runs with 40 % were two, one of each kind.
+  - **To set a share of your own**, set `jvm.maxRamPercentage` in the values of any of these services' charts. Or put
+    `JDK_JAVA_OPTIONS` with `-XX:MaxRAMPercentage=…` in the chart's `extraEnv`: it replaces the chart's own whole. Not
     `JAVA_TOOL_OPTIONS`: the chart's config fragment sets that one when it is on. `query`'s chart fills `extraEnv` itself, and a
     values file replaces the list whole: copy its entries.
   - **Large reads add up in the heap as well.** With 256 MiB, four answers of 27 MB at the same time went well and six did not.
@@ -1005,7 +1065,8 @@ decision that was made, and not one on the data of today.
 | `404 step_unknown` | the run has no decision at this path |
 | `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer. The role is asked first; a run that has not ended does not expire |
-| `409 inputs_not_kept` | the rows were not kept: the decision had no key or one without a value, or they were larger than `staging.maxOutputBytes` |
+| `503 why_busy` | the replica answers another such question at this moment; `Retry-After` says when to ask again |
+| `409 inputs_not_kept` | the rows were not kept: the decision had no key or one without a value, or they were larger than `staging.maxOutputBytes` or more than 500,000 values |
 
 ### What a run was performed from
 
@@ -1089,6 +1150,8 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | `binding` is not 1 | the agreement between the process file and this service |
 | the processes of the file are not those the manifest names | the process of the workflow, and one per loop |
 | the steps and the file do not agree | a step without a name, twice or of an unknown kind; a step without its activity or with one of another kind, a loop without its closing task, a `return` or `fail` without its end event; an activity that is no step, a waiting task that belongs to no asynchronous call, any other kind of task |
+| a piece that the manifest names does not stand in its `uses`, or stands there with several fingerprints | see [the pieces a manifest uses](#the-pieces-a-manifest-uses) |
+| a used piece, a parameter, or what an operation is asked with or answers is not the one the piece was compiled with, or is not in the model | the same |
 | two clients with one `keycloak_client`, or two deployments of one name | also in two worlds |
 | a deployment's `deadline` is not above zero | or in a unit the service does not know |
 | a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |
@@ -1103,6 +1166,34 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | the name of a step or a branch is not one of the language | letters that an id in XML can hold, digits and `_`, no digit first, no `__` in it, at most 64 characters; it is not `request` and does not begin with `ttr` |
 | a workflow's process has the key `ttr_recipe` or `ttr_direct` | they are the service's own, for a recipe asked for by itself and for a direct call |
 | the engine refuses the process file | |
+
+#### The pieces a manifest uses
+
+`uses` in a manifest names the pieces that a workflow or a recipe needs, each with its fingerprint. When a commit is loaded for
+the first time, as the served one or as a preview, the service compares:
+
+- **The list is complete.** The operations, recipes and workflows of the steps, a recipe's rule sets, shared contexts and LLM
+  calls, and the lists an LLM call answers from stand in `uses`, each with one fingerprint.
+- **What the model defines** has the fingerprint that the service computes from the model of the same commit: an operation, an LLM
+  call, a closed list, a template list. So has `fingerprints.values`: for a workflow its operations and the columns they are asked
+  with and answer, for a recipe the type and the value of its parameters.
+- **A used recipe or workflow** that is in the commit has the text fingerprint of its own manifest.
+
+The compiler makes the text fingerprints of a workflow, a recipe, a rule set and a shared context. Let the checks of the model's
+repository build the bundles again and compare them with the committed ones.
+
+A finding names the bundle and what differs, and ends with what to do:
+
+```
+bundle release_blocked_order: its operation release_order_block is not the one it was compiled with; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.2)
+```
+
+Compile the named pieces again, commit them with the model, and refresh. The first version is the compiler's, from the manifest;
+the second is that of the library in the service. When the model has not changed, compile with the service's version: two
+versions may write a fingerprint differently.
+
+A bundle that is stored is not compared again, neither at a restart nor for the runs that began with it. Where its model has two LLM
+calls of one name, the recipe's own must be among them, by its fingerprint; without it the bundle does not load.
 
 #### The forms of a process file
 
@@ -1230,6 +1321,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
+| `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
+| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `AUTOMATION_LLM_GATEWAY_URL` (`llm.gatewayUrl`) | unset | The LLM gateway that [recipes ask](#what-an-llm-is-asked). Unset: a workflow or a recipe that asks an LLM is refused. With it the next two are required, or the service does not start. |
 | `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |
 | `AUTOMATION_LLM_COMPLETIONS_PATH` (`llm.completionsPath`) | `/v1/chat/completions` | The path of the gateway's chat completions. |

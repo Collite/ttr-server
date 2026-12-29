@@ -162,6 +162,8 @@ class Typist(
     internal inner class Session(
         private val recipe: String,
         private val run: UUID,
+        /** Told of each text that the evaluation holds from now on; it throws when that is too much. */
+        private val holds: (List<Any?>) -> Unit,
         /** What is left of the evaluation's time. */
         private val left: () -> Duration,
     ) {
@@ -187,7 +189,10 @@ class Typist(
                 val question =
                     LlmQuestion(call.llmCall.name, ask.text.model, prompt, shape, ask.text.sends ?: defaultSends)
                 return try {
-                    gateway.ask(question, run, minOf(ask.text.timeout ?: rest, rest)).also { answer = it }
+                    gateway.ask(question, run, minOf(ask.text.timeout ?: rest, rest)).also {
+                        answer = it
+                        holds(it.records.flatMap { record -> record.values } + it.content)
+                    }
                 } catch (e: LlmFailure) {
                     failed = e.code
                     throw e
@@ -204,12 +209,8 @@ class Typist(
 
         suspend fun type(of: List<TypingAsk>): List<Typed> {
             asks = of
-            of.firstOrNull { it.whole && it.strays.otherKey + it.strays.noKey > 0 }?.let {
-                throw ValueException(
-                    "the recipe $recipe asked for the texts of one candidate, and its input ${it.call.input.island} " +
-                        "gave ${it.strays.otherKey} rows with another key and ${it.strays.noKey} without one",
-                    FailureCode.OWN,
-                )
+            of.firstOrNull { it.whole && it.strays.any }?.let {
+                throw it.strays.failure(recipe, "texts", "input ${it.call.input.island}")
             }
             val rows = of.sumOf { it.withText }
             if (rows > maxCalls) {
@@ -225,6 +226,7 @@ class Typist(
                         .distinct()
                         .map { Question(ask, it) }
                 }
+            holds(questions.map { it.prompt })
             coroutineScope {
                 val places = Semaphore(callsAtOnce)
                 questions.map { question -> async { places.withPermit { question.put() } } }.awaitAll()
@@ -245,8 +247,7 @@ class Typist(
                         put("model", ask.text.model)
                         put("rows", ask.rows.rows.size)
                         put("withoutText", ask.rows.rows.size - ask.withText)
-                        put("withoutCandidate", ask.strays.otherKey)
-                        put("withoutKey", ask.strays.noKey)
+                        ask.strays.counts().forEach { (name, count) -> put(name, count) }
                         put("asked", JsonArray(questions.filter { it.ask === ask && it.asked }.map(::told)))
                     }
                 },

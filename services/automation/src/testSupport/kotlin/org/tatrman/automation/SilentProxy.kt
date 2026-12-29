@@ -49,6 +49,14 @@ class SilentProxy(
             runCatching { it.server.close() }
         }
 
+    /** The one connection breaks that the server knows by this port of its peer. */
+    fun cut(peerPort: Int) {
+        links.single { it.server.localPort == peerPort }.let {
+            runCatching { it.client.close() }
+            runCatching { it.server.close() }
+        }
+    }
+
     private fun pump(
         link: Link,
         from: Socket,

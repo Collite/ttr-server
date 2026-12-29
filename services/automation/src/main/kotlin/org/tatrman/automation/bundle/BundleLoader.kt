@@ -109,6 +109,9 @@ open class BundleLoader(
 
         val automation = model.schemas["automation"] as? AutomationSchema ?: AutomationSchema()
         val pieces = read.pieces.mapValues { (_, piece) -> withLlmTexts(piece, automation, findings) }
+        val packages =
+            result.files.associate { it.storageFile.path to (it.declaredPackage ?: it.computedPackage) }
+        if (!stored) findings += UsedPieces(model, packages, pieces).findings()
         val worlds = (model.schemas["world"] as? WorldSchema)?.worlds?.values.orEmpty()
         val programs = automation.programs.associateBy { it.qname.name }
 
@@ -199,11 +202,7 @@ open class BundleLoader(
                         } else {
                             emptyMap()
                         },
-                    packages =
-                        result.files.associate {
-                            it.storageFile.path to
-                                (it.declaredPackage ?: it.computedPackage)
-                        },
+                    packages = packages,
                 ),
             ).also {
                 log.info(

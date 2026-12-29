@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.byLackOfMemory
 import java.time.DateTimeException
 import java.time.OffsetDateTime
 import kotlinx.coroutines.CancellationException
@@ -42,11 +43,15 @@ import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.DuckDbCombiner
+import org.tatrman.automation.runner.HeldRows
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
 import org.tatrman.automation.runner.MESSAGE_TOO_LARGE
+import org.tatrman.automation.runner.PaddedConstants
 import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.RecipeBindings
 import org.tatrman.automation.runner.Table
+import org.tatrman.automation.runner.TooMuchHeld
+import org.tatrman.automation.runner.padded
 import java.math.BigDecimal
 import java.sql.SQLException
 import java.time.Duration
@@ -92,9 +97,9 @@ internal class NotDecided(
 
 /**
  * Performs the decision of a recipe that has a rule set. The parts it is made from are read through the door, at most
- * [READS] at once, each once; the compiler's statement then decides over them, in a database of its own in memory. A
- * decision sees the whole picture or there is none: a read that row security narrowed, or that came to the ceiling,
- * ends the evaluation. It keeps nothing: another evaluation reads and decides anew.
+ * [READS] at once and those of a large decision one after the other, each once; the compiler's statement then decides over
+ * them, in a database of its own in memory. A decision sees the whole picture or there is none: a read that row security
+ * narrowed, or that came to the ceiling, ends the evaluation. It keeps nothing: another evaluation reads and decides anew.
  */
 class Decisions(
     private val door: Door,
@@ -102,15 +107,33 @@ class Decisions(
     private val readCeiling: Int,
     /** The size up to which the rows a decision was given are kept with it. */
     private val maxRecordBytes: Long,
+    /** What the parts of one decision may hold in the heap, in bytes. */
+    private val maxHeldBytes: Long = Long.MAX_VALUE,
     /** The clock that a decision's time is measured by, in nanoseconds. */
     private val now: () -> Long = System::nanoTime,
+    /**
+     * So many values of its rows a record keeps at most. Few bytes can be many of them, and as JSON in memory a small number
+     * takes some 75, in the record, in the protocol and again for each "why not".
+     */
+    private val maxRecordValues: Long = 500_000,
     /** Who asks an LLM; null where no gateway is set up. */
     private val typist: Typist? = null,
+    /** Of the database that a decision is made in. */
+    private val settings: List<String> = DuckDb.CLOSED,
 ) {
     /** Whether a recipe with an LLM call can be decided. */
     val asksLlm: Boolean get() = typist != null
 
-    fun decide(ask: DecisionAsk): Decided = settled(Evaluation(ask)) { run() }
+    /**
+     * [large]: it may be, and reads its parts one after the other, each when the message of the one before has gone. The
+     * messages of several, beside the rows, are more than the heap is sure to hold. [sized] is told what it holds in the
+     * heap, as soon as its parts have come, again after an LLM's answers, and when it is stopped because that is too much.
+     */
+    fun decide(
+        ask: DecisionAsk,
+        large: Boolean = false,
+        sized: (bytes: Long) -> Unit = {},
+    ): Decided = settled(Evaluation(ask, if (large) 1 else READS, sized)) { run() }
 
     /**
      * The decision of one candidate made again from what its [record] kept; nothing is read. Null when the rows it was
@@ -135,6 +158,9 @@ class Decisions(
             evaluation.work()
         } catch (e: ValueException) {
             throw evaluation.failed(e)
+        } catch (e: TooMuchHeld) {
+            evaluation.sized(e.bytes)
+            throw evaluation.failed(evaluation.tooMuch(e))
         } catch (_: TimeoutCancellationException) {
             throw evaluation.failed(evaluation.late())
         } catch (e: CancellationException) {
@@ -147,11 +173,16 @@ class Decisions(
 
     private inner class Evaluation(
         private val ask: DecisionAsk,
+        private val readsAtOnce: Int = READS,
+        val sized: (Long) -> Unit = {},
     ) {
         private val recipe = ask.recipe.recipe
         private val island: DecisionIsland = checkNotNull(ask.recipe.decision) { "the recipe has no rule set" }
         private val end = now() + ask.timeout.toNanos()
         private val reads = ConcurrentHashMap<String, JsonObject>()
+
+        /** Of all parts together, and of what an LLM was asked and has answered. */
+        private val held = HeldRows(maxHeldBytes)
 
         /** What an LLM was asked; null when nothing was. */
         private var typing: Typist.Session? = null
@@ -171,7 +202,20 @@ class Decisions(
             return failed(own("the recipe ${ask.name} cannot be performed as its manifest has it"))
         }
 
+        /** A rule that no text can fulfil decides wrongly and says nothing, so the recipe is not performed. */
+        private fun comparable() {
+            val combined = island.typings.mapNotNull { (it.rows as? TypingRows.Combined)?.combine }
+            val constant =
+                (combined + island.combine).firstNotNullOfOrNull {
+                    PaddedConstants.first(
+                        ask.recipe.statement(it.file),
+                    )
+                }
+            if (constant != null) throw own("the recipe ${ask.name} ${padded(constant)}")
+        }
+
         private fun bind() {
+            comparable()
             val read = ManifestRecipe(ask.name, parameters = recipe.parameters, bindings = recipe.bindings)
             bindings =
                 try {
@@ -190,6 +234,7 @@ class Decisions(
         fun run(): Decided {
             bind()
             val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
+            sized(held.bytes)
             return decided(parts, keep = ask.key != null)
         }
 
@@ -210,20 +255,25 @@ class Decisions(
             var typed = before.orEmpty()
             val answer =
                 try {
-                    DuckDbCombiner(DuckDb.CLOSED).use { db ->
+                    DuckDbCombiner(settings, unpadded = true).use { db ->
                         inTime(db) {
                             parts.forEach { (part, table) ->
                                 db.load(part.name, table)
                                 if (over()) throw late()
                             }
                             val candidates = known(candidates(parts, db))
-                            if (before == null) typed = typed(read, candidates, db)
+                            if (before == null) {
+                                read.forEach { (part, table) -> count(part, table, candidates) }
+                                typed = typed(read, candidates, db)
+                            }
                             typed.forEach { db.load(it.name, it.table) }
                             db.query(ask.recipe.statement(island.combine.file), bindings)
                         }
                     }
                 } catch (e: SQLException) {
                     if (over()) throw late()
+                    // Not the recipe's fault, and not in its words.
+                    if (e.byLackOfMemory()) throw e
                     // Behind an empty line the database repeats the statement.
                     cause = e.message.orEmpty().substringBefore("\n\n")
                     throw own("the decision of the recipe ${ask.name} cannot be computed")
@@ -238,6 +288,37 @@ class Decisions(
                 ) + if (keep) mapOf("inputs" to kept(parts, typed)) else emptyMap()
             return Decided(verdicts, told.decided, record(more), told.explained)
         }
+
+        /** The rows of a read that are about no candidate: they are in its record, or they end the decision. */
+        private fun count(
+            part: ManifestPart,
+            table: Table,
+            candidates: Table,
+        ) {
+            if (!part.columns.map { it.name }.containsAll(recipe.keyColumns)) return
+            val strays = strays(part, table, candidates)
+            reads.computeIfPresent(part.name) { _, read -> JsonObject(read + strays.counts()) }
+            // The source took each row's key for the one that was asked for. Without its candidate there is nothing to
+            // decide. What is read for the texts alone is told by who asks about them.
+            if (strays.any && part in island.parts && narrowed(part) && candidates.rows.isNotEmpty()) {
+                throw strays.failure(ask.name, "rows", "read ${part.name}")
+            }
+        }
+
+        /**
+         * The rows of [table] about no candidate. Of what is read whole for one candidate none is counted: the rows of all
+         * the others are there, and rightly.
+         */
+        private fun strays(
+            part: ManifestPart?,
+            table: Table,
+            candidates: Table,
+        ): Strays =
+            if (ask.key != null && (part == null || !narrowed(part))) {
+                Strays.NONE
+            } else {
+                CandidateKeys.strays(candidates, table, recipe.keyColumns)
+            }
 
         /** Asks about the rows of [candidates] and about no others: an answer about another one would decide nothing. */
         private fun typed(
@@ -271,7 +352,7 @@ class Decisions(
                         ask.recipe.llmTexts.getValue(typing.call.island),
                         CandidateKeys.about(candidates, all, recipe.keyColumns),
                         recipe.keyColumns,
-                        CandidateKeys.strays(candidates, all, recipe.keyColumns),
+                        strays(source, all, candidates),
                         // The source took each row's key for the one that was asked for. Without its candidate there is
                         // nothing to decide.
                         whole = source != null && narrowed(source) && candidates.rows.isNotEmpty(),
@@ -279,9 +360,16 @@ class Decisions(
                 }
             val typist = checkNotNull(typist) { "nobody can ask an LLM" }
             val run = checkNotNull(ask.scope) { "a decision that asks an LLM has to say for which run" }.run
-            val session = typist.Session(ask.name, run) { Duration.ofNanos(end - now()) }.also { typing = it }
+            val session =
+                typist
+                    .Session(
+                        ask.name,
+                        run,
+                        held::add,
+                    ) { Duration.ofNanos(end - now()) }
+                    .also { typing = it }
             return try {
-                runBlocking { session.type(asks) }
+                runBlocking { session.type(asks) }.also { sized(held.bytes) }
             } catch (e: LlmFailure) {
                 cause = e.message
                 if (over()) throw late()
@@ -315,6 +403,16 @@ class Decisions(
 
         private fun over() = now() - end >= 0
 
+        /** The next evaluation would come to the same, so nothing is tried again. */
+        fun tooMuch(e: TooMuchHeld) =
+            own(
+                "the recipe ${ask.name} reads more than one decision may hold in memory: " +
+                    "${e.bytes.megabytes()} MB when it was stopped, and ${e.most.megabytes()} MB is the most",
+            )
+
+        /** Rounded up, so that what is over the most is seldom told as the same number. */
+        private fun Long.megabytes() = (this + 999_999) / 1_000_000
+
         fun late() = own("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
 
         /** [work] in [db], which is stopped when the time is over: also a decision that came too late does not count. */
@@ -341,7 +439,7 @@ class Decisions(
 
         private suspend fun read(): Map<ManifestPart, Table> =
             coroutineScope {
-                val slots = Semaphore(READS)
+                val slots = Semaphore(readsAtOnce)
                 (island.parts + island.beside)
                     .map { part -> async { part to slots.withPermit { read(part) } } }
                     .awaitAll()
@@ -417,6 +515,7 @@ class Decisions(
                 columns = part.columns,
                 timeout = ask.timeout,
                 objectsRead = recipe.objectsRead.toSet(),
+                held = held,
             )
         }
 
@@ -486,7 +585,8 @@ class Decisions(
             val tables = parts.mapKeys { it.key.name } + typed.associate { it.name to it.table }
             val frame = inputs(tables) { JsonArray(emptyList()) }
             val bytes = JsonSize.of(frame) + tables.values.sumOf(::rowBytes)
-            return bounded(bytes) {
+            val values = tables.values.sumOf { it.rows.size.toLong() * it.columns.size }
+            return bounded(bytes, values) {
                 inputs(tables) { table -> JsonArray(table.rows.map { row -> JsonArray(row.map(::recorded)) }) }
             }
         }
@@ -529,12 +629,14 @@ class Decisions(
         /** The decision stands when its record would be too large; the record then says so. */
         private fun bounded(
             bytes: Long,
+            values: Long? = null,
             part: () -> JsonElement,
         ): JsonElement {
-            if (bytes <= maxRecordBytes) return part()
+            if (bytes <= maxRecordBytes && (values ?: 0) <= maxRecordValues) return part()
             return buildJsonObject {
                 put("notKept", true)
                 put("bytes", bytes)
+                values?.let { put("values", it) }
             }
         }
     }

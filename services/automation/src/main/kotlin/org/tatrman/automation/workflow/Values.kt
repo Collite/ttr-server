@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.byLackOfMemory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -16,7 +17,10 @@ import org.tatrman.automation.journal.query
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.JdbcTables
+import org.tatrman.automation.runner.PaddedConstants
 import org.tatrman.automation.runner.bindable
+import org.tatrman.automation.runner.padded
+import org.tatrman.automation.runner.unpadded
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.DriverManager
@@ -305,18 +309,22 @@ internal object Expressions {
     fun evaluate(
         expression: String,
         inputs: Map<String, BoundValue>,
-    ): JsonElement =
-        DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD).use { c ->
-            c.createStatement().use { st -> DuckDb.CLOSED.forEach(st::execute) }
+        settings: List<String> = DuckDb.CLOSED,
+    ): JsonElement {
+        PaddedConstants.first(expression)?.let { throw ValueException("the expression ${padded(it)}", FailureCode.OWN) }
+        return DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD).use { c ->
+            c.createStatement().use { st -> settings.forEach(st::execute) }
             val answer =
                 try {
-                    JdbcTables.query(c, "SELECT $expression", inputs)
+                    JdbcTables.query(c, "SELECT $expression", unpadded(inputs))
                 } catch (e: SQLException) {
+                    if (e.byLackOfMemory()) throw e
                     // Behind an empty line the database repeats the statement.
                     throw ValueException(e.message.orEmpty().substringBefore("\n\n"), FailureCode.OWN)
                 }
             Values.json(answer.rows.single().single(), "the expression")
         }
+    }
 
     private val ONE_THREAD = Properties().apply { setProperty("threads", "1") }
 }

@@ -25,6 +25,34 @@ outside this repo could notice is in.
 - **`worker-mssql`, `worker-polars` charts: the same network policy as `worker-postgres`, off by default.** With
   `networkPolicy.enabled`, only the pods of `networkPolicy.grpcFrom` (`dispatch`) reach the gRPC port; the HTTP port
   stays open. Where `charon` uses the Polars worker, it needs an entry of its own.
+- **`automation`, `lex-matcher`: the log line for a broken database connection names its SQLState.**
+- **`automation`: the chart sets the heap's share, and a larger memory limit.** The limit is 1536Mi instead of 1Gi, the heap gets 40
+  percent of it (`jvm.maxRamPercentage`), the C library uses two arenas (`jvm.mallocArenas`), and the request is 448Mi instead of 384Mi.
+  Before, the heap was a quarter of the limit, by Java's own default. **An estate that sets its own memory limit for `automation` keeps
+  it, and the heap gets 40 percent of that one:** take the new limit too, or measure values of your own and set the
+  share with the limit. An own request stays as well; 448Mi is what the service holds at rest.
+  More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
+- **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
+  pod's memory limit, and the number of the C library's arenas. A chart that sets neither renders as before, and an own
+  `JDK_JAVA_OPTIONS` or `MALLOC_ARENA_MAX` in `extraEnv` stands alone.
+- **`automation`: one large decision at a time.** Two decisions over the largest parts did not fit in the memory of a pod together. Now
+  each replica makes one large `decide` at a time, and the others wait their turn without taking a thread. Large is one whose parts held
+  more than `decide.smallBytes` (2 MiB) together in the heap the last time, or that this process has not made yet. More in the
+  reference: [Large decisions](docs/reference/units/automation.md#large-decisions).
+- **`automation`: a decision that holds too much fails with its own words**, before the memory is full: above `decide.maxHeldShare` (55)
+  percent of the largest heap. The message names the recipe, what it held and the most. The protocol keeps the rows of a decision
+  for a key up to 500,000 values, beside the limit in bytes.
+- **`automation`: a question "why not" is answered one at a time in each replica.** Meanwhile another one gets `503 why_busy` with `Retry-After`.
+- **`automation`: a lack of memory in the service itself has the code `out-of-memory`** where a call's answer was lost to it. It read
+  as a failure of `query` before.
+- **`automation`: reads have a connection to `query` of their own.** On the one connection that all calls shared, a large read that ran
+  out of memory could take a procedure call under way with it, whose answer was then lost.
+- **`automation`: a commit loads when its manifests fit its model.** Every piece that a manifest names stands in its `uses` with one
+  fingerprint. The fingerprints of operations, LLM calls, closed and template lists, and of a piece's `values`, are the ones the
+  service computes from the model of the commit, and a used recipe or workflow has the one of its own manifest. A difference is
+  `422 bundle-invalid`, and the served bundle stays. **Commit a change of the model together with the pieces that were compiled again
+  for it**; the finding names them, the compiler's version and the service's. Bundles that are stored are not compared again.
+  More in the [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
 - **`llm-gateway` chart: a seeded key can have limits of its own.** An entry of `keySeed.teams` takes `budgetUsd` (US
   dollars a month) and `rpmLimit` (requests a minute). The gateway takes the smaller of the team's number and the key's.
   A value that is not a number above 0 is refused. An entry without the two fields leaves its key's row as it is. The
@@ -155,6 +183,11 @@ outside this repo could notice is in.
   The result's `decisions` have the `remarks`, each text with what it was taken for, and the protocol has every prompt and
   answer. New codes of a failed step are `llm-unavailable`, `llm-busy`, `llm-refused` and `llm-answer-unfit`. More in the
   [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
+- **`automation`: blanks at the end of a text do not count** in a decision, in "why not" and in a workflow's `let`, `if` and `switch`,
+  wherever the text comes from. A column of a fixed width (`char(n)`) has them. What goes to a source or into a write goes as it was
+  given. The key of a verdict has no such blanks. A row whose key is nobody's is counted at its read in the protocol, or fails the
+  step when the database was asked for one candidate. A rule or an expression that compares a text with a constant written with such
+  blanks fails the step and says so. More in the [reference](docs/reference/units/automation.md#decisions).
 - **`automation`: a workflow can write, by a stored procedure.** A `call` of an operation of the kind `procedure` is no longer answered
   `501` when it writes. It goes through `query`, where the policy decides; the result's `effects` say what became of it. **Set
   `AUTOMATION_DOOR_PROCEDURE_ROUTES`** (in the chart `door.procedureRoutes`) for each database that is written to: without an entry
