@@ -82,6 +82,28 @@ worlds: ""
 # Opt-in only after all callers name a world; not for mixed pattern-routed doors (ttr-server#344).
 requireWorld: false
 
+# Who may call the gRPC port and the Flight SQL port. OFF by default; turn it on in a cluster that enforces network
+# policies, and name every caller of that cluster: an empty grpcFrom does not render. The HTTP port stays open to the
+# cluster (probes, status, and the receipts, which ask for a token of their own).
+#
+# With the policy on and a port `flight` in `ports.extra`, `flightFrom` names who may call that port (a gateway's proxy
+# pods, BI tools). Forgetting it does not render; `[]` means nobody.
+#
+# Each entry is a whole selector, so a caller whose pods carry another label (`app: my-caller`) is named as it is.
+# An example with two callers of the family, query-mcp and automation:
+#   grpcFrom:
+#     - podSelector: { matchLabels: { app.kubernetes.io/name: query-mcp } }
+#     - podSelector: { matchLabels: { app.kubernetes.io/name: automation } }
+# A caller in another namespace needs both selectors in ONE entry:
+#     - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: apps } }
+#       podSelector: { matchLabels: { app.kubernetes.io/name: my-caller } }
+# Written as two entries it lets in more: every pod of the namespace `apps`, and every `my-caller` of this one.
+#     - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: apps } }     # wrong
+#     - podSelector: { matchLabels: { app.kubernetes.io/name: my-caller } }           # wrong
+networkPolicy:
+  enabled: false
+  grpcFrom: []
+
 # Probes (HTTP on the http port).
 readinessProbe:
   path: /ready

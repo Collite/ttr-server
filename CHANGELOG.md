@@ -16,6 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
+  only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
+  SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in
+  `ports.extra` and no `flightFrom`. The HTTP port stays open. The policy takes effect where the cluster enforces
+  network policies. In the `dispatch` and `worker-postgres` charts, whose policies share the template, a port of
+  `ports.extra` now needs its own list the same way; without such a port nothing changes.
+- **`worker-mssql`, `worker-polars` charts: the same network policy as `worker-postgres`, off by default.** With
+  `networkPolicy.enabled`, only the pods of `networkPolicy.grpcFrom` (`dispatch`) reach the gRPC port; the HTTP port
+  stays open. Where `charon` uses the Polars worker, it needs an entry of its own.
 - **`llm-gateway` chart: a seeded key can have limits of its own.** An entry of `keySeed.teams` takes `budgetUsd` (US
   dollars a month) and `rpmLimit` (requests a minute). The gateway takes the smaller of the team's number and the key's.
   A value that is not a number above 0 is refused. An entry without the two fields leaves its key's row as it is. The

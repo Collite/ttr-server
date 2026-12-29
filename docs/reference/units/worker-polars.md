@@ -24,6 +24,11 @@ Handlers are registered with `grpc.method_handlers_generic_handler`, so only the
 generated (from `org.tatrman.worker.v1`, `plan.v1`, `validate.v1` and `common.v1`). Dispatch registers the worker
 through `DISPATCH_WORKER_POLARS_ENDPOINT`. Image `ghcr.io/collite/worker-polars`; Helm value key `polars`.
 
+The chart can close the gRPC port to all but the pods of `networkPolicy.grpcFrom` (`dispatch`) with
+`networkPolicy.enabled` (off by default); the HTTP port stays open. Where `charon` uses this worker
+(`CHARON_WORKER_POLARS_TARGET`), it needs an entry of its own. The policy takes effect in a cluster that enforces
+network policies.
+
 ## Plan conversion
 
 `PlanToPolars` (`converter.py`) walks a `plan.v1.PlanNode` into a `pl.LazyFrame`:

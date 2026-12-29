@@ -143,6 +143,14 @@ ran, the row rules applied, rows, `top_n_applied`, the notices, how it ended (`o
   `DELETE FROM query.bi_receipts WHERE ts < now() - interval '90 days'`.
 - **Reading.** `GET /receipts` on the HTTP port, below.
 
+## Network policy
+
+With `networkPolicy.enabled` (off by default) the chart renders a network policy for the gRPC port and the Flight SQL
+port: only the pods of `networkPolicy.grpcFrom` reach the one, and only those of `networkPolicy.flightFrom` the other
+(`[]` for nobody). The HTTP port is not covered: it stays open to the cluster, and of its routes `GET /receipts` asks
+for its own bearer token. Each entry of a list is a whole peer selector (`podSelector`, `namespaceSelector`); a caller
+in another namespace needs both in one entry. The policy takes effect where the cluster enforces network policies.
+
 ## HTTP routes
 
 | Method | Path | Purpose |
