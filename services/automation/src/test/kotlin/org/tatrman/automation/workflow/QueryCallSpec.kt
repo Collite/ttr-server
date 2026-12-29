@@ -201,6 +201,8 @@ class QueryCallSpec :
                 "invalid-result" to false,
                 // What `query` says of every fault it has no code for, one of `dispatch` too.
                 "query_failed" to true,
+                // Its own lack of memory, before it sent anything on.
+                "query_unavailable" to true,
             )) {
                 val answer = StepAnswer.Failed("the step blocks was not answered: $code: no", FailureCode.of(code))
                 withClue(code) {

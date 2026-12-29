@@ -33,6 +33,9 @@ data class HealthReport(
 interface HealthSources {
     fun dbReachable(): Boolean
 
+    /** False when the service cannot do its work before it is started again. */
+    fun working(): Boolean
+
     fun abandoned(): Long
 
     /** Brings this replica to what the others serve; asked only when the ledger answers. */
@@ -82,9 +85,18 @@ data class ProbeStatus(
     val status: String,
 )
 
-/** `/health` (liveness: the process answers), `/ready` (the ledger answers) and `/automation/health`. */
+/**
+ * `/health` (liveness: the process answers, and only a new one could do more), `/ready` (the ledger answers) and
+ * `/automation/health`.
+ */
 fun Route.healthRoutes(sources: HealthSources) {
-    get("/health") { call.respond(ProbeStatus("UP")) }
+    get("/health") {
+        if (sources.working()) {
+            call.respond(ProbeStatus("UP"))
+        } else {
+            call.respond(HttpStatusCode.ServiceUnavailable, ProbeStatus("DOWN"))
+        }
+    }
     get("/ready") {
         val ready = runCatching { sources.dbReachable() }.getOrDefault(false)
         if (ready) {

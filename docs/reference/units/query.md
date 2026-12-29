@@ -47,6 +47,15 @@ again." This holds for `Run`, `Compile` and row writes, and always before anythi
 `query_model_changed_total` has the attribute `outcome`: `asked_again` or `refused`. A translate that names no model is
 not compared.
 
+**A message that is too large.** When translate or validate refuses a message for its size, or their answer is over query's own limit,
+the message of `detector_unavailable`, `translator_unavailable` or `validator_unavailable` is the gRPC library's own, as
+`RESOURCE_EXHAUSTED: gRPC message exceeds maximum size 33554432: 40000123`: the limit, then the size. The same question meets it
+again, so do not repeat it. Any other failure of these calls may pass.
+
+**When query itself runs out of memory.** Before anything has gone on to dispatch, the answer of `Run` and `Compile` is the message
+`query_unavailable`, "the query service ran out of memory": nothing has run, and a later try may pass. After that it is
+`query_failed`, which does not say whether anything has run, and for a procedure call a gRPC status, as for any unknown outcome.
+
 **Plan cache.** Caffeine LRU of the compiled plans of SQL questions over tables, keyed by the model's name as translate
 gives it, the SHA-256 of the source, the stated schema and the parameter names and types (not values). The first
 question that meets another model empties it; `POST /refresh` empties it on request. A question over entities, and any
@@ -76,7 +85,7 @@ known, on `Run`. Query's own refusals are therefore messages, always before the 
 | `procedure_request_invalid` | the request also has a row window, a read scope or query parameters; a call carries its own arguments |
 | `identity` | no `user_id` |
 | `access_denied` | the connection is reserved for a protected read |
-| `unknown_world`, `world_unspecified`, `translator_unavailable`, `validator_unavailable` | as for any request |
+| `unknown_world`, `world_unspecified`, `translator_unavailable`, `validator_unavailable`, `query_unavailable` | as for any request |
 
 No worker executes procedures yet, so an allowed call ends with dispatch's `no_procedure_worker`. Query's gRPC port does not
 verify who the caller is: the user and the roles are what the calling service states, as for reads and row writes.
@@ -126,8 +135,9 @@ ran, the row rules applied, rows, `top_n_applied`, the notices, how it ended (`o
   `Flight edge: receipts off …` at WARN and statements run without receipts. The password is read once at start-up,
   so a rotation needs a restart.
 - **Writing** is best effort, after the stream, on a bounded queue: a full queue or a database outage drops receipts
-  and logs it, never failing a statement. The service creates the table on first use (Flyway); its database user must
-  own the database or schema `query`.
+  and logs it, never failing a statement. The warning for a failed write has the correlation id, the error's class and
+  the SQLSTATE; the error's message and the exception are at DEBUG, where they can hold values. The service creates the
+  table on first use (Flyway); its database user must own the database or schema `query`.
 - **Size.** A row is typically 1-4 KB; 10 000 statements a day is roughly 10-40 MB a day.
 - **Retention.** Nothing is deleted automatically. Prune by time (the `ts` index serves it), for example a nightly
   `DELETE FROM query.bi_receipts WHERE ts < now() - interval '90 days'`.

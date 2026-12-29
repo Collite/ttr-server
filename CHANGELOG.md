@@ -16,6 +16,18 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`worker-postgres`, `worker-mssql`: the warning for a failed statement names the run and the error.** It has the connection id,
+  the number of parameters, the statement's length, the correlation id, the error's class and the database's code (SQLSTATE, for
+  SQL Server its error number too). The statement, the database's message and the exception are at DEBUG, where they can hold
+  values. Both lines have the correlation id. A failed row write of `worker-postgres` has the same two lines. The caller gets
+  the message and the receipt as before. More in the reference:
+  [worker-postgres](docs/reference/units/worker-postgres.md), [worker-mssql](docs/reference/units/worker-mssql.md).
+- **`worker-postgres`, `worker-mssql`: for a statement over 65,536 characters, which a receipt leaves out, the log at DEBUG has its length
+  and the correlation id.**
+- **`query`: the warning for a receipt that could not be written has the correlation id, the error's class and the SQLSTATE.** The
+  error's message and the exception are at DEBUG, where they can hold values.
+- **`worker-postgres`, `worker-mssql`, `query`: the connection pool's logger is at ERROR.**
+- **`logging-config`: the call log masks the `sql_preview` of a grounding result**, unless `GRPC_LOG_SHOW_VALUES=true`.
 - **`automation`, `metadata`: whose token it is.** A token is a client's own when it carries the client's id (`client_id` or
   `clientId`) and the user name of that client's service account. Every other token is a person's, by the user name. Refused with
   401 are a user name of the service account's form without the matching client id, a token without a user name, and one with
@@ -31,6 +43,18 @@ outside this repo could notice is in.
   `automation`, `query`, `dispatch` and the worker fails at once, and the message names the size; until now a write of verdicts was
   sent again until the step's time was over. A `decide` whose verdicts need more than half of a message to be replaced fails before
   anything is sent. `POST /automation/query` has the new code `message-too-large`.
+- **`automation`: a step in which the memory runs out fails, and is entered once.** The message is `the service ran out of memory while
+  it performed the step`; until now the step was entered again until the run's deadline. A write that was sent and not answered is
+  `done_not_confirmed`.
+- **`automation`: `/health` answers `503` when the workflow engine can take up no job any more.** It used to answer `200` whenever the
+  process did. With the chart's probe Kubernetes then restarts the service. The service's periodic work goes on after any error.
+  More in the [reference](docs/reference/units/automation.md#when-memory-runs-out).
+- **`query`: a message that is too large for `translate` or `validate` is told as that.** The codes stay `detector_unavailable`,
+  `translator_unavailable` and `validator_unavailable`; the message is the gRPC library's own, with the limit and the size, where
+  `Compile` and row writes used to give a sentence without the cause. `automation` ends the step at once;
+  only the call of a procedure is sent again, as often as its `retry` says.
+- **`query`: the new code `query_unavailable` when query itself runs out of memory** before anything has gone on to `dispatch`: nothing
+  has run, and `automation` sends the step again. It used to be told as a failure of `translate` or `validate`, or as `query_failed`.
 - **`logging-config`: the call log masks the values of parameters and literals.** `GRPC_LOG_SHOW_VALUES=true` shows them. Masked
   with them are a `source` that is not SQL, what the translator wrote (its `output`, a receipt's `statement`, a stage of
   `Explain`), a bytes field and a field the service does not know. The rendering of a request or an answer stops at the cut, and

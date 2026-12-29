@@ -40,7 +40,7 @@ class HealthRoutesSpec :
             report.abandoned shouldBe null
         }
 
-        "the routes: /automation/health 200 or 503 with the D-72 body, /health always UP, /ready follows the ledger" {
+        "the routes: /automation/health 200 or 503 with the D-72 body, /health UP, /ready follows the ledger" {
             testApplication {
                 application {
                     install(ContentNegotiation) { json() }
@@ -64,6 +64,23 @@ class HealthRoutesSpec :
                 client.get("/automation/health").status shouldBe HttpStatusCode.ServiceUnavailable
                 client.get("/health").status shouldBe HttpStatusCode.OK
                 client.get("/ready").status shouldBe HttpStatusCode.ServiceUnavailable
+            }
+        }
+
+        "/health is DOWN with 503 while the service cannot do its work; the others do not change" {
+            for (db in listOf(true, false)) {
+                testApplication {
+                    application {
+                        install(ContentNegotiation) { json() }
+                        routing { healthRoutes(FakeSources(db = db, working = false)) }
+                    }
+                    val probe = client.get("/health")
+                    probe.status shouldBe HttpStatusCode.ServiceUnavailable
+                    probe.bodyAsText() shouldBe """{"status":"DOWN"}"""
+                    val others = if (db) HttpStatusCode.OK else HttpStatusCode.ServiceUnavailable
+                    client.get("/ready").status shouldBe others
+                    client.get("/automation/health").status shouldBe others
+                }
             }
         }
 
@@ -104,7 +121,10 @@ private class FakeSources(
     private val paused: Boolean = false,
     private val abandonedFailure: Boolean = false,
     private val installation: Boolean = false,
+    private val working: Boolean = true,
 ) : HealthSources {
+    override fun working() = working
+
     override fun dbReachable() = db
 
     override fun abandoned() = if (abandonedFailure) error("ledger count failed") else abandoned

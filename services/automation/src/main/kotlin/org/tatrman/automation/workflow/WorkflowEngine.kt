@@ -158,6 +158,9 @@ class WorkflowEngine(
             },
         )
 
+    /** False when the engine has lost the thread that takes up jobs: only a new process has one again. */
+    fun working(): Boolean = executor.acquires()
+
     /**
      * Ends this replica's part in the runs: it takes no job any more and gives back at once those it has not started; the
      * steps in flight end, and whatever comes after them is another replica's. Until [close] the deadlines are kept, as

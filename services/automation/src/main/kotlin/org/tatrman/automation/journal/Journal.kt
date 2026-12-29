@@ -117,7 +117,7 @@ class Journal(
             val row = row(c, run, path)
             when {
                 state.sealed -> Entry.Answered(OUTCOME_FAILED)
-                row != null && row.state != "started" -> Entry.Answered(row.outcome ?: OUTCOME_FAILED, row.output)
+                row != null && row.state != "started" -> row.answered()
                 else -> {
                     // A step that counts its sends asks again before each of them, and knows then whether one is left.
                     val leaves = step.write && (row == null || !step.counted && step.retryable)
@@ -127,6 +127,9 @@ class Journal(
                 }
             }
         }
+
+    /** The answer of a step that has its end. */
+    private fun Row.answered() = Entry.Answered(outcome ?: OUTCOME_FAILED, output)
 
     private fun begin(
         c: Connection,
@@ -216,10 +219,19 @@ class Journal(
         var open: Int? = null
             private set
 
+        /** The number of the entry's last send; null before the first. */
+        var last: Int? = null
+            private set
+
         override fun leave(
             limit: Int?,
             so: SoFar,
-        ) = leave(run, path, step, key, limit, so).also { if (it is Leave.Go) open = it.attempt }
+        ) = leave(run, path, step, key, limit, so).also {
+            if (it is Leave.Go) {
+                open = it.attempt
+                last = it.attempt
+            }
+        }
 
         override fun met(
             attempt: Int,
@@ -475,6 +487,39 @@ class Journal(
                 run,
                 path,
             )
+        }
+    }
+
+    /**
+     * Ends a step whose entry ran out of memory: entered again it would need as much. [lost] as at [broke]; [own] is the
+     * number of the entry's last send, or what the row had when it began. A step that has its end already keeps it, and is
+     * answered as at [enter]. When the entry had come to its answer ([came]), that end is its own or it is noted already.
+     * Null as at [finish].
+     */
+    fun outOfMemory(
+        run: UUID,
+        path: String,
+        step: Step,
+        attempt: Int,
+        own: Int,
+        lost: Int?,
+        came: Boolean,
+    ): Entry.Answered? {
+        val answer =
+            db.readCommitted { c ->
+                val sealed = lockRun(c, run).sealed
+                val row = checkNotNull(row(c, run, path)) { "the step $path was not entered" }
+                if (came && !sealed && row.state != "started") return@readCommitted null
+                val sends = row.sends.broke(lost)
+                if (row.state == "started") keep(c, run, path, sends)
+                row.copy(sends = sends).outOfMemory(step.write, own)
+            }
+        if (answer != null) finish(run, path, step, attempt, answer) ?: return null
+        // Another entry can have ended the step in between too: the row says how, and with what.
+        return db.readCommitted { c ->
+            val sealed = lockRun(c, run).sealed
+            val row = checkNotNull(row(c, run, path)) { "the step $path was not entered" }
+            if (sealed) Entry.Answered(OUTCOME_FAILED) else row.answered()
         }
     }
 

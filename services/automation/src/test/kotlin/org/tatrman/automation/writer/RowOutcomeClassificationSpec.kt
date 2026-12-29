@@ -61,6 +61,7 @@ class RowOutcomeClassificationSpec :
                 // query (`QueryServiceImpl.runRowWrites`/`compileRowWrites`)
                 "translator_unavailable",
                 "validator_unavailable",
+                "query_unavailable",
                 "query_failed",
                 "unknown_world",
                 "world_unspecified",

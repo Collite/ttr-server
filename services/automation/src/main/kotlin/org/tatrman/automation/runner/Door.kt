@@ -116,8 +116,7 @@ sealed class DoorWriteFailure(
     ) : DoorWriteFailure(code, message)
 
     /**
-     * A message of the request is over the limit, and another send meets it again. [sent]: the request left, and may have
-     * been committed. The text is this service's own.
+     * A message of the request is over the limit, and another send meets it again. [sent]: it may have been committed. The text is this service's own.
      */
     class TooLarge(
         val sent: Boolean,
@@ -286,11 +285,12 @@ internal fun tooLarge(status: Status): String? {
 }
 
 /**
- * The same of a refusal further along, between `query` and `dispatch` or `dispatch` and the worker: these two codes carry the
- * text of the exception that ended the call there, which begins with its status.
+ * The same of a refusal further along: between `query` and what it asks before anything runs, between `query` and
+ * `dispatch`, or `dispatch` and the worker. These codes carry the text of the exception that ended the call there, which
+ * begins with its status.
  */
 private fun tooLarge(message: org.tatrman.common.v1.ResponseMessage): String? {
-    if (message.code !in LOST_ANSWER) return null
+    if (message.code !in LOST_ANSWER && message.code !in NOTHING_RAN) return null
     val status = Status.RESOURCE_EXHAUSTED
     val begin = "${status.code}: "
     if (!message.humanMessage.startsWith(begin)) return null
@@ -502,7 +502,9 @@ class QueryDoor(
     }
 
     /** With the line in the statement, 0 when the refusal says none; a line in a file is none. */
-    private fun statement(refusal: org.tatrman.common.v1.ResponseMessage): Nothing =
+    private fun statement(refusal: org.tatrman.common.v1.ResponseMessage): Nothing {
+        // This is no verdict on the statement.
+        tooLarge(refusal)?.let { refuse(MESSAGE_TOO_LARGE, it) }
         throw AutomationException(
             ErrorCode.STATEMENT,
             refusal.humanMessage,
@@ -511,6 +513,7 @@ class QueryDoor(
                 if (refusal.sourceFile.isEmpty()) put("line", refusal.line)
             },
         )
+    }
 
     /**
      * D-163: `RunRequest { REL_NODE, PlanNode{row_writes} }` under `run_as`'s context, no read scope (a read
@@ -675,8 +678,8 @@ class QueryDoor(
 
     private fun failure(message: org.tatrman.common.v1.ResponseMessage): DoorWriteFailure {
         val text = message.humanMessage
+        tooLarge(message)?.let { return DoorWriteFailure.TooLarge(sent = message.code !in NOTHING_RAN, it) }
         // None of these says how far the request came.
-        tooLarge(message)?.let { return DoorWriteFailure.TooLarge(sent = true, it) }
         if (message.code in LOST_ANSWER) return DoorWriteFailure.Unknown(message.code, text)
         ROW_FAILURE.find(text)?.let {
             return DoorWriteFailure.RowFailed(it.groupValues[1].toInt(), message.code, text)
@@ -748,6 +751,9 @@ class QueryDoor(
 }
 
 private val LOST_ANSWER = setOf("query_failed", "worker_stream_failed")
+
+/** `query` had no answer from `translate` or `validate`, which it asks before it sends anything on. */
+private val NOTHING_RAN = setOf("detector_unavailable", "translator_unavailable", "validator_unavailable")
 private val ROW_FAILURE = Regex("^row_writes seq (\\d+): ")
 private val WRITE_ANSWER =
     listOf(ManifestColumn("seq", "int"), ManifestColumn("rows_affected", "bigint"), ManifestColumn("prior", "text"))
