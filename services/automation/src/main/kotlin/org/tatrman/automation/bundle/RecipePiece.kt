@@ -21,7 +21,7 @@ data class RecipeBlock(
     val objectsRead: List<String> = emptyList(),
     val parts: List<ManifestPart> = emptyList(),
     val decision: RecipeDecision,
-    val llmCalls: List<JsonObject> = emptyList(),
+    val llmCalls: List<ManifestLlmCall> = emptyList(),
     /** The sets that are handed to the recipe. */
     val given: List<JsonObject> = emptyList(),
     /** The table that the recipe's verdicts are kept in, by the entity the build made for it. */
@@ -55,6 +55,10 @@ class DecisionIsland(
     val combined: Set<String>,
     /** What finds the candidates; null when the manifest does not say it in a way that can be repeated. */
     val candidates: CandidateSource?,
+    /** The LLM's answers that it reads beside the parts. */
+    val typings: List<Typing> = emptyList(),
+    /** What is read for the [typings] alone. */
+    val beside: List<ManifestPart> = emptyList(),
 )
 
 /** The rows of the candidates: those of one part, or of a statement over several. */
@@ -72,6 +76,8 @@ sealed interface CandidateSource {
 class RecipePiece(
     val body: RecipeBody,
     private val statements: Map<String, String>,
+    /** What the model says of the LLM calls, by the relation of their answers. */
+    val llmTexts: Map<String, LlmCallText> = emptyMap(),
 ) {
     val recipe: RecipeBlock get() = body.recipe
 
@@ -80,6 +86,8 @@ class RecipePiece(
         if (recipe.decision.ruleSets.isEmpty()) null else island(body)
 
     fun statement(file: String): String = statements.getValue(file)
+
+    fun with(llmTexts: Map<String, LlmCallText>) = RecipePiece(body, statements, llmTexts)
 
     /** The key's columns, each with the type the candidates have it in; null when they say none. */
     val keyTypes: Map<String, String?>
@@ -110,7 +118,13 @@ class RecipePiece(
             }
             val combine = verdict(body) ?: return listOf("the decision of its rule set has no single statement")
             val parts = body.recipe.parts.map { it.name }
-            return combine.parts.filter { it !in parts }.map { "its decision reads the part $it, which is not there" }
+            val problems =
+                combine.parts
+                    .filter { it !in parts }
+                    .map { "its decision reads the part $it, which is not there" }
+                    .toMutableList()
+            Typings.of(body, combine, problems)
+            return problems
         }
 
         private fun verdict(body: RecipeBody): ManifestCombine? =
@@ -122,6 +136,7 @@ class RecipePiece(
 
         private fun island(body: RecipeBody): DecisionIsland {
             val combine = checkNotNull(verdict(body))
+            val typings = Typings.of(body, combine)
             return DecisionIsland(
                 combine,
                 combine.parts.map { name -> body.recipe.parts.first { it.name == name } },
@@ -131,6 +146,16 @@ class RecipePiece(
                     .flatMap { it.combine?.parts.orEmpty() }
                     .toSet(),
                 candidates(body, combine.parts),
+                typings,
+                typings
+                    .flatMap { typing ->
+                        when (val rows = typing.rows) {
+                            is TypingRows.Read -> listOf(rows.part)
+                            is TypingRows.Part -> emptyList()
+                            is TypingRows.Combined ->
+                                body.recipe.parts.filter { it.name in rows.combine.parts && it.name !in combine.parts }
+                        }
+                    }.distinct(),
             )
         }
 

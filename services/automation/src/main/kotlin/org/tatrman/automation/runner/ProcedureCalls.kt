@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import org.tatrman.automation.byLackOfMemory
 import io.grpc.Status
 import io.grpc.StatusException
 import io.grpc.StatusRuntimeException

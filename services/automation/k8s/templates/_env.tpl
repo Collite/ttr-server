@@ -131,6 +131,25 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
   value: {{ .Values.paused | quote }}
 - name: AUTOMATION_RAW_ENABLED
   value: {{ .Values.raw.enabled | quote }}
+{{- with .Values.llm }}
+{{- if .gatewayUrl }}
+- name: AUTOMATION_LLM_GATEWAY_URL
+  value: {{ .gatewayUrl | quote }}
+- name: AUTOMATION_LLM_COMPLETIONS_PATH
+  value: {{ .completionsPath | quote }}
+- name: AUTOMATION_LLM_GATEWAY_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "automation: llm.gatewayKeySecret.name is required with llm.gatewayUrl" .gatewayKeySecret.name }}
+      key: {{ .gatewayKeySecret.key }}
+- name: AUTOMATION_LLM_COST_CENTER
+  value: {{ required "automation: llm.costCenter is required with llm.gatewayUrl" .costCenter | quote }}
+- name: AUTOMATION_LLM_CALLS_AT_ONCE
+  value: {{ .callsAtOnce | quote }}
+- name: AUTOMATION_LLM_MAX_CALLS_PER_STEP
+  value: {{ .maxCallsPerStep | int64 | quote }}
+{{- end }}
+{{- end }}
 {{- with .Values.ops.pauseRoles }}
 - name: AUTOMATION_OPS_PAUSE_ROLES
   value: {{ join "," . | quote }}

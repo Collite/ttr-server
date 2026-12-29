@@ -57,6 +57,8 @@ import org.tatrman.automation.workflow.AdmissionRefusals
 import org.tatrman.automation.workflow.CallDefaults
 import org.tatrman.automation.workflow.DecideStep
 import org.tatrman.automation.workflow.Decisions
+import org.tatrman.automation.workflow.Typist
+import org.tatrman.automation.llm.LlmGateway
 import org.tatrman.automation.workflow.DirectCalls
 import org.tatrman.automation.workflow.Performers
 import org.tatrman.automation.workflow.ProcedureCall
@@ -268,12 +270,22 @@ fun Application.module(
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
     val opened = OpenedDoor(automation, tokens)
     val door = opened.door
+    val typist =
+        automation.llm?.let {
+            Typist(
+                LlmGateway(it),
+                it.callsAtOnce,
+                it.maxCallsPerStep,
+                automation.calls.defaultRetry,
+            )
+        }
     val decisions =
         Decisions(
             door,
             automation.query.maxLimit,
             automation.staging.maxOutputBytes,
             Runtime.getRuntime().maxMemory() / 100 * automation.workflow.maxHeldShare,
+            typist = typist,
         )
     val performers =
         ServicePerformers(

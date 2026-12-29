@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import org.tatrman.automation.byLackOfMemory
 import io.grpc.Status
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -75,8 +76,9 @@ class OutOfMemorySpec :
                     System.getProperty("java.class.path"),
                     FullHeap::class.java.name,
                 ).redirectErrorStream(true).start()
-            // It ends itself; this is for the day on which it does not.
-            process.toHandle().onExit().orTimeout(100, TimeUnit.SECONDS).exceptionally {
+            // It ends itself; this is for the day on which it does not. The first load of the database's library can take
+            // minutes on a busy machine.
+            process.toHandle().onExit().orTimeout(300, TimeUnit.SECONDS).exceptionally {
                 process.destroyForcibly()
                 null
             }

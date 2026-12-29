@@ -13,6 +13,8 @@ import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.RunIdentity
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.journal.VerdictTable
+import org.tatrman.automation.llm.LlmConfig
+import org.tatrman.automation.llm.LlmGateway
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
 import org.tatrman.automation.runner.ReadResult
@@ -199,11 +201,12 @@ class CallsSpec :
                 decides: Boolean = true,
                 bundle: Bundle = served,
                 table: VerdictTable? = null,
+                typist: Typist? = null,
             ): String? {
                 val piece = bundle.pieces.getValue(workflow)
                 val decide =
                     DecideStep(
-                        Decisions(NoDoor, 1, 1),
+                        Decisions(NoDoor, 1, 1, typist = typist),
                         NO_STAGING,
                         Duration.ofSeconds(1),
                         table,
@@ -223,7 +226,17 @@ class CallsSpec :
             }
             lacks("decide_by_switch") shouldBe
                 "the recipe switch_block decides by a switch of its own, and only a rule set can be performed yet"
-            lacks("decide_typed") shouldBe "the recipe release_comment_block asks an LLM, and none can be asked yet"
+            lacks("decide_typed") shouldBe
+                "the recipe release_comment_block asks an LLM, and no LLM gateway is set up"
+            val typist = Typist(LlmGateway(LlmConfig.of("http://127.0.0.1:1", "k", "c")!!), 1, 1, 1)
+            lacks("decide_typed", typist = typist) shouldBe null
+            val templated = WorkflowBundles.compiledNow()
+            templated.resolve(WorkflowBundles.manifest("release_comment_block")).let {
+                it.writeText(it.readText().replace("\"class\": \"closed\"", "\"class\": \"templated\""))
+            }
+            lacks("decide_typed", bundle = WorkflowBundles.load(templated), typist = typist) shouldBe
+                "the recipe release_comment_block asks an LLM for an answer from a list of templates, " +
+                "and none can be read yet"
             lacks("decide_given") shouldBe "the recipe missing_given is given a set, and no step reads a set yet"
             lacks("decide_state", decides = false) shouldBe "nothing says where its verdicts go"
             val table = VerdictTable(NoDoor, { _, _ -> true }, emptySet(), 1)

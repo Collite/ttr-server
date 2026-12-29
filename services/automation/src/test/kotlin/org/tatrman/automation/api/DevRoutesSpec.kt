@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.api
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.bearerAuth
@@ -22,6 +23,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.bundle.ApprovalBook
+import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleFixture
@@ -34,6 +36,7 @@ import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import org.tatrman.automation.identity.RoleDecl
 import org.tatrman.automation.identity.TestRealm
+import java.time.Instant
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -181,6 +184,25 @@ class DevRoutesSpec :
             written shouldBe emptyList()
             for (body in listOf(recipeBody, ruleSet)) by("hero-ops", body) shouldBe HttpStatusCode.Created
             written.map { it.obj } shouldBe listOf("release_payment_block", "who_may_release")
+        }
+
+        "an LLM call is approved on the fingerprint its recipe was compiled with, and on no other" {
+            written.clear()
+            val loaded = WorkflowBundles.load(WorkflowBundles.compiledNow())
+            val fp =
+                loaded.pieces
+                    .getValue("release_comment_block")
+                    .manifest.uses
+                    .single { it.kind == "llm_call" }
+                    .fingerprint
+            val approver = Approver({ loaded }, { it.also(written::add) }, { Instant.parse("2026-01-02T03:04:05Z") })
+
+            fun approve(of: String) =
+                approver.approve("llm_call", "order_remark_type", ApprovalFps(fp = of), "llm_call", "maya")
+            shouldThrow<AutomationException> { approve("sha256:other") }.code shouldBe ErrorCode.RECIPE_STALE
+            written shouldBe emptyList()
+            approve(fp).fps shouldBe ApprovalFps(fp = fp)
+            written.single().kind shouldBe "llm_call"
         }
 
         "a recipe approval of a recipe without a golden case is 409 golden-required (D-89, the same approve())" {

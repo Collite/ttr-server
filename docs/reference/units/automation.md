@@ -172,7 +172,7 @@ Both need a role in `ops.pauseRoles`, else `403 identity`; it is empty by defaul
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/automation/dev/approvals` | Record one approval of a served object's current fingerprints. `objectKind`: `recipe` and `workflow` (each with the kinds of its own name and `values`), `rule_set`, `context`, `deployment`. `program` is refused with `400`. `scripts/approve-all.sh` sends one for everything the descriptor names. |
+| POST | `/automation/dev/approvals` | Record one approval of a served object's current fingerprints. `objectKind`: `recipe` and `workflow` (each with the kinds of its own name and `values`), `rule_set`, `context`, `llm_call`, `deployment`. `program` is refused with `400`. `scripts/approve-all.sh` sends one for everything the descriptor names. |
 
 ### No longer served
 
@@ -267,9 +267,9 @@ under a named identity without `user: gates_writes`: the token is still checked 
 others. No deployment runs without a grant, one as its caller included.
 
 **The approvals.** Asked of are the workflow, the deployment, and everything the workflow uses, at any depth: a workflow and
-a recipe on their text and on their values, a rule set and a shared context on their fingerprint. An LLM call cannot be
-approved yet, so a workflow that uses one is refused. Any change of a deployment's property needs a new approval,
-and so does its move to another world. [What must be approved](#what-must-be-approved) can be read beforehand.
+a recipe on their text and on their values, a rule set, a shared context and an LLM call on their fingerprint. The fingerprint
+of an LLM call covers its prompt, its model, its form and the lists it answers from. Any change of a deployment's property needs
+a new approval, and so does its move to another world. [What must be approved](#what-must-be-approved) can be read beforehand.
 
 **What is kept.** Each refusal of a caller whose token verified leaves a row in `automation.admission_refusals`: the time, the
 client, the caller, the code, and the request id and the name asked for as far as they could be read. It is deleted after
@@ -361,6 +361,10 @@ service is updated to it is told as `step-broken`.
 | `identity-unmapped` | the token of the run's identity names nobody |
 | `invalid-result` | the answer could not be read |
 | `join_unconditioned` | a join in the statement has no condition, and the model gives none |
+| `llm-answer-unfit` | the answer of the LLM does not have the form that the call asks for |
+| `llm-busy` | the LLM gateway has no capacity left |
+| `llm-refused` | the LLM gateway refused the call |
+| `llm-unavailable` | the LLM gateway gave no answer |
 | `message-too-large` | the request or its answer is larger than the services take in one message |
 | `metadata_unavailable` | the model could not be read |
 | `no_procedure_worker` | no worker that can do this is ready |
@@ -465,8 +469,7 @@ fingerprint shows no value, but it confirms a guess of one.
 
 For development, `scripts/approve-all.sh` approves what the descriptor names, each approval once. A piece that is not
 served as its user names it is listed and not sent, and the script ends with 1; `--dry-run` does the same without sending
-anything. Two kinds of piece are sent, refused and listed, and the script ends with 1: an LLM call, which cannot be
-approved yet, and a recipe without a golden case (`409 golden-required`).
+anything. A recipe without a golden case is sent, refused (`409 golden-required`) and listed, and the script ends with 1.
 
 ### The cancel
 
@@ -690,8 +693,8 @@ A call that is let in leaves its run, as every other, and a [protocol](#the-prot
 ### Decisions
 
 A `decide` performs a recipe of the commit: for one candidate, named by its key, or for every candidate the recipe finds. This
-version performs recipes that decide by a rule set. A recipe with a `switch` of its own, with an LLM call or with a set that is
-handed to it is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
+version performs recipes that decide by a rule set, also over texts that [an LLM has read](#what-an-llm-is-asked). A recipe with a
+`switch` of its own or with a set that is handed to it is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
 
 - **What it reads, and as whom.** Each part of the decision is read once, through `query`, as the identity the run was admitted
   with, at most four at a time. With a key, a part is read for that candidate only where that cannot change the answer: not when a context
@@ -717,25 +720,70 @@ handed to it is not admitted. Where its verdicts are kept is said by `verdicts.s
   were read. Rows larger than `staging.maxOutputBytes`, or with more than 500,000 values, are not kept; the protocol then has both counts.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
 
+#### What an LLM is asked
+
+A recipe can have an LLM say what a text means, such as what a customer's remark asks for. The model's answer is one of the items
+that the `def llm_call` lists; the rule set decides over the items, not the LLM. It needs a gateway: without `llm.gatewayUrl` a
+workflow or a recipe that asks an LLM is refused when it is asked for. A call that answers from a list of templates is
+refused with every setting.
+
+- **What is asked.** One question for each row of a candidate, with the row's values in the prompt. The same prompt is sent once and
+  its answer counts for every row that has it. A row whose texts are all blank is not sent. It gives one record: each item
+  is `unknown`, and a free text field is the text as it was read. A step with more rows to ask about than `llm.maxCallsPerStep` fails before its first call.
+- **A text that nobody can place.** The database that is asked for the texts of one candidate may take two keys for one, such as `A1` and
+  `a1`; the decision does not. When it gives such a row for a candidate that is there, the step fails before its first call. In a
+  decision about all candidates, and where the texts come from several databases, such a row may rightly belong to nobody: there the
+  protocol counts it.
+- **A candidate without any row of a text** has no remark, and a rule of the form "every remark is …" holds for it. Let the rule set
+  say what follows when there is none.
+- **A dry run and a trial ask as well.** The calls are real, and are paid for. In a [trial](#a-trial-on-a-preview) a prompt or a model that the
+  preview changed gets the texts of real customers before anybody has approved it.
+- **A text can try to steer its own type**, for it stands in the prompt. The answer stays within the list, but the item can be the one
+  that the text asks for. What may follow from an item is for the rule set to say.
+- **What is sent.** `POST` to the gateway's chat completions with the call's `model`, the prompt as one message and the
+  form of the answer as a strict `json_schema`. No other parameter is sent, so the provider's defaults hold. The headers are the key,
+  `X-Cost-Center`, `X-Turn-Ref` with the run's id and `X-Call-Purpose: automation`. No person is named. The texts are sent as they were read, with whatever a customer wrote in them.
+  **The model has to be one whose provider the gateway passes the form on to**; otherwise nothing holds the answer to it.
+- **What fits.** An item that is not in its list, or a `null` for it, is `unknown`. Everything else has to have the form: no field
+  less or more, none twice, no text around it, not cut off, and not longer than 2 MiB. Where one text can have several records there is
+  at least one.
+- **When it is asked again.** After an answer that does not fit, past the gateway's cache; after `429`, not before the time that the
+  gateway names; and after `5xx` or no answer. `retry` of the call counts every send, or `calls.defaultRetry` where it says nothing, and its
+  `timeout` covers them all, without the wait until one of the `llm.callsAtOnce` places is free.
+- **All or none.** When one question ends without an answer that fits, the step fails with its [code](#workflow-runs) and nothing is
+  decided. The questions that are still under way are given up.
+- **What the result has.** Each entry of `decisions` has `remarks`, a list of `{text, type}` in the order of the rows: the text, or the part of
+  it that the LLM named, and the item. What a call does not have is left out. The client reads the texts too.
+- **What is kept.** The protocol's `llmCalls` has every prompt, the answer, the model that was asked for and the one that answered, and how
+  often it was sent, up to `staging.maxOutputBytes`. A question without an answer has the code in `failed`, or `given-up` when another one
+  had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
+  rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none. No text is in the service's log.
+  **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
+- **Entered again.** A step that is entered again before it ended asks again, and may get other answers. What is decided is what
+  its last entry read.
+
 ### Large decisions
 
 A decision holds all its rows in memory, so each replica makes one large decision at a time.
 
-- **What is large.** A `decide` whose parts hold more than `decide.smallBytes` together in the heap. The size is known only after the
-  reads, so the service goes by the last time: the same recipe, unchanged and in an unchanged model, with a key or without one. One that this
+- **What is large.** A `decide` whose parts hold more than `decide.smallBytes` together in the heap. The size is known only after the reads,
+  so the service goes by the last time: the same recipe, unchanged and in an unchanged model, with a key or without one. One that this
   process has not made yet counts as large. A small one is made beside any other.
-- **How long it has the place.** From before its first read until its verdicts are written and the step has its end. One that turns
-  out small gives the place back after its reads.
-- **What a waiting run looks like.** It is `running`, and neither its `effects` nor its protocol has the step yet. The log says once
-  for each: `the decision of the recipe … in the run … waits for the large one of the recipe … in the run …; … wait(s)`. A run without this line, whose `decide` has
-  not ended, does not wait for the place. A waiting step takes no thread, and its own time has not begun; the run's time goes on. The
-  waiting ones get the place in the order in which they first asked. A cancel ends such a run at its next offer, about seven seconds later.
-- **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come. A number
-  or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more. A decision over that fails and is not tried again, and the
-  message names the recipe, what it held and the most: read fewer columns or rows, or give the service more memory.
-- **What is not bounded:** the `call`s of queries. Each may hold an answer up to the [message limit](#the-size-of-a-message), and several
-  of them at once can fill the memory. Their reads and those of a `decide` have a connection to `query` of their own, so that they do not break a procedure
-  call or a write of verdicts that is under way.
+- **How long it has the place.** From before its first read until its verdicts are written and the step has its end. One that turns out
+  small gives the place back after its reads. A large one that [asks an LLM](#what-an-llm-is-asked) keeps it while it waits for the answers,
+  up to the step's own time of 120 seconds by default, and the other large ones wait as long.
+- **What a waiting run looks like.** It is `running`, and neither its `effects` nor its protocol has the step yet. The log says once for
+  each: `the decision of the recipe … in the run … waits for the large one of the recipe … in the run …; … wait(s)`. A run without this
+  line, whose `decide` has not ended, does not wait for the place. A waiting step takes no thread, and its own time has not begun; the run's
+  time goes on. The waiting ones get the place in the order in which they first asked. A cancel ends such a run at its next offer, about
+  seven seconds later.
+- **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come.
+  A number or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more.
+  A decision over that fails and is not tried again, and the message names the
+  recipe, what it held and the most: read fewer columns or rows, or give the service more memory.
+- **What is not bounded:** the `call`s of queries. Each may hold an answer up to the [message limit](#the-size-of-a-message), and several of
+  them at once can fill the memory. Their reads and those of a `decide` have a connection to `query` of their own, so that they do not break
+  a procedure call or a write of verdicts that is under way.
 
 ### The verdict table
 
@@ -936,7 +984,7 @@ in a workflow or by itself:
 }
 ```
 
-`decisions` and `refused` are as in the result: in a table with `mode: all` there is one verdict for each row that matched. `explain` has every row of
+`decisions` and `refused` are as in the result, but without the `remarks` of [what an LLM was asked](#what-an-llm-is-asked): in a table with `mode: all` there is one verdict for each row that matched. `explain` has every row of
 the table; for one that did not fire, the first cell that failed and the value it met. The decision is made again by the statement of the bundle the run
 is pinned to, over the rows that the protocol kept. Nothing is read from a database of the data, so the answer explains the
 decision that was made, and not one on the data of today.
@@ -1177,6 +1225,10 @@ Five keys have no default and the service stops at start naming every missing on
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
 | `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `8388608` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
 | `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `70` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
+| `AUTOMATION_LLM_GATEWAY_URL` (`llm.gatewayUrl`) | unset | The LLM gateway that [recipes ask](#what-an-llm-is-asked). Unset: a workflow or a recipe that asks an LLM is refused. With it the next two are required, or the service does not start. |
+| `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |
+| `AUTOMATION_LLM_COMPLETIONS_PATH` (`llm.completionsPath`) | `/v1/chat/completions` | The path of the gateway's chat completions. |
+| `AUTOMATION_LLM_CALLS_AT_ONCE` / `_MAX_CALLS_PER_STEP` (`llm.callsAtOnce` / `maxCallsPerStep`) | `4` / `500` | The questions under way together for one step, and the most rows one step may ask about. |
 | `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). Any other value stops the start. |
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |

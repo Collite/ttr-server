@@ -241,6 +241,10 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | `automation.decide.smallBytes` | int | `8388608` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time in each replica. |
 | `automation.decide.maxHeldShare` | int | `70` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `automation.raw.enabled` | bool | `true` | `false` takes the route `POST /automation/raw/procedure` away. Its callers need the role `raw-write` of the client `auth.audience`. |
+| `automation.llm.gatewayUrl` | string | `""` | The LLM gateway that a recipe's LLM calls go to. Empty: a workflow or recipe that asks an LLM is refused when it is asked for. With an address the next two are required, or the render refuses. |
+| `automation.llm.gatewayKeySecret.{name,key}` · `.costCenter` | string | `""` / `key` · `""` | The gateway's key by **Secret ref**, and the cost centre the calls are booked on, which begins with the prefix of the key's team. |
+| `automation.llm.completionsPath` | string | `/v1/chat/completions` | The path of the gateway's chat completions. |
+| `automation.llm.callsAtOnce` · `.maxCallsPerStep` | int | `4` · `500` | The LLM calls under way together for one step, and the most rows one step asks about: more fail the step before its first call. |
 | `automation.bundle.git.{url,branch,path}` · `.tokenSecret.{name,key}` | | `""` / `master` / `""` | The repository the bundles are read from; its token by Secret ref. |
 | `automation.policies.fragment` | string | `""` | The `automation.ops` policy fragment, rendered as ConfigMap `<fullname>-policies` for validate to include. Empty → none. |
 | `automation.configFragment.content` | string | `""` | A HOCON delta over the service's `application.conf` (the library's config fragment). |

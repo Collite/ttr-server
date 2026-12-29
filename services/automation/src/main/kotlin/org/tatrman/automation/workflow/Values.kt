@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.byLackOfMemory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -17,7 +18,6 @@ import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.DuckDb
 import org.tatrman.automation.runner.JdbcTables
 import org.tatrman.automation.runner.bindable
-import org.tatrman.automation.runner.byLackOfMemory
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.DriverManager

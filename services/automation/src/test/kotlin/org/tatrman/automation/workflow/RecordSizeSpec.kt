@@ -140,7 +140,7 @@ class RecordSizeSpec :
 }
 
 /** What the program [main] says in a process of its own with a heap of [mib] MiB. */
-private fun said(
+internal fun said(
     main: Class<*>,
     mib: Int,
 ): String {

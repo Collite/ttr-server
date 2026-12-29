@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.llm.LlmGateway
 import org.tatrman.automation.runner.CONNECTION_UNMAPPED
 import org.tatrman.automation.runner.IDENTITY_UNAVAILABLE
 import org.tatrman.automation.runner.MESSAGE_TOO_LARGE
@@ -78,6 +79,10 @@ object FailureTexts {
             "RESOURCE_EXHAUSTED" to "the query service has no capacity left, or the answer is too large",
             MESSAGE_TOO_LARGE to "the request or its answer is larger than the services take in one message",
             OUT_OF_MEMORY_CODE to NO_MEMORY_FOR_ANSWER,
+            LlmGateway.UNREACHABLE to "the LLM gateway gave no answer",
+            LlmGateway.BUSY to "the LLM gateway has no capacity left",
+            LlmGateway.REFUSED to "the LLM gateway refused the call",
+            LlmGateway.NO_FIT to "the answer of the LLM does not have the form that the call asks for",
             "INTERNAL" to "the query service failed",
             "UNKNOWN" to "the query service failed",
             "query_failed" to "the query service failed and gave no reason",
