@@ -15,6 +15,8 @@ import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -36,6 +38,8 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.RunIdentity
 import org.tatrman.automation.identity.TokenKind
+import org.tatrman.automation.llm.LlmConfig
+import org.tatrman.automation.llm.LlmGateway
 import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.Door
@@ -43,11 +47,17 @@ import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.Table
 import java.math.BigDecimal
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.measureTimeMillis
 
 /** A compiled recipe that has an LLM type a customer's remarks, with a stand-in for the door and one for the gateway. */
@@ -477,6 +487,77 @@ class TypingSpec :
                         e.message shouldBe "the recipe $RECIPE was not decided within 4000 ms"
                     }
                 took shouldBeLessThan 60_000
+            }
+        }
+
+        "a call that waited out the step's time is told as the step's end, also by a clock that is early" {
+            // One clock for the step and for the call. It stands still but for the wait, which ends a millisecond early: a
+            // timer counts whole ones, so that is as early as it can be.
+            var clock = 0L
+            val http =
+                mockk<HttpClient> {
+                    every { sendAsync(any(), any<HttpResponse.BodyHandler<String?>>()) } answers {
+                        clock += firstArg<HttpRequest>().timeout().get().toNanos() - 1_000_000
+                        CompletableFuture.failedFuture(HttpTimeoutException("request timed out"))
+                    }
+                }
+            val client = LlmGateway(LlmConfig.of("http://127.0.0.1:1", "k", "c")!!, http) { clock }
+            val step = Decisions(door(listOf(1L, "come")), 1000, 1_000_000, { clock }, Typist(client, 4, 500, 3))
+            // The call's own limit is 20 seconds.
+            for ((seconds, said) in listOf(
+                4L to "the recipe $RECIPE was not decided within 4000 ms",
+                21L to "an LLM call of the recipe $RECIPE failed: llm-unavailable",
+            )) {
+                val e = shouldThrow<NotDecided> { step.decide(ask(compiled, 1, Duration.ofSeconds(seconds))) }
+                e.message shouldBe said
+            }
+        }
+
+        "an answer that comes when the step's time is over is not used" {
+            StandInGateway().use { gateway ->
+                val over = AtomicBoolean()
+                gateway.answering = {
+                    over.set(true)
+                    type("release_now")
+                }
+                val limit = Duration.ofSeconds(120)
+                // The step's clock alone is past its end; the call still gets its answer.
+                val late =
+                    Decisions(
+                        door(listOf(1L, "come")),
+                        1000,
+                        1_000_000,
+                        now = { System.nanoTime() + if (over.get()) limit.toNanos() else 0 },
+                        typist = Typist(gateway.client, 4, 500, 3),
+                    )
+                val e = shouldThrow<NotDecided> { late.decide(ask(compiled, 1, limit)) }
+                e.message shouldBe "the recipe $RECIPE was not decided within 120000 ms"
+                gateway.asked shouldHaveSize 1
+            }
+        }
+
+        "a text that waits for its place when the step's time is over is not sent" {
+            StandInGateway().use { gateway ->
+                val over = AtomicBoolean()
+                gateway.answering = {
+                    over.set(true)
+                    type("hold")
+                }
+                val limit = Duration.ofSeconds(120)
+                val start = System.nanoTime()
+                val texts = door(listOf(1L, "come"), listOf(1L, "wait"), listOf(1L, "go"))
+                // From the first answer on the step's end is a millisecond ago.
+                val late =
+                    Decisions(
+                        texts,
+                        1000,
+                        1_000_000,
+                        now = { if (over.get()) start + limit.toNanos() + 1_000_000 else start },
+                        typist = Typist(gateway.client, 1, 500, 3),
+                    )
+                shouldThrow<NotDecided> { late.decide(ask(compiled, 1, limit)) }.message shouldBe
+                    "the recipe $RECIPE was not decided within 120000 ms"
+                gateway.asked shouldHaveSize 1
             }
         }
 

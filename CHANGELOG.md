@@ -130,6 +130,8 @@ outside this repo could notice is in.
   OpenAI-compatible gateway. The answer is one of the items the call lists, and the rule set decides over them. **Set
   `AUTOMATION_LLM_GATEWAY_URL`, `AUTOMATION_LLM_GATEWAY_KEY` and `AUTOMATION_LLM_COST_CENTER`** (in the chart `llm.*`, the key by a
   secret); without them such a recipe is still refused. Every LLM call needs an approval of its own, with the new kind `llm_call`.
+  A trial on a preview asks a changed prompt without one, but only at a model that an approved call of the served bundle asks;
+  otherwise it is `409 not_approved`.
   The result's `decisions` have the `remarks`, each text with what it was taken for, and the protocol has every prompt and
   answer. New codes of a failed step are `llm-unavailable`, `llm-busy`, `llm-refused` and `llm-answer-unfit`. More in the
   [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
