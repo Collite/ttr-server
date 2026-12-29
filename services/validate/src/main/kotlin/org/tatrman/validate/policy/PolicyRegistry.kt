@@ -39,16 +39,69 @@ class PolicyRegistry(
 
     fun size(): Int = policies.size + procedureRules.size
 
+    /** Whether any rule on tables is loaded, for whomever. */
+    fun hasTableRules(): Boolean = policies.isNotEmpty()
+
+    /**
+     * A rule that applies to [caller] and may turn out to cover [relation], though it does not by the model's names.
+     * Null when there is none. [namesakes] are the model's other relations of that name.
+     */
+    fun undecidedFor(
+        relation: QualifiedName,
+        namesakes: List<QualifiedName>,
+        caller: Caller,
+    ): Policy? = policies.firstOrNull { it.appliesTo(caller) && undecided(it.tableMatch, relation, namesakes) }
+
+    /** The rules that cover a relation's name without covering the relation, with those that have a schema. */
+    fun rulesWithNamesakes(names: ModelNames): Map<Policy, List<QualifiedName>> =
+        policies
+            .associateWith { policy ->
+                names.all.filter { !it.isPlaced() && undecided(policy.tableMatch, it, names.namesakes(it)) }
+            }.filterValues { it.isNotEmpty() }
+
+    /**
+     * Which schema a relation is read in is open in two cases: the model gives it none, or it has a namesake in
+     * another one. An `exact` rule is compared by its own name, whether or not the model has its table.
+     */
+    private fun undecided(
+        matcher: TableMatcher,
+        relation: QualifiedName,
+        namesakes: List<QualifiedName>,
+    ): Boolean =
+        relation.schemaCode == SchemaCode.DB &&
+            !matches(matcher, relation) &&
+            when (matcher) {
+                is TableMatcher.All -> false
+                is TableMatcher.Exact ->
+                    matcher.qname.schemaCode == SchemaCode.DB &&
+                        matcher.qname.name.equals(relation.name, ignoreCase = true)
+                is TableMatcher.Namespace ->
+                    matcher.schemaCode == SchemaCode.DB &&
+                        (relation.isPlaced() || namesakes.any { matches(matcher, it) })
+            }
+
+    /** The rules that match none of [relations]. */
+    fun rulesWithoutRelation(relations: Collection<QualifiedName>): List<Policy> =
+        policies.filter { policy -> relations.none { matches(policy.tableMatch, it) } }
+
     private fun matches(
         matcher: TableMatcher,
         qname: QualifiedName,
     ): Boolean =
         when (matcher) {
             is TableMatcher.All -> true
-            is TableMatcher.Exact -> matcher.qname == qname
-            is TableMatcher.Namespace ->
-                matcher.schemaCode == qname.schemaCode && matcher.namespace == qname.namespace
+            // A rule cannot name a package, so it covers the name in every one.
+            is TableMatcher.Exact ->
+                sameSchema(matcher.qname.schemaCode, matcher.qname.namespace, qname) &&
+                    matcher.qname.name.equals(qname.name, ignoreCase = true)
+            is TableMatcher.Namespace -> sameSchema(matcher.schemaCode, matcher.namespace, qname)
         }
+
+    private fun sameSchema(
+        schemaCode: SchemaCode,
+        namespace: String,
+        qname: QualifiedName,
+    ): Boolean = schemaCode == qname.schemaCode && namespace.equals(qname.namespace, ignoreCase = true)
 }
 
 /**

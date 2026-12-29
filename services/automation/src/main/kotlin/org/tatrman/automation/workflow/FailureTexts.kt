@@ -113,6 +113,7 @@ object FailureTexts {
             "column_denied" to "the policy does not allow a column of it",
             "identity" to "the call named no identity",
             "unknown_table" to MODEL,
+            "relation_undecided" to "a policy names a schema, and this relation's schema is decided later",
             "schema_mixed" to MODEL,
             "schema_ambiguous" to MODEL,
             "connection_not_supported" to "the worker does not serve this connection",

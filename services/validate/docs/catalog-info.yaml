@@ -16,6 +16,7 @@ spec:
     - component:logging-config
     - component:otel-config
     - component:server-proto
+    - component:translate-snapshot
     - component:ttr-core/ttr-translator
     - component:whois-common
   lifecycle: production
