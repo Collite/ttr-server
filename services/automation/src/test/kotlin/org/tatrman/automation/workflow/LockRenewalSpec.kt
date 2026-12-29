@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.LoggerContext
+import ch.qos.logback.classic.turbo.TurboFilter
+import ch.qos.logback.core.spi.FilterReply
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.ints.shouldBeGreaterThan
@@ -8,11 +13,15 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import org.cibseven.bpm.engine.OptimisticLockingException
+import org.slf4j.LoggerFactory
+import org.slf4j.Marker
 import org.tatrman.automation.Logged
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.sql.SQLException
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 
 /** The renewal of the locks of the steps in flight, on a database that only counts. */
@@ -20,11 +29,14 @@ class LockRenewalSpec :
     StringSpec({
         val renewals = AtomicInteger()
         var ours = 1
+        // What the next renewal throws, once.
+        val broken = AtomicReference<Throwable?>()
 
         fun internals(block: (EngineInternals) -> Unit) {
             val statement = mockk<PreparedStatement>(relaxed = true)
             every { statement.executeUpdate() } answers {
                 renewals.incrementAndGet()
+                broken.getAndSet(null)?.let { throw it }
                 ours
             }
             val connection = mockk<Connection>(relaxed = true) { every { prepareStatement(any()) } returns statement }
@@ -58,6 +70,64 @@ class LockRenewalSpec :
                 var begun = false
                 shouldThrow<OptimisticLockingException> { it.hold("job") { begun = true } }
                 begun shouldBe false
+            }
+        }
+
+        for (error in listOf(SQLException("away"), OutOfMemoryError("Java heap space"), StackOverflowError())) {
+            "a renewal that ends with ${error.javaClass.simpleName} is reported, and the next ones happen" {
+                ours = 1
+                val lines =
+                    Logged().use { logged ->
+                        internals {
+                            it.hold("job") {
+                                broken.set(error)
+                                Thread.sleep(100)
+                                broken.get() shouldBe null
+                                val before = renewals.get()
+                                Thread.sleep(300)
+                                renewals.get() shouldBeGreaterThan before + 3
+                            }
+                        }
+                        logged.of(EngineInternals::class.java)
+                    }
+                lines.count { "could not be renewed: ${error.javaClass.simpleName}" in it } shouldBe 1
+            }
+        }
+
+        "a failed renewal whose report fails too, with the same error, does not end the next ones" {
+            ours = 1
+            val error = OutOfMemoryError("Java heap space")
+            val reports = AtomicInteger()
+            val silent =
+                object : TurboFilter() {
+                    override fun decide(
+                        marker: Marker?,
+                        logger: Logger,
+                        level: Level,
+                        format: String?,
+                        params: Array<out Any?>?,
+                        t: Throwable?,
+                    ): FilterReply {
+                        if (logger.name != EngineInternals::class.java.name) return FilterReply.NEUTRAL
+                        reports.incrementAndGet()
+                        throw error
+                    }
+                }
+            val logs = LoggerFactory.getILoggerFactory() as LoggerContext
+            logs.addTurboFilter(silent)
+            try {
+                internals {
+                    it.hold("job") {
+                        broken.set(error)
+                        Thread.sleep(100)
+                        reports.get() shouldBe 1
+                        val before = renewals.get()
+                        Thread.sleep(300)
+                        renewals.get() shouldBeGreaterThan before + 3
+                    }
+                }
+            } finally {
+                logs.turboFilterList.remove(silent)
             }
         }
 

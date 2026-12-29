@@ -14,6 +14,7 @@ import org.cibseven.bpm.engine.runtime.Job
 import org.cibseven.bpm.engine.runtime.JobQuery
 import org.cibseven.bpm.engine.runtime.ProcessInstanceQuery
 import org.tatrman.automation.Logged
+import org.tatrman.automation.Unreportable
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -61,6 +62,15 @@ class DeadlineFailuresSpec :
                 }
             }
         }
+
+        "a look for due timers whose failure cannot be reported is not the last one" {
+            val engine = FailingEngine()
+            engine.timer("t") { engine.remove("t") }
+            engine.unread = Unreportable()
+            engine.watched(sealed = false) {
+                eventually(5.seconds) { engine.left().shouldBeEmpty() }
+            }
+        }
     })
 
 /** An engine that knows due timers only, in the order they were added; each does what its spec says when it is fired. */
@@ -69,6 +79,10 @@ private class FailingEngine {
     private val fired = ConcurrentHashMap<String, Int>()
     private val acts = ConcurrentHashMap<String, (Int) -> Unit>()
     private val run = UUID.randomUUID().toString()
+
+    /** What the next look for due timers ends with. */
+    @Volatile
+    var unread: Throwable? = null
 
     fun timer(
         id: String,
@@ -126,7 +140,13 @@ private class FailingEngine {
                 wanted = firstArg()
                 this@mockk
             }
-            every { listPage(any(), any()) } answers { this@FailingEngine.timers.drop(firstArg()).take(secondArg()) }
+            every { listPage(any(), any()) } answers {
+                unread?.let {
+                    unread = null
+                    throw it
+                }
+                this@FailingEngine.timers.drop(firstArg()).take(secondArg())
+            }
             every { singleResult() } answers { this@FailingEngine.timers.find { it.id == wanted } }
         }
 }

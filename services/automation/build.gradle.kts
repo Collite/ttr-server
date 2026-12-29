@@ -189,6 +189,8 @@ dependencies {
     // Capture write spans and structured logs in the disposable writer fixtures.
     "componentTestImplementation"(libs.opentelemetry.sdk.testing)
     "componentTestImplementation"(libs.logback.classic)
+    // At run time the engine comes with the service.
+    "componentTestCompileOnly"(libs.cibseven.engine) { isTransitive = false }
     // S3.5 review-354 F2: a spy ledger injects a failed or late answer completion.
     "componentTestImplementation"(libs.mockk)
     "componentTestImplementation"(libs.ktor.server.test.host)

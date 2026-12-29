@@ -83,7 +83,8 @@ data class RowOutcome(
          * - this door (`runner/Door.kt`): transient `identity`, `deadline-exceeded`, `door-transport`, `invalid-result`,
          *   `connector-unavailable`; settled `storage-unmapped`;
          * - query's row_writes path (`QueryServiceImpl.runRowWrites`/`compileRowWrites`): transient
-         *   `translator_unavailable`, `validator_unavailable`, `query_failed` (the catch-all, dispatch faults included);
+         *   `translator_unavailable`, `validator_unavailable`, `query_unavailable` (query itself out of memory before
+         *   anything went on to dispatch), `query_failed` (the catch-all, dispatch faults included);
          *   settled `unknown_world`, `world_unspecified`, `out-of-scope-read`, `row_writes_principal`,
          *   `parameter_unbound`, and translate's and validate's own plan refusals (`write_under_row_policy`, …);
          * - validate: transient `role_source_unavailable` (the role enrichment source is down, fail-closed);
@@ -102,6 +103,7 @@ data class RowOutcome(
                 "translator_unavailable",
                 "validator_unavailable",
                 "role_source_unavailable",
+                "query_unavailable",
                 "query_failed",
                 "no_worker_for_connection",
                 "no_stateful_worker_available",

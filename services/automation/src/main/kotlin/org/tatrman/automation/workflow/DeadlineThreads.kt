@@ -51,13 +51,17 @@ internal class DeadlineThreads(
         repeat(threads) { pool.scheduleWithFixedDelay(::look, ms * (it + 1) / threads, ms, TimeUnit.MILLISECONDS) }
     }
 
-    /** Lets nothing through: a task that throws is not run again. */
+    /** Lets nothing through, not even what the report ends with: a task that throws is not run again. */
     private fun look() {
         try {
             fireDue()
             if (blind.getAndSet(false)) log.info("due deadlines are read again")
         } catch (e: Throwable) {
-            if (!blind.getAndSet(true)) log.warn("due deadlines cannot be read; trying again", e)
+            try {
+                if (!blind.getAndSet(true)) log.warn("due deadlines cannot be read; trying again", e)
+            } catch (_: Throwable) {
+                // Not runCatching: it needs memory itself, for its result.
+            }
         }
     }
 
