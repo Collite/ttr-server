@@ -87,6 +87,7 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/requests` | Ask for one run of a workflow, or of [a single recipe](#a-single-recipe): `{workflow, key, requestId, callback?, origin?, deployment?, dryRun?, slot?, bundleId?}`, with `recipe` in place of `workflow` for a recipe. With the `slot` of a preview it is [a trial](#a-trial-on-a-preview). `202 {runId, status: "running"}` with a `Location`, also for a repeated request while the run is live; `200` with the result once it is sealed. A run that ends at once is answered `202` too: the next read has its result. |
 | GET | `/automation/requests/{runId}` | The same envelope while the run is live, its result (`result/v1`) once it is sealed. |
 | GET | `/automation/requests?requestId=<id>` | The same, for this client's run with that id, when you may read it. It starts nothing. `400` when the query does not name exactly one id. |
+| GET | `/automation/requests/{runId}/case` | A dry run as a golden case: what was asked, what every read answered, and what came of it. See [A run as a golden case](#a-run-as-a-golden-case). |
 | POST | `/automation/requests/{runId}/cancel` | Ask for the run's end: `{runId, status: "running", cancelled: true}`, or the result when the run has ended. See [The cancel](#the-cancel). |
 | POST | `/automation/requests/cancel?requestId=<id>` | The same, for this client's run with that id, when you may cancel it. |
 | GET | `/automation/runs/{runId}/steps/{path}/why?key=<the candidate's key as JSON>` | Why a `decide` gave a candidate the route it has, and no other: see [Why not](#why-not). For a caller with a role in `ops.roles`, and for the person of [a trial](#a-trial-on-a-preview) with their token in `X-Ttr-On-Behalf-Of`; everybody else gets the protocol's `403 identity`, also for a run that does not exist. |
@@ -713,7 +714,9 @@ handed to it is not admitted. Where its verdicts are kept is said by `verdicts.s
 - **What is kept.** A row per verdict: with `verdicts.sink: door`, the default, in the model's verdict table, and with `direct` in
   `automation.verdict_rows`. The service never removes the rows of a run. The protocol has the reads, each
   with its statement's file and checksum and what it was given, the parameters, and why each row of the table fired. For a key it has also why the others did not, and the rows that
-  were read. Rows larger than `staging.maxOutputBytes` are not kept; the protocol then has their size.
+  were read. Without a key those rows are one object in the staging store, `inputsRef` in the protocol: they are there
+  [as long as the run's staging](#how-long-staged-rows-are-kept). Rows larger than `staging.maxOutputBytes` are not kept; the protocol then has their size. Nor
+  are those of a decision without a key that the store did not take. The decision and its step stand either way.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
 
 ### The verdict table
@@ -903,8 +906,8 @@ caller of their client.
 
 ### Why not
 
-`GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as is a `/` in the path) answers for the candidate that a `decide` with a key decided about,
-in a workflow or by itself:
+`GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as is a `/` in the path) answers for a candidate that a `decide` decided about,
+in a workflow or by itself. With a key that is the one candidate it was asked for; without one it is any that it found:
 
 ```json
 {
@@ -917,7 +920,7 @@ in a workflow or by itself:
 
 `decisions` and `refused` are as in the result: in a table with `mode: all` there is one verdict for each row that matched. `explain` has every row of
 the table; for one that did not fire, the first cell that failed and the value it met. The decision is made again by the statement of the bundle the run
-is pinned to, over the rows that the protocol kept. Nothing is read from a database of the data, so the answer explains the
+is pinned to, over the rows that [were kept](#decisions): with a key in the protocol, without one in the staging store. Nothing is read from a database of the data, so the answer explains the
 decision that was made, and not one on the data of today.
 
 | Status, code | When |
@@ -928,7 +931,62 @@ decision that was made, and not one on the data of today.
 | `404 step_unknown` | the run has no decision at this path |
 | `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer. The role is asked first; a run that has not ended does not expire |
-| `409 inputs_not_kept` | the rows were not kept: the decision had no key or one without a value, or they were larger than `staging.maxOutputBytes` |
+| `409 inputs_not_kept` | the rows were not kept: they were larger than `staging.maxOutputBytes`, the staging store did not take them, or the decision had no key and was made by a version that did not keep them. So it is too for a decision that read nothing: its key had no value, or the step was held, by the deadline, a cancel or the pause, before it began |
+| `410 staging-released` | the decision had no key, and its rows [are no longer there](#how-long-staged-rows-are-kept) |
+| `503 connector-unavailable` | the decision had no key, and the staging store cannot be reached. The rows may still be there: ask again, after `Retry-After` |
+
+### A run as a golden case
+
+`GET /automation/requests/{runId}/case` answers a dry run of a workflow or of a single recipe with everything that it takes to
+check the same piece again without a database:
+
+```json
+{
+  "piece": {"kind": "workflow", "name": "try_block", "fingerprint": "sha256:…"},
+  "request": {"requestId": "7f3a", "workflow": "try_block", "key": {"block": 7}, "dryRun": true},
+  "responses": {
+    "blocks": {"rows": [{"block_id": 7, "block_type": "payment"}]},
+    "verdict": {"reads": {"p_1": [{"block_id": 7, "order_number": 10, "state": "active"}]}},
+    "release": {"outcome": null}
+  },
+  "result": {
+    "status": "done", "returned": {"route": "active", "because": "the block is active"},
+    "decisions": [{"step": "verdict", "recipe": "still_blocked", "candidate": {"block_id": 7}, "route": "active", "because": "the block is active", "values": {}}],
+    "refused": [], "effects": [{"step": "release", "operation": "release_order_block", "effect": "skipped"}], "failure": null
+  }
+}
+```
+
+- **`request`** is what was sent, without who sent it and without its `callback`, whose address can hold a secret.
+- **`responses`** has an entry for each step that asked somebody: a `call` that read has its `rows`; a `decide` has the rows of each part it
+  `reads`; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
+  A step that only computes has none. A row has its values by the names of the columns, each written as in the protocol.
+- **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects. A run that failed because its
+  candidates were refused, or because there was none, has a case too.
+- **Who reads it.** Who may read the run, and of [a trial](#a-trial-on-a-preview) its person alone. **It holds live data**: where it is kept, and who
+  reads it there, is up to whoever keeps it.
+
+| Status, code | When |
+|---|---|
+| `404 request_unknown` | the run is not this client's, or nobody has made it |
+| `409 case_not_available` | the run has not ended, was not a dry one, or is a [direct call](#a-direct-call); a step of it has no answer, because it failed or was not performed; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
+| `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not) |
+| `410 staging-released` | what a step read [is no longer there](#how-long-staged-rows-are-kept) |
+| `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer |
+| `503 connector-unavailable` | the staging store cannot be reached; with `Retry-After` |
+
+### How long staged rows are kept
+
+The rows that a `call` read, and those that a decision without a key was made from, are in the staging store. They are released:
+
+| Run | When |
+|---|---|
+| a dry run, a trial included | `retention.stagingHours` after its start, however it ended, and not before `retention.graceHours` after its end |
+| any other that ended well | `retention.graceHours` after its end, or `retention.stagingHours` after its start if that is earlier |
+| any other that failed | `retention.stagingHours` after its start |
+| one that has not ended | `retention.stagingHours` after its deadline |
+
+With `redis` each object also goes by itself `staging.expiryHours` after it was written, whatever the run does.
 
 ### What a run was performed from
 
@@ -1145,7 +1203,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_STAGING_BUCKET` | unset | Dedicated unversioned bucket; required for `seaweed`. |
 | `AUTOMATION_STAGING_PREFIX` / `_REGION` / `_ANONYMOUS` | `automation/staging` / `us-east-1` / `false` | Namespace in the store, S3 region, anonymous S3. S3 credentials come from the AWS default provider chain. |
 | `AUTOMATION_STAGING_EXPIRY_HOURS` (`staging.expiryHours`) | `72` | With `redis`, every output goes by itself this long after it was written, a net under the service's own clean-up. It must be longer than `retention.stagingHours`, or the service does not start. With `seaweed` set a lifecycle rule on the bucket; `local` has no expiry. |
-| `AUTOMATION_STAGING_MAX_OUTPUT_BYTES` (`staging.maxOutputBytes`) | `16777216` | The largest output a step may stage, in every kind of store. A larger one fails its step, naming the step and the size, and nothing is written; so does a write the store refuses, as when it is full. |
+| `AUTOMATION_STAGING_MAX_OUTPUT_BYTES` (`staging.maxOutputBytes`) | `16777216` | The largest output a step may stage, in every kind of store. A larger one fails its step, naming the step and the size, and nothing is written; so does a write the store refuses, as when it is full. The rows that a decision was made from are only not kept then, and the step goes on. It is also the size of the largest [golden case](#a-run-as-a-golden-case). |
 | `AUTOMATION_ENGINE_URL` / `_CA` / `_CLIENT_ID` (`engine.*`) | unset / unset / `process-engine` | The process engine's REST base, its CA (PEM path) and the IdP client it is called as; `engine.timeout` `5s`. Unset leaves out the check of the deployed definitions. This is the engine outside; the next rows are the one inside the service. |
 | `HOSTNAME` (`engine.replica`) | the host's name | The name that owns the locks of the workflow jobs this process runs. Unique among live processes; a process that starts under the name of a dead one takes over its jobs at once. |
 | `AUTOMATION_ENGINE_THREADS` (`engine.threads`) | `10` | Workflow steps in flight at most (1 to 256). |
@@ -1156,7 +1214,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). Any other value stops the start. |
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
-| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours. `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
+| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours; for a workflow's run [see there](#how-long-staged-rows-are-kept). `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
 | `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
 | `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |

@@ -234,7 +234,14 @@ class DecideStepsSpec :
         "a key that names no candidate fails the step by its own kind, also a key without a value" {
             val door = PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))
             served(door) { b ->
-                val why = WhyNot(b.rig.db, b.bundles::bundle, Decisions(door, 1_000, 1_000_000), Duration.ofSeconds(20))
+                val why =
+                    WhyNot(
+                        b.rig.db,
+                        b.bundles::bundle,
+                        Decisions(door, 1_000, 1_000_000),
+                        Duration.ofSeconds(20),
+                        staging,
+                    )
                 // Of a key without a value nothing was read, so there are no rows to explain it from.
                 val told = mapOf("9" to "candidate_unknown", "null" to "inputs_not_kept")
                 for ((id, key) in listOf("9" to "9", "none" to "null")) {
@@ -274,6 +281,19 @@ class DecideStepsSpec :
                     .rows("SELECT status FROM automation.runs WHERE id = ?", run) { it.getString(1) }
                     .single() shouldBe "closed"
                 b.verdicts(run).size shouldBe 2
+                // The rows it was made from stand beside the set.
+                val kept =
+                    b
+                        .protocol(run, "step")
+                        .first()
+                        .getValue("inputsRef")
+                        .jsonObject
+                kept.text("ref") shouldBe "runs/$run/steps/verdicts.1.inputs.jsonl"
+                BatchInputs
+                    .tables(staging.get(kept.text("ref")))
+                    .values
+                    .map { it.rows.size }
+                    .sorted() shouldBe listOf(1, 2)
                 val output =
                     b.rig
                         .rows("SELECT output::text FROM automation.effects WHERE run_id = ?", run) {
@@ -549,6 +569,25 @@ class DecideStepsSpec :
                     .getValue("failure")
                     .jsonObject
                     .text("message") shouldEndWith "bytes, and at most 10 are allowed"
+            }
+        }
+
+        "a store that takes the set and not the rows it was made from loses the rows, and not the step" {
+            val lines = PartsDoor(LINES to listOf(listOf(1L, 5L, 1L)), LIMITS to listOf(listOf(1L, 6L, 9L)))
+            val halfFull =
+                object : StagingStore by staging {
+                    override fun putIfAbsent(
+                        path: String,
+                        bytes: ByteArray,
+                    ): Boolean =
+                        if ("inputs" in path) throw IOException("$HOST is full") else staging.putIfAbsent(path, bytes)
+                }
+            served(lines, BoundedStagingStore(halfFull, 1_000_000)) { b ->
+                val run = b.ask("decide_lines", """{"order": 3}""")
+                b.rig.sealed(run).text("status") shouldBe "done"
+                b.rig.journal(run).first() shouldBe "verdicts finished ok - 1"
+                val said = b.protocol(run, "step").first().getValue("inputsRef")
+                said shouldBe json("""{"notKept": true, "why": "the staging store did not take them"}""")
             }
         }
 

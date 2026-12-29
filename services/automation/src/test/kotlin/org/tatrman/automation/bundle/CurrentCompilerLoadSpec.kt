@@ -43,6 +43,7 @@ class CurrentCompilerLoadSpec :
                     "rate_steps",
                     "release_blocked_order",
                     "release_order",
+                    "try_block",
                     "write_note",
                     "write_once",
                     "write_release",

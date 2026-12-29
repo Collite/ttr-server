@@ -14,6 +14,8 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.config.RetentionConfig
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.ledger.*
 import org.tatrman.automation.protocol.IslandExecution
 import org.tatrman.automation.staging.*
@@ -192,6 +194,71 @@ class StagingRetentionSpec :
             shouldThrow<IllegalStateException> { transaction { retention.fence(first) } }
             shouldThrow<IllegalStateException> { transaction { retention.sweep(first) {} } }
             shouldThrow<IllegalStateException> { transaction { retention.candidates() } }
+        }
+
+        /** A run of the workflow engine; [sealed] with its end that many hours after its start. */
+        fun workflow(
+            dry: Boolean = false,
+            deadline: Long = 1,
+            sealed: Double? = null,
+            status: String = "closed",
+            kind: String = "workflow",
+        ): UUID =
+            UUID.randomUUID().also { id ->
+                LedgerTestDb.ready().getDataSource().readCommitted {
+                    val end = sealed?.let { hours -> t0.plusSeconds((hours * 3600).toLong()).toString() }
+                    it.exec(
+                        "INSERT INTO automation.runs (id, kind, recipe, workflow, status, client, request_id, " +
+                            "content_hash, key, dry_run, caller_principal, started_at, deadline, sealed_at, " +
+                            "ended_at, result, raw_call) " +
+                            "VALUES (?, ?, 'r', 'r', ?, 'c', ?, 'h', '{}', ?, 'p', ?::timestamptz, ?::timestamptz, ?::timestamptz, ?::timestamptz, ?::jsonb, ?::jsonb)",
+                        id,
+                        kind,
+                        if (sealed == null) "running" else status,
+                        "$id",
+                        dry,
+                        "$t0",
+                        "${t0.plusSeconds(deadline * 3600)}",
+                        end,
+                        end,
+                        end?.let { "{}" },
+                        if (kind == "raw") "{}" else null,
+                    )
+                }
+            }
+
+        /** Nothing is due a moment before [hours] after the start, and the run is at that hour. */
+        fun UUID.isReleasedAfter(hours: Long) {
+            clock.now = t0.plusSeconds(hours * 3600).minusNanos(1000)
+            retention.candidates() shouldBe emptyList()
+            retention.fence(this) shouldBe false
+            clock.now = t0.plusSeconds(hours * 3600)
+            retention.candidates() shouldBe listOf(this)
+            retention.fence(this) shouldBe true
+            LedgerTestDb.reset()
+        }
+
+        "a dry run of a workflow stands for the staging's time after its start, however it ended" {
+            workflow(dry = true, sealed = 0.1).isReleasedAfter(24)
+            workflow(dry = true, sealed = 0.1, status = "failed").isReleasedAfter(24)
+            // And never less than the grace after its end.
+            workflow(dry = true, deadline = 40, sealed = 30.0).isReleasedAfter(31)
+            workflow(dry = true, deadline = 40, sealed = 24.0, status = "failed").isReleasedAfter(25)
+        }
+
+        "a workflow that wrote is released after the grace when it ended well, and else after the staging's time" {
+            workflow(sealed = 2.0).isReleasedAfter(3)
+            workflow(sealed = 2.0, status = "failed").isReleasedAfter(24)
+        }
+
+        "a workflow that is not sealed keeps its sets until the staging's time after its deadline" {
+            workflow(deadline = 72).isReleasedAfter(96)
+            workflow(dry = true, deadline = 2).isReleasedAfter(26)
+        }
+
+        "a direct call is no workflow, and is released as before" {
+            workflow(kind = "call", deadline = 72).isReleasedAfter(24)
+            workflow(kind = "raw", dry = true, sealed = 2.0).isReleasedAfter(3)
         }
 
         "publication and concurrent sweepers serialize on the run row without resurrecting released outputs" {

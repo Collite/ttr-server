@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
@@ -18,13 +17,15 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.staging.StagingStore
 import java.time.Duration
 import java.util.UUID
 import javax.sql.DataSource
 
 /**
  * Why a candidate got the route it has, and no other: the decision of a step is made again, by the statement of the
- * bundle its run is pinned to, over the rows that its protocol kept. Nothing is read from the data's own databases.
+ * bundle its run is pinned to, over the rows that its protocol or the staging store kept. Nothing is read from the data's
+ * own databases.
  */
 class WhyNot(
     private val db: DataSource,
@@ -32,6 +33,7 @@ class WhyNot(
     private val decisions: Decisions,
     /** The longest one evaluation may take. */
     private val timeout: Duration,
+    private val staging: StagingStore,
 ) {
     /** Whether [run] is a trial that [client] asked for and whose preview is [person]'s. */
     fun isTrialOf(
@@ -59,10 +61,11 @@ class WhyNot(
         key: String,
     ): JsonObject? {
         val asked = parsed(key)
-        val (pinned, record) = db.readCommitted { c -> stored(c, run, path) } ?: return null
+        val (pinned, released, record) = db.readCommitted { c -> stored(c, run, path) } ?: return null
         if (record == null) refuse(RequestErrorCode.STEP_UNKNOWN, "the run has no decision at this step")
-        // A decision over every candidate has no key, and one asked with an empty key read nothing: no rows were kept.
-        val decided = record["key"] ?: notKept()
+        // One asked with an empty key read nothing: no rows were kept.
+        val batch = StepRecords.staged(record)
+        if ("key" !in record && batch == null) notKept()
         val name = record.getValue("recipe").let { (it as JsonPrimitive).content }
         val recipe =
             pinned
@@ -70,10 +73,17 @@ class WhyNot(
                 ?.pieces
                 ?.get(name)
                 ?.recipe ?: notKept()
-        if (!RecordedDecision(name, recipe, record).isOf(asked)) unknown()
+        val kept =
+            if (batch == null) {
+                RecordedDecision(name, recipe, record).also { if (!it.isOf(asked)) unknown() }
+            } else {
+                if (released) throw StagedSets.released()
+                RecordedDecision(name, recipe, record, BatchInputs.tables(StagedSets.read(staging, batch)))
+            }
+        val candidate = if (batch == null) kept.key else kept.candidate(asked) ?: unknown()
         val again =
             try {
-                decisions.again(name, recipe, record, timeout) ?: notKept()
+                decisions.again(kept, candidate, timeout) ?: notKept()
             } catch (e: NotDecided) {
                 throw AutomationException(ErrorCode.INTERNAL, e.message.orEmpty())
             }
@@ -81,38 +91,38 @@ class WhyNot(
         return buildJsonObject {
             put("run", run.toString())
             put("step", path)
-            put("key", decided)
+            put("key", record["key"] ?: again.candidate())
             // As the run's result has them: one for each row that counted, or the reason there is none.
             again.verdicts.summary().forEach { (part, verdicts) -> put(part, verdicts) }
             put("explain", again.explained.firstOrNull()?.second ?: JsonNull)
         }
     }
 
-    /** The bundle of the run, and what the protocol has of the decision at [path]; null when there is no such run. */
+    /** The key as the decision had it, and not as it was asked for. */
+    private fun Decided.candidate(): JsonElement = verdicts.rows.first().candidate
+
+    /** Of a run: its bundle, whether its staged sets are released, and what the protocol has of the decision at a path. */
+    private data class Stored(
+        val bundle: String?,
+        val released: Boolean,
+        val record: JsonObject?,
+    )
+
+    /** Null when there is no such run. */
     private fun stored(
         c: java.sql.Connection,
         run: UUID,
         path: String,
-    ): Pair<String?, JsonObject?>? {
-        val (pinned) =
-            c
-                .query("SELECT bundle_id FROM automation.runs WHERE id = ? AND kind = 'workflow'", run) {
-                    listOf(it.getString(1))
-                }.singleOrNull() ?: return null
-        if (NUL in path) return pinned to null
-        // The entry that counted has the step's outcome; one that came beside it has not.
-        val record =
+    ): Stored? {
+        val stored =
             c
                 .query(
-                    "SELECT payload::text FROM automation.run_protocol WHERE run = ? AND section = 'step' " +
-                        "AND payload ->> 'step' = ? AND payload ->> 'kind' = 'decide' " +
-                        "AND jsonb_exists(payload, 'outcome') " +
-                        "ORDER BY jsonb_exists(payload, 'recipe') DESC, seq DESC LIMIT 1",
+                    "SELECT bundle_id, staging_released_at IS NOT NULL FROM automation.runs " +
+                        "WHERE id = ? AND kind = 'workflow'",
                     run,
-                    path,
-                ) { Json.parseToJsonElement(it.getString(1)).jsonObject }
-                .singleOrNull()
-        return pinned to record
+                ) { Stored(it.getString(1), it.getBoolean(2), null) }
+                .singleOrNull() ?: return null
+        return if (NUL in path) stored else stored.copy(record = StepRecords.decision(c, run, path))
     }
 
     private fun parsed(key: String): JsonObject {

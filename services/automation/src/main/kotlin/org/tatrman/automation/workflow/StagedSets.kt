@@ -2,19 +2,27 @@
 package org.tatrman.automation.workflow
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.slf4j.LoggerFactory
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.StagingRefused
 import org.tatrman.automation.staging.StagingStore
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException
+import java.nio.file.NoSuchFileException
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
 
 /** The set a step answers: its rows are staged, whole or not at all, and its output is the reference to them. */
 internal object StagedSets {
+    private val log = LoggerFactory.getLogger(StagedSets::class.java)
+
     fun stage(
         staging: StagingStore,
         step: WorkflowStep,
@@ -33,13 +41,54 @@ internal object StagedSets {
         } catch (e: Exception) {
             throw StagingFailed(e)
         }
-        return buildJsonObject {
-            put("ref", ref)
-            put("rows", table.rows.size)
-            put("bytes", bytes.size)
-            put("sha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
-        }
+        return reference(ref, table.rows.size, bytes)
     }
+
+    /** What the journal and the protocol have of an object of the store. */
+    fun reference(
+        ref: String,
+        rows: Int,
+        bytes: ByteArray,
+    ): JsonObject =
+        buildJsonObject {
+            put("ref", ref)
+            put("rows", rows)
+            put("bytes", bytes.size)
+            put("sha256", sha256(bytes))
+        }
+
+    /**
+     * What the store has at [reference]. An object that is not there is not coming back; a store that does not answer may still
+     * have it.
+     */
+    fun read(
+        staging: StagingStore,
+        reference: JsonObject,
+    ): ByteArray {
+        val bytes =
+            try {
+                staging.get((reference.getValue("ref") as JsonPrimitive).content)
+            } catch (_: NoSuchFileException) {
+                throw released()
+            } catch (_: NoSuchKeyException) {
+                throw released()
+            } catch (e: Exception) {
+                log.warn("the staging store does not give {}", reference["ref"], e)
+                throw AutomationException(
+                    ErrorCode.CONNECTOR_UNAVAILABLE,
+                    "the staging store cannot be reached; send the request again",
+                )
+            }
+        check(sha256(bytes) == (reference.getValue("sha256") as JsonPrimitive).content) {
+            "the staged object ${reference["ref"]} is not what was written"
+        }
+        return bytes
+    }
+
+    fun released() = AutomationException(ErrorCode.STAGING_RELEASED, "the rows that the run staged have been released")
+
+    private fun sha256(bytes: ByteArray): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
     /** The columns the manifest declares, in its order. */
     private fun declared(

@@ -75,6 +75,8 @@ class Decided(
     val record: JsonObject,
     /** What the decision says of each candidate, whole: the record may have less. */
     val explained: List<Pair<JsonObject, JsonElement>> = emptyList(),
+    /** Of a decision without a key, the rows it was made from: they are too many for the record. */
+    val inputs: BatchInputs? = null,
 ) {
     /** For a key: whether there is such a candidate. One that no row of the table matches has a verdict without a route. */
     val found: Boolean get() = verdicts.rows.isNotEmpty()
@@ -114,10 +116,16 @@ class Decisions(
         recipe: RecipePiece,
         record: JsonObject,
         timeout: Duration,
+    ): Decided? = RecordedDecision(name, recipe, record).let { again(it, it.key, timeout) }
+
+    /** The same for the candidate with this [key], where the decision was about more than one. */
+    internal fun again(
+        kept: RecordedDecision,
+        key: Map<String, BoundValue>,
+        timeout: Duration,
     ): Decided? {
-        val kept = RecordedDecision(name, recipe, record)
         val inputs = kept.inputs ?: return null
-        return settled(Evaluation(kept.ask(timeout))) { over(inputs) }
+        return settled(Evaluation(kept.ask(key, timeout))) { over(inputs) }
     }
 
     private fun settled(
@@ -180,7 +188,7 @@ class Decisions(
         fun run(): Decided {
             bind()
             val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
-            return decided(parts, keep = ask.key != null)
+            return decided(parts, keep = true)
         }
 
         /** [parts] are the rows that a decision was given before: they are in its record, and not kept once more. */
@@ -217,8 +225,10 @@ class Decisions(
                 mapOf(
                     "decision" to verdicts.counts(),
                     "explain" to explained(read),
-                ) + if (keep) mapOf("inputs" to kept(parts)) else emptyMap()
-            return Decided(verdicts, read.decided, record(more), read.explained)
+                ) + if (keep && ask.key != null) mapOf("inputs" to kept(parts)) else emptyMap()
+            val batch =
+                if (keep && ask.key == null) BatchInputs(parts.mapKeys { it.key.name }, maxRecordBytes) else null
+            return Decided(verdicts, read.decided, record(more), read.explained, batch)
         }
 
         private fun candidates(
@@ -402,7 +412,7 @@ class Decisions(
         /** The rows of the parts, counted before anything is made of them: they may be far more than is kept. */
         private fun kept(parts: Map<ManifestPart, Table>): JsonElement {
             val frame = inputs(parts) { JsonArray(emptyList()) }
-            val bytes = JsonSize.of(frame) + parts.values.sumOf(::rowBytes)
+            val bytes = JsonSize.of(frame) + parts.values.sumOf(::tableBytes)
             return bounded(bytes) {
                 inputs(parts) { table -> JsonArray(table.rows.map { row -> JsonArray(row.map(::recorded)) }) }
             }
@@ -552,7 +562,7 @@ class Decisions(
             Values.json(if (value is OffsetDateTime) value.toInstant().toString() else value)
 
         /** A value as the protocol has it: also one that JSON has no word for. */
-        private fun recorded(value: Any?): JsonElement =
+        internal fun recorded(value: Any?): JsonElement =
             when (value) {
                 is Double -> if (value.isFinite()) JsonPrimitive(value) else JsonPrimitive(value.toString())
                 is Instant -> JsonPrimitive(value.toString())
@@ -560,9 +570,12 @@ class Decisions(
             }
 
         /** The bytes of a table's rows in the protocol's text, without the brackets around them all. */
-        private fun rowBytes(table: Table): Long =
+        private fun tableBytes(table: Table): Long =
             JsonSize.commas(table.rows.size) +
-                table.rows.sumOf { row -> 2L + JsonSize.commas(row.size) + row.sumOf(::recordedBytes) }
+                table.rows.sumOf(::rowBytes)
+
+        /** The bytes of one row as a list. */
+        internal fun rowBytes(row: List<Any?>): Long = 2L + JsonSize.commas(row.size) + row.sumOf(::recordedBytes)
 
         /** The size of what [recorded] gives. A text is counted where it is: it may be large, and has no copy then. */
         private fun recordedBytes(value: Any?): Long =

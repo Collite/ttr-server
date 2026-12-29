@@ -42,6 +42,7 @@ enum class RequestErrorCode(
     STEP_UNKNOWN("step_unknown", HttpStatusCode.NotFound),
     CANDIDATE_UNKNOWN("candidate_unknown", HttpStatusCode.NotFound),
     INPUTS_NOT_KEPT("inputs_not_kept", HttpStatusCode.Conflict),
+    CASE_NOT_AVAILABLE("case_not_available", HttpStatusCode.Conflict),
     REQUEST_ID_CONFLICT("request_id_conflict", HttpStatusCode.Conflict),
     BUNDLE_NOT_LOADED("bundle_not_loaded", HttpStatusCode.ServiceUnavailable),
     DRAINING("draining", HttpStatusCode.ServiceUnavailable),
