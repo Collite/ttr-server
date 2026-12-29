@@ -5,8 +5,10 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.api.RequestRefused
@@ -41,9 +43,10 @@ class TrialAdmissionSpec :
 
         fun bundle(
             world: String = WORLD,
+            from: () -> Path = WorkflowBundles::compiledNow,
             change: (Path) -> Unit = {},
         ): Bundle {
-            val dir = WorkflowBundles.compiledNow()
+            val dir = from()
             dir.resolve("model/worlds/hero.ttrm").let {
                 it.writeText(it.readText().trimEnd().removeSuffix("}") + world + "\n}\n")
             }
@@ -236,6 +239,39 @@ class TrialAdmissionSpec :
             }
         }
 
+        "whether a run can be performed is asked of the preview, and not of what is served" {
+            fun decidingBy(engine: String) =
+                bundle { dir ->
+                    dir.resolve(WorkflowBundles.manifest("release_payment_block")).let {
+                        val (before, decision) = it.readText().split("\"ruleSets\"", limit = 2)
+                        it.writeText(before + "\"ruleSets\"" + decision.replaceFirst("\"duckdb\"", "\"$engine\""))
+                    }
+                }
+            val other = decidingBy("drools")
+            val refused = Trials(other.preview()).refused()
+            refused.code.code shouldBe "workflow_not_supported"
+            refused.message.orEmpty() shouldContain "decides by the engine drools"
+            // The other way round the preview is what makes it possible.
+            Trials(changed, served = other).admit().workflow.bundle shouldBe PREVIEW
+        }
+
+        "a workflow that runs one which only the preview has is refused for the step that does it" {
+            val whole = bundle(ASKING, WorkflowBundles::compiled)
+            val served = whole.copy(pieces = whole.pieces - "answer_only")
+            val refused =
+                Trials(whole.preview(), served)
+                    .refused(""""workflow": "ask_first"""", key = """{"outcome": "x", "message": "y"}""")
+            refused.code.code shouldBe "workflow_not_supported"
+            whole.pieces
+                .getValue("ask_first")
+                .steps
+                .map { it.path } shouldContain
+                refused.detail
+                    ?.get("step")
+                    ?.jsonPrimitive
+                    ?.content
+        }
+
         "no approval is asked of what the preview changed" {
             val trials = Trials().apply { unapproved = setOf("recipe release_payment_block") }
             trials.admit().trial?.slot shouldBe SLOT
@@ -331,4 +367,12 @@ private val WORLD =
     def deployment pick_payment { $NAMED, deadline: 5 minutes }
     def deployment pick_lines { recipe: line_fits, run_as: on_behalf_of }
     def deployment pick_state { recipe: still_blocked, run_as: identity.automation_decider, dry_run: true }
+    """
+
+/** For the bundles of the older compiler, whose `ask_first` runs `answer_only`. */
+private val ASKING =
+    """
+    def client chat { keycloak_client: "chat", delivery: poll, may_impersonate: true, user_roles: [role.order_desk] }
+    def grant { who: role.order_desk, workflow: ask_first, as: identity.automation_decider }
+    def deployment ask_first { workflow: ask_first, run_as: identity.automation_decider }
     """
