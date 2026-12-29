@@ -42,6 +42,7 @@ class CurrentCompilerLoadSpec :
                     "decide_twice",
                     "decide_typed",
                     "format_release",
+                    "line_inside",
                     "lines_inside",
                     "one_of_a_set",
                     "pass_words",
