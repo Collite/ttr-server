@@ -16,13 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
-- **`automation`: the chart sets the heap's share, and a larger memory limit.** The limit is 1536Mi instead of 1Gi, the heap gets 30
-  percent of it (`jvm.maxRamPercentage`), and the request is 448Mi instead of 384Mi. Before, the heap was a quarter of the limit, by
-  Java's own default. **An estate that sets its own memory limit for `automation` keeps it, and the heap gets 30 percent of that one:**
-  take both new values, or measure a pair of your own. An own request stays as well; 448Mi is what the service holds at rest.
+- **`automation`: the chart sets the heap's share, and a larger memory limit.** The limit is 1536Mi instead of 1Gi, the heap gets 40
+  percent of it (`jvm.maxRamPercentage`), the C library uses two arenas (`jvm.mallocArenas`), and the request is 448Mi instead of 384Mi.
+  Before, the heap was a quarter of the limit, by Java's own default. **An estate that sets its own memory limit for `automation` keeps
+  it, and the heap gets 40 percent of that one:** take the new limit too, or measure values of your own and set the
+  share with the limit. An own request stays as well; 448Mi is what the service holds at rest.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
-- **Charts of the services: `jvm.maxRamPercentage`.** Any service on the JVM can be given the heap's share of its pod's memory limit. A
-  chart that does not set it renders as before, and an own `JDK_JAVA_OPTIONS` in `extraEnv` stands alone.
+- **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
+  pod's memory limit, and the number of the C library's arenas. A chart that sets neither renders as before, and an own
+  `JDK_JAVA_OPTIONS` or `MALLOC_ARENA_MAX` in `extraEnv` stands alone.
 - **`worker-postgres`, `worker-mssql`: the warning for a failed statement names the run and the error.** It has the connection id,
   the number of parameters, the statement's length, the correlation id, the error's class and the database's code (SQLSTATE, for
   SQL Server its error number too). The statement, the database's message and the exception are at DEBUG, where they can hold

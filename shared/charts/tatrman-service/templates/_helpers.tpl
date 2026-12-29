@@ -180,13 +180,18 @@ is the exact failure the lexicon ⚑ above records paying for four times over.
 The heap's share of the pod's memory limit, in percent (`jvm.maxRamPercentage`). OFF unless it is set, so every chart
 without one renders byte-identically, the Python services among them. Not JAVA_TOOL_OPTIONS: the config fragment sets
 that one, and of two entries with one name the last wins. An own JDK_JAVA_OPTIONS in `extraEnv` stands alone.
+`jvm.mallocArenas` is the same for the arenas of the C library (MALLOC_ARENA_MAX), which holds what is outside the heap.
 */}}
 {{- define "tatrman-service.jvmEnv" -}}
-{{- $own := false }}
-{{- range .Values.extraEnv }}{{- if eq (toString .name) "JDK_JAVA_OPTIONS" }}{{- $own = true }}{{- end }}{{- end }}
-{{- if and .Values.jvm .Values.jvm.maxRamPercentage (not $own) }}
+{{- $own := dict }}
+{{- range .Values.extraEnv }}{{- $_ := set $own (toString .name) true }}{{- end }}
+{{- if and .Values.jvm .Values.jvm.maxRamPercentage (not (hasKey $own "JDK_JAVA_OPTIONS")) }}
 - name: JDK_JAVA_OPTIONS
   value: {{ printf "-XX:MaxRAMPercentage=%v" .Values.jvm.maxRamPercentage | quote }}
+{{- end }}
+{{- if and .Values.jvm .Values.jvm.mallocArenas (not (hasKey $own "MALLOC_ARENA_MAX")) }}
+- name: MALLOC_ARENA_MAX
+  value: {{ .Values.jvm.mallocArenas | int64 | quote }}
 {{- end }}
 {{- end -}}
 {{/*

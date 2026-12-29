@@ -59,14 +59,17 @@ resources:
     memory: 448Mi
     cpu: 100m
   limits:
-    # Measured together with jvm.maxRamPercentage: change one only with the other.
+    # Measured together with the two values under `jvm`: change none of the three alone. If you set
+    # a limit of your own, set the heap's share with it.
     memory: 1536Mi
     cpu: "1"
 
-# The heap's share of the memory limit, in percent. The rest is for what the process holds outside its heap: the
-# messages on their way take several times their size there. With too large a share the kernel ends the pod.
+# `maxRamPercentage`: the heap's share of the memory limit, in percent. The rest is for what the process holds outside its
+# heap: the database that a decision is made in, and the buffers of messages on their way. With too large a share the kernel
+# ends the pod. `mallocArenas`: how many arenas the C library may use for that rest. With its own default the rest grows larger.
 jvm:
-  maxRamPercentage: 30
+  maxRamPercentage: 40
+  mallocArenas: 2
 
 # OpenTelemetry. The otel-config lib reads a HOST and a gRPC PORT (OTEL_EXPORTER_OTLP_HOST /
 # OTEL_EXPORTER_OTLP_GRPC_PORT), never a single endpoint URL — see services/resolver/k8s/_env.tpl.

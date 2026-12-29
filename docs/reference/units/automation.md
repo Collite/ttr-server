@@ -863,11 +863,16 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   `translator_unavailable` or `validator_unavailable` with the size in the message, and the step ends at once. Only the call of a
   procedure is sent again, as often as its `retry` says. Nothing of a write has run then. A `query` from before this version gives no size, and the step is sent again until its time is over.
 - **It costs memory.** Each of the services holds a whole message, often more than once, for each answer that is under way.
-  - **`automation`'s chart sets the heap's share.** The memory limit is 1.5 GiB, and the heap gets 30 percent of it, about 446 MiB
+  - **`automation`'s chart sets the heap's share.** The memory limit is 1.5 GiB, and the heap gets 40 percent of it, about 595 MiB
     (`jvm.maxRamPercentage`). The share follows the limit: another limit gives another heap, and a pod without a limit takes its share
-    of the whole node. The rest is for the messages on their way, which are held outside the heap.
+    of the whole node. The rest is for what lies outside the heap: the database that a decision is made in, and the buffers of
+    messages on their way. A message is in the heap too while it becomes rows.
+  - **It also sets the arenas of the C library to two** (`jvm.mallocArenas`, `MALLOC_ARENA_MAX`), which holds what is outside the heap. With
+    the library's own default a pod of 1.5 GiB came to its limit over twenty large decisions in a row; with two and the same heap it stayed
+    below 1.25 GiB.
+  - **The three values were measured together.** If you set a memory limit of your own, set the heap's share with it.
   - **What the pod holds.** About 412 MiB after its start, which is where the chart's request of 448 MiB comes from. In our runs it
-    stayed near 1.3 GiB after wide steps, so an alert on its memory has to reckon with that.
+    came to about 1.45 GiB under the largest decisions, file cache included, so an alert on its memory has to reckon with that.
   - **The other services' charts set no heap**, so there it is a quarter of the pod's memory limit: 256 MiB of 1 GiB. That holds a recipe
     like the sample. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written
     and replaced; `translate` and `validate` were stand-ins inside the test's process.
