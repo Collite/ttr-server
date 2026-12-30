@@ -25,6 +25,7 @@ import java.time.ZoneOffset
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import org.tatrman.automation.writer.ApplyRow
 
 class DryRunSpec :
     StringSpec({

@@ -10,6 +10,7 @@ import org.tatrman.ttr.metadata.model.AutomationAction
 import org.tatrman.ttr.metadata.model.Entity
 import org.tatrman.ttrp.resolve.ColumnType
 import java.math.BigDecimal
+import org.tatrman.automation.writer.ApplyRow
 
 /** Resolved action-column → ER attribute insert mapping. Defaults resolve upstream; no model reads. */
 internal class PreviewWriter private constructor(

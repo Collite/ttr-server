@@ -8,6 +8,7 @@ import java.math.BigDecimal
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
+import org.tatrman.automation.writer.ApplyRow
 
 /** Versioned deterministic IDs; negative bigint space stays separate from positive database sequences. */
 internal object PreviewWriterIds {

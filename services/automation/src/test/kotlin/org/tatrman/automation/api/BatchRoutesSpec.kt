@@ -19,10 +19,12 @@ import kotlinx.serialization.json.*
 import org.tatrman.automation.apply.*
 import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.*
+import org.tatrman.automation.runner.RunBatchPlan
 import org.tatrman.automation.runner.RunStatusReader
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.util.UUID
+import org.tatrman.automation.writer.ApplyRow
 
 class BatchRoutesSpec :
     StringSpec({

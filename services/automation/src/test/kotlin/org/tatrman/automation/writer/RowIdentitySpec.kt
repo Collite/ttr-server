@@ -6,7 +6,6 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import kotlinx.serialization.json.*
 import org.tatrman.automation.apply.ApplyPlanner
-import org.tatrman.automation.apply.ApplyRow
 import org.tatrman.automation.apply.PlanSource
 import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.bundle.ManifestVerdictSchema

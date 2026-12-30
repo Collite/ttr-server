@@ -3,10 +3,9 @@ package org.tatrman.automation.runner
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import org.tatrman.automation.writer.ApplyRow
 import org.tatrman.automation.writer.RowOutcome
-import org.tatrman.automation.apply.ApplyRow
 import io.kotest.matchers.string.shouldContain
-import org.tatrman.automation.apply.DryRunAction
 import io.kotest.matchers.shouldNotBe
 import io.kotest.assertions.withClue
 import io.kotest.engine.spec.tempdir

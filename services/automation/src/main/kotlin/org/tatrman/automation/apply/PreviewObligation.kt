@@ -13,6 +13,7 @@ import org.tatrman.ttr.metadata.model.AutomationColumn
 import org.tatrman.ttrp.resolve.TargetResolution
 import java.time.ZoneOffset
 import java.util.UUID
+import org.tatrman.automation.writer.ApplyRow
 
 /** Proposed open obligations only. Physical one-open checks and signal delivery belong to P2. */
 internal class PreviewObligation private constructor(

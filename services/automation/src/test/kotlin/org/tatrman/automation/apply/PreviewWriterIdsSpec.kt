@@ -9,6 +9,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import java.math.BigDecimal
 import java.util.UUID
+import org.tatrman.automation.writer.ApplyRow
 
 class PreviewWriterIdsSpec :
     StringSpec({

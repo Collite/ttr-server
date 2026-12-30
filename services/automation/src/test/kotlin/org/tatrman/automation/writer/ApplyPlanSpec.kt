@@ -9,6 +9,8 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.apply.*
 import org.tatrman.automation.bundle.ManifestVerdictSchema
+import org.tatrman.automation.runner.DryRunAction
+import org.tatrman.automation.runner.RunBatchPlan
 
 class ApplyPlanSpec :
     StringSpec({

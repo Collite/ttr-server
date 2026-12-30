@@ -32,7 +32,6 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.durableRunRoutes
-import org.tatrman.automation.apply.ApplyRow
 import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.ManifestRoute
@@ -50,6 +49,7 @@ import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Files
 import java.time.Duration
 import java.util.UUID
+import org.tatrman.automation.writer.ApplyRow
 
 class RouteHistorySpec :
     StringSpec({

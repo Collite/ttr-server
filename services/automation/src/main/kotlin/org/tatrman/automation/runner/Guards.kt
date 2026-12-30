@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.api.AutomationException
@@ -10,16 +9,6 @@ import java.math.BigDecimal
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
-
-/** Stable evidence for evaluate/protocol. It names policy and island, never candidate values or credentials. */
-@Serializable
-data class GuardResult(
-    val code: String,
-    val island: String,
-    val status: String,
-)
-
-internal val guardResultOrder = compareBy(GuardResult::island, GuardResult::code)
 
 /** Only the pinned executor can attach a manifest island to the public refusal. */
 internal class LocatedGuardRefusal(

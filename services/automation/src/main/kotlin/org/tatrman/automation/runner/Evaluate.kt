@@ -1,38 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
-import kotlinx.serialization.Serializable
 import org.tatrman.automation.staging.StagedOutput
-
-@Serializable
-data class RouteSummary(
-    val rowCount: Long,
-    val ref: String,
-    val detail: Map<String, String> = emptyMap(),
-)
-
-@Serializable
-data class VerdictSummary(
-    val routes: Map<String, RouteSummary>,
-    val none: Long,
-)
-
-/** The evaluate response is also the immutable decision section recorded by the journal callback. */
-@Serializable
-data class EvaluationResult(
-    val verdict: VerdictSummary,
-    val guards: List<GuardResult>,
-    val mode: String? = null,
-    val warnings: List<EvaluationWarning> = emptyList(),
-)
-
-/** Non-refusing observations retained with the immutable evaluation. */
-@Serializable
-data class EvaluationWarning(
-    val code: String,
-    val port: String,
-    val rows: Int,
-)
 
 /**
  * Route names are ports of the decision island in manifest v3, not separate Query statements. Execute the

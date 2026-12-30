@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.writer
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -8,8 +10,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import org.tatrman.automation.apply.ApplyRow
 import java.time.Instant
 
 /** One `batch_rows` outcome. [prior] is the state read before an `update`/`transition` (the history `from`, `-rev`). */
@@ -29,7 +33,7 @@ data class RowOutcome(
     val request: String? = null,
     /**
      * review-303 F3: on a `skipped · settled` row, the earlier outcome it matched — `{ run, status, error }`, the
-     * original one when that match was itself settled — journaled as [org.tatrman.automation.apply.ApplyRow.SETTLED_BY].
+     * original one when that match was itself settled — journaled as [org.tatrman.automation.writer.ApplyRow.SETTLED_BY].
      */
     val settledBy: JsonObject? = null,
 ) {
@@ -269,4 +273,132 @@ data class RowIdentity(
 data class Settlement(
     val settled: Map<RowIdentity, JsonObject> = emptyMap(),
     val unknown: Map<RowIdentity, List<ApplyRow>> = emptyMap(),
+)
+
+/**
+ * AU contracts §4's multi-entity apply subset. This is a preview, never an executable DML plan.
+ * EN RowBatch targets one entity/table and calls its values `values`; AU carries ordered entity rows,
+ * explicit set/transition fields and a run. D-105 adds a key-scoped current delete to the journal.
+ * S2.1 only plans; S2.2 sends the door's D-163 row_writes wire after its producer release, including
+ * writable/state/history checks. No Platform entry API is used.
+ */
+@Serializable
+data class ApplyRow(
+    val seq: Int,
+    val entity: String,
+    val op: String,
+    val key: JsonObject? = null,
+    val row: JsonObject? = null,
+    val set: JsonObject? = null,
+    val attribute: String? = null,
+    val from: List<String> = emptyList(),
+    val to: JsonElement? = null,
+    val history: Boolean? = null,
+    val group: JsonObject? = null,
+    /**
+     * D-206 (F4/F5): the settle identity's key and values digest, when the planner sets them — a writer-sink or
+     * obligation insert (keyed by its route row, the values less what the run seeds) and a current delete (the digest of
+     * the rows it precedes). Kept in `batch_rows.row` as [SETTLE] evidence; never part of the public apply JSON.
+     */
+    @kotlinx.serialization.Transient val settle: SettleKey? = null,
+) {
+    init {
+        require(seq > 0 && entity.isNotBlank())
+        require(op in setOf("insert", "update", "transition", "delete"))
+        require((op == "insert") == (row != null))
+        require((op == "update") == (set != null))
+        require((op == "transition") == (attribute != null && to != null && to != JsonNull))
+        require(op == "insert" || !key.isNullOrEmpty())
+        require(key == null || key.values.none { it == JsonNull || it !is JsonPrimitive })
+        require(op == "transition" || (attribute == null && from.isEmpty() && to == null && history == null))
+    }
+
+    /** batch_rows.row keeps inserts directly, and the named set/transition payload for other operations. */
+    fun storedRow(): JsonObject =
+        if (op == "insert") {
+            requireNotNull(row)
+        } else {
+            buildJsonObject {
+                set?.let { put("set", it) }
+                attribute?.let { put("attribute", it) }
+                if (from.isNotEmpty()) put("from", JsonArray(from.map(::JsonPrimitive)))
+                to?.let { put("to", it) }
+                history?.let { put("history", it) }
+            }
+        }
+
+    companion object {
+        /** `batch_rows.row` key of an applied transition's history sub-outcome (the payload's `history` is §4's flag). */
+        const val HISTORY_OUTCOME = "history_outcome"
+
+        /** S2.3 F-3: the instant the transition committed, journaled with `history: pending`; a resent history stamps it. */
+        const val HISTORY_AT = "history_at"
+
+        /** S2.3: who decided a held row's group (commit or reject), and when; apply evidence, not §4. */
+        const val DECIDED = "decided"
+
+        /**
+         * review-258 B3 (D-188): the door request a row was sent in, journaled with its in-flight mark — the rows of
+         * one request committed together or not at all. Not an attribute name (`:`), so an insert keeps it apart too.
+         */
+        const val REQUEST = "automation:request"
+
+        /** D-206: the planned [SettleKey], kept beside the payload (not an attribute name, `:`). */
+        const val SETTLE = "automation:settle"
+
+        /** review-303 F3: on a `skipped · settled` row, the earlier outcome it matched (`{ run, status, error }`). */
+        const val SETTLED_BY = "settled_by"
+
+        /** The apply evidence kept beside a row's §4 payload in `batch_rows.row`. */
+        val EVIDENCE = setOf("prior", HISTORY_OUTCOME, HISTORY_AT, DECIDED, REQUEST, SETTLE, SETTLED_BY)
+
+        fun restore(
+            seq: Int,
+            entity: String,
+            op: String,
+            key: JsonElement?,
+            data: JsonElement?,
+            group: JsonElement?,
+        ): ApplyRow {
+            // S2.2 keeps the answered `prior` and a transition's history sub-outcome beside the payload: apply
+            // evidence, not §4.
+            val fields =
+                if (op == "insert") {
+                    mapOf<String, JsonElement>(
+                        "row" to JsonObject(requireNotNull(data).jsonObject - REQUEST - SETTLE - SETTLED_BY),
+                    )
+                } else {
+                    requireNotNull(data).jsonObject - EVIDENCE
+                }
+            val settle = (data as? JsonObject)?.get(SETTLE)?.let { Json.decodeFromJsonElement<SettleKey>(it) }
+            return Json
+                .decodeFromJsonElement<ApplyRow>(
+                    JsonObject(
+                        fields +
+                            buildJsonObject {
+                                put("seq", seq)
+                                put("entity", entity)
+                                put("op", op)
+                                key?.let { put("key", it) }
+                                group?.let { put("group", it) }
+                            },
+                    ),
+                ).copy(settle = settle)
+        }
+
+        /** `batch_rows.row` as journaled: [storedRow] and, when the planner set it, the [SETTLE] evidence. */
+        fun journaled(row: ApplyRow): JsonObject =
+            row.settle?.let { JsonObject(row.storedRow() + (SETTLE to Json.encodeToJsonElement(it))) }
+                ?: row.storedRow()
+    }
+}
+
+/**
+ * D-206 (F4/F5): a row's planned settle identity parts — [key], the route row's key (never an id the run seeds), and
+ * [values], the digest of what the row writes less the run-seeded values (`RowIdentity.digest`).
+ */
+@Serializable
+data class SettleKey(
+    val key: JsonObject,
+    val values: String,
 )

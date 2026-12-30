@@ -11,6 +11,7 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.ManifestRoute
 import org.tatrman.automation.bundle.ManifestWiring
 import org.tatrman.automation.runner.*
+import org.tatrman.automation.writer.ApplyRow
 import org.tatrman.automation.writer.RowIdentity
 import org.tatrman.ttr.metadata.model.AutomationAction
 import org.tatrman.ttr.metadata.model.Entity
@@ -18,6 +19,7 @@ import org.tatrman.ttrp.resolve.TargetResolution
 import org.tatrman.ttrp.resolve.AutomationScope
 import java.time.Clock
 import java.util.UUID
+import org.tatrman.automation.writer.SettleKey
 
 /** Pinned alongside the recipe at Open; refresh cannot replace action labels/effects or entity keys. */
 data class PreviewMetadata(

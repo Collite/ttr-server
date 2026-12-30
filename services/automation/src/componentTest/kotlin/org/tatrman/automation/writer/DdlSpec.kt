@@ -343,7 +343,7 @@ class DdlSpec :
                     )
                 val rows =
                     mutableListOf(
-                        org.tatrman.automation.apply.ApplyRow(
+                        org.tatrman.automation.writer.ApplyRow(
                             1,
                             "er.entity.${schema.entity}",
                             "insert",
@@ -365,7 +365,7 @@ class DdlSpec :
                                 ),
                         )
                     rows +=
-                        org.tatrman.automation.apply.ApplyRow(
+                        org.tatrman.automation.writer.ApplyRow(
                             rows.size + 1,
                             "er.entity.${schema.detail}",
                             "insert",
@@ -373,7 +373,7 @@ class DdlSpec :
                             row = data,
                         )
                     rows +=
-                        org.tatrman.automation.apply.ApplyRow(
+                        org.tatrman.automation.writer.ApplyRow(
                             rows.size + 1,
                             "er.entity.${schema.detail}",
                             "insert",

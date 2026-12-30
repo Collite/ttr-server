@@ -5,6 +5,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.*
 import org.tatrman.automation.apply.*
+import org.tatrman.automation.runner.RunBatchPlan
 
 class ObligationPlanSpec :
     StringSpec({

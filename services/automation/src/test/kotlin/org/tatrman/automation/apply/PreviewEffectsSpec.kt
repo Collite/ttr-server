@@ -9,6 +9,7 @@ import kotlinx.serialization.json.*
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.*
+import org.tatrman.automation.writer.ApplyRow
 import org.tatrman.ttrp.resolve.TargetResolution
 
 class PreviewEffectsSpec :

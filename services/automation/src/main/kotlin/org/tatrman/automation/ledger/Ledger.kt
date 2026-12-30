@@ -41,19 +41,23 @@ import org.jetbrains.exposed.v1.jdbc.updateReturning
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.databaseError
+import org.tatrman.automation.runner.BatchRowStatus
+import org.tatrman.automation.runner.DryRunAction
 import org.tatrman.automation.runner.EvaluationResult
 import org.tatrman.automation.runner.GuardResult
 import org.tatrman.automation.runner.LocatedGuardRefusal
 import org.tatrman.automation.runner.RouteHistoryAvailability
+import org.tatrman.automation.runner.RunBatchPlan
 import org.tatrman.automation.runner.RunProgress
 import org.tatrman.automation.runner.RunFingerprints
 import org.tatrman.automation.runner.RunBatch
 import org.tatrman.automation.runner.CloseResult
 import org.tatrman.automation.runner.guardResultOrder
 import org.tatrman.automation.apply.*
-import org.tatrman.automation.apply.ApplyRow.Companion.DECIDED
-import org.tatrman.automation.apply.ApplyRow.Companion.HISTORY_AT
-import org.tatrman.automation.apply.ApplyRow.Companion.HISTORY_OUTCOME
+import org.tatrman.automation.writer.ApplyRow
+import org.tatrman.automation.writer.ApplyRow.Companion.DECIDED
+import org.tatrman.automation.writer.ApplyRow.Companion.HISTORY_AT
+import org.tatrman.automation.writer.ApplyRow.Companion.HISTORY_OUTCOME
 import org.tatrman.automation.sqlState
 import org.tatrman.automation.writer.RowIdentity
 import org.tatrman.automation.writer.Settlement
@@ -827,7 +831,7 @@ class Ledger(
                     (it[BatchRows.row] as? JsonObject)?.get(DECIDED) as? JsonObject,
                     (
                         (it[BatchRows.row] as? JsonObject)?.get(
-                            org.tatrman.automation.apply.ApplyRow.REQUEST,
+                            org.tatrman.automation.writer.ApplyRow.REQUEST,
                         ) as? JsonPrimitive
                     )?.content,
                 )
@@ -913,7 +917,7 @@ class Ledger(
                     it[row] =
                         JsonObject(
                             (r[BatchRows.row] as? JsonObject).orEmpty() +
-                                (org.tatrman.automation.apply.ApplyRow.REQUEST to JsonPrimitive(request)),
+                                (org.tatrman.automation.writer.ApplyRow.REQUEST to JsonPrimitive(request)),
                         )
                 }
             }

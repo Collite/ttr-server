@@ -11,6 +11,8 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.scalar
 import org.tatrman.automation.runner.Table
+import org.tatrman.automation.writer.ApplyRow
+import org.tatrman.automation.writer.ObligationStates
 import org.tatrman.ttr.metadata.model.AutomationAction
 import org.tatrman.ttrp.resolve.TargetResolution
 
