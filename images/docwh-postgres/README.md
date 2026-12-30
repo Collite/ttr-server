@@ -67,4 +67,4 @@ The docwh-store component tests start this image with Testcontainers. Pass the i
 job in `.github/workflows/ci.yml` builds this directory on the runner for linux/amd64 (no push, no registry login: the base
 image is public, and the layers are cached between runs), tags it `local-docwh-postgres:ci` and runs the Store's component
 tests with `-Pdocwh.store.requireImage=true`, so a missing image fails the job instead of skipping the database cases. The
-general `component-test` job does not set the flag; there those cases are still reported as skipped.
+general `component-test-rest` job does not set the flag; there those cases are still reported as skipped.
