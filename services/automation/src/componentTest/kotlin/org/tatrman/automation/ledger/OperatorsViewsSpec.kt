@@ -34,24 +34,24 @@ class OperatorsViewsSpec :
                 "ops_runs" to
                     "id kind recipe program deployment status governance as_of started_at ended_at " +
                     "engine_instance_id business_key engine_task_id engine_deployment_id asserted_person " +
-                    "person_verified client request_id content_hash key workflow_fp bundle_id service_version mode " +
+                    "person_verified client request_id content_hash request_key workflow_fp bundle_id service_version mode " +
                     "identity caller_principal caller_roles user_principal user_roles deadline origin " +
                     "callback_address callback_correlation cancel_requested_at cancel_by partial sealed_at " +
                     "failure_step failure_kind $ofRun",
-                "ops_run_keys" to "run_id field value kind status partial started_at sealed_at origin $ofRun",
+                "ops_run_keys" to "run_id field_name field_value kind status partial started_at sealed_at origin $ofRun",
                 "ops_steps" to
                     "run_id step_path kind operation writes retryable state held_by attempt outcome effect why " +
-                    "failure_kind failure_code started_at finished_at delivered_at run_kind origin key $ofRun",
+                    "failure_kind failure_code started_at finished_at delivered_at run_kind origin request_key $ofRun",
                 "ops_effects" to
                     "run_id step_path kind operation state held_by attempt effect why failure_kind failure_code " +
-                    "started_at finished_at run_kind origin key $ofRun",
+                    "started_at finished_at run_kind origin request_key $ofRun",
                 "ops_decisions" to
                     "run_id step_path candidate_hash ordinal candidate route because refused_reason run_kind " +
                     "started_at $ofRun",
                 "ops_callbacks" to
                     "id run_id client format address correlation state attempts losses next_at last_error " +
                     "workflow sealed_at",
-                "ops_admission_refusals" to "id at client principal request_id workflow code key",
+                "ops_admission_refusals" to "id refused_at client principal request_id workflow code request_key",
             ).mapValues { (_, columns) -> columns.split(' ').toSet() }
 
         "the views have the columns that are offered, and no other" {
@@ -114,7 +114,7 @@ class OperatorsViewsSpec :
                 "SELECT step_path, why FROM automation.ops_effects WHERE run_id = '$whole' ORDER BY step_path",
             ) shouldBe listOf(listOf("a", "deadline"), listOf("b", null), listOf("c", null), listOf("d", null))
             rows(
-                "SELECT run_id, field, value FROM automation.ops_run_keys WHERE workflow = 'views' ORDER BY field",
+                "SELECT run_id, field_name, field_value FROM automation.ops_run_keys WHERE workflow = 'views' ORDER BY 2",
             ) shouldBe listOf(listOf(whole, "line", "2"), listOf(whole, "note", null), listOf(whole, "order", "SO-1"))
         }
     })

@@ -35,8 +35,9 @@ private class OpsArtefact(
 }
 
 fun Route.opsRoutes(config: OpsConfig) {
-    val model = OpsArtefact(opsModel(), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
-    val archive = OpsArtefact(opsArchive(model.bytes), archiveType)
+    val files = opsFiles()
+    val model = OpsArtefact(files.getValue(OPS_ENTITIES), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
+    val archive = OpsArtefact(opsArchive(files), archiveType)
     val policies =
         OpsArtefact(opsPolicies(config.roles).encodeToByteArray(), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
     get(OPS_PACKAGE_PATH) {
@@ -79,19 +80,27 @@ private suspend fun ApplicationCall.respondArtefact(artefact: OpsArtefact) {
     }
 }
 
-internal fun opsModel(): ByteArray =
-    checkNotNull(OpsArtefact::class.java.getResourceAsStream("/ops/automation-ops.ttrm")).use { it.readBytes() }
+/** The entities, which are the whole answer for a caller that takes no archive. */
+internal const val OPS_ENTITIES = "automation-ops.ttrm"
 
-internal fun opsArchive(model: ByteArray): ByteArray =
+/** The package's files: a file of a model is about entities, tables or bindings alone. */
+internal fun opsFiles(): Map<String, ByteArray> =
+    listOf(OPS_ENTITIES, "automation-ops-tables.ttrm", "automation-ops-binding.ttrm").associateWith { name ->
+        checkNotNull(OpsArtefact::class.java.getResourceAsStream("/ops/$name")) { name }.use { it.readBytes() }
+    }
+
+internal fun opsArchive(files: Map<String, ByteArray>): ByteArray =
     ByteArrayOutputStream()
         .apply {
             TarArchiveOutputStream(GZIPOutputStream(this)).use { tar ->
-                val entry = TarArchiveEntry("automation/ops/automation-ops.ttrm")
-                entry.size = model.size.toLong()
-                entry.modTime = Date(0)
-                tar.putArchiveEntry(entry)
-                tar.write(model)
-                tar.closeArchiveEntry()
+                for ((name, bytes) in files) {
+                    val entry = TarArchiveEntry("automation/ops/$name")
+                    entry.size = bytes.size.toLong()
+                    entry.modTime = Date(0)
+                    tar.putArchiveEntry(entry)
+                    tar.write(bytes)
+                    tar.closeArchiveEntry()
+                }
             }
         }.toByteArray()
 

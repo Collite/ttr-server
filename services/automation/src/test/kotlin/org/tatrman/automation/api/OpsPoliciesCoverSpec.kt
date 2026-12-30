@@ -47,15 +47,16 @@ class OpsPoliciesCoverSpec :
                 .toSet()
 
         "every entity of the package has its own rule in the offered policies" {
-            val entities = entities(opsArchive(opsModel()))
+            val entities = entities(opsArchive(opsFiles()))
             entities.shouldNotBeEmpty()
             entities - ruled(opsPolicies(setOf("ops"))) shouldBe emptySet()
         }
 
         "an entity without a rule is found" {
             val unruled = "def entity unruled { attributes: [def attribute id { type: text, isKey: true }] }"
-            val more = opsModel().decodeToString() + "\n$unruled\n"
-            entities(opsArchive(more.encodeToByteArray())) - ruled(opsPolicies(setOf("ops"))) shouldBe
+            val files = opsFiles()
+            val more = files.getValue(OPS_ENTITIES).decodeToString() + "\n$unruled\n"
+            entities(opsArchive(files + (OPS_ENTITIES to more.encodeToByteArray()))) - ruled(opsPolicies(setOf("ops"))) shouldBe
                 setOf("er.entity.unruled")
         }
     })

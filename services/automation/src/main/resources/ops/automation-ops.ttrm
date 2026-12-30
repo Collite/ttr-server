@@ -4,26 +4,158 @@ model er
 def entity run {
     description: { en: "Automation run", cs: "Běh automatizace" }
     attributes: [
-        def attribute id                   { type: text, isKey: true },
-        def attribute recipe               { type: text },
-        def attribute program              { type: text, optional: true },
-        def attribute deployment           { type: text, optional: true },
-        def attribute kind                 { type: text },
-        def attribute status               { type: text },
-        def attribute governance           { type: text },
-        def attribute dry_run              { type: bool },
-        def attribute as_of                { type: timestamp, optional: true },
-        def attribute started_at           { type: timestamp },
-        def attribute ended_at             { type: timestamp, optional: true },
-        def attribute engine_instance_id   { type: text, optional: true },
-        def attribute business_key         { type: text, optional: true },
-        def attribute engine_task_id       { type: text, optional: true },
+        def attribute id { type: text, isKey: true },
+        def attribute kind { type: text },
+        def attribute recipe { type: text },
+        def attribute program { type: text, optional: true },
+        def attribute deployment { type: text, optional: true },
+        def attribute status { type: text },
+        def attribute governance { type: text },
+        def attribute dry_run { type: bool },
+        def attribute as_of { type: timestamp, optional: true },
+        def attribute started_at { type: timestamp },
+        def attribute ended_at { type: timestamp, optional: true },
+        def attribute engine_instance_id { type: text, optional: true },
+        def attribute business_key { type: text, optional: true },
+        def attribute engine_task_id { type: text, optional: true },
         def attribute engine_deployment_id { type: text, optional: true },
-        def attribute asserted_person     { type: text, optional: true },
-        def attribute person_verified      { type: bool, optional: true }
+        def attribute asserted_person { type: text, optional: true },
+        def attribute person_verified { type: bool, optional: true },
+        def attribute client { type: text, optional: true },
+        def attribute request_id { type: text, optional: true },
+        def attribute content_hash { type: text, optional: true },
+        def attribute key { type: text, optional: true },
+        def attribute workflow { type: text, optional: true },
+        def attribute workflow_fp { type: text, optional: true },
+        def attribute bundle_id { type: text, optional: true },
+        def attribute service_version { type: text, optional: true },
+        def attribute mode { type: text, optional: true },
+        def attribute identity { type: text, optional: true },
+        def attribute caller_principal { type: text, optional: true },
+        def attribute caller_roles { type: text, optional: true },
+        def attribute user_principal { type: text, optional: true },
+        def attribute user_roles { type: text, optional: true },
+        def attribute deadline { type: timestamp, optional: true },
+        def attribute origin { type: text, optional: true },
+        def attribute callback_address { type: text, optional: true },
+        def attribute callback_correlation { type: text, optional: true },
+        def attribute cancel_requested_at { type: timestamp, optional: true },
+        def attribute cancel_by { type: text, optional: true },
+        def attribute partial { type: bool, optional: true },
+        def attribute sealed_at { type: timestamp, optional: true },
+        def attribute slot { type: text, optional: true },
+        def attribute failure_step { type: text, optional: true },
+        def attribute failure_kind { type: text, optional: true }
     ]
 }
 
+def entity step {
+    description: { en: "Step of a run", cs: "Krok běhu" }
+    attributes: [
+        def attribute run_id { type: text, isKey: true },
+        def attribute step_path { type: text, isKey: true },
+        def attribute kind { type: text, optional: true },
+        def attribute operation { type: text, optional: true },
+        def attribute writes { type: bool, optional: true },
+        def attribute retryable { type: bool, optional: true },
+        def attribute state { type: text, optional: true },
+        def attribute held_by { type: text, optional: true },
+        def attribute attempt { type: int, optional: true },
+        def attribute outcome { type: text, optional: true },
+        def attribute effect { type: text, optional: true },
+        def attribute why { type: text, optional: true },
+        def attribute failure_kind { type: text, optional: true },
+        def attribute failure_code { type: text, optional: true },
+        def attribute started_at { type: timestamp, optional: true },
+        def attribute finished_at { type: timestamp, optional: true },
+        def attribute delivered_at { type: timestamp, optional: true },
+        def attribute run_kind { type: text, optional: true },
+        def attribute workflow { type: text, optional: true },
+        def attribute origin { type: text, optional: true },
+        def attribute key { type: text, optional: true },
+        def attribute dry_run { type: bool, optional: true },
+        def attribute slot { type: text, optional: true }
+    ]
+}
+
+def entity effect {
+    description: { en: "Write of a run", cs: "Zápis běhu" }
+    attributes: [
+        def attribute run_id { type: text, isKey: true },
+        def attribute step_path { type: text, isKey: true },
+        def attribute kind { type: text, optional: true },
+        def attribute operation { type: text, optional: true },
+        def attribute state { type: text, optional: true },
+        def attribute held_by { type: text, optional: true },
+        def attribute attempt { type: int, optional: true },
+        def attribute effect { type: text, optional: true },
+        def attribute why { type: text, optional: true },
+        def attribute failure_kind { type: text, optional: true },
+        def attribute failure_code { type: text, optional: true },
+        def attribute started_at { type: timestamp, optional: true },
+        def attribute finished_at { type: timestamp, optional: true },
+        def attribute run_kind { type: text, optional: true },
+        def attribute workflow { type: text, optional: true },
+        def attribute origin { type: text, optional: true },
+        def attribute key { type: text, optional: true },
+        def attribute dry_run { type: bool, optional: true },
+        def attribute slot { type: text, optional: true }
+    ]
+}
+
+def entity decision {
+    description: { en: "Decision of a run", cs: "Rozhodnutí běhu" }
+    attributes: [
+        def attribute run_id { type: text, isKey: true },
+        def attribute step_path { type: text, isKey: true },
+        def attribute candidate_hash { type: text, isKey: true },
+        def attribute ordinal { type: int, isKey: true },
+        def attribute candidate { type: text, optional: true },
+        def attribute route { type: text, optional: true },
+        def attribute because { type: text, optional: true },
+        def attribute refused_reason { type: text, optional: true },
+        def attribute run_kind { type: text, optional: true },
+        def attribute workflow { type: text, optional: true },
+        def attribute started_at { type: timestamp, optional: true },
+        def attribute dry_run { type: bool, optional: true },
+        def attribute slot { type: text, optional: true }
+    ]
+}
+
+def entity callback {
+    description: { en: "Result sent to a client", cs: "Výsledek zaslaný klientovi" }
+    attributes: [
+        def attribute id { type: text, isKey: true },
+        def attribute run_id { type: text, optional: true },
+        def attribute client { type: text, optional: true },
+        def attribute format { type: text, optional: true },
+        def attribute address { type: text, optional: true },
+        def attribute correlation { type: text, optional: true },
+        def attribute state { type: text, optional: true },
+        def attribute attempts { type: int, optional: true },
+        def attribute losses { type: int, optional: true },
+        def attribute next_at { type: timestamp, optional: true },
+        def attribute last_error { type: text, optional: true },
+        def attribute workflow { type: text, optional: true },
+        def attribute sealed_at { type: timestamp, optional: true }
+    ]
+}
+
+def entity admission_refusal {
+    description: { en: "Refused request", cs: "Odmítnutá žádost" }
+    attributes: [
+        def attribute id { type: int, isKey: true },
+        def attribute refused_at { type: timestamp, optional: true },
+        def attribute client { type: text, optional: true },
+        def attribute principal { type: text, optional: true },
+        def attribute request_id { type: text, optional: true },
+        def attribute workflow { type: text, optional: true },
+        def attribute code { type: text, optional: true },
+        def attribute key { type: text, optional: true }
+    ]
+}
+
+// The service has no table of the deployments, so this one has no binding here.
 def entity deployment {
     description: { en: "Served deployment", cs: "Nasazená automatizace" }
     attributes: [

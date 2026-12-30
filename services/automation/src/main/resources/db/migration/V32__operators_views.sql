@@ -30,7 +30,7 @@ SELECT r.id::text AS id,
        r.client,
        r.request_id,
        r.content_hash,
-       r.key::text AS key,
+       r.key::text AS request_key,
        r.workflow,
        r.workflow_fp,
        r.bundle_id,
@@ -57,8 +57,8 @@ FROM automation.runs r CROSS JOIN (SELECT 1) one_row;
 -- A row for each field of a run's key.
 CREATE VIEW automation.ops_run_keys AS
 SELECT r.id::text AS run_id,
-       f.key AS field,
-       f.value,
+       f.key AS field_name,
+       f.value AS field_value,
        r.kind,
        r.workflow,
        r.status,
@@ -93,7 +93,7 @@ SELECT e.run_id::text AS run_id,
        r.kind AS run_kind,
        r.workflow,
        r.origin,
-       r.key::text AS key,
+       r.key::text AS request_key,
        r.dry_run,
        r.slot
 FROM automation.effects e JOIN automation.runs r ON r.id = e.run_id;
@@ -116,7 +116,7 @@ SELECT e.run_id::text AS run_id,
        r.kind AS run_kind,
        r.workflow,
        r.origin,
-       r.key::text AS key,
+       r.key::text AS request_key,
        r.dry_run,
        r.slot
 FROM automation.effects e JOIN automation.runs r ON r.id = e.run_id
@@ -156,13 +156,13 @@ FROM automation.outbox o JOIN automation.runs r ON r.id = o.run_id;
 
 CREATE VIEW automation.ops_admission_refusals AS
 SELECT a.id,
-       a.at,
+       a.at AS refused_at,
        a.client,
        a.principal,
        a.request_id,
        a.workflow,
        a.code,
-       a.key::text AS key
+       a.key::text AS request_key
 FROM automation.admission_refusals a CROSS JOIN (SELECT 1) one_row;
 
 -- For the operator's lists. While one is built, no run is written.
