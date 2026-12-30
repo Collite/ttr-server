@@ -29,7 +29,13 @@ class CurrentCompilerLoadSpec :
             b.pieces.filterValues { it.manifest.kind == PieceManifest.WORKFLOW }.keys shouldBe
                 setOf(
                     "ask_agent",
+                    "ask_kind",
+                    "ask_parts",
                     "block_words",
+                    "change_after",
+                    "change_each",
+                    "change_inside",
+                    "change_order",
                     "checked_block",
                     "decide_blocks",
                     "decide_by_switch",
@@ -41,6 +47,7 @@ class CurrentCompilerLoadSpec :
                     "decide_state",
                     "decide_twice",
                     "decide_typed",
+                    "decide_wish",
                     "format_release",
                     "line_inside",
                     "lines_inside",
@@ -78,6 +85,7 @@ class CurrentCompilerLoadSpec :
                     "release_stock_block",
                     "still_blocked",
                     "switch_block",
+                    "wish_block",
                 )
             b.pieces.values
                 .mapNotNull { it.recipe?.recipe }

@@ -132,28 +132,50 @@ class LlmStepsSpec :
                     result.text("status") shouldBe "done"
                     result.getValue("returned") shouldBe json("""{"kind": "hold"}""")
                 }
-                door.sends.single().call.args.single { it.name == "block_id" }.value shouldBe 7L
+                door.sends
+                    .single()
+                    .call.args
+                    .single { it.name == "block_id" }
+                    .value shouldBe 7L
                 val asked = gateway.asked.single()
                 asked.prompt shouldContain "A customer wrote this remark on an order: please wait"
                 asked.headers["x-turn-ref"] shouldBe "$run"
                 val record = b.record(run, "typed")
                 record.getValue("inputs") shouldBe json("""{"remark": "please wait"}""")
-                val call = record.getValue("llmCalls").jsonArray.single().jsonObject
+                val call =
+                    record
+                        .getValue("llmCalls")
+                        .jsonArray
+                        .single()
+                        .jsonObject
                 call.text("call") shouldBe "order_remark_type"
                 call.text("model") shouldBe "typing-small"
-                call.getValue("asked").jsonArray.single().jsonObject.getValue("records") shouldBe
+                call
+                    .getValue("asked")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+                    .getValue("records") shouldBe
                     Json.parseToJsonElement("""[{"remark_type": "hold"}]""")
             }
         }
 
-        "a call that answers rows gives a set that the steps after it count" {
-            gateway.says(
-                """{"rows": [{"part": "wait", "remark_type": "hold"}, {"part": "thanks", "remark_type": "no_request"}]}""",
-            )
+        "a call that answers rows gives a set: one row of it is read as a value, and more than one fails the reader" {
+            val one = """{"part": "wait", "remark_type": "hold"}"""
+            gateway.says("""{"rows": [$one]}""")
+            gateway.says("""{"rows": [$one, {"part": "thanks", "remark_type": "no_request"}]}""")
+            served { b ->
+                b.rig.sealed(b.ask("ask_parts")).getValue("returned") shouldBe
+                    json("""{"part": "wait", "kind": "hold"}""")
+            }
+            WorkflowRig.reset()
             served { b ->
                 val run = b.ask("ask_parts", "wait, thanks")
-                val result = b.rig.sealed(run)
-                withClue("$result") { result.getValue("returned") shouldBe json("""{"parts": 2, "waits": true}""") }
+                b.rig
+                    .sealed(run)
+                    .failure()
+                    .third shouldContain "the step found answered 2 rows"
+                b.rig.journal(run).first() shouldBe "found finished ok - 1"
             }
         }
 
@@ -304,7 +326,10 @@ class LlmStepsSpec :
                 "$call" shouldContain """\"params\":{\"quantity\":5}"""
                 val verdict = b.answers(run).getValue("verdict").jsonObject
                 val typed = call.text("relation")
-                verdict.getValue("reads").jsonObject.keys.contains(typed) shouldBe false
+                verdict
+                    .getValue("reads")
+                    .jsonObject.keys
+                    .contains(typed) shouldBe false
                 verdict.getValue("answers") shouldBe
                     json(
                         """{"$typed": {"rows": [
@@ -339,7 +364,7 @@ class LlmStepsSpec :
                     process.kill()
                 }
                 b.rig.engine.start()
-                b.rig.sealed(run).getValue("returned") shouldBe json("""{"parts": 1, "waits": true}""")
+                b.rig.sealed(run).getValue("returned") shouldBe json("""{"part": "wait", "kind": "hold"}""")
                 b.rig.journal(run).first() shouldBe "found finished ok - 2"
                 gateway.asked shouldHaveSize 2
             }

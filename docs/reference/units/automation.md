@@ -102,7 +102,7 @@ require the bearer. `{id}` is a run UUID.
 A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used. The run of a direct call is
 [its caller's alone](#a-direct-call), and [a trial](#a-trial-on-a-preview) is its person's alone.
 
-A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query` or a `procedure` that writes, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
+A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query` or `llm` or a `procedure` that writes, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
 
 **Queries and lists**
 

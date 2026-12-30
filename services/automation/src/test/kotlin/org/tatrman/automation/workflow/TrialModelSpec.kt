@@ -41,13 +41,22 @@ class TrialModelSpec :
         val chat = checkNotNull(Caller.of(realm.service("chat", listOf(ROLE))))
         val maya = realm.person("maya", listOf(ROLE))
 
-        val main =
+        val all =
             WorkflowBundles.compiledNow().let { dir ->
                 dir.resolve("model/worlds/hero.ttrm").let {
                     it.writeText(it.readText().trimEnd().removeSuffix("}") + WORLD + "\n}\n")
                 }
                 WorkflowBundles.load(dir).also { dir.toFile().deleteRecursively() }
             }
+
+        /** With one recipe alone that asks an LLM. */
+        val main =
+            all.copy(
+                pieces =
+                    all.pieces.filterValues { piece ->
+                        piece.name == RECIPE || piece.manifest.uses.none { it.kind == "llm_call" }
+                    } - setOf("decide_wish", "change_inside"),
+            )
         val served =
             main.pieces
                 .getValue(RECIPE)
@@ -85,8 +94,7 @@ class TrialModelSpec :
             main.copy(
                 pieces =
                     main.pieces.filterValues { piece ->
-                        piece.manifest.uses.none { it.kind == "llm_call" } &&
-                            piece.name !in setOf("decide_typed", "decide_wish", "change_inside", "release_blocked_order")
+                        piece.name !in setOf(RECIPE, "decide_typed", "release_blocked_order")
                     },
             )
 
@@ -282,11 +290,19 @@ class TrialModelSpec :
                     val automation = bundle.model.schemas.getValue("automation") as AutomationSchema
                     val call = automation.llmCalls.single { it.qname.name == STEPS_CALL }
                     val fingerprint = checkNotNull(Typings.fingerprint(automation, call))
-                    val piece = main.pieces.getValue(ASKS)
+                    val piece = all.pieces.getValue(ASKS)
                     val uses =
-                        piece.manifest.uses.map { if (it.kind == "llm_call") it.copy(fingerprint = fingerprint) else it }
+                        piece.manifest.uses.map {
+                            if (it.kind ==
+                                "llm_call"
+                            ) {
+                                it.copy(fingerprint = fingerprint)
+                            } else {
+                                it
+                            }
+                        }
                     val own = LoadedPiece(piece.manifest.copy(uses = uses), piece.bpmn, null)
-                    return bundle.copy(pieces = main.pieces + (ASKS to own), worlds = main.worlds)
+                    return bundle.copy(pieces = main.pieces + (ASKS to own), worlds = all.worlds)
                 } finally {
                     dir.toFile().deleteRecursively()
                 }
@@ -300,17 +316,18 @@ class TrialModelSpec :
                     .fingerprint
             val asks = """"workflow": "$ASKS", "key": {"block": 1}"""
             val prompt = changed { it.replace("Split this remark", "Cut this remark") }
-            admit(prompt, unapproved = setOf(fingerprint(prompt)), of = asks).workflow.bundle shouldBe PREVIEW
+            val serving = main.with(all.pieces.getValue(ASKS))
+            admit(prompt, serving, setOf(fingerprint(prompt)), asks).workflow.bundle shouldBe PREVIEW
             val model =
                 changed { text ->
                     val call = text.substringAfter("def llm_call $STEPS_CALL")
                     text.replace(call, call.replaceFirst(SMALL, LARGE))
                 }
-            refused(model, unapproved = setOf(fingerprint(model)), of = asks) shouldBe
+            refused(model, serving, setOf(fingerprint(model)), asks) shouldBe
                 notApproved(fingerprint(model), STEPS_CALL)
-            admit(model, unapproved = emptySet(), of = asks).workflow.bundle shouldBe PREVIEW
-            val served = fingerprint(main)
-            refused(main, unapproved = setOf(served), of = asks, on = "") shouldBe
+            admit(model, serving, emptySet(), asks).workflow.bundle shouldBe PREVIEW
+            val served = fingerprint(serving)
+            refused(serving, serving, setOf(served), asks, "") shouldBe
                 listOf(
                     "not_approved",
                     "the llm_call $STEPS_CALL is not approved as it is served",

@@ -4,7 +4,7 @@ model automation
 
 def schema note_asked   { columns: [def column block { type: int }, def column note { type: text, optional: true }] }
 def schema note_kind    { columns: [def column kind { type: text }] }
-def schema notes_seen   { columns: [def column parts { type: int }, def column waits { type: bool }] }
+def schema notes_seen   { columns: [def column part { type: text, optional: true }, def column kind { type: text, optional: true }] }
 def schema note_summed  { columns: [def column kind { type: text }, def column summary { type: text, optional: true }] }
 def schema change_given { columns: [def column effect { type: text }, def column wanted { type: text, optional: true }] }
 
@@ -24,7 +24,7 @@ def template_list order_changes {
     items: {
         change_quantity: { params: { quantity: int }, description: "asks for another quantity" },
         change_day: { params: { day: date, before_noon: bool }, description: "asks for another day" },
-        change_price: { params: { price: decimal, wish: closed_list.order_remark_types }, description: "asks for a price" },
+        change_price: { params: { price: decimal }, description: "asks for a price" },
         cancel: { description: "does not want the goods any more" }
     }
 }

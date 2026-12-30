@@ -183,7 +183,22 @@ class CallsSpec :
                 "the operation split_remark answers part, which is no field of its LLM call remark_split"
             lacks("ask_parts", typist) { it.replace(split, split.replace("rows ", "")) } shouldBe
                 "the operation split_remark and its LLM call remark_split do not both answer a set"
-            lacks("ask_parts", typist) { it.replace("def llm_call remark_split", "def llm_call another") } shouldBe
+            val call = "def llm_call remark_split {"
+            // Nothing says which of two the operation means.
+            val second =
+                WorkflowBundles.compiledNow().let { dir ->
+                    val text = dir.resolve("automation/llm_schemas.ttrm").readText()
+                    dir.resolve("automation/second.ttrm").writeText(
+                        "package hartland.other\nimport hartland.automation.*\nmodel automation\n\n" +
+                            call + text.substringAfter(call).substringBefore("\n}") + "\n}\n",
+                    )
+                    WorkflowBundles.load(dir, compared = false)
+                }
+            second.pieces.getValue("ask_parts").let { piece ->
+                ServicePerformers(QueryCall(NoDoor, emptySet(), NO_STAGING, 1), CallDefaults(), typist = typist)
+                    .within(second)
+                    .lacks(piece, piece.steps.first())
+            } shouldBe
                 "the operation split_remark cannot ask an LLM: the model has not one LLM call remark_split"
             val manifest = "ask_parts/ask_parts.bundle/manifest.json"
             lacks("ask_parts", typist, manifest) { it.replace("\"write\": false", "\"write\": true") } shouldBe

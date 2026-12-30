@@ -109,7 +109,7 @@ class RunCases(
             override val path: String,
             val seq: Long,
             /** The relations among them that an LLM answered. */
-            val typed: Set<String>,
+            val typed: kotlin.collections.Set<String>,
             override val bytes: Long,
             override val afterSkippedWrite: Boolean,
         ) : Answer
@@ -118,7 +118,7 @@ class RunCases(
         class Batch(
             override val path: String,
             val reference: JsonObject,
-            val typed: Set<String>,
+            val typed: kotlin.collections.Set<String>,
             override val afterSkippedWrite: Boolean,
         ) : Answer {
             override val bytes = StepRecords.bytes(reference)
@@ -297,7 +297,13 @@ class RunCases(
             field("answers") {
                 fields {
                     parts { name, columns, rows ->
-                        if (name in typed) field(name) { fields { field("rows") { rows(columns, rows) } } } else rows.count()
+                        if (name in
+                            typed
+                        ) {
+                            field(name) { fields { field("rows") { rows(columns, rows) } } }
+                        } else {
+                            rows.count()
+                        }
                     }
                 }
             }

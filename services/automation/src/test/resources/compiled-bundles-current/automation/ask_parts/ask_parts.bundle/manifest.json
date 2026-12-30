@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "ask_parts",
+  "fingerprints": {
+    "text": "sha256:17383b7e8051bb46ab9f134a603f20d04ea17e0e6219f18a3cc169e24c896d0e",
+    "values": "sha256:89ca6a93c2990867d6543fe3f6b88145e0253509b8aacebeb99eda4a511f4b57",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "closed_list",
+      "name": "order_remark_types",
+      "fingerprint": "sha256:b21f7df1c8f251d75a9fe70da686bbef3e1bcc53484e9ab3bddbc7d05b0d1bf0"
+    },
+    {
+      "kind": "llm_call",
+      "name": "remark_split",
+      "fingerprint": "sha256:50e569394ad6819c3359d83178c4f56c7e1d5cecc4ed5b2bcbb78b23ad48b472"
+    },
+    {
+      "kind": "operation",
+      "name": "split_remark",
+      "fingerprint": "sha256:b8f5505cd0c132c0acbb8592e46b68b732621a5009b97fba6449bbf8a149b6f3"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/ask_parts.bpmn",
+      "sha256": "sha256:9585fa86df28bcecc82a7c56ea96e83d368b9432f94fc208bca69998aeb6abaf"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "part": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/ask_parts.bpmn",
+      "sha256": "sha256:9585fa86df28bcecc82a7c56ea96e83d368b9432f94fc208bca69998aeb6abaf",
+      "binding": 1,
+      "processKey": "wf_ask_parts_3a63ed8b65f6"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "found",
+        "path": "found",
+        "operation": "split_remark",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "remark": {
+            "ref": "request.note",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "part",
+              "remark_type"
+            ],
+            "properties": {
+              "part": {
+                "type": "string"
+              },
+              "remark_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "part": "found.part",
+          "kind": "found.remark_type"
+        }
+      }
+    ]
+  }
+}

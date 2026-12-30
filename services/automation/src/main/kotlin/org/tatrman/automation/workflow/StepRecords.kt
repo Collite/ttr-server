@@ -124,7 +124,11 @@ internal object StepRecords {
             .toSet()
 
     private fun names(text: String): Set<String> =
-        Json.parseToJsonElement(text).jsonArray.map { (it as JsonPrimitive).content }.toSet()
+        Json
+            .parseToJsonElement(text)
+            .jsonArray
+            .map { (it as JsonPrimitive).content }
+            .toSet()
 
     private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 }

@@ -40,7 +40,9 @@ internal object Proposal {
                 mapOf(
                     "required" to JsonArray(columns.filterNot { it.optional }.map { JsonPrimitive(it.name) }),
                     "properties" to
-                        JsonObject(columns.associate { it.name to digits(it, properties.getValue(it.name).jsonObject) }),
+                        JsonObject(
+                            columns.associate { it.name to digits(it, properties.getValue(it.name).jsonObject) },
+                        ),
                 ),
         )
     }

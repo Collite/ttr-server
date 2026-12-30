@@ -32,7 +32,8 @@ class Logged(
     /** Every line, and beside it what each thing that was thrown says. */
     fun texts(): List<String> =
         events.flatMap { event ->
-            generateSequence(event.throwableProxy) { it.cause }.mapNotNull { it.message }.toList() + event.formattedMessage
+            generateSequence(event.throwableProxy) { it.cause }.mapNotNull { it.message }.toList() +
+                event.formattedMessage
         }
 
     /** Of the deadline threads only. */

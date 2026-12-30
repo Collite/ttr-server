@@ -29,7 +29,10 @@ class LlmShape(
         if (!rows) {
             record(schema)
         } else {
-            val list = JsonObject(schema + listOfNotNull((schema["items"] as? JsonObject)?.let { "items" to record(it) }))
+            val list =
+                JsonObject(
+                    schema + listOfNotNull((schema["items"] as? JsonObject)?.let { "items" to record(it) }),
+                )
             buildJsonObject {
                 put("type", "object")
                 put("additionalProperties", false)

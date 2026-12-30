@@ -21,7 +21,8 @@ class LlmTemplateSpec :
             fun params(
                 names: String,
                 properties: String,
-            ) = """{"type": "object", "additionalProperties": false, "required": [$names], "properties": {$properties}}"""
+            ) =
+                """{"type": "object", "additionalProperties": false, "required": [$names], "properties": {$properties}}"""
 
             fun branch(
                 name: String,
@@ -36,7 +37,10 @@ class LlmTemplateSpec :
                    "wish": {"type": ["string", "null"], "enum": ["hold", "unknown", null]}"""
             val branches =
                 listOf(
-                    branch("change_quantity", params(""""quantity"""", """"quantity": {"type": ["integer", "null"]}""")),
+                    branch(
+                        "change_quantity",
+                        params(""""quantity"""", """"quantity": {"type": ["integer", "null"]}"""),
+                    ),
                     branch("change_day", params(""""day", "before_noon"""", day)),
                     branch("change_price", params(""""price", "wish"""", price)),
                     branch("cancel", params("", "")),
@@ -59,7 +63,7 @@ class LlmTemplateSpec :
                 listOf(mapOf("change" to "unknown"))
         }
 
-        "it is read as one text: the template, then its parameters in the order of the model, as the protocol writes them" {
+        "it is read as one text: the template, then its parameters in the order of the model" {
             for ((given, text) in listOf(
                 """{"params": {"quantity": 5}, "template": "change_quantity"}""" to
                     """{"template":"change_quantity","params":{"quantity":5}}""",
@@ -80,7 +84,10 @@ class LlmTemplateSpec :
                     LlmField.Template.nameOf(text) shouldBe json(given).getValue("template").toString().trim('"')
                 }
             }
-            val at = LlmField.Template(mapOf("at" to mapOf("time" to json("""{"type":"string","format":"date-time"}"""))))
+            val at =
+                LlmField.Template(
+                    mapOf("at" to mapOf("time" to json("""{"type":"string","format":"date-time"}"""))),
+                )
             at.read("change", json("""{"template": "at", "params": {"time": "2026-12-30T09:00:00+01:00"}}""")) shouldBe
                 """{"template":"at","params":{"time":"2026-12-30T08:00:00Z"}}"""
         }
@@ -194,7 +201,15 @@ private val SCHEMA =
     )
 
 private fun template(of: JsonObject) =
-    checkNotNull(LlmField.Template.of(of.getValue("properties").jsonObject.getValue("change").jsonObject))
+    checkNotNull(
+        LlmField.Template.of(
+            of
+                .getValue("properties")
+                .jsonObject
+                .getValue("change")
+                .jsonObject,
+        ),
+    )
 
 private fun shape(schema: JsonObject) = LlmShape(mapOf("change" to template(schema)), false, schema)
 
