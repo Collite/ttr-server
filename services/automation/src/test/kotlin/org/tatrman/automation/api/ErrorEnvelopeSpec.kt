@@ -59,8 +59,7 @@ class ErrorEnvelopeSpec :
                         listOf(RAISE, CHOSEN).flatMap { it.findAll(file.readText()) }.flatMap { found ->
                             found.groupValues.drop(1).map { it to file.name }
                         }
-                    }
-                    .groupBy({ it.first }, { it.second })
+                    }.groupBy({ it.first }, { it.second })
             val wrong =
                 ErrorCode.entries.mapNotNull { code ->
                     val sites = raised[code.name].orEmpty()
@@ -253,10 +252,16 @@ class ErrorEnvelopeSpec :
                 ErrorCode.BATCH_NOT_COMMITTED,
                 ErrorCode.BATCH_REVERTED,
                 ErrorCode.BUNDLE,
+                ErrorCode.CANDIDATES_TRUNCATED,
+                ErrorCode.CLOSE_DEADLINE_EXCEEDED,
+                ErrorCode.DUPLICATE_KEY,
+                ErrorCode.OUT_OF_SCOPE,
                 ErrorCode.PORT,
+                ErrorCode.PREVIEW_UNSUPPORTED,
                 ErrorCode.PROGRAM_STALE,
-                ErrorCode.WINDOW_KIND_GATED,
+                ErrorCode.RESTRICTED_VIEW,
                 ErrorCode.RUN_ABANDONED,
+                ErrorCode.WINDOW_KIND_GATED,
                 ErrorCode.WINDOW_OPEN,
             )
         val DELIVERED = setOf("S0.1", "S0.2", "S0.3", "S2.3", "S3.4", "S3.5", "S3.6")

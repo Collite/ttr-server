@@ -26,6 +26,17 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 
+/** One row of `run_outputs`. */
+data class RunOutput(
+    val run: UUID,
+    val island: String,
+    val port: String,
+    val rows: Long,
+    val bytes: Long,
+    val path: String?,
+    val sha256: String?,
+)
+
 /** The rows and actions that an old recipe run proposed. */
 internal class OldBatch(
     val rows: List<ApplyRow>,

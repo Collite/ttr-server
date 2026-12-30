@@ -3,7 +3,6 @@ package org.tatrman.automation.ledger
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -56,7 +55,6 @@ import org.slf4j.LoggerFactory
 import org.tatrman.automation.writer.RowOutcome
 import org.tatrman.automation.protocol.ProtocolDocument
 import org.tatrman.automation.protocol.ProtocolEntry
-import org.tatrman.automation.protocol.IslandExecution
 import java.sql.Connection
 import java.time.Clock
 import java.time.Duration
@@ -180,16 +178,6 @@ data class RunListing(
     val endedAt: Instant?,
     val protocolRef: String,
     val error: String?,
-)
-
-data class RunOutput(
-    val run: UUID,
-    val island: String,
-    val port: String,
-    val rows: Long,
-    val bytes: Long,
-    val path: String?,
-    val sha256: String?,
 )
 
 class NoSuchRun(
@@ -1211,82 +1199,6 @@ class Ledger(
         }
     }
 
-    /** Records a staged island output; a late worker cannot publish after abandonment/close/failure/sealing. */
-    fun putOutput(output: RunOutput) = recordOutput(output, null)
-
-    fun putOutput(
-        output: RunOutput,
-        execution: IslandExecution,
-    ) {
-        require(execution.kind == "output" && execution.name == output.island && execution.port == output.port)
-        require(execution.rows == output.rows && execution.bytes == output.bytes)
-        recordOutput(output, execution)
-    }
-
-    private fun recordOutput(
-        output: RunOutput,
-        execution: IslandExecution?,
-    ) {
-        outermost("putOutput")
-        transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            lockRun(output.run)
-            val from = RunStatus.of(Runs.select(Runs.status).where { Runs.id eq output.run }.single()[Runs.status])
-            if (from !in setOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED)) {
-                throw IllegalRunTransition(output.run, from, RunStatus.RUNNING)
-            }
-            if (isSealed(output.run)) throw ProtocolSealed(output.run)
-            ensureStagingAvailable(output.run)
-            ensureRunBudget(output.run, defaultBudget, clock)
-            val existing =
-                RunOutputs
-                    .selectAll()
-                    .where {
-                        (RunOutputs.run eq output.run) and (RunOutputs.island eq output.island) and
-                            (RunOutputs.port eq output.port)
-                    }.firstOrNull()
-            if (execution != null) appendExecution(output.run, execution)
-            if (existing != null) {
-                check(
-                    existing[RunOutputs.sha256] == output.sha256 &&
-                        existing[RunOutputs.rows] == output.rows &&
-                        existing[RunOutputs.bytes] == output.bytes &&
-                        existing[RunOutputs.path] == output.path &&
-                        existing[RunOutputs.releasedAt] == null,
-                ) { "a staged output cannot change within one pinned run" }
-            } else {
-                RunOutputs.insert {
-                    it[run] = output.run
-                    it[island] = output.island
-                    it[port] = output.port
-                    it[rows] = output.rows
-                    it[bytes] = output.bytes
-                    it[path] = output.path
-                    it[sha256] = output.sha256
-                }
-            }
-        }
-    }
-
-    /** Successful shared-part evidence: immutable by (kind, name, port), fenced by status, seal and budget. */
-    fun recordExecution(
-        runId: UUID,
-        execution: IslandExecution,
-    ) {
-        require(execution.kind == "part") { "output evidence must commit with its output row" }
-        outermost("recordExecution")
-        transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            lockRun(runId)
-            val from = RunStatus.of(Runs.select(Runs.status).where { Runs.id eq runId }.single()[Runs.status])
-            if (from !in setOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED)) {
-                throw IllegalRunTransition(runId, from, RunStatus.RUNNING)
-            }
-            if (isSealed(runId)) throw ProtocolSealed(runId)
-            ensureStagingAvailable(runId)
-            ensureRunBudget(runId, defaultBudget, clock)
-            appendExecution(runId, execution)
-        }
-    }
-
     /** Whether the GET may no longer hand the protocol out; read before it is loaded. The route has asked the role. */
     internal fun isProtocolGetExpired(runId: UUID): Boolean {
         outermost("isProtocolGetExpired")
@@ -1364,40 +1276,6 @@ class Ledger(
         val stored = (opening["effectiveParameters"] as? JsonPrimitive)?.takeIf { it.isString } ?: return payload
         val parameters = exactNumbers(Json.parseToJsonElement(stored.content)).jsonObject
         return JsonObject(opening + ("effectiveParameters" to parameters))
-    }
-
-    /** Called only while holding the run row, in the step/output transaction. */
-    private fun appendExecution(
-        runId: UUID,
-        execution: IslandExecution,
-    ) {
-        val payload = Json.encodeToJsonElement(execution)
-        val entries =
-            RunProtocol
-                .selectAll()
-                .where {
-                    (RunProtocol.run eq runId) and (RunProtocol.section eq ProtocolSection.ISLANDS.wire)
-                }.toList()
-        val existing =
-            entries.firstOrNull { row ->
-                val value = row[RunProtocol.payload] as? JsonObject
-                value?.get("kind") == JsonPrimitive(execution.kind) &&
-                    value["name"] == JsonPrimitive(execution.name) &&
-                    value["port"] == (execution.port?.let(::JsonPrimitive))
-            }
-        if (existing != null) {
-            check(
-                sameJson(existing[RunProtocol.payload], payload),
-            ) { "a pinned run's execution evidence cannot change" }
-            return
-        }
-        RunProtocol.insert {
-            it[run] = runId
-            it[section] = ProtocolSection.ISLANDS.wire
-            it[seq] = nextSeq(runId, ProtocolSection.ISLANDS)
-            it[RunProtocol.payload] = payload
-            it[at] = clock.instant().utc()
-        }
     }
 
     private fun insertRun(

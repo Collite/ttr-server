@@ -36,35 +36,22 @@ class ProtocolSpec :
                 ).runId
 
         val part =
-            IslandExecution(
-                "part",
-                "erp",
-                "parts/erp.sql",
-                "query",
-                emptyMap(),
-                3,
-                4,
-                listOf("security_predicate_applied"),
-                storage = "erp_db",
-            )
+            buildJsonObject {
+                put("kind", "part")
+                put("name", "erp")
+                put("rows", 3)
+            }
         val output =
-            IslandExecution(
-                "output",
-                "decision",
-                "combine.sql",
-                "duckdb",
-                emptyMap(),
-                2,
-                7,
-                emptyList(),
-                port = "main",
-                bytes = 33,
-            )
+            buildJsonObject {
+                put("kind", "output")
+                put("name", "decision")
+                put("rows", 2)
+            }
 
         "verified subject persists independently of the principal, and a new ledger assembles all sections in order" {
             val id = open()
-            OldRuns.write(id, ProtocolSection.ISLANDS, Json.encodeToJsonElement(part), now)
-            OldRuns.write(id, ProtocolSection.ISLANDS, Json.encodeToJsonElement(output), now)
+            OldRuns.write(id, ProtocolSection.ISLANDS, part, now)
+            OldRuns.write(id, ProtocolSection.ISLANDS, output, now)
             OldRuns.write(id, ProtocolSection.SIGNALS, buildJsonObject { put("ref", "signal:1") }, now)
             OldRuns.seal(id, now)
             storedRun(id)[Runs.callerSubject] shouldBe "subject-1"
@@ -106,6 +93,25 @@ class ProtocolSpec :
             wire.contains("12345678901234567890.123456789") shouldBe true
             wire.contains("123456789012345678901234567890") shouldBe true
             wire.contains("\"1.230\"") shouldBe true
+        }
+
+        "an opening's parameters, stored as JSON text, are answered as the object with its exact numbers" {
+            val parameters = """{"amount":{"type":"decimal","value":12345678901234567890.123456789}}"""
+            val opening =
+                buildJsonObject {
+                    put("event", "opened")
+                    put("effectiveParameters", parameters)
+                }
+            val id = ledger.claimRun(RunOpen("recipe", callerSubject = "subject-1", openingProtocol = opening)).runId
+            ledger
+                .readProtocol(id, "subject-1")
+                .sections
+                .getValue("automation")
+                .single()
+                .payload
+                .jsonObject
+                .getValue("effectiveParameters")
+                .toString() shouldBe parameters
         }
 
         "other subjects, reused display names, unknown handles and legacy rows all refuse durable reads" {
