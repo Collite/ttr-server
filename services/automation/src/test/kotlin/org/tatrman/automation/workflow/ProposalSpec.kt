@@ -34,6 +34,16 @@ class ProposalSpec :
                 """{"invoice":7,"amount":null,"paid_on":null,"said":"😀😀😀😀"}"""
         }
 
+        "a length is of a text, and not of a date or a time" {
+            val timed =
+                listOf(
+                    RowSchemaColumn("on", "date", length = 4),
+                    RowSchemaColumn("at", "timestamp", length = 4),
+                )
+            Proposal.of(timed, json("""{"on": "2026-12-30", "at": "2026-12-30T08:00:00Z"}""")).toString() shouldBe
+                """{"on":"2026-12-30","at":"2026-12-30T08:00:00Z"}"""
+        }
+
         "a value that does not fit its parameter is refused, by the parameter's name and without the value" {
             for ((given, why) in listOf(
                 """{"amount": 1}""" to "invoice is missing",

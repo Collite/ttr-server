@@ -62,6 +62,9 @@ internal object Proposal {
         value: JsonElement,
     ): String? {
         val most = column.length ?: return null
+        // A date and a time are written as texts too.
+        val type = SingleRecipe.request(mapOf(column.name to column.type)).getValue("properties").jsonObject
+        if (ValueType.of(type.getValue(column.name), floats = false) != ValueType.TEXT) return null
         val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
         return "${column.name} must have at most $most characters"
             .takeIf { text.codePointCount(0, text.length) > most }

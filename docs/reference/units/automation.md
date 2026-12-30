@@ -649,8 +649,10 @@ workflow that says `llm: closed_list_with_params`. Such a write is never sent by
 - **Nothing waits.** The service keeps no proposal and resumes no run. Whoever asked shows the values to a person, and after their yes
   sends a new request, to a workflow that takes the values as its input and makes the write.
 - **A value that does not fit** its parameter, by type, digits, length or because it is missing, fails the step: nobody could approve it.
-- **In a dry run and in a trial it is the same**, and not `skipped`: the result shows what a person would be given.
-- **A pause does not hold it**, for nothing leaves. A cancel and the deadline do.
+- **In a dry run and in a trial it is the same**, and not `skipped`: the result shows what a person would be given. What a write that was
+  skipped before it would have answered is null there too, and when this one requires that value, the dry run fails.
+- **A pause does not hold it**, for nothing leaves. A cancel and the deadline do. When one of them comes right after it, the run is `failed`
+  and still has the effect, so ask a person only about a run that is `done` or `partial`.
 
 #### A direct call
 
