@@ -215,7 +215,7 @@ class CallsSpec :
             dir.resolve("model/queries/blocks_of_order.ttrm").let {
                 it.writeText(it.readText().replace("language: SQL", "language: TRANSFORMATION_DSL"))
             }
-            val changed = WorkflowBundles.load(dir)
+            val changed = WorkflowBundles.load(dir, compared = false)
             val piece = changed.pieces.getValue("trailing_names")
             val lacks =
                 ServicePerformers(QueryCall(NoDoor, emptySet(), NO_STAGING, 1), CallDefaults())

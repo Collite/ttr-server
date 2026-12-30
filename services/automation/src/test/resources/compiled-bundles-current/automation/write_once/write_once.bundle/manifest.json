@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "workflow",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -10,14 +10,14 @@
   "name": "write_once",
   "fingerprints": {
     "text": "sha256:7a6671251e1b87e1ab7f3548872191b563a75ef0d87b7420937407f074017649",
-    "values": "sha256:7568269822a108cb847b672fe0bb2f789ffc30fc1d7eca2a3455b1417f76d8e1",
+    "values": "sha256:3238b316050a1d0bc71748848fe96422574231d551cce69d5aa6f5db664c78b8",
     "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
   },
   "uses": [
     {
       "kind": "operation",
       "name": "release_block_once",
-      "fingerprint": "sha256:d3406e4f34eb6f675ab03bbdc43f47cb01b91d6d16a4c207b331c7f50e072790"
+      "fingerprint": "sha256:575364030472daf07dff43d47409b47bb58ff5d65f230ada65610dbd475b9f99"
     }
   ],
   "files": [

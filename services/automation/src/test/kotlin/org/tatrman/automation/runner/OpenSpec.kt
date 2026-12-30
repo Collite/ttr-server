@@ -395,6 +395,47 @@ class OpenSpec :
                 ErrorCode.DEPLOYMENT_STALE,
             ) { on.open(recipe, request().copy(deploymentFingerprint = "old"), caller) }
         }
+        "a stale text names the two compilers when the approved one is another's" {
+            val served =
+                original.recipes
+                    .getValue(recipe)
+                    .manifest.toolchain
+
+            fun stale(
+                compiledBy: String?,
+                vararg missing: String,
+            ) = refused(ErrorCode.RECIPE_STALE) {
+                val approved =
+                    object : ApprovalReader {
+                        override fun approved(
+                            kind: String,
+                            obj: String,
+                            fp: String,
+                        ) = kind !in missing
+
+                        override fun latestToolchain(
+                            kind: String,
+                            obj: String,
+                        ) = compiledBy
+                    }
+                service(approved = approved).open(recipe, request(), caller)
+            }
+            for (missing in listOf(arrayOf("recipe"), arrayOf("recipe", "values"))) {
+                val e = stale("ttrp-before", *missing)
+                e.message shouldBe
+                    "recipe fingerprint differs: compiled by $served, approved before as compiled by ttrp-before; " +
+                    "look at what changed, then approve it"
+                e.detail!!.jsonObject["toolchain"] shouldBe
+                    buildJsonObject {
+                        put("approved", "ttrp-before")
+                        put("current", served)
+                    }
+            }
+            for (e in listOf(stale(served, "recipe"), stale(null, "recipe"), stale("ttrp-before", "values"))) {
+                e.message shouldBe "recipe fingerprint differs"
+                e.detail!!.jsonObject.keys shouldBe setOf("differs", "approved", "current")
+            }
+        }
         "ports are exact typed shapes: text keys never coerce numbers; empty keys mean no candidates" {
             refused(ErrorCode.PORT) { service().open(recipe, request(buildJsonObject { put("key", 4711) }), caller) }
             refused(ErrorCode.PORT) {

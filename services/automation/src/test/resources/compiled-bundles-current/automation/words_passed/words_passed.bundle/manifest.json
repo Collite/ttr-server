@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "workflow",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -10,14 +10,14 @@
   "name": "words_passed",
   "fingerprints": {
     "text": "sha256:f61f6135c2f559f9f4b81d3c64bcece8d925cb302a6c844e2ec0d3108d624daa",
-    "values": "sha256:df706301c0c7dd2590e9c8cd938b6d3d2f0c48a13ea6572e64a10b39b1886413",
+    "values": "sha256:87fe0034785f9416d275bd0552af9837981fefc5de953cd8660621092d1caaef",
     "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
   },
   "uses": [
     {
       "kind": "operation",
       "name": "read_order_block",
-      "fingerprint": "sha256:18465c4a8e66734dd7c58bbb907c82e9f0ade90dfab56f6a2dfeada5c9445728"
+      "fingerprint": "sha256:c1a49630f12a8696add568bc0fdf75d3ee007d0db4100930cc76e26517752f5f"
     },
     {
       "kind": "workflow",

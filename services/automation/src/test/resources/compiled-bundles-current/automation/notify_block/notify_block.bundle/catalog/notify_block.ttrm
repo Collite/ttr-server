@@ -11,5 +11,5 @@ def recipe notify_block {
     routes: [desk, warehouse, export],
     kinds: ["sql"],
     mode: "per-candidate",
-    fingerprints: { text: "sha256:e328a1460b372707865a0703d26b32b67ae2f06c4781ceffedb1ddfeabc41b91", values: "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f", labels: "sha256:dca9c8f781e3e21ce812d294097a90d358e2f6c4d4188aa86ff3838db4e91b01" }
+    fingerprints: { text: "sha256:fdc7e0876fb2e83d662841d97f6b946460bc80d2398192ebf3e98efb5bdef1f7", values: "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f", labels: "sha256:dca9c8f781e3e21ce812d294097a90d358e2f6c4d4188aa86ff3838db4e91b01" }
 }

@@ -11,5 +11,5 @@ def recipe switch_block {
     routes: [active, not_active],
     kinds: ["sql"],
     mode: "per-candidate",
-    fingerprints: { text: "sha256:218b31588344e2c5af7ab07f0ad8fcc10d52db188d3fe51bdf95501bcee5bdd1", values: "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f", labels: "sha256:0d29614f341c36eb1aaa311d3088a5a5def222e01b754f124108d0a8932e3eb4" }
+    fingerprints: { text: "sha256:d1bc0fafa3a111dcf343f566a85be47497ef1f8de0bc765a8fc3e86376cc9366", values: "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f", labels: "sha256:0d29614f341c36eb1aaa311d3088a5a5def222e01b754f124108d0a8932e3eb4" }
 }

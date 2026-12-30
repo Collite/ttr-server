@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "workflow",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -10,29 +10,29 @@
   "name": "try_block",
   "fingerprints": {
     "text": "sha256:38e75819ea9420c11f0c42d84c5a4aca5a4b96210c0d034772597d1e5f8e3349",
-    "values": "sha256:e37ee194e86ad2c77a26daf6ce5ad04148a5e818aea99dd66ad69e65a4f97c7a",
+    "values": "sha256:62aebb6ffc8de4635428b8fc2da2d8a8e84d518db521ac2b64659bb681fd5031",
     "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
   },
   "uses": [
     {
       "kind": "operation",
       "name": "read_blocks_of_order",
-      "fingerprint": "sha256:73497fa6a3a5ef04865fc59dcf0a648632d8f5ef670f2597a04d9040e739ccb3"
+      "fingerprint": "sha256:7df3c48fc37da83a24503eb12b576734c626f97bf6886c9bdf4ff962fe2fce66"
     },
     {
       "kind": "operation",
       "name": "release_order_block",
-      "fingerprint": "sha256:d34ee4e3001df3c03481ffe6b0ae443aaa4952cfe35564a0413b7cfae66a64db"
+      "fingerprint": "sha256:411e6f342b49255d0ff9a19a8c6c4024e6547621963045bcee5c222e23ecb50e"
     },
     {
       "kind": "recipe",
       "name": "line_fits",
-      "fingerprint": "sha256:a2a181f483c6571fa8cbd00379f0494a58a6f77d772d6f12fe94d4e3b92aeef6"
+      "fingerprint": "sha256:0b495e15778207b4c9a60630976f0259a45b8a8e61444f2ff6589b0d4ce1b200"
     },
     {
       "kind": "recipe",
       "name": "still_blocked",
-      "fingerprint": "sha256:65305e3005babe864b99a765dc52a2effe5cd11b185f8951b0b52f243262fe00"
+      "fingerprint": "sha256:a52cac458deaae1adecaf0deac4983f7efd52c1ca004b43a31f95e71e3c48475"
     }
   ],
   "files": [
@@ -128,7 +128,7 @@
         "path": "verdict",
         "recipe": {
           "name": "still_blocked",
-          "fingerprint": "sha256:65305e3005babe864b99a765dc52a2effe5cd11b185f8951b0b52f243262fe00"
+          "fingerprint": "sha256:a52cac458deaae1adecaf0deac4983f7efd52c1ca004b43a31f95e71e3c48475"
         },
         "key": {
           "block_id": "request.block"
@@ -204,7 +204,7 @@
         "path": "lines",
         "recipe": {
           "name": "line_fits",
-          "fingerprint": "sha256:a2a181f483c6571fa8cbd00379f0494a58a6f77d772d6f12fe94d4e3b92aeef6"
+          "fingerprint": "sha256:0b495e15778207b4c9a60630976f0259a45b8a8e61444f2ff6589b0d4ce1b200"
         },
         "key": {},
         "given": {},

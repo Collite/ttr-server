@@ -24,6 +24,14 @@ outside this repo could notice is in.
   `def template_list` was refused with `501 workflow_not_supported` before. The model may answer `unknown`, and null for a parameter.
 - **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
   `409 case_not_available` before.
+- **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
+  covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
+  commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every
+  workflow and every recipe of the model's repository with 0.23.3 and commit them; after it, refresh and approve them again:** they
+  have new fingerprints. **What an operation names, and what its query reads, must stand in `model/` or `automation/`;** with a part of
+  it in a third model root no new commit loads until that part is moved. The served bundle and the runs that began with it go on. The
+  finding ends with "and approve it again", and one for a name that leads to nothing says which folders the service reads. More in the
+  [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
 - **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
   only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
   SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in
