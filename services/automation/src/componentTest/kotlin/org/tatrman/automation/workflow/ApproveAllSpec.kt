@@ -26,6 +26,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.api.ownRoles
 import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.api.descriptorRoutes
 import org.tatrman.automation.api.devRoutes
@@ -104,6 +105,7 @@ class ApproveAllSpec :
                         paused = { false },
                         refreshRoles = emptySet(),
                         defaultDeadline = Duration.ofMinutes(2),
+                        gate = ownRoles(verifier),
                     )
                 testApplication {
                     application {

@@ -340,6 +340,16 @@ class Bundles(
         }
     }
 
+    /**
+     * The preview of [branch] as it is now, whosever it is; null when there is none. It is for a caller whose role
+     * allows every slot: nobody is looked up, and it is kept no longer for having been read.
+     */
+    fun previewOf(branch: String): Bundle? =
+        book
+            .previews()
+            .firstOrNull { it.branch == branch && allowed(branch) && !expired(it.lastUsedAt, clock.instant()) }
+            ?.let { bundle(it.bundleId) }
+
     private fun candidate(
         id: String,
         caller: Caller,
@@ -400,7 +410,12 @@ class Bundles(
     private fun expired(
         preview: Preview,
         now: Instant,
-    ): Boolean = Duration.between(preview.lastUsedAt, now).toHours() >= previewsConfig.idleEvictHours
+    ): Boolean = expired(preview.lastUsedAt, now)
+
+    private fun expired(
+        lastUsedAt: Instant,
+        now: Instant,
+    ): Boolean = Duration.between(lastUsedAt, now).toHours() >= previewsConfig.idleEvictHours
 
     /** Release only registry references. Recheck under the same per-branch lock as authorized touches. */
     internal fun evictIdlePreviews() {

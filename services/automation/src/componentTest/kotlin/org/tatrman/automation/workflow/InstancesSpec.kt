@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
+import io.ktor.client.request.parameter
+import io.ktor.client.statement.bodyAsText
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.authenticate
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.api.installAutomationErrors
+import org.tatrman.automation.api.installRequestErrors
+import org.tatrman.automation.api.instanceRoutes
+import org.tatrman.automation.api.ownRoles
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.identity.AUTOMATION_AUTH
+import org.tatrman.automation.identity.AutomationBearerProvider
+import org.tatrman.automation.identity.CallerVerifier
+import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.runner.ProcedureRoute
+import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.mcp.identity.HttpJwksKeySource
+import org.tatrman.mcp.identity.JwksBearerVerifier
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** The list of the runs and one of them, over the ledger and the journal of real runs. */
+class InstancesSpec :
+    StringSpec({
+        val realm = TestRealm()
+        afterSpec { realm.close() }
+        val verifier =
+            CallerVerifier(JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), issuer = TestRealm.ISSUER))
+        val olga = realm.person("olga", listOf("ops"))
+        lateinit var dir: Path
+        beforeEach {
+            WorkflowRig.reset()
+            dir = WorkflowBundles.compiledNow()
+        }
+        afterEach { dir.toFile().deleteRecursively() }
+
+        fun replica(
+            name: String,
+            door: RoundsDoor,
+        ): BundleReplica {
+            val staging = LocalStagingStore(Files.createTempDirectory("instances"))
+            val performers =
+                ServicePerformers(
+                    QueryCall(door, setOf("hero/erp"), staging, 5_000),
+                    CallDefaults(),
+                    DecideStep(Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE), staging, Duration.ofSeconds(60)),
+                    ProcedureCall(door, mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main"))),
+                    1_000,
+                    Long.MAX_VALUE,
+                )
+            return BundleReplica(name, { WorkflowBundles.checkout(dir) }, performers)
+        }
+
+        /** The status and the body of `GET /automation/instances`, or of one of them. */
+        fun BundleReplica.get(
+            path: String = "",
+            vararg query: Pair<String, String>,
+            token: String = olga,
+        ): Pair<Int, JsonObject> {
+            lateinit var answer: Pair<Int, JsonObject>
+            testApplication {
+                application {
+                    install(ContentNegotiation) { json() }
+                    install(Authentication) { AutomationBearerProvider.register(this, verifier) }
+                    install(StatusPages) {
+                        installAutomationErrors()
+                        installRequestErrors()
+                    }
+                    routing {
+                        authenticate(AUTOMATION_AUTH) {
+                            instanceRoutes(Instances(rig.db), setOf("ops"), ownRoles(verifier))
+                        }
+                    }
+                }
+                val got =
+                    client.get("/automation/instances$path") {
+                        bearerAuth(token)
+                        query.forEach { (name, value) -> parameter(name, value) }
+                    }
+                answer = got.status.value to Json.parseToJsonElement(got.bodyAsText()).jsonObject
+            }
+            return answer
+        }
+
+        fun Pair<Int, JsonObject>.runs(): List<String> =
+            withClue("$this") {
+                first shouldBe 200
+                second.getValue("instances").jsonArray.map { it.jsonObject.text("runId") }
+            }
+
+        fun Pair<Int, JsonObject>.code() = second.getValue("error").jsonObject.text("code")
+
+        fun BundleReplica.ask(
+            workflow: String,
+            id: String = "one",
+        ): UUID =
+            rig.runs
+                .request(
+                    WorkflowRig.CALLER,
+                    """{"workflow": "$workflow", "requestId": "$id", "key": {"order": 3}, "origin": "a spec"}""",
+                ).id
+
+        "a run is in the innermost of its steps, in a do in a round in a round, and another replica says so" {
+            val reached = CountDownLatch(1)
+            val goOn = CountDownLatch(1)
+            var at = ""
+            val door =
+                RoundsDoor { query ->
+                    when {
+                        query.label == "blocks" -> listOf(listOf(1L, "stock"))
+                        query.label.endsWith("/lines") -> listOf(listOf(11L, 1L))
+                        else -> {
+                            at = query.label
+                            reached.countDown()
+                            check(goOn.await(60, TimeUnit.SECONDS)) { "nobody let it go on" }
+                            listOf(listOf("a remark from the ERP", null))
+                        }
+                    }
+                }
+            asCaller {
+                replica("r0", door).use { a ->
+                    replica("r1", door).use { b ->
+                        a.refresh()
+                        b.bundles.follow()
+                        a.rig.engine.start()
+                        val before = Instant.now()
+                        val run = a.ask("lines_of_each")
+                        try {
+                            check(reached.await(60, TimeUnit.SECONDS)) { "the run did not get to its innermost step" }
+                            // The loops, the rounds, the do and the step in it are all begun and none has ended.
+                            a.rig.journal(run).count { " started" in it } shouldBe 6
+                            val (status, one) = b.get("/$run")
+                            withClue("$one") {
+                                status shouldBe 200
+                                val step = one.getValue("step").jsonObject
+                                step.text("path") shouldBe at
+                                step.text("kind") shouldBe "call"
+                                step.text("replica") shouldBe "r0"
+                                (Instant.parse(step.text("since")) >= before.minusSeconds(5)) shouldBe true
+                                one.text("state") shouldBe "running"
+                                one.text("workflow") shouldBe "lines_of_each"
+                                one.text("origin") shouldBe "a spec"
+                                one["key"] shouldBe json("""{"order": 3}""")
+                                (Instant.parse(one.text("deadline")) > before) shouldBe true
+                                one["sealedAt"].shouldBeNull()
+                                one.getValue("steps").jsonArray.map { it.jsonObject.text("path") } shouldContain at
+                            }
+                            val listed = b.get("", "state" to "running")
+                            listed.runs() shouldContainExactly listOf("$run")
+                            listed.second
+                                .getValue("instances")
+                                .jsonArray
+                                .single() shouldBe JsonObject(one - "steps")
+                        } finally {
+                            goOn.countDown()
+                        }
+                        a.sealed(run)
+                        val one = b.get("/$run").second
+                        withClue("$one") {
+                            one["step"].shouldBeNull()
+                            one.text("sealedAt") shouldBe a.sealed(run).text("sealedAt")
+                            one.text("state") shouldBe a.sealed(run).text("status")
+                            val steps = one.getValue("steps").jsonArray.map { it.jsonObject }
+                            steps.map { it.text("path") } shouldContainExactlyInAnyOrder
+                                a.rig.journal(run).map { it.substringBefore(' ') }
+                            steps.filter { "finishedAt" !in it } shouldBe emptyList()
+                            // Nothing that was read is told, not even which row a round is about.
+                            "$one" shouldNotContain "a remark from the ERP"
+                            "$one" shouldNotContain "stock"
+                        }
+                        b.get("", "state" to "running").runs() shouldBe emptyList()
+                    }
+                }
+            }
+        }
+
+        "a step that failed says how, in the service's own words" {
+            val door =
+                RoundsDoor {
+                    if (it.label == "blocks") listOf(listOf(1L, "stock")) else error("host erp-7 is not there")
+                }
+            asCaller {
+                replica("r0", door).use { r ->
+                    r.refresh()
+                    r.rig.engine.start()
+                    val run = r.ask("lines_of_each")
+                    r.sealed(run)
+                    val one = r.get("/$run").second
+                    withClue("$one") {
+                        one.getValue("steps").jsonArray.count { "failure" in it.jsonObject } shouldBe 1
+                        "$one" shouldNotContain "erp-7"
+                        "$one" shouldContain "\"kind\":\"step\""
+                    }
+                }
+            }
+        }
+
+        /** One run that has ended, and copies of it that differ in what a filter asks. */
+        fun listed(block: BundleReplica.(copy: (minutes: Int, changes: Map<String, String?>) -> String) -> Unit) =
+            asCaller {
+                replica("r0", RoundsDoor { emptyList() }).use { r ->
+                    r.refresh()
+                    r.rig.engine.start()
+                    val first = r.ask("lines_of_each")
+                    r.sealed(first)
+                    var n = 0
+                    r.block { minutes, changes ->
+                        val id = UUID.randomUUID().toString()
+                        val all =
+                            mapOf(
+                                "id" to id,
+                                "request_id" to "copy ${n++}",
+                                "started_at" to "${BASE.plusSeconds(60L * minutes)}",
+                            ) + changes
+                        val json = JsonObject(all.mapValues { (_, v) -> v?.let(::JsonPrimitive) ?: JsonNull })
+                        r.rig.execute(
+                            "INSERT INTO automation.runs SELECT (jsonb_populate_record(r, ?::jsonb)).* " +
+                                "FROM automation.runs r WHERE r.id = ?",
+                            "$json",
+                            first,
+                        )
+                        id
+                    }
+                }
+            }
+
+        "each filter lists the runs it names, and a trial is there only by its slot" {
+            listed { copy ->
+                val done = copy(1, emptyMap())
+                val partial = copy(2, mapOf("partial" to "true"))
+                val failed = copy(3, mapOf("status" to "failed"))
+                val open = mapOf("status" to "running", "result" to null, "sealed_at" to null, "ended_at" to null)
+                val running = copy(4, open)
+                val other = copy(5, mapOf("recipe" to "another", "workflow" to "another", "origin" to "elsewhere"))
+                val dry = copy(6, mapOf("dry_run" to "true"))
+                val trial =
+                    copy(
+                        7,
+                        mapOf(
+                            "dry_run" to "true",
+                            "slot" to "model/maya/1",
+                            "slot_issuer" to "i",
+                            "slot_subject" to "s",
+                            "world" to "hero",
+                        ),
+                    )
+                val until = "to" to "${BASE.plusSeconds(600)}"
+
+                fun by(vararg query: Pair<String, String>) = get("", until, *query).runs()
+                by() shouldContainExactly listOf(dry, other, running, failed, partial, done)
+                by("slot" to "main") shouldBe by()
+                by("slot" to "model/maya/1") shouldContainExactly listOf(trial)
+                by("slot" to "model/maya/2") shouldBe emptyList()
+                by("state" to "done") shouldContainExactly listOf(dry, other, done)
+                by("state" to "partial") shouldContainExactly listOf(partial)
+                by("state" to "failed") shouldContainExactly listOf(failed)
+                by("state" to "running") shouldContainExactly listOf(running)
+                by("workflow" to "another") shouldContainExactly listOf(other)
+                by("origin" to "elsewhere") shouldContainExactly listOf(other)
+                by("dryRun" to "true") shouldContainExactly listOf(dry)
+                by("dryRun" to "false", "state" to "done") shouldContainExactly listOf(other, done)
+                // From the start on, and before the end.
+                val (second, fourth) = listOf(120L, 240L).map { "${BASE.plusSeconds(it)}" }
+                get("", "from" to second, "to" to fourth).runs() shouldContainExactly listOf(failed, partial)
+                val elsewhere = "from" to "2025-01-01T03:00:00+02:00"
+                get("", elsewhere, "to" to "2025-01-01T01:02:30Z").runs() shouldContainExactly listOf(partial, done)
+            }
+        }
+
+        "a run that begins between two pages is on none of them, and runs of one moment are each there once" {
+            listed { copy ->
+                val old = listOf(1, 1, 1, 2, 3).map { copy(it, emptyMap()) }
+                val until = "to" to "${BASE.plusSeconds(600)}"
+                val all = get("", until).runs()
+                all shouldContainExactlyInAnyOrder old
+                val seen = mutableListOf<String>()
+                var next: String? = null
+                do {
+                    val after = listOfNotNull(next?.let { "cursor" to it }).toTypedArray()
+                    val page = get("", until, "limit" to "2", *after)
+                    seen += page.runs()
+                    next = page.second["next"]?.let { page.second.text("next") }
+                    copy(5, emptyMap())
+                } while (next != null)
+                seen shouldContainExactly all
+            }
+        }
+
+        "a query that cannot be read is refused, and nobody else reads any" {
+            listed { copy ->
+                val run = copy(1, emptyMap())
+                for (query in listOf(
+                    "state" to "ended",
+                    "stat" to "done",
+                    "dryRun" to "yes",
+                    "limit" to "0",
+                    "limit" to "201",
+                    "from" to "yesterday",
+                    "from" to "2025-01-01T00:00:00",
+                    "to" to "+99999-01-01T00:00:00Z",
+                    "cursor" to "bm90aGluZw",
+                    "origin" to "",
+                    "origin" to "a\u0000b",
+                )) {
+                    withClue("$query") { get("", query).let { it.first to it.code() } shouldBe (400 to "bad-request") }
+                }
+                get("", "origin" to "a", "origin" to "b").first shouldBe 400
+                get("/nothing").first shouldBe 400
+                get("/${UUID.randomUUID()}").let { it.first to it.code() } shouldBe (404 to "request_unknown")
+                val maya = realm.person("maya", listOf("other"))
+                for (path in listOf("", "/$run", "/${UUID.randomUUID()}", "/nothing")) {
+                    get(path, token = maya).let { it.first to it.code() } shouldBe (403 to "identity")
+                }
+            }
+        }
+
+        "the list needs no sort and no look at the runs that it does not show" {
+            listed { _ ->
+                fun plan(where: String) =
+                    rig.db.connection.use { c ->
+                        c.createStatement().use { s ->
+                            s.execute("SET enable_seqscan = off")
+                            try {
+                                s.executeQuery("EXPLAIN " + Instances.select(where, 51)).use { rows ->
+                                    buildList { while (rows.next()) add(rows.getString(1)) }.joinToString("\n")
+                                }
+                            } finally {
+                                s.execute("RESET enable_seqscan")
+                            }
+                        }
+                    }
+                val kinds = "r.kind IN ${org.tatrman.automation.ledger.ENGINE_RUN_KINDS_SQL}"
+                plan(kinds) shouldContain "runs_newest"
+                plan("$kinds AND ${Instances.State.RUNNING.sql}") shouldContain "runs_open"
+            }
+        }
+    })
+
+private val BASE = Instant.parse("2025-01-01T01:00:00Z")
+private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject

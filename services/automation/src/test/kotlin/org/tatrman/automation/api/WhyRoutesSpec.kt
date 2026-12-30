@@ -48,6 +48,7 @@ class WhyRoutesSpec :
         val operator = realm.person("olga", listOf("ops"))
         val run = UUID.randomUUID()
         val key = """{"block_id": 1}"""
+        val served = servedWith(CHAT)
         val ledger = mockk<Ledger>()
         val why = mockk<WhyNot>()
         beforeEach {
@@ -79,7 +80,7 @@ class WhyRoutesSpec :
                     install(Authentication) { AutomationBearerProvider.register(this, verifier) }
                     routing {
                         authenticate(AUTOMATION_AUTH) {
-                            whyRoutes(why, ProtocolRecorder(ledger), DecisionReaders(setOf("ops"), verifier))
+                            whyRoutes(why, ProtocolRecorder(ledger), DecisionReaders(setOf("ops"), RoleGate({ served }, verifier)))
                         }
                     }
                 }
@@ -138,8 +139,6 @@ class WhyRoutesSpec :
             val strangers =
                 listOf(
                     Triple(run, chat, realm.person("karel", listOf("other"))),
-                    Triple(run, chat, realm.service("chat")),
-                    Triple(run, realm.service("shy", listOf("other")), maya),
                     Triple(UUID.randomUUID(), chat, maya),
                 )
             strangers
@@ -150,6 +149,11 @@ class WhyRoutesSpec :
             listOf(run, UUID.randomUUID()).map { ask(it, chat, old) to sent }.distinct().map { it.first } shouldBe
                 listOf("401 \"unauthenticated\"")
             ask(token = chat) shouldBe "403 \"identity\""
+            // The role of who asks for somebody else does not count, and who may not ask for anybody is told so.
+            ask(token = realm.service("chat", listOf("ops")), user = maya, of = UUID.randomUUID()) shouldBe
+                "404 \"request_unknown\""
+            ask(token = chat, user = realm.service("chat")) shouldBe "403 \"user_not_allowed\""
+            ask(token = realm.service("shy", listOf("ops")), user = maya) shouldBe "403 \"client_unknown\""
             verify { ledger wasNot Called }
         }
 

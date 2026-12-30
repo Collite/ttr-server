@@ -226,6 +226,8 @@ class DescriptorSources(
     val defaultDeadline: Duration,
     val deploymentDefinitions: DeploymentDefinitions? = null,
     val previewRefreshRoles: Set<String> = refreshRoles,
+    /** Says whose roles these are. */
+    val gate: RoleGate,
 )
 
 /** Brings this replica to the bundle all replicas serve, before any route of this one runs; for a verified caller only. */
@@ -295,22 +297,22 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
     programRoutes(sources.bundles)
     post("/automation/refresh") {
         // A refresh swaps what every deployment runs, and a preview clones a branch: an operator's or the CI's call,
-        // not any verified caller's.
-        val caller = call.caller()
+        // not any verified caller's. A preview is that person's for whom the client asks.
+        val asker = sources.gate.asker(call)
         val branches =
             call.request.queryParameters
                 .getAll("branch")
                 .orEmpty()
         // The served branch may be named, and is then no preview.
         val roles = if (branches.all(sources.bundles::serves)) sources.refreshRoles else sources.previewRefreshRoles
-        if (caller.roles.none { it in roles }) {
+        if (asker.roles.none { it in roles }) {
             throw AutomationException(
                 ErrorCode.REFRESH_FORBIDDEN,
-                "${caller.principal} may not refresh: it needs one of the roles ${roles.sorted()}",
+                "${asker.principal} may not refresh: it needs one of the roles ${roles.sorted()}",
             )
         }
         if (branches.size > 1) throw AutomationException(ErrorCode.BRANCH_NOT_ALLOWED, "supply one Change branch")
-        val outcome = sources.bundles.refresh(branches.singleOrNull(), caller)
+        val outcome = sources.bundles.refresh(branches.singleOrNull(), asker)
         call.respond(
             RefreshResponse(outcome.bundle.id, outcome.bundle.commit, outcome.changed, outcome.bundle.warnings),
         )
