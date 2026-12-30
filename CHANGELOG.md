@@ -48,6 +48,15 @@ outside this repo could notice is in.
   share with the limit. An own request stays as well; 448Mi is a little more than the service holds at
   rest. A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
+- **`query`, `translate`, `validate`, `dispatch`, `worker-postgres`: the charts set the heap's share.** The heap gets 50 percent of the memory
+  limit in `query` and `worker-postgres` and 40 percent in the other three (`jvm.maxRamPercentage`), and the C library uses two arenas
+  (`jvm.mallocArenas`). Before, the heap was a quarter of the limit, and steps with about 10,000 wide rows ran out of memory in `query`.
+  Limit (1Gi) and request (512Mi) stay. **An estate that sets its own memory limit for one of them keeps it, and the heap gets the new
+  share of that one:** below 1Gi set a share of your own, because what is outside the heap does not shrink with the limit. The pods hold
+  more than before under large steps and after them. Many large steps at once can now end the pod of `query` or `worker-postgres`, and not
+  only the one call, because the heap and the buffers outside it can together reach the limit; it did not happen in our runs.
+  A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
+  More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
   pod's memory limit, and the number of the C library's arenas. A chart that sets neither renders as before, and an own
   `JDK_JAVA_OPTIONS` or `MALLOC_ARENA_MAX` in `extraEnv` stands alone.
@@ -69,6 +78,10 @@ outside this repo could notice is in.
   `422 bundle-invalid`, and the served bundle stays. **Commit a change of the model together with the pieces that were compiled again
   for it**; the finding names them, the compiler's version and the service's. Bundles that are stored are not compared again.
   More in the [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
+- **`translate`, `validate`: the names in a plan are the model's.** `translate` writes the model's own name of a table into
+  a plan. `validate` compares its rules with that name, and refuses a relation that it cannot place in the model when a rule
+  is loaded. Where it cannot be decided whether a rule covers a relation, a caller under that rule is refused with
+  `relation_undecided`. More in the [reference](docs/reference/units/validate.md#the-names-in-a-rule).
 - **`llm-gateway` chart: a seeded key can have limits of its own.** An entry of `keySeed.teams` takes `budgetUsd` (US
   dollars a month) and `rpmLimit` (requests a minute). The gateway takes the smaller of the team's number and the key's.
   A value that is not a number above 0 is refused. An entry without the two fields leaves its key's row as it is. The

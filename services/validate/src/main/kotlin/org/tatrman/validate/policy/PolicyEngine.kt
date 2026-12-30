@@ -3,6 +3,7 @@ package org.tatrman.validate.policy
 
 import org.tatrman.common.v1.ResponseMessage
 import org.tatrman.common.v1.Severity
+import org.tatrman.plan.v1.PipelineContext
 import org.tatrman.plan.v1.QualifiedName
 import org.tatrman.security.v1.ColumnRule as ProtoColumnRule
 import org.tatrman.security.v1.EvaluatePoliciesRequest
@@ -41,7 +42,7 @@ class PolicyEngine(
 
         val response = EvaluatePoliciesResponse.newBuilder().setContext(context)
         val identity = resolveIdentity(context.userId, context.authRolesList)
-        val caller = Caller(context.authRolesList, identity.attributeNames())
+        val caller = callerOf(context)
         // LR C-5·2 — fail closed: one per (policy, table) that applies to this caller and cannot be
         // enforced for it. Any entry refuses the whole request (see the end of this function).
         val denials = mutableListOf<ResponseMessage>()
@@ -240,7 +241,7 @@ class PolicyEngine(
      * whatever warnings the walk raised.
      */
     private fun denied(
-        context: org.tatrman.plan.v1.PipelineContext,
+        context: PipelineContext,
         reasons: List<ResponseMessage>,
         warnings: List<ResponseMessage>,
     ): EvaluatePoliciesResponse =
@@ -270,25 +271,29 @@ class PolicyEngine(
     /** Loaded-policy count, for /status surfaces. */
     fun loadedPolicies(): Int = registry.size()
 
-    /**
-     * Build the per-call identity from the bearer. `tenant_id`/`user_id` come from the
-     * `tenant:user` split of `user_id` (authoritative); `roles` is the forwarded
-     * `auth_roles` list (the bearer's `realm_access.roles`). No whois hop.
-     */
-    private fun resolveIdentity(
-        userId: String,
-        authRoles: List<String>,
-    ): ResolvedIdentity {
-        val base = ResolvedIdentity.fromUserId(userId)
-        return if (authRoles.isEmpty()) {
-            base
-        } else {
-            base.withExtra(mapOf("roles" to authRoles.joinToString(",")))
-        }
-    }
-
     companion object {
         private val log = LoggerFactory.getLogger(PolicyEngine::class.java)
+
+        /** The caller of [context] as the gates of the rules see it. */
+        fun callerOf(context: PipelineContext): Caller =
+            Caller(context.authRolesList, resolveIdentity(context.userId, context.authRolesList).attributeNames())
+
+        /**
+         * Build the per-call identity from the bearer. `tenant_id`/`user_id` come from the
+         * `tenant:user` split of `user_id` (authoritative); `roles` is the forwarded
+         * `auth_roles` list (the bearer's `realm_access.roles`). No whois hop.
+         */
+        private fun resolveIdentity(
+            userId: String,
+            authRoles: List<String>,
+        ): ResolvedIdentity {
+            val base = ResolvedIdentity.fromUserId(userId)
+            return if (authRoles.isEmpty()) {
+                base
+            } else {
+                base.withExtra(mapOf("roles" to authRoles.joinToString(",")))
+            }
+        }
 
         /** The two answers about a procedure call. Neither leaves validate: a denial is a gRPC status. */
         const val PROCEDURE_GRANTED = "procedure_granted"

@@ -26,8 +26,17 @@ resources:
     memory: 512Mi
     cpu: 250m
   limits:
+    # Measured together with the two values under `jvm`: change none of the three alone. If you set
+    # a limit of your own, set the heap's share with it.
     memory: 1Gi
     cpu: "1"
+
+# `maxRamPercentage`: the heap's share of the memory limit, in percent. The rest is for what the process holds outside its
+# heap, the buffers of messages on their way among it. With too large a share the kernel ends the pod. `mallocArenas`: how
+# many arenas the C library may use for that rest. With its own default the rest grows larger.
+jvm:
+  maxRamPercentage: 40
+  mallocArenas: 2
 
 # OpenTelemetry. These services read a single OTLP endpoint URL (OTEL_EXPORTER_OTLP_ENDPOINT)
 # plus the per-service OTEL_ENABLED_VALIDATE flag. Point `endpoint` at a collector (e.g. the

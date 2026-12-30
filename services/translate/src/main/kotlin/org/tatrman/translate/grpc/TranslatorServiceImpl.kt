@@ -29,6 +29,7 @@ import org.tatrman.translate.v1.UnparseResponse
 import org.slf4j.LoggerFactory
 import org.tatrman.translate.model.ModelHandleProvider
 import org.tatrman.translate.model.dotted
+import org.tatrman.translate.snapshot.withModelNames
 import org.tatrman.translate.snapshot.withPlanNamespaces
 import org.tatrman.translator.framework.ModelHandle
 import org.tatrman.translator.framework.SavedQueryBody
@@ -103,7 +104,11 @@ class TranslatorServiceImpl(
             }
         if (hole) notParsed(bodies)?.let { return builder.addMessages(it).build() }
         return when (result) {
-            is ParseResult.Success -> builder.setPlan(result.plan).addAllMessages(joinMessages(result.warnings)).build()
+            is ParseResult.Success ->
+                builder
+                    .setPlan(withModelNames(handle, result.plan))
+                    .addAllMessages(joinMessages(result.warnings))
+                    .build()
             is ParseResult.Failure -> {
                 // Phase 08 C2 / DF-V07 — enrich validation_failed messages with
                 // scoped suggestions or cross-schema hints.
