@@ -951,9 +951,27 @@ in the schema that `AUTOMATION_PG_SCHEMAS` names for the world, when the service
 must lead to this database and this schema. For a storage that is routed to another database the service makes no table: whoever runs that
 database creates it there, in the shape of the entity.
 
-The service adds missing columns and removes nothing. It refuses a commit, under either sink, when a table of that name has another
-key, when it has a column that the entity no longer has, and when a column has another type: so also when a rule set loses a named value or
-changes its type. Drop or rename the table then.
+The service adds missing columns, makes a column of whole numbers wider, and removes nothing. It refuses a commit, under either sink, when
+a table of that name has another key, when it has a column that the entity no longer has, and when a column has another type: so also when
+a rule set loses a named value or changes its type. Drop or rename the table then.
+
+**A column of whole numbers becomes wider** when the entity has it so: `smallint` becomes `integer` or `bigint`, and `integer` becomes
+`bigint`. All rows stay, and the log has a line for each such column. A column that is wider than the entity says is left as it is, so a
+bundle of an older compiler loads too.
+
+- **The whole table is written anew, in one transaction, and until it ends that table is locked:** for every reader and writer, also
+  outside this service. A `decide` of its recipe waits, within its own time, and so does a view or a report over the table. The tables of
+  other recipes that the same refresh has changed already are locked as well; everything else goes on. The new copy needs its space on
+  the disk beside the old one.
+- **The request for the refresh is answered when all of it is done**, and an hour is the most for one table. Another refresh is
+  `409 refresh-in-progress` meanwhile, and on another replica it waits. The service answers its probes all the while and serves the bundle of
+  before. A replica that has no bundle yet, at the very first start against tables that are there, takes no request until it is done.
+- **When the table is in use** for more than five seconds, the refresh is `409 refresh-in-progress` and names the table. The bundle that was
+  served stays served. Send the refresh again.
+- **A view over the column refuses the refresh** with `422 bundle-invalid`, which names the column and the view: drop the view, refresh, and
+  create it again. A trigger or a policy that uses the column does the same.
+- **A connection that has read the column often** can get one error for its next read of it (`cached plan must not change result type`),
+  and then reads on.
 
 | Column | |
 |---|---|

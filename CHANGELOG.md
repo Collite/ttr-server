@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a column of whole numbers in a verdict table can become wider.** When the entity has `bigint` where the table has
+  `integer`, the refresh changes the table, and all rows stay. Before, such a commit was `422 bundle-invalid`. The table is
+  written anew and is locked meanwhile; a view over the column has to be dropped first. **Update `automation` to this version before you
+  compile with a compiler that writes such a type.** More in the [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
   with `approval: required` is not sent: the run ends there, in a loop only the round, and the result has the effect `needs_approval`
