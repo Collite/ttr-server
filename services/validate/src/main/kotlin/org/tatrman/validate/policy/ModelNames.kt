@@ -33,6 +33,8 @@ class ModelNames private constructor(
     private data class Relation(
         val name: QualifiedName,
         val pack: String,
+        /** The schema of the database that the model binds the relation's own to; empty when it says none. */
+        val dbSchema: String = "",
     )
 
     val all: Set<QualifiedName> = byName.values.flatten().mapTo(LinkedHashSet()) { it.name }
@@ -64,6 +66,15 @@ class ModelNames private constructor(
             it.schemaCode == relation.schemaCode && it != relation
         }
 
+    /** Whether the model binds [relation], one of its own, to the [schema] of a database; in one package is enough. */
+    fun boundTo(
+        relation: QualifiedName,
+        schema: String,
+    ): Boolean =
+        byName[relation.name.key()].orEmpty().any {
+            it.name == relation && it.dbSchema.isNotBlank() && it.dbSchema.equals(schema, ignoreCase = true)
+        }
+
     /** Names that differ in letter case alone are told apart by the exact one. */
     private fun List<QualifiedName>.one(given: QualifiedName): QualifiedName? =
         singleOrNull()
@@ -91,7 +102,9 @@ class ModelNames private constructor(
                 // A plan's names carry no package.
                 val name = declared.toBuilder().clearPackage().build()
                 when (entry.contentCase) {
-                    ObjectEntry.ContentCase.TABLE, ObjectEntry.ContentCase.VIEW -> relations += Relation(name, pack)
+                    ObjectEntry.ContentCase.TABLE -> relations += Relation(name, pack, entry.table.dbSchema)
+                    // The model says no schema of the database for a view, and translate writes the view's own.
+                    ObjectEntry.ContentCase.VIEW -> relations += Relation(name, pack)
                     ObjectEntry.ContentCase.ENTITY -> {
                         relations += Relation(name, pack)
                         // An entity without a binding owns a table of its own name; the model gives it no schema.
@@ -186,7 +199,7 @@ class RelationPlacer(
         // on it, the request is refused, with a code of its own: it is no missing right.
         val undecided =
             (PlanWalker.scannedTables(placed) + PlanWalker.writeTargets(placed)).mapNotNull { relation ->
-                rules.undecidedFor(relation, names.namesakes(relation), caller)?.let {
+                rules.undecidedFor(relation, names, caller)?.let {
                     error(RELATION_UNDECIDED, undecided(relation, it))
                 }
             }
@@ -236,8 +249,9 @@ class RelationPlacer(
         }
         for ((rule, relations) in rules.rulesWithNamesakes(new.names)) {
             log.warn(
-                "Rule '{}' covers the name of {}, but not that relation (model {}): it is refused to a caller under it",
+                "Rule '{}' covers the {} of {}, but not that relation (model {}): it is refused to a caller under it",
                 rule.id,
+                if (rule.onlyByName()) "schema to which the model binds that" else "name",
                 relations.joinToString { "'${it.dotted()}'" },
                 new.version,
             )
@@ -270,14 +284,21 @@ class RelationPlacer(
             rule: Policy,
         ): String {
             val why =
-                if (relation.isPlaced()) {
-                    "Rule '${rule.id}' names a schema, and '${relation.name}' has none in the model."
-                } else {
-                    "Rule '${rule.id}' covers the name '${relation.name}' in another schema."
+                when {
+                    rule.onlyByName() && relation.isPlaced() ->
+                        "Rule '${rule.id}' covers a schema to which the model binds a '${relation.name}', and this " +
+                            "one has no schema in the model."
+                    rule.onlyByName() ->
+                        "Rule '${rule.id}' covers a schema, and the model binds the schema of '${relation.name}' to it."
+                    relation.isPlaced() ->
+                        "Rule '${rule.id}' names a schema, and '${relation.name}' has none in the model."
+                    else -> "Rule '${rule.id}' covers the name '${relation.name}' in another schema."
                 }
             return "$why Whether the rule covers this relation cannot be decided, so a caller under this rule cannot " +
                 "use it. It is not a missing right on '${relation.dotted()}'."
         }
+
+        private fun Policy.onlyByName() = (tableMatch as? TableMatcher.Namespace)?.onlyByName == true
 
         private fun unknown(name: QualifiedName) =
             "'${name.dotted()}' is not the name of exactly one relation of the model"

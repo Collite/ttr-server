@@ -96,6 +96,11 @@ sealed interface TableMatcher {
     data class Namespace(
         val schemaCode: SchemaCode,
         val namespace: String,
+        /**
+         * The estate's own word that none of its connections opens in this schema, so that a relation gets into it only
+         * by a name: the rule's own, or a schema of the model that is bound to it.
+         */
+        val onlyByName: Boolean = false,
     ) : TableMatcher
 
     /** Match every table — used for org-wide policies. */

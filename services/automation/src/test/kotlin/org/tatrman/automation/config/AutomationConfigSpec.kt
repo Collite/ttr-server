@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.config
 
+import com.typesafe.config.ConfigException
 import com.typesafe.config.ConfigFactory
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -379,6 +380,13 @@ class AutomationConfigSpec :
             load("$required\nautomation.auth.audience = automation$roles").ops.pauseRoles shouldBe
                 setOf("operators", "on-call")
             shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
+        }
+
+        "that no connection opens in the service's schemas is said by the estate alone" {
+            load(required).ops.onlyByName shouldBe false
+            val word = "\nautomation.auth.audience = automation\nautomation.ops.onlyByName ="
+            load("$required$word true").ops.onlyByName shouldBe true
+            shouldThrow<ConfigException> { load("$required$word \"in no case\"") }
         }
 
         "who may refresh a preview: whoever may refresh the served bundle, unless it is given" {
