@@ -68,8 +68,12 @@ import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.Claim
 import org.tatrman.automation.ledger.Ledger
+import org.tatrman.automation.ledger.OldRuns
 import org.tatrman.automation.ledger.RunStatus
+import org.tatrman.automation.ledger.Runs
 import org.tatrman.automation.ledger.TerminalRun
+import org.tatrman.automation.ledger.runStatus
+import org.tatrman.automation.ledger.storedRun
 import org.tatrman.automation.obs.AdHocObservations
 import org.tatrman.automation.obs.AdHocTelemetry
 import org.tatrman.automation.runner.ArrowTables
@@ -192,7 +196,13 @@ class QueryStepComponentSpec :
                     askBudgets += budget
                     beforeGolem()
                     beforeAsk(question)
-                    if (abandonDuringAsk) ledger.markStatus(UUID.fromString(originRef), RunStatus.ABANDONED)
+                    if (abandonDuringAsk) {
+                        OldRuns.move(
+                            UUID.fromString(originRef),
+                            RunStatus.ABANDONED,
+                            ledgerClock.instant(),
+                        )
+                    }
                     golemAnswer
                 }
             val step =
@@ -270,7 +280,7 @@ class QueryStepComponentSpec :
                 mapOf("customer" to "text", "min" to "float")
             // The run is a closed `query` run with a sealed one-shot protocol record.
             val run = UUID.fromString(r.run.id)
-            f.ledger.findRun(run)!!.status shouldBe RunStatus.CLOSED
+            runStatus(run) shouldBe RunStatus.CLOSED
             attempts.outcomes(run) shouldBe listOf("query/query/claimed/succeeded")
             val islands =
                 f.ledger
@@ -409,8 +419,7 @@ class QueryStepComponentSpec :
                     """"variables":{"n":"row_count"},"idempotencyKey":"engine:42"}"""
             val first = f.run(body)
             val run = UUID.fromString(first.response.run.id)
-            val recorded = requireNotNull(f.ledger.findRun(run))
-            val storedKey = requireNotNull(recorded.open.idempotencyKey)
+            val storedKey = requireNotNull(storedRun(run)[Runs.idempotencyKey])
             val ended = Instant.parse(f.ledger.readRunProgress(run, caller.sub).endedAt)
             clock.now = ended.plus(Duration.ofDays(400))
             val again = f.run(body)
@@ -419,8 +428,7 @@ class QueryStepComponentSpec :
             again.response.run shouldBe first.response.run
             again.response.variables shouldBe first.response.variables
             again.response.rowCount shouldBe 2
-            val replayed = requireNotNull(f.ledger.findRun(run))
-            replayed.open.idempotencyKey shouldBe storedKey
+            storedRun(run)[Runs.idempotencyKey] shouldBe storedKey
             f.requests.size shouldBe 1
             f.endings.single().let {
                 it.kind shouldBe "query"
@@ -489,7 +497,7 @@ class QueryStepComponentSpec :
                             handle.verdict shouldBe "running"
                             handle.run.id shouldBe id
                             attempts.outcomes() shouldBe emptyList()
-                            f.ledger.findRun(UUID.fromString(id))!!.status shouldBe RunStatus.OPEN
+                            runStatus(UUID.fromString(id)) shouldBe RunStatus.OPEN
                         } finally {
                             release.complete(Unit)
                         }
@@ -588,8 +596,8 @@ class QueryStepComponentSpec :
                 }
             attempts.outcomes(firstId) shouldBe listOf("query/golem/claimed/cancelled")
             attempts.outcomes(secondId) shouldBe listOf("query/golem/claimed/succeeded")
-            f.ledger.findRun(firstId)!!.status shouldBe RunStatus.FAILED
-            f.ledger.findRun(secondId)!!.status shouldBe RunStatus.CLOSED
+            runStatus(firstId) shouldBe RunStatus.FAILED
+            runStatus(secondId) shouldBe RunStatus.CLOSED
             val document = f.ledger.readProtocol(firstId, caller.sub)
             val failed =
                 document.sections
@@ -808,7 +816,7 @@ class QueryStepComponentSpec :
             f.abandonDuringAsk = true
             code { f.run("""{"golem":{"agent":"sales","question":"q"}}""") } shouldBe ErrorCode.BUDGET
             attempts.outcomes() shouldBe listOf("query/golem/claimed/failed")
-            f.ledger.findRun(UUID.fromString(f.asked.single().last()))!!.status shouldBe RunStatus.ABANDONED
+            runStatus(UUID.fromString(f.asked.single().last())) shouldBe RunStatus.ABANDONED
         }
 
         "review-273 F1: the runs list pages at its documented maximum (500); 501 is 400" {
