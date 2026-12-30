@@ -514,7 +514,7 @@ class RunCaseSpec :
             }
         }
 
-        "a batch whose rows were not kept has no case, and neither has a run that asked an LLM" {
+        "a batch whose rows were not kept has no case, nor one whose record does not say what an LLM answered" {
             served { b ->
                 fun with(
                     more: String,
@@ -532,9 +532,8 @@ class RunCaseSpec :
                 }
                 with("""{"inputsRef": {"notKept": true, "why": "too large"}}""", "large").first shouldBe
                     "409 inputs_not_kept"
-                val (status, text) = with("""{"llmCalls": [{"relation": "typing", "asked": []}]}""", "typed")
-                status shouldBe "409 case_not_available"
-                text shouldContain "the step decide asked an LLM"
+                with("""{"llmCalls": {"notKept": true, "bytes": 2000000}}""", "typed").first shouldBe
+                    "409 inputs_not_kept"
             }
         }
 

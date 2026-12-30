@@ -120,7 +120,7 @@ class Journal(
                 row != null && row.state != "started" -> row.answered()
                 else -> {
                     // A step that counts its sends asks again before each of them, and knows then whether one is left.
-                    val leaves = step.write && (row == null || !step.counted && step.retryable)
+                    val leaves = step.write && !step.awaitsApproval && (row == null || !step.counted && step.retryable)
                     val held = gate.holds(c, state, leaves)
                     held?.let { notPerformed(c, run, path, step, instance, row, it) }
                         ?: begin(c, run, path, step, instance, state, row)
@@ -163,7 +163,7 @@ class Journal(
         row: Row?,
     ): Entry =
         when {
-            state.dry && step.write -> skipped(c, run, path, step, instance)
+            state.dry && step.write && !step.awaitsApproval -> skipped(c, run, path, step, instance)
             row == null -> {
                 insert(c, run, path, step, instance, "started")
                 Entry.Perform(step.firstAttempt)
@@ -361,6 +361,8 @@ class Journal(
                     answer.failure?.message,
                     answer.failure?.code,
                 )
+            is StepAnswer.NeedsApproval ->
+                End(NEEDS_APPROVAL, OUTCOME_END, NEEDS_APPROVAL, JsonObject(mapOf("values" to answer.values)))
             is StepAnswer.NotSent -> End("not_sent", OUTCOME_FAILED, error = answer.message, code = answer.code)
             is StepAnswer.Settled -> error("the ledger has given this step its end")
         }
@@ -648,6 +650,9 @@ class Journal(
         internal const val CONFIRMED = "done_confirmed"
         internal const val NOT_CONFIRMED = "done_not_confirmed"
         internal const val SKIPPED = "skipped"
+
+        /** The state and the effect of a write that waits for a person. */
+        internal const val NEEDS_APPROVAL = "needs_approval"
 
         internal fun why(reason: String) = JsonObject(mapOf("why" to JsonPrimitive(reason)))
     }

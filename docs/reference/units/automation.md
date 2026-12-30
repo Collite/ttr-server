@@ -326,8 +326,8 @@ its end and has [candidates without a route](#decisions). A failed run names the
 `cancelled`, `paused`, `refused_candidate` or `no_candidate`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
 with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
 in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise; when several sends
-were lost, it is the first one's), and those that were `refused` or, in a
-dry run, `skipped`.
+were lost, it is the first one's), and those that were `refused`, that wait for [a person's approval](#a-write-that-a-person-has-to-approve)
+(`needs_approval`) or, in a dry run, were `skipped`.
 
 **What the message says.** A failure that came from outside the service, from the query service, a database, the identity provider
 or the staging store, is told by its code and the service's own sentence for it, as
@@ -422,7 +422,8 @@ The step's record in the protocol has `heldBy` and what its last send met. A dry
 dry run is held where its real run would be.
 
 **A dry run.** With `dryRun: true` in the request, or `dry_run` at the deployment, reads are made and no write is sent: its
-effect is `skipped` and the run goes on. A request can make a run dry, never the other way. What the write would have
+effect is `skipped` and the run goes on. Only a write that [a person has to approve](#a-write-that-a-person-has-to-approve) ends the
+run in a dry one as in any other. A request can make a run dry, never the other way. What the write would have
 answered is null, so a `return` that requires it fails the run. In the protocol the steps after a skipped write have
 `afterSkippedWrite`.
 
@@ -637,6 +638,20 @@ database is reached.
 - **In the protocol** the step has its `inputs`, the `route` its call went to and, when the procedure answered, `returned`: every output it gave,
   whatever the code.
 
+#### A write that a person has to approve
+
+The compiler marks a write with `approval: required` when what it writes follows from an answer that an LLM has filled in, in a
+workflow that says `llm: closed_list_with_params`. Such a write is never sent by the run.
+
+- **The run ends there**, as `done`, or as `partial` when a decision before had refused a candidate. A workflow that another one runs
+  ends that one too. Its entry in `effects` has the effect `needs_approval`, the `operation` and `values`: every parameter by its name as it would have
+  been sent, null where the step gives none. The key that the service would have made is not among them. There is no `returned`.
+- **Nothing waits.** The service keeps no proposal and resumes no run. Whoever asked shows the values to a person, and after their yes
+  sends a new request, to a workflow that takes the values as its input and makes the write.
+- **A value that does not fit** its parameter, by type, digits, length or because it is missing, fails the step: nobody could approve it.
+- **In a dry run and in a trial it is the same**, and not `skipped`: the result shows what a person would be given.
+- **A pause does not hold it**, for nothing leaves. A cancel and the deadline do.
+
 #### A direct call
 
 A write can be made without a workflow, by an operation of the model or by a procedure that no model names. Each is a run of one step
@@ -769,9 +784,9 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
 #### What an LLM is asked
 
 A recipe can have an LLM say what a text means, such as what a customer's remark asks for. The model's answer is one of the items
-that the `def llm_call` lists; the rule set decides over the items, not the LLM. It needs a gateway: without `llm.gatewayUrl` a
-workflow or a recipe that asks an LLM is refused when it is asked for. A call that answers from a list of templates is
-refused with every setting.
+that the `def llm_call` lists; the rule set decides over the items, not the LLM. A workflow can ask [by a step of its own](#a-step-that-asks-an-llm)
+as well. It needs a gateway: without `llm.gatewayUrl` a
+workflow or a recipe that asks an LLM is refused when it is asked for.
 
 - **What is asked.** One question for each row of a candidate, with the row's values in the prompt. The same prompt is sent once and
   its answer counts for every row that has it. A row whose texts are all blank is not sent. It gives one record: each item
@@ -794,13 +809,18 @@ refused with every setting.
 - **What fits.** An item that is not in its list, or a `null` for it, is `unknown`. Everything else has to have the form: no field
   less or more, none twice, no text around it, not cut off, and not longer than 2 MiB. Where one text can have several records there is
   at least one.
+- **A template with its parameters.** A field of a `def template_list` is asked for as one of the templates, each with its parameters. The
+  service adds two things to the compiler's form: the template `unknown`, for a text that asks for none of them, and null for a
+  parameter that the text does not give. **The prompt has to say both, and how a date is written** (`2026-12-30`), for the form that is
+  sent has no `format`. A template that is not in the list is `unknown`; one without just its own parameters, or with a value of
+  another type, does not fit. In a recipe the rules read the name of the template, or `unknown`, and the parameters are in the protocol alone.
 - **When it is asked again.** After an answer that does not fit, past the gateway's cache; after `429`, not before the time that the
   gateway names; and after `5xx` or no answer. `retry` of the call counts every send, or `calls.defaultRetry` where it says nothing, and its
   `timeout` covers them all, without the wait until one of the `llm.callsAtOnce` places is free.
 - **All or none.** When one question ends without an answer that fits, the step fails with its [code](#workflow-runs) and nothing is
   decided. The questions that are still under way are given up.
 - **What the result has.** Each entry of `decisions` has `remarks`, a list of `{text, type}` in the order of the rows: the text, or the part of
-  it that the LLM named, and the item. What a call does not have is left out. The client reads the texts too.
+  it that the LLM named, and the item or the template. What a call does not have is left out. The client reads the texts too.
 - **What is kept.** The protocol's `llmCalls` has every prompt, the answer, the model that was asked for and the one that answered, and how
   often it was sent, up to `staging.maxOutputBytes`. A question without an answer has the code in `failed`, or `given-up` when another one
   had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
@@ -845,6 +865,21 @@ A decision holds all its rows in memory, so each replica makes one large decisio
 - **What is not bounded:** the `call`s of queries. Each may hold an answer up to the [message limit](#the-size-of-a-message), and several of
   them at once can fill the memory. Their reads and those of a `decide` have a connection to `query` of their own, so that they do not break
   a procedure call or a write of verdicts that is under way.
+
+#### A step that asks an LLM
+
+A `call` of an operation of the kind `llm` puts one question, with the arguments of the step as the parameters of the prompt. What is sent,
+what fits, when it is asked again and what is kept are as [for a recipe](#what-an-llm-is-asked), and the call needs the same approval.
+
+- **What it answers.** One row with the columns of the operation's `response`, each the text of the field of that name. A call that `returns: rows`
+  answers a [set](#values-between-steps), which is staged. The load does not compare the two; a workflow whose `response` has a column that is no field of the
+  call, or one that is not a text, is refused when it is asked for.
+- **A template** is one text with its parameters in the order of the model, a missing one as null:
+  `{"template":"change_quantity","params":{"quantity":5}}`, or the plain word `unknown`. So a person who has to approve a write reads what it was
+  filled with. An `if` that compares this text with the name of a template is never true: a rule set can tell the templates apart, in a recipe.
+- **A text that is missing or blank** is not sent: a field of a closed list or of a template list is `unknown`, a free text is the text as it was read.
+- **How often and how long.** The operation or the step may say `retry` and `timeout`, and so may the `def llm_call`. The smaller holds.
+- **In the protocol** the step has its `inputs` and `llmCalls`. The result has nothing of the question or the answer but what the workflow returns.
 
 ### The verdict table
 
@@ -1111,7 +1146,9 @@ check the same piece again without a database:
 - **`request`** is what was sent, without who sent it and without its `callback`, whose address can hold a secret.
 - **`responses`** has an entry for each step that asked somebody: a `call` that read has its `rows`; a `decide` has the rows of each part it
   `reads`; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
-  A step that only computes has none. A row has its values by the names of the columns, each written as in the protocol.
+  A step that only computes has none, nor has a write that [a person has to approve](#a-write-that-a-person-has-to-approve): the result has its values.
+  What an LLM answered is there without the prompt: of a `call` as its `rows`, and of a `decide` beside `reads`, as
+  `"answers": {"<relation>": {"rows": […]}}`, the rows as the rule set read them. So a check of the case asks no LLM. A row has its values by the names of the columns, each written as in the protocol.
   Rows that were read after a write was skipped have `"afterSkippedWrite": true` beside them: with the write done they might have been others.
 - **`asOf`** is when the run started. Its decisions took this as the time, and a check of the case has to do so too.
 - **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects.
@@ -1129,8 +1166,8 @@ check the same piece again without a database:
 |---|---|
 | `403 identity`, `404 request_unknown` | as for [why not](#why-not) |
 | `503 why_busy` | another case is made or another question answered at this moment, or the place of a large decision is taken; with `Retry-After` |
-| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or failed by something else than what the piece decides: a cancel, the end of its time, the pause or a step that failed; a step of it has no answer; a decision of it [asked an LLM](#what-an-llm-is-asked), whose answers a case does not have yet; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
-| `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not) |
+| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or failed by something else than what the piece decides: a cancel, the end of its time, the pause or a step that failed; a step of it has no answer; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
+| `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not), or what an LLM was asked for it was too large to be kept |
 | `410 staging-released` | what a step read [is no longer there](#how-long-staged-rows-are-kept) |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer |
 | `503 connector-unavailable` | the staging store cannot be reached; with `Retry-After` |

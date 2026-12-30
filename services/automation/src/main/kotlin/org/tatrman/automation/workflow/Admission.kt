@@ -17,6 +17,7 @@ import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.NeededApproval
 import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.PieceManifest
+import org.tatrman.automation.bundle.Typings
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.bundle.WorldScope
 import org.tatrman.automation.identity.Caller
@@ -28,6 +29,7 @@ import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.unauthenticated
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.identity.WorkflowGrantDecl
+import org.tatrman.ttr.metadata.model.AutomationSchema
 import org.tatrman.ttr.metadata.model.WorkflowDeployment
 import org.tatrman.ttr.metadata.model.WorkflowRunAs
 import org.tatrman.ttr.metadata.model.WorldClient
@@ -456,10 +458,15 @@ internal object WorkflowPieces {
     }
 }
 
-/** The model that [call] asks; null when no recipe here says it. Its fingerprint covers it, so there is one at most. */
+/** The model that [call] asks; null when nothing here says it. Its fingerprint covers it, so there is one at most. */
 private fun Bundle.modelOf(call: NeededApproval): String? =
     pieces.values.mapNotNull { it.recipe }.firstNotNullOfOrNull { recipe ->
         recipe.recipe.llmCalls
             .firstOrNull { it.llmCall.name == call.name && it.llmCall.fingerprint == call.fingerprint }
             ?.let { recipe.llmTexts[it.island]?.model }
+    } ?: model.schemas.values.filterIsInstance<AutomationSchema>().firstNotNullOfOrNull { automation ->
+        // A step's call stands in the model alone.
+        automation.llmCalls
+            .firstOrNull { it.qname.name == call.name && Typings.fingerprint(automation, it) == call.fingerprint }
+            ?.model
     }

@@ -67,6 +67,12 @@ sealed interface StepAnswer {
         val own: Int? = null,
     ) : StepAnswer
 
+    /** A write that a person has to approve: it is not sent, and its workflow ends here. [values] are what it would be sent with. */
+    data class NeedsApproval(
+        val values: JsonObject,
+        override val evaluation: JsonObject? = null,
+    ) : StepAnswer
+
     /** Nothing of a write was started: the step fails, and there is no effect. [own] as at [Wrote], [code] as at [Failed]. */
     data class NotSent(
         val message: String,
@@ -108,6 +114,8 @@ class Step(
     val counted: Boolean = false,
     /** For a decision, which may be too large to be made beside another one. */
     val evaluates: Evaluated? = null,
+    /** A write that a person has to approve. Nothing of it leaves, in a dry run or in any other. */
+    val awaitsApproval: Boolean = false,
     val perform: (StepCall) -> StepAnswer,
 ) {
     init {

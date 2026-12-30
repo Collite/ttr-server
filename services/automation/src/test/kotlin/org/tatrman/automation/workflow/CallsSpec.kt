@@ -111,10 +111,10 @@ class CallsSpec :
                 .lacks(piece, piece.steps.first())
         }
 
-        "a call of a query can be made, and one of another kind or that needs an approval cannot" {
+        "a call of a query can be made, and one of a kind that is not known or that needs an approval cannot" {
             lacks() shouldBe null
             lacks { it.replace("\"approval\": \"none\"", "\"approval\": \"required\"") } shouldBe
-                "nobody can be asked for an approval yet"
+                "a query is not approved by anybody"
             lacks { it.replace("\"operation\": \"read_blocks_of_order\"", "\"operation\": \"gone\"") } shouldBe
                 "a call of the operation gone (unknown) cannot be made yet"
             lacks { it.replace("\"write\": false", "\"write\": true") } shouldBe "a query that writes cannot be made"
@@ -146,8 +146,7 @@ class CallsSpec :
             }
             lacks(file = manifest) { it.replace("\"write\": true", "\"write\": false") } shouldBe
                 "a procedure that writes nothing cannot be called yet"
-            lacks(file = manifest) { it.replace("\"approval\": \"none\"", "\"approval\": \"required\"") } shouldBe
-                "nobody can be asked for an approval yet"
+            lacks(file = manifest) { it.replace("\"approval\": \"none\"", "\"approval\": \"required\"") } shouldBe null
             lacks("write_note", "write_schemas.ttrm") {
                 it.replace(
                     Regex("(?s)(def operation note_block \\{).*?returns: \\{ 0: done \\},"),
@@ -157,6 +156,38 @@ class CallsSpec :
             } shouldBe
                 "the operation note_block calls a web service, and none can be called yet"
             lacks("ask_agent") shouldBe "the operation ask_words asks an agent, and none can be asked yet"
+        }
+
+        "a call that asks an LLM can be made where a gateway is set up; what it cannot answer is named" {
+            val typist = Typist(LlmGateway(LlmConfig.of("http://127.0.0.1:1", "k", "c")!!), 1, 1, 1)
+
+            fun lacks(
+                workflow: String,
+                typist: Typist? = null,
+                file: String = "llm_schemas.ttrm",
+                change: (String) -> String = { it },
+            ): String? {
+                val dir = WorkflowBundles.compiledNow()
+                dir.resolve("automation/$file").let { it.writeText(change(it.readText())) }
+                val changed = WorkflowBundles.load(dir, compared = false)
+                val piece = changed.pieces.getValue(workflow)
+                return ServicePerformers(QueryCall(NoDoor, emptySet(), NO_STAGING, 1), CallDefaults(), typist = typist)
+                    .within(changed)
+                    .lacks(piece, piece.steps.first())
+            }
+            lacks("ask_kind") shouldBe "the operation type_order_remark asks an LLM, and no LLM gateway is set up"
+            lacks("ask_kind", typist) shouldBe null
+            lacks("ask_parts", typist) shouldBe null
+            val split = "returns: rows { part: free_text, remark_type: closed_list.order_remark_types }"
+            lacks("ask_parts", typist) { it.replace(split, split.replace("part:", "piece:")) } shouldBe
+                "the operation split_remark answers part, which is no field of its LLM call remark_split"
+            lacks("ask_parts", typist) { it.replace(split, split.replace("rows ", "")) } shouldBe
+                "the operation split_remark and its LLM call remark_split do not both answer a set"
+            lacks("ask_parts", typist) { it.replace("def llm_call remark_split", "def llm_call another") } shouldBe
+                "the operation split_remark cannot ask an LLM: the model has not one LLM call remark_split"
+            val manifest = "ask_parts/ask_parts.bundle/manifest.json"
+            lacks("ask_parts", typist, manifest) { it.replace("\"write\": false", "\"write\": true") } shouldBe
+                "the operation split_remark asks an LLM, and such a call writes nothing"
         }
 
         "a name that two operations have is not one of them: the step is refused, and the load warns" {
@@ -235,8 +266,7 @@ class CallsSpec :
                 it.writeText(it.readText().replace("\"class\": \"closed\"", "\"class\": \"templated\""))
             }
             lacks("decide_typed", bundle = WorkflowBundles.load(templated), typist = typist) shouldBe
-                "the recipe release_comment_block asks an LLM for an answer from a list of templates, " +
-                "and none can be read yet"
+                "the recipe release_comment_block asks an LLM for an answer of a form that is not known here"
             lacks("decide_given") shouldBe
                 "the recipe missing_given is given a set as a whole, and a step can only read one value of a set yet"
             lacks("decide_state", decides = false) shouldBe "nothing says where its verdicts go"

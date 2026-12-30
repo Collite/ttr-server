@@ -317,6 +317,7 @@ fun Application.module(
                 },
             ),
             ProcedureCall(door, automation.door.procedureRoutes),
+            typist,
         )
     val workflows = workflowsOf(bundles, performers)
     // It stops the start when the database does not suit it.

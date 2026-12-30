@@ -597,7 +597,7 @@ class Decisions(
                 put("parameters", JsonObject((bindings - "as_of").mapValues { recorded(it.value.value) }))
                 put("reads", JsonArray((island.parts + island.beside).mapNotNull { reads[it.name] }))
                 typing?.record()?.takeIf { it.isNotEmpty() }?.let { calls ->
-                    put("llmCalls", bounded(JsonSize.of(calls)) { calls })
+                    put(StepRecords.LLM_CALLS, bounded(JsonSize.of(calls)) { calls })
                 }
                 more.forEach { (name, value) -> put(name, value) }
                 cause?.let { put("cause", clean(it)) }

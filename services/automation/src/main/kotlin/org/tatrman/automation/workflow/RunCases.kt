@@ -17,6 +17,7 @@ import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.delivery.Sealing
 import org.tatrman.automation.journal.Cause
+import org.tatrman.automation.journal.Journal
 import org.tatrman.automation.journal.OUTCOME_OK
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
@@ -96,10 +97,19 @@ class RunCases(
             override val bytes = StepRecords.bytes(reference)
         }
 
+        /** What an LLM answered a step that asked about one text: a value for each column. */
+        class Record(
+            override val path: String,
+            val values: JsonObject,
+            override val afterSkippedWrite: Boolean,
+        ) : Answer
+
         /** The rows of a decision by a key, which are in its entry of the protocol. */
         class Keyed(
             override val path: String,
             val seq: Long,
+            /** The relations among them that an LLM answered. */
+            val typed: Set<String>,
             override val bytes: Long,
             override val afterSkippedWrite: Boolean,
         ) : Answer
@@ -108,6 +118,7 @@ class RunCases(
         class Batch(
             override val path: String,
             val reference: JsonObject,
+            val typed: Set<String>,
             override val afterSkippedWrite: Boolean,
         ) : Answer {
             override val bytes = StepRecords.bytes(reference)
@@ -188,10 +199,13 @@ class RunCases(
         run: UUID,
     ): List<Answer> {
         val after = StepRecords.afterSkippedWrite(c, run)
+        val askedLlm = StepRecords.askedLlm(c, run)
         return c
             .query(
                 "SELECT step_path, kind, write, effect, outcome, output::text FROM automation.effects " +
                     "WHERE run_id = ? AND kind IN ('${WorkflowStep.CALL}', '${WorkflowStep.DECIDE}') " +
+                    // Nothing answers it: that the run ended there, and with which values, is in the result.
+                    "AND state <> '${Journal.NEEDS_APPROVAL}' " +
                     "ORDER BY started_at, step_path",
                 run,
             ) { row ->
@@ -201,7 +215,9 @@ class RunCases(
                 when {
                     row.getString(2) == WorkflowStep.DECIDE -> decision(c, run, path, ok, path in after)
                     row.getBoolean(3) -> if (row.getString(4) == SKIPPED) Answer.Skipped(path) else unanswered(path)
-                    else -> if (ok && output != null) Answer.Set(path, output, path in after) else unanswered(path)
+                    !ok || output == null -> unanswered(path)
+                    path in askedLlm && "ref" !in output -> Answer.Record(path, output, path in after)
+                    else -> Answer.Set(path, output, path in after)
                 }
             }
     }
@@ -215,10 +231,11 @@ class RunCases(
         after: Boolean,
     ): Answer {
         val decision = StepRecords.decision(c, run, path) ?: unanswered(path)
-        // Without the answers the case would look whole and not be: what an LLM typed stands among the rows that were read.
-        if (decision.askedLlm) unavailable("the step $path asked an LLM, and a case does not have such answers yet")
-        decision.inputBytes?.let { return Answer.Keyed(path, decision.seq, it, after) }
-        decision.staged?.let { return Answer.Batch(path, it, after) }
+        val typed = decision.typed.orEmpty()
+        // Without the names what an LLM answered would stand among the rows that were read, as if a database had them.
+        val told = decision.typed?.isEmpty() != true
+        if (told) decision.inputBytes?.let { return Answer.Keyed(path, decision.seq, typed, it, after) }
+        if (told) decision.staged?.let { return Answer.Batch(path, it, typed, after) }
         if (!ok && !decision.hadInputs) unanswered(path)
         throw RequestRefused(
             RequestErrorCode.INPUTS_NOT_KEPT,
@@ -239,31 +256,52 @@ class RunCases(
                 after(answer)
             }
         }
+        is Answer.Record ->
+            fields {
+                field("rows") { rows(answer.values.keys.toList(), sequenceOf(answer.values.values.toList())) }
+                after(answer)
+            }
         is Answer.Keyed -> {
             val inputs =
                 db.readCommitted { c -> StepRecords.inputs(c, run, answer.seq) } ?: throw StagedSets.released()
-            reads(answer) {
+            reads(answer, answer.typed) { give ->
                 inputs.forEach { (name, part) ->
                     val rows = part.jsonObject.getValue("rows").jsonArray
-                    field(name) { rows(columns(part.jsonObject), rows.asSequence().map { it.jsonArray }) }
+                    give(name, columns(part.jsonObject), rows.asSequence().map { it.jsonArray })
                 }
             }
         }
         is Answer.Batch -> {
             val bytes = StagedSets.read(staging, answer.reference)
-            reads(answer) {
-                BatchInputs.parts(
-                    bytes,
-                ) { head, rows -> field(BatchInputs.name(head)) { rows(columns(head), rows) } }
+            reads(answer, answer.typed) { give ->
+                BatchInputs.parts(bytes) { head, rows -> give(BatchInputs.name(head), columns(head), rows) }
             }
         }
     }
 
+    /** What was read, and apart from it the relations [typed] that an LLM answered. [parts] gives them all, each time. */
     private fun Text.reads(
         answer: Answer,
-        parts: Text.Fields.() -> Unit,
+        typed: Set<String>,
+        parts: ((String, List<String>, Sequence<List<JsonElement>>) -> Unit) -> Unit,
     ) = fields {
-        field("reads") { fields(parts) }
+        field("reads") {
+            fields {
+                parts { name, columns, rows ->
+                    // Whoever gives the rows reads on behind them.
+                    if (name in typed) rows.count() else field(name) { rows(columns, rows) }
+                }
+            }
+        }
+        if (typed.isNotEmpty()) {
+            field("answers") {
+                fields {
+                    parts { name, columns, rows ->
+                        if (name in typed) field(name) { fields { field("rows") { rows(columns, rows) } } } else rows.count()
+                    }
+                }
+            }
+        }
         after(answer)
     }
 

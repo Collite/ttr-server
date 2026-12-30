@@ -400,14 +400,15 @@ private const val SCHEMA =
 
 private fun question(
     sends: Int = 2,
-    shape: LlmShape = LlmShape(mapOf("remark_type" to setOf("hold", "release_now")), false, schema(SCHEMA)),
+    shape: LlmShape =
+        LlmShape(mapOf("remark_type" to LlmField.ClosedItem(setOf("hold", "release_now"))), false, schema(SCHEMA)),
 ) = LlmQuestion("order_remark_type", "typing-small", MARKED, shape, sends)
 
 private fun split() =
     question(
         shape =
             LlmShape(
-                mapOf("text" to null, "kind" to setOf("hold")),
+                mapOf("text" to LlmField.FreeText, "kind" to LlmField.ClosedItem(setOf("hold"))),
                 true,
                 schema("""{"type": "array", "items": {"type": "object"}}"""),
             ),

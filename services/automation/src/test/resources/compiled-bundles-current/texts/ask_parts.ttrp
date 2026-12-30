@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+// A step asks an LLM for as many answers as it finds; the steps after it read them as a set.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow ask_parts {
+    request: note_asked
+    result:  notes_seen
+
+    found := call split_remark(remark: request.note)
+    let parts := count(found)
+    let waits := exists(found, remark_type = "hold")
+    return { parts: parts, waits: waits }
+}

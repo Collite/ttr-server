@@ -16,6 +16,14 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
+  the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
+  with `approval: required` is not sent: the run ends there, and its result has the effect `needs_approval` with the operation and
+  the values. Both were refused with `501 workflow_not_supported` before. A client that reads `effects` has to know the new effect.
+- **`automation`: an LLM's answer can be a template with its parameters, in a step and in a recipe.** A call that answers from a
+  `def template_list` was refused with `501 workflow_not_supported` before. The model may answer `unknown`, and null for a parameter.
+- **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
+  `409 case_not_available` before.
 - **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
   only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
   SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in

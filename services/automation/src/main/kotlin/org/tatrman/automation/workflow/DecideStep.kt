@@ -46,7 +46,7 @@ class DecideStep(
             recipe.llmCalls.isNotEmpty() && !decisions.asksLlm ->
                 "the recipe $name asks an LLM, and no LLM gateway is set up"
             recipe.llmCalls.any { !it.readable } ->
-                "the recipe $name asks an LLM for an answer from a list of templates, and none can be read yet"
+                "the recipe $name asks an LLM for an answer of a form that is not known here"
             recipe.given.isNotEmpty() -> wholeSet(name)
             recipe.decision.ruleSets.isEmpty() ->
                 "the recipe $name decides by a switch of its own, and only a rule set can be performed yet"
