@@ -11,5 +11,5 @@ def recipe order_seen_before {
     routes: [first, follow],
     kinds: ["sql"],
     mode: "per-candidate",
-    fingerprints: { text: "sha256:4de88d8912cbfafd0f731cb5183472fc61b7a5f22abb9dbb68dbcc9deab7aecd", values: "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f", labels: "sha256:b51e74994f394c101ff2ca5c31545f4777bd54b75a64fd2073d3264de5071f34" }
+    fingerprints: { text: "sha256:003fd20aad9d197beae1a83c33d383f980081d670f93c5c50e56b619a603b94f", values: "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f", labels: "sha256:b51e74994f394c101ff2ca5c31545f4777bd54b75a64fd2073d3264de5071f34" }
 }

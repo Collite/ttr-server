@@ -2,14 +2,14 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
   },
   "name": "release_payment_block",
   "fingerprints": {
-    "text": "sha256:cc9a10dfaeac32c4bc401013b17e9f329a9f537bb171c1f68d494c6bd921a202",
+    "text": "sha256:706154c48706299da977f885771e43a097cacbae532ac397cc32ff7a3918904f",
     "values": "sha256:251d40f588dfd6d251b17efd63db474a701b3a46a2fb37317e081fdc5e5d13e5",
     "labels": "sha256:ff3e1365008a0dfc652a2fd33a28db4c1bcb2b519efa5f1b9f139b9c0b0b0843"
   },
@@ -17,7 +17,7 @@
     {
       "kind": "context",
       "name": "open_invoices",
-      "fingerprint": "sha256:9d4417cca570e2730b15e6368320b0ed03109e3abc95916513e90ea13f6e37ed"
+      "fingerprint": "sha256:7f75ba636b43f65dc5d1f3d0fd0945c7dbea4c42a39b282b33fcbf12df70ee2b"
     },
     {
       "kind": "rule_set",
@@ -32,7 +32,7 @@
     },
     {
       "path": "catalog/release_payment_block.ttrm",
-      "sha256": "sha256:044a754ba625aedf2503847e4803ba220453f419aa76907b921a869ea166df64"
+      "sha256": "sha256:b5fe85a3823b308fb08809c051b93bc3a8fb706e580b112247890d4636ca1837"
     },
     {
       "path": "catalog/release_payment_block_verdict.ttrm",
@@ -263,7 +263,7 @@
                 "candidate": "customer"
               }
             ],
-            "fingerprint": "sha256:9d4417cca570e2730b15e6368320b0ed03109e3abc95916513e90ea13f6e37ed"
+            "fingerprint": "sha256:7f75ba636b43f65dc5d1f3d0fd0945c7dbea4c42a39b282b33fcbf12df70ee2b"
           }
         }
       ],
@@ -346,7 +346,7 @@
       "er.entity.order_block"
     ],
     "fingerprints": {
-      "text": "sha256:cc9a10dfaeac32c4bc401013b17e9f329a9f537bb171c1f68d494c6bd921a202",
+      "text": "sha256:706154c48706299da977f885771e43a097cacbae532ac397cc32ff7a3918904f",
       "values": "sha256:251d40f588dfd6d251b17efd63db474a701b3a46a2fb37317e081fdc5e5d13e5",
       "labels": "sha256:ff3e1365008a0dfc652a2fd33a28db4c1bcb2b519efa5f1b9f139b9c0b0b0843"
     },
