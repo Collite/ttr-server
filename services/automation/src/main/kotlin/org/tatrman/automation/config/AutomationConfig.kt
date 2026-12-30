@@ -290,7 +290,7 @@ data class WorkflowConfig(
     val smallBytes: Long = 2L shl 20,
     /** What the parts of one decision may hold in the heap, in percent of the largest heap. More fails the step. */
     val maxHeldShare: Int = 55,
-    /** How many rounds one run may have, in all its loops together. */
+    /** The most rounds that a loop may bring its run to when it begins. */
     val maxRounds: Int = MAX_ROUNDS,
 ) {
     /** What the parts of one decision may hold, of a largest heap of [heap] bytes. */

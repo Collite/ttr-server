@@ -61,7 +61,7 @@ interface Performers {
         step: WorkflowStep,
     ): String?
 
-    /** How many rounds one run may have, in all its loops together. */
+    /** The most rounds that a loop may bring its run to when it begins. */
     val maxRounds: Int get() = WorkflowConfig.MAX_ROUNDS
 
     /** Calls a procedure that no model names, as [asked] of the raw route. */

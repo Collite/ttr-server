@@ -62,8 +62,9 @@ internal object Loops {
     }
 
     /**
-     * The one place that says whether a loop may begin: null when it may. A run has at most [most] rounds, in all its loops
-     * together. [before] are those of the others until now, also of this loop in other rounds of the one around it.
+     * The one place that says whether a loop may begin: null when it may. Its rows and the rounds that the run's other loops
+     * have begun until now, [before], are together at most [most]. Those that a loop around it has still ahead are not
+     * counted, so with a loop inside a loop a run can come to more. A loop without rows needs no round.
      */
     private fun refusal(
         over: String,
@@ -71,9 +72,10 @@ internal object Loops {
         before: Int,
         most: Int,
     ): String? {
-        if (rows.toLong() + before <= most) return null
-        val had = if (before == 0) "" else ", of which it has had $before"
-        return "$over has $rows rows, and a run may have $most rounds in its loops$had"
+        if (rows == 0 || rows.toLong() + before <= most) return null
+        if (before == 0) return "$over has $rows rows, and a run may have $most rounds in its loops"
+        return "$over has $rows rows; with the $before rounds that the run has had in its loops they are more " +
+            "than the $most it may have"
     }
 
     private class Size(
@@ -81,7 +83,10 @@ internal object Loops {
         val refusal: String?,
     )
 
-    /** The same each time it is asked in one loop: the rounds under the loop's own path are not counted. */
+    /**
+     * The same each time it is asked in one loop. One that has had a round is not asked for the bound again: the run may be
+     * in another process by then, with another setting.
+     */
     private fun size(
         c: Connection,
         run: UUID,
@@ -91,16 +96,16 @@ internal object Loops {
     ): Size {
         val over = loop.over.orEmpty()
         val set = RunValues.set(c, run, place, Reference(place.piece, over), over)
-        val before =
+        val (before, own) =
             c
                 .query(
-                    "SELECT count(*) FROM automation.effects " +
-                        "WHERE run_id = ? AND kind = '$ROUND' AND NOT starts_with(step_path, ?)",
-                    run,
+                    "SELECT count(*), count(*) FILTER (WHERE starts_with(step_path, ?)) FROM automation.effects " +
+                        "WHERE run_id = ? AND kind = '$ROUND'",
                     "${place.at(checkNotNull(loop.path))}[",
-                ) { it.getInt(1) }
+                    run,
+                ) { it.getInt(1) to it.getInt(2) }
                 .single()
-        return Size(set.rows, refusal(over, set.rows, before, most))
+        return Size(set.rows, if (own > 0) null else refusal(over, set.rows, before, most))
     }
 
     /**
@@ -145,6 +150,11 @@ internal object Loops {
                 return StepAnswer.Failed(checkNotNull(e.message), e.code)
             }
         val rounds = ended(c, run, place.at(checkNotNull(loop.path)))
+        if (rows > 0 && rounds.isEmpty()) {
+            // It was refused by a setting that is another one now.
+            val left = "more than the rounds that the run had left when the loop was to begin"
+            return StepAnswer.Failed("${loop.over} has $rows rows, $left", FailureCode.OWN)
+        }
         // Each round has written its end before the engine came here.
         check(rounds.size == rows && rounds.all { it.outcome != null }) {
             "the loop ${loop.name} has $rows rounds, and ${rounds.count { it.outcome != null }} have an end"

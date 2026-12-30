@@ -594,15 +594,19 @@ A `for each` carries out its steps once for each row of a set, one round after t
   store when the step reads it, so an item that cannot be read fails that step.
 - **What a round came to.** A step that fails, a `fail` and a failed `do` end their round, and the next one begins. In `rounds` of the
   result each has its loop as `step`, its number as `round`, its `item` and its `outcome`: `done`, `failed`, or `partial` when a candidate in it was
-  refused or a round of a loop inside it failed. A failed one also has `failedAt`, the path of what failed. `effects`, `decisions` and `refused` have the entries of all
+  refused or a round of a loop inside it failed. A failed one also has `failedAt`, the path of what failed; it is absent when the
+  deadline met the round while a step of it waited for an answer. `effects`, `decisions` and `refused` have the entries of all
   rounds.
 - **What the loop came to.** When some rounds failed, the run goes on and ends `partial`. **When every round failed, the loop fails, and the
   run ends there:** `failure` names the loop, how many rounds it had, and what failed in the first one. A set without rows gives no
   round, and the loop succeeds.
 - **What the caller sees of an item.** Only the columns that the steps of the loop name; `{}` when they name none, or when the item could not be
-  read. The whole row is in the protocol, in the entry of the round.
-- **How many rounds.** A run may have `engine.maxRounds` rounds in all its loops together, those in loops and in called workflows
-  included. A loop that would go beyond it fails before its first round, and the message has the numbers.
+  read. The whole row is in the protocol, in the entry that the round gets at its end. The round that
+  was under way when the run ended has none.
+- **How many rounds.** Before its first round a loop adds its rows to the rounds that the run has begun until then, in all its loops and in
+  the workflows it calls. When that is more than `engine.maxRounds`, the loop fails, and the message has the numbers. **With a loop inside a
+  loop a run can have more rounds than the setting,** for those that the outer one has still ahead are not counted. With a setting of 6, an
+  outer loop of 5 rows may begin, and in its first round one of 4 rows: together 9 rounds.
 - **The deadline, the cancel and the pause** end the run also from within a round. In its result the round that was under way is `failed`.
 
 ### Calls
@@ -1143,7 +1147,8 @@ check the same piece again without a database:
 - **A case holds what the piece decides.** So a run that failed has one only when the piece itself said so: by a `fail` of its text, because
   its candidates were refused, or because there was none. Every other failed run has none: one that was cancelled, ran out of its time or
   was ended by the pause, and one in which a step failed, be it by a database, the staging store, a lack of memory or an expression that
-  has no value. A decision whose key has no value reads nothing, so a run that ended there has none either.
+  has no value. So it is too for a run that came to its end and had a round that failed in such a way.
+  A decision whose key has no value reads nothing, so a run that ended there has none either.
 - **Who reads it.** Who may ask [why not](#why-not): a caller with a role in `ops.roles`, and of [a trial](#a-trial-on-a-preview) also its person, with
   their token. The client that made the request reads the result and not the case, which has rows as the deployment's identity read
   them. **It holds live data**: where it is kept, and who reads it there, is up to whoever keeps it.
@@ -1154,7 +1159,7 @@ check the same piece again without a database:
 |---|---|
 | `403 identity`, `404 request_unknown` | as for [why not](#why-not) |
 | `503 why_busy` | another case is made or another question answered at this moment, or the place of a large decision is taken; with `Retry-After` |
-| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or failed by something else than what the piece decides: a cancel, the end of its time, the pause or a step that failed; a step of it has no answer; a decision of it [asked an LLM](#what-an-llm-is-asked), whose answers a case does not have yet; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
+| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or failed by something else than what the piece decides: a cancel, the end of its time, the pause or a step that failed, also in a round of a loop; a step of it has no answer; a decision of it [asked an LLM](#what-an-llm-is-asked), whose answers a case does not have yet; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
 | `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not) |
 | `410 staging-released` | what a step read [is no longer there](#how-long-staged-rows-are-kept) |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer |
@@ -1434,7 +1439,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.deadlineThreads` / `deadlineEveryMs` | `2` / `500` | Threads beside the step threads that seal a run at its deadline (0 to 16), and how often each looks. With `0` a run whose deadline passes while every step thread is in a call is sealed late. |
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
-| `AUTOMATION_ENGINE_MAX_ROUNDS` (`engine.maxRounds`) | `1000` | How many rounds one run may have in all its [loops](#a-loop-over-a-set) together (1 to 10,000). A loop that would have more fails before its first round. |
+| `AUTOMATION_ENGINE_MAX_ROUNDS` (`engine.maxRounds`) | `1000` | The most rounds that a [loop](#a-loop-over-a-set) may bring its run to when it begins (1 to 10,000). One that would bring it to more fails before its first round. With a loop inside a loop a run can have more. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
 | `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
 | `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide`, or the sets that one expression reads, may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |

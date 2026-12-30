@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldEndWith
@@ -19,8 +21,12 @@ import kotlinx.serialization.json.put
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.api.RequestErrorCode
+import org.tatrman.automation.api.RequestRefused
+import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.readCommitted
@@ -48,6 +54,9 @@ import java.util.concurrent.atomic.AtomicInteger
 class ForEachSpec :
     StringSpec({
         lateinit var dir: Path
+
+        /** Where the sets of the replica that was served last are. */
+        lateinit var kept: StagingStore
         beforeEach {
             WorkflowRig.reset()
             dir = WorkflowBundles.compiledNow()
@@ -58,20 +67,24 @@ class ForEachSpec :
             door: Door,
             storeOf: (StagingStore) -> StagingStore = { it },
             maxRounds: Int = 1_000,
+            bound: ((closing: Boolean) -> Int)? = null,
             maxHeldBytes: Long = Long.MAX_VALUE,
             configured: (WorkflowConfig) -> WorkflowConfig = { it },
             block: (BundleReplica) -> Unit,
         ) {
             val staging = storeOf(LocalStagingStore(Files.createTempDirectory("for-each")))
+            kept = staging
             val performers =
-                ServicePerformers(
-                    QueryCall(door, setOf("hero/erp"), staging, 5_000),
-                    CallDefaults(),
-                    DecideStep(Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE), staging, Duration.ofSeconds(60)),
-                    ProcedureCall(door, mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main"))),
-                    maxRounds,
-                    maxHeldBytes,
-                )
+                { most: Int ->
+                    ServicePerformers(
+                        QueryCall(door, setOf("hero/erp"), staging, 5_000),
+                        CallDefaults(),
+                        DecideStep(Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE), staging, Duration.ofSeconds(60)),
+                        ProcedureCall(door, mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main"))),
+                        most,
+                        maxHeldBytes,
+                    )
+                }.let { of -> bound?.let { Bounded(of, it) } ?: of(maxRounds) }
             asCaller {
                 BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers, configured = configured).use {
                     it.refresh()
@@ -90,6 +103,24 @@ class ForEachSpec :
                     WorkflowRig.CALLER,
                     """{"workflow": "$workflow", "requestId": "one", "key": {"order": 3}$more}""",
                 ).id
+
+        /** Three blocks: of the first one line in two is too many, of the second its only one, and the third has none. */
+        fun stockNoteNone() =
+            RoundsDoor {
+                when {
+                    it.label == "blocks" -> listOf(listOf(1L, "stock"), listOf(2L, "note"), listOf(3L, "none"))
+                    it.label.endsWith("/lines") ->
+                        when (it.only()) {
+                            1L -> listOf(listOf(11L, 1L), listOf(12L, 20L))
+                            2L -> listOf(listOf(21L, 20L))
+                            else -> emptyList()
+                        }
+                    else -> listOf(listOf("of ${it.only()}", null))
+                }
+            }
+
+        fun BundleReplica.case(run: UUID): JsonObject =
+            json(checkNotNull(RunCases(rig.db, kept, 1_000_000, KeptRows { null }).of(run)))
 
         fun BundleReplica.paths(run: UUID) = rig.journal(run).map { it.substringBefore(' ') }
 
@@ -252,19 +283,7 @@ class ForEachSpec :
         }
 
         "a loop in a loop: each round reads the rows of both, and a round is as good as the rounds in it" {
-            val door =
-                RoundsDoor {
-                    when {
-                        it.label == "blocks" -> listOf(listOf(1L, "stock"), listOf(2L, "note"), listOf(3L, "none"))
-                        it.label.endsWith("/lines") ->
-                            when (it.only()) {
-                                1L -> listOf(listOf(11L, 1L), listOf(12L, 20L))
-                                2L -> listOf(listOf(21L, 20L))
-                                else -> emptyList()
-                            }
-                        else -> listOf(listOf("of ${it.only()}", null))
-                    }
-                }
+            val door = stockNoteNone()
             served(door) { b ->
                 val run = b.ask("lines_of_each")
                 val result = b.rig.sealed(run)
@@ -287,6 +306,99 @@ class ForEachSpec :
                 b.record(run, said).getValue("inputs") shouldBe json("""{"block": 11, "note": "stock"}""")
                 b.record(run, "for_each_1[1]").text("error") shouldBe
                     "the only round failed, at for_each_1[1]/per_line[0]/ttr_fail_1: too many are missing"
+            }
+        }
+
+        "a dry run whose rounds failed by the piece's own word is a golden case, with the answers of every round" {
+            served(stockNoteNone()) { b ->
+                val run = b.ask("lines_of_each", DRY)
+                val result = b.rig.sealed(run)
+                val case = b.case(run)
+                withClue("$case") {
+                    result.text("status") shouldBe "partial"
+                    case.getValue("result").jsonObject.let {
+                        it.getValue("rounds") shouldBe result.getValue("rounds")
+                        it.rounds() shouldHaveSize 6
+                    }
+                    case.getValue("responses").jsonObject.let {
+                        it.keys shouldBe
+                            setOf("blocks", "for_each_1[0]/per_line[0]/said/block") +
+                            (0..2).map { n -> "for_each_1[$n]/lines" }
+                        it.getValue("for_each_1[1]/lines") shouldBe
+                            json("""{"rows": [{"block_id": 21, "short_quantity": 20}]}""")
+                    }
+                }
+            }
+        }
+
+        "a dry run with a round that failed by something else has no golden case, though the run came to its end" {
+            val broken = { own: StagingStore ->
+                object : StagingStore by own {
+                    override fun get(path: String) =
+                        own.get(path).also { if ("/for_each_1[1]/lines." in path) it[it.size / 2]++ }
+                }
+            }
+
+            fun none(
+                at: String,
+                failed: String,
+                maxRounds: Int = 1_000,
+                storeOf: (StagingStore) -> StagingStore = { it },
+            ) {
+                WorkflowRig.reset()
+                served(stockNoteNone(), storeOf, maxRounds) { b ->
+                    val run = b.ask("lines_of_each", DRY)
+                    val result = b.rig.sealed(run)
+                    withClue("$result") {
+                        result.text("status") shouldBe "partial"
+                        shouldThrow<RequestRefused> { b.case(run) }.let {
+                            it.code shouldBe RequestErrorCode.CASE_NOT_AVAILABLE
+                            it.message shouldEndWith
+                                "the round $at failed at $failed, and that is not what the piece decides"
+                        }
+                    }
+                }
+            }
+            // The outer round failed because the only one in it did, and that one could not read its row.
+            none("for_each_1[1]/per_line[0]", "for_each_1[1]/per_line[0]/if_1", storeOf = broken)
+            // The bound of the service was met by the loop inside, which has no round.
+            none("for_each_1[1]", "for_each_1[1]/per_line", maxRounds = 3)
+        }
+
+        "a decision in a round is explained by the round's path, by a key and of all candidates" {
+            val door =
+                RoundsDoor(
+                    PartsDoor(
+                        BLOCKS to listOf(listOf(1L, 3L, "active")),
+                        LINES to listOf(listOf(1L, 5L, 1L), listOf(2L, 5L, 2L)),
+                        LIMITS to listOf(listOf(1L, 6L, 9L)),
+                    ),
+                ) { listOf(listOf(1L, "stock")) }
+            served(door) { b ->
+                val run = b.ask("judge_each")
+                val decisions =
+                    b.rig
+                        .sealed(run)
+                        .getValue("decisions")
+                        .jsonArray
+                val why =
+                    Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE).let {
+                        WhyNot(b.rig.db, b.bundles::bundle, it, Duration.ofSeconds(20), kept, KeptRows { null })
+                    }
+                val asked =
+                    mapOf(
+                        "per_block[0]/verdict" to """{"block_id": 1}""",
+                        "per_block[0]/lines/seen/verdicts" to """{"line_id": 1}""",
+                    )
+                decisions.map { it.jsonObject.text("step") } shouldContainExactly asked.keys.toList()
+                asked.forEach { (path, key) ->
+                    val told = checkNotNull(why.of(run, path, key))
+                    withClue("$told") {
+                        told.text("step") shouldBe path
+                        told.getValue("key") shouldBe json(key)
+                        told.getValue("decisions").jsonArray shouldHaveSize 1
+                    }
+                }
             }
         }
 
@@ -395,10 +507,67 @@ class ForEachSpec :
                         )
                 }
                 b.record(run, "for_each_1[1]/per_line").text("error") shouldBe
-                    "lines has 3 rows, and a run may have 6 rounds in its loops, of which it has had 4"
+                    "lines has 3 rows; with the 4 rounds that the run has had in its loops they are more than the 6 " +
+                    "it may have"
             }
             WorkflowRig.reset()
             served(door, maxRounds = 7) { it.rig.sealed(it.ask("lines_of_each")).text("status") shouldBe "done" }
+            // What the outer loop has still ahead is not counted, so there can be more. One without rows needs no round.
+            WorkflowRig.reset()
+            served(stockNoteNone(), maxRounds = 3) { b ->
+                b.rig.sealed(b.ask("lines_of_each")).rounds() shouldContainExactly
+                    listOf(
+                        "for_each_1 0 partial -",
+                        "for_each_1[0]/per_line 0 done -",
+                        "for_each_1[0]/per_line 1 failed for_each_1[0]/per_line[1]/ttr_fail_1",
+                        "for_each_1 1 failed for_each_1[1]/per_line",
+                        "for_each_1 2 done -",
+                    )
+            }
+        }
+
+        "a loop that has begun is not asked for the bound again, and one that was refused has failed under any other" {
+            fun ended(
+                began: AtomicInteger,
+                bound: (Boolean) -> Int,
+                check: BundleReplica.(UUID, JsonObject, Int) -> Unit,
+            ) {
+                WorkflowRig.reset()
+                val door =
+                    RoundsDoor {
+                        if (it.label.startsWith("per_block[1]/")) began.set(1)
+                        if (it.label == "blocks") {
+                            (1L..3L).map { n -> listOf(n, "stock") }
+                        } else {
+                            listOf(listOf("stock", null))
+                        }
+                    }
+                served(door, bound = bound) { b ->
+                    val run = b.ask("release_each")
+                    val result = b.rig.sealed(run)
+                    withClue("$result\n${b.rig.journal(run)}") { b.check(run, result, door.calls.sends.size) }
+                }
+            }
+            // As when another replica with another setting takes the run over: in the second round, and before the loop's end.
+            val second = AtomicInteger()
+            for (lowered in listOf<(Boolean) -> Int>({ if (second.get() == 1) 2 else 3 }, { if (it) 2 else 3 })) {
+                second.set(0)
+                ended(second, lowered) { _, result, sends ->
+                    result.rounds() shouldContainExactly (0..2).map { "per_block $it done -" }
+                    result.text("status") to sends shouldBe ("done" to 3)
+                }
+            }
+            ended(second, { if (it) 3 else 2 }) { run, result, sends ->
+                result.failure() shouldBe
+                    Triple(
+                        "per_block",
+                        "step",
+                        "blocks has 3 rows, more than the rounds that the run had left when the loop was to begin",
+                    )
+                sends shouldBe 0
+                // At its first try.
+                rig.journal(run).single { it.startsWith("per_block ") } shouldEndWith " 1"
+            }
         }
 
         "a loop whose rounds name nothing of their row says so in the result, and the record has the whole row" {
@@ -435,21 +604,35 @@ class ForEachSpec :
 
         "rounds without a step run in one job, which stays ours for longer than a lock lasts" {
             val door = RoundsDoor { (1L..1_000L).map { listOf(it, "stock") } }
+            lateinit var replica: BundleReplica
+            val left = CopyOnWriteArrayList<Double>()
             // Each reading of the row takes a while, so that all of them take longer than the lock.
             val slow = { own: StagingStore ->
                 object : StagingStore by own {
-                    override fun get(path: String) = own.get(path).also { Thread.sleep(3) }
+                    override fun get(path: String): ByteArray {
+                        left +=
+                            replica.rig.rows(
+                                "SELECT extract(epoch FROM lock_exp_time_ - now()) FROM engine.act_ru_job " +
+                                    "WHERE lock_owner_ IS NOT NULL",
+                            ) { it.getDouble(1) }
+                        Thread.sleep(3)
+                        return own.get(path)
+                    }
                 }
             }
             val short = { c: WorkflowConfig ->
                 c.copy(lockTime = Duration.ofSeconds(2), lockRenew = Duration.ofMillis(500))
             }
             served(door, storeOf = slow, configured = short) { b ->
+                replica = b
                 val run = b.ask("nothing_each")
+                val asked = System.nanoTime()
                 val result = b.rig.sealed(run, Duration.ofMinutes(2))
                 result.text("status") shouldBe "done"
                 result.rounds() shouldHaveSize 1_000
-                // One entry of the protocol for each round: the job was not begun a second time.
+                Duration.ofNanos(System.nanoTime() - asked) shouldBeGreaterThan Duration.ofSeconds(4)
+                // It was never up. Another replica would have taken the job then, though nothing would be written twice.
+                left.min() shouldBeGreaterThan 0.0
                 b.rig.protocol(run).count { it.text("kind") == "round" } shouldBe 1_000
                 b.rig.engineIsEmpty()
             }
@@ -574,6 +757,20 @@ internal fun asCaller(block: () -> Unit) {
     }
 }
 
+/** With a bound of rounds that may be another one each time it is asked, and another one at the end of a loop. */
+private class Bounded(
+    private val most: (Int) -> Performers,
+    private val bound: (closing: Boolean) -> Int,
+) : Performers by most(1_000) {
+    override fun within(bundle: Bundle): Performers =
+        object : Performers by most(1_000).within(bundle) {
+            override val maxRounds get() = bound(false)
+
+            override fun of(kind: String) =
+                most(if (kind == WorkflowStep.FOR_EACH) bound(true) else 1_000).within(bundle).of(kind)
+        }
+}
+
 /** The one value that a query is asked with. */
 private fun DoorQuery.only(): Any? = bindings.values.single().value
 
@@ -615,6 +812,7 @@ internal class RoundsDoor(
     }
 }
 
+private const val DRY = """, "dryRun": true"""
 private val BLOCKS = listOf("block_id", "order_number", "state")
 private val STOCK_BLOCKS = listOf("block_id", "order_number", "state", "substitute_agreed")
 private val MISSING = listOf("block_id", "line_id", "short_quantity")
