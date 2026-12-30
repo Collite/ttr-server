@@ -812,7 +812,7 @@ workflow or a recipe that asks an LLM is refused when it is asked for.
 - **A template with its parameters.** A field of a `def template_list` is asked for as one of the templates, each with its parameters. The
   service adds two things to the compiler's form: the template `unknown`, for a text that asks for none of them, and null for a
   parameter that the text does not give. **The prompt has to say both, and how a date is written** (`2026-12-30`), for the form that is
-  sent has no `format`. A template that is not in the list is `unknown`; one without just its own parameters, or with a value of
+  sent has no `format`. A template that is not in the list is `unknown`; one with other parameters than its own, or with a value of
   another type, does not fit. In a recipe the rules read the name of the template, or `unknown`, and the parameters are in the protocol alone.
 - **When it is asked again.** After an answer that does not fit, past the gateway's cache; after `429`, not before the time that the
   gateway names; and after `5xx` or no answer. `retry` of the call counts every send, or `calls.defaultRetry` where it says nothing, and its
@@ -879,7 +879,9 @@ what fits, when it is asked again and what is kept are as [for a recipe](#what-a
   filled with. An `if` that compares this text with the name of a template is never true: a rule set can tell the templates apart, in a recipe.
 - **A text that is missing or blank** is not sent: a field of a closed list or of a template list is `unknown`, a free text is the text as it was read.
 - **How often and how long.** The operation or the step may say `retry` and `timeout`, and so may the `def llm_call`. The smaller holds.
-- **In the protocol** the step has its `inputs` and `llmCalls`. The result has nothing of the question or the answer but what the workflow returns.
+- **In the protocol** the step has its `inputs` and `llmCalls`, both whole: `staging.maxOutputBytes` bounds a decision's record, not this
+  one. The result has nothing of the question. Of the answer it has what the
+  workflow returns, and the values of a [write that a person has to approve](#a-write-that-a-person-has-to-approve).
 
 ### The verdict table
 
