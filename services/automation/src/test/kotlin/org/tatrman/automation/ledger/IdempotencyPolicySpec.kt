@@ -2,8 +2,6 @@
 package org.tatrman.automation.ledger
 
 import io.kotest.core.spec.style.StringSpec
-import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
-import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import java.time.Duration
 import java.time.Instant
@@ -64,17 +62,6 @@ class IdempotencyPolicySpec :
             val aYearLater = started + Duration.ofDays(365)
             IdempotencyPolicy.decide(holder(RunStatus.WAITING), aYearLater) shouldBe
                 ClaimDecision.Wait(id, RunStatus.WAITING, false)
-        }
-
-        "a waiting run leaves only by its last answer or due — closed or failed, never abandoned" {
-            RunStatus.WAITING.next shouldContainExactlyInAnyOrder setOf(RunStatus.CLOSED, RunStatus.FAILED)
-        }
-
-        "terminal statuses go nowhere; a status never moves to itself" {
-            for (status in RunStatus.entries) {
-                if (status.terminal) status.next shouldBe emptySet()
-                status.next shouldNotContain status
-            }
         }
 
         "the wire names are the contract's and round-trip" {

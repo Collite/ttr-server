@@ -324,15 +324,6 @@ class Bundles(
         return entry.bundle
     }
 
-    fun previewAccess(
-        id: String,
-        caller: Caller,
-    ): PreviewAccess {
-        val entry = candidate(id, caller)
-        authorizeAccess(id, entry)
-        return PreviewAccess(entry.bundle, entry.proof) { confirmAccess(id, entry) }
-    }
-
     /** The preview of [branch] as it is now, for the person it is of; null for everybody else, and when there is none. */
     fun previewAt(
         branch: String,

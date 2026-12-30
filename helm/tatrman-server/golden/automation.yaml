@@ -732,8 +732,6 @@ spec:
                 secretKeyRef:
                   name: automation-bundle
                   key: token
-            - name: AUTOMATION_ENGINE_CLIENT_ID
-              value: "process-engine"
             - name: AUTOMATION_REPLICAS
               value: "1"
             - name: HOSTNAME

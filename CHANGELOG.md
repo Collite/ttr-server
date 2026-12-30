@@ -16,6 +16,13 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the code that opened, evaluated and closed a recipe run is gone.** The calls that reached it have answered `404` since
+  0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
+  itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log
+  line `automation: obligation placement unavailable in pinned world …` is gone.
+  Three settings that only such runs read are gone too: `budgets.detailLimit`, `worldZones` (`AUTOMATION_WORLD_ZONES`) and
+  `engine.clientId` (`AUTOMATION_ENGINE_CLIENT_ID`, in the chart's values as well). A deployment that still sets them starts as before,
+  and they have no effect. No table changes.
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every

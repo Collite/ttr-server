@@ -9,14 +9,10 @@ import kotlinx.serialization.json.put
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.MutableClock
-import org.tatrman.automation.apply.PreviewPlan
-import org.tatrman.automation.runner.EvaluationResult
-import org.tatrman.automation.runner.VerdictSummary
 import java.sql.Connection
 import java.sql.SQLException
 import java.time.Duration
 import java.time.Instant
-import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -34,25 +30,6 @@ class TerminalCommitSpec :
             LedgerTestDb.reset()
             endings.clear()
             clock.now = startedAt
-        }
-
-        "a deferred constraint can reject a recipe close after DML without producing an observation" {
-            val id = ledger.evaluatedDryRun()
-            val before = ledger.readProtocol(id, "owner")
-            clock.now = startedAt.plusMillis(1250)
-            rejectedCommit({ ledger.closePreview(id, "owner") }) {
-                ledger.readRunProgress(id, "owner").let {
-                    it.status shouldBe "evaluated"
-                    it.endedAt shouldBe null
-                }
-                ledger.readProtocol(id, "owner") shouldBe before
-                endings.size shouldBe 0
-            }
-            ledger.closePreview(id, "owner").status shouldBe "closed"
-            endings.toList() shouldBe
-                listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.CLOSED, startedAt, clock.now))
-            ledger.closePreview(id, "owner").status shouldBe "closed"
-            endings.size shouldBe 1
         }
 
         "a deferred constraint rolls back ad hoc completion and an eligible retry observes the durable seal once" {
@@ -84,37 +61,26 @@ class TerminalCommitSpec :
         }
 
         "the observation uses the stored end timestamp at a database precision boundary" {
-            val id = ledger.evaluatedDryRun()
+            val id = ledger.claimRun(RunOpen("statement", kind = RUN_KIND_QUERY, callerSubject = "owner")).runId
             clock.now = startedAt.plusNanos(999_999)
-            ledger.closePreview(id, "owner")
+            ledger.finishAdHocRun(id, emptyList())
             val persisted = Instant.parse(ledger.readRunProgress(id, "owner").endedAt!!)
             endings.single().endedAt shouldBe persisted
         }
 
-        "an observer failure after commit leaves the close result and replay intact" {
-            val id = ledger.evaluatedDryRun()
+        "an observer failure after commit leaves the run closed" {
+            val id = ledger.claimRun(RunOpen("statement", kind = RUN_KIND_QUERY, callerSubject = "owner")).runId
             val seen = mutableListOf<String>()
             val throwing =
                 Ledger(Duration.ofMinutes(30), clock, terminalRun = {
                     seen += ledger.readRunProgress(id, "owner").status
                     error("injected observation failure")
                 })
-            val result = throwing.closePreview(id, "owner")
-            result.status shouldBe "closed"
-            throwing.closePreview(id, "owner") shouldBe result
+            throwing.finishAdHocRun(id, emptyList())
+            runStatus(id) shouldBe RunStatus.CLOSED
             seen shouldBe listOf("closed")
         }
     })
-
-private fun Ledger.evaluatedDryRun(): UUID {
-    val id = claimRun(RunOpen("release_order", callerSubject = "owner", dryRun = true)).runId
-    completeEvaluation(
-        id,
-        EvaluationResult(VerdictSummary(emptyMap(), 0), emptyList()),
-        PreviewPlan(UUID.randomUUID().toString(), id.toString(), emptyList(), emptyList()),
-    )
-    return id
-}
 
 /** At the deferred check the DML has run, but the row and its protocol remain invisible to another connection. */
 private fun rejectedCommit(

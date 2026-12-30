@@ -17,7 +17,6 @@ import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
-import org.tatrman.automation.apply.*
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.ledger.*
 import org.tatrman.automation.protocol.ProtocolDocument
@@ -26,8 +25,11 @@ import java.net.URI
 import java.nio.file.Files
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
+import org.tatrman.automation.writer.ApplyRow
 
 /** The real production module, migrations, auth and ledger; no test-only routing or runtime assembly. */
 class ApplicationReadersSpec :
@@ -108,23 +110,15 @@ class ApplicationReadersSpec :
         fun completed(): UUID {
             val id = open()
             val key = buildJsonObject { put("order_number", 9007199254740993L) }
-            val preview =
-                PreviewPlan(
-                    UUID.randomUUID().toString(),
-                    id.toString(),
-                    listOf(
-                        ApplyRow(
-                            1,
-                            "er.entity.release_order_verdict",
-                            "insert",
-                            key,
-                            row = JsonObject(key + ("amount" to Json.parseToJsonElement("4.560000000000000001"))),
-                        ),
-                    ),
-                    emptyList(),
-                )
-            ledger.completeEvaluation(id, EvaluationResult(VerdictSummary(emptyMap(), 0), emptyList()), preview)
-            ledger.closePreview(id, "sub-maya")
+            val row = JsonObject(key + ("amount" to Json.parseToJsonElement("4.560000000000000001")))
+            val now = clock.instant()
+            OldRuns.evaluated(
+                id,
+                EvaluationResult(VerdictSummary(emptyMap(), 0), emptyList()),
+                now,
+                OldBatch(listOf(ApplyRow(1, "er.entity.release_order_verdict", "insert", key, row = row))),
+            )
+            OldRuns.close(id, "preview", now)
             return id
         }
 
@@ -158,6 +152,183 @@ class ApplicationReadersSpec :
                     row.row!!["amount"]!!.jsonPrimitive.content shouldBe "4.560000000000000001"
                     client.get("/automation/") { bearerAuth(token) }.status shouldBe HttpStatusCode.OK
                     client.get("/ready").status shouldBe HttpStatusCode.OK
+                }
+            }
+        }
+
+        "the status, the batch and the route rows of an old run are answered word for word" {
+            val started = Instant.now().truncatedTo(ChronoUnit.DAYS)
+            val at = started.plusSeconds(90)
+            val first = buildJsonObject { put("order_number", "4711") }
+            val second = buildJsonObject { put("order_number", "4713") }
+            val run =
+                Ledger(Duration.ofMinutes(30), Clock.fixed(started, ZoneOffset.UTC))
+                    .claimRun(
+                        RunOpen(
+                            "release_order",
+                            program = "morning_release",
+                            deployment = "native",
+                            bundle = "original-bundle",
+                            fpText = "text",
+                            fpValues = "values",
+                            fpProgram = "program",
+                            fpDeployment = "deployment",
+                            modelFp = "model",
+                            asOf = started,
+                            author = "po",
+                            runAs = "automation_decider",
+                            caller = "maya",
+                            callerSubject = "sub-maya",
+                            openingProtocol = buildJsonObject { put("event", "opened") },
+                        ),
+                    ).runId
+            val batch =
+                OldBatch(
+                    listOf(
+                        ApplyRow(
+                            1,
+                            "er.entity.release_order_verdict",
+                            "insert",
+                            first,
+                            row = JsonObject(first + ("amount" to Json.parseToJsonElement("4.560000000000000001"))),
+                        ),
+                        ApplyRow(
+                            2,
+                            "er.entity.order",
+                            "transition",
+                            first,
+                            attribute = "state",
+                            from = listOf("placed", "held"),
+                            to = JsonPrimitive("released"),
+                            history = true,
+                        ),
+                        ApplyRow(
+                            3,
+                            "er.entity.order",
+                            "update",
+                            second,
+                            set = buildJsonObject { put("held_for", "Sales") },
+                            group = second,
+                        ),
+                    ),
+                    listOf(
+                        DryRunAction(
+                            first,
+                            "release",
+                            "release",
+                            "transition",
+                            buildJsonObject { put("order", "4711") },
+                            listOf(2),
+                            "would release order 4711",
+                            dryRun = false,
+                        ),
+                        DryRunAction(
+                            second,
+                            "hold",
+                            "hold",
+                            "transition",
+                            buildJsonObject { put("department", "Sales") },
+                            listOf(3),
+                            dryRun = false,
+                        ),
+                    ),
+                )
+            OldRuns.evaluated(
+                run,
+                EvaluationResult(
+                    VerdictSummary(
+                        linkedMapOf(
+                            "release" to RouteSummary(1, "arrow:release", mapOf("lines" to "arrow:lines")),
+                            "hold" to RouteSummary(2, "arrow:hold"),
+                        ),
+                        1,
+                    ),
+                    listOf(GuardResult("restricted-view", "orders", "passed")),
+                    "exclusive",
+                    listOf(EvaluationWarning("route_padded", "hold", 2)),
+                ),
+                at,
+                batch,
+                mapOf(
+                    "release" to listOf(JsonObject(first + ("verdict_reason" to JsonNull))),
+                    "hold" to
+                        listOf(second, first).map { JsonObject(it + ("verdict_reason" to JsonPrimitive("price"))) },
+                ),
+            )
+            OldRuns.outcome(batch.id, 1, "applied")
+            OldRuns.outcome(
+                batch.id,
+                2,
+                "applied",
+                evidence =
+                    mapOf(
+                        "prior" to buildJsonObject { put("state", "placed") },
+                        "history_outcome" to JsonPrimitive("applied"),
+                        "history_at" to JsonPrimitive("$at"),
+                        "automation:request" to JsonPrimitive("request-1"),
+                    ),
+            )
+            val decided = """{"at":"$at","by":"olga","decision":"reject"}"""
+            OldRuns.outcome(
+                batch.id,
+                3,
+                "skipped",
+                "rejected",
+                mapOf("decided" to Json.parseToJsonElement(decided)),
+            )
+            OldRuns.close(run, "committed", at)
+
+            val key1 = """{"order_number":"4711"}"""
+            val key2 = """{"order_number":"4713"}"""
+            val status =
+                """
+                {"runId":"RUN","status":"closed",
+                "verdict":{"routes":{"hold":{"rowCount":2,"ref":"arrow:hold","detail":{}},
+                "release":{"rowCount":1,"ref":"arrow:release","detail":{"lines":"arrow:lines"}}},"none":1},
+                "guards":[{"code":"restricted-view","island":"orders","status":"passed"}],"mode":"exclusive",
+                "protocolRef":"/automation/runs/RUN/protocol","recipe":"release_order","program":"morning_release",
+                "deployment":"native","runAs":"automation_decider","author":"po","asOf":"$started",
+                "bundle":"original-bundle","fingerprints":{"text":"text","values":"values","program":"program",
+                "deployment":"deployment","model":"model"},"dryRun":false,"replayOf":null,"startedAt":"$started",
+                "endedAt":"$at","error":null,"batch":{"id":"BATCH","state":"committed","rows":3,"held":0},
+                "actions":[{"key":$key1,"route":"release","action":"release","sink":"transition",
+                "arguments":{"order":"4711"},"batchRows":[2],"would":"would release order 4711","event":"preview",
+                "dryRun":false,"decided":null},
+                {"key":$key2,"route":"hold","action":"hold","sink":"transition","arguments":{"department":"Sales"},
+                "batchRows":[3],"would":null,"event":"preview","dryRun":false,"decided":$decided}],
+                "warnings":[{"code":"route_padded","port":"hold","rows":2}],"kind":"recipe","answer":null,
+                "routeHistory":"available"}
+                """
+            val rows =
+                """
+                {"batch":"BATCH","run":"RUN","rows":[
+                {"seq":1,"entity":"er.entity.release_order_verdict","op":"insert","key":$key1,
+                "row":{"amount":4.560000000000000001,"order_number":"4711"},"set":null,"attribute":null,"from":[],
+                "to":null,"history":null,"group":null},
+                {"seq":2,"entity":"er.entity.order","op":"transition","key":$key1,"row":null,"set":null,
+                "attribute":"state","from":["placed","held"],"to":"released","history":true,"group":null},
+                {"seq":3,"entity":"er.entity.order","op":"update","key":$key2,"row":null,"set":{"held_for":"Sales"},
+                "attribute":null,"from":[],"to":null,"history":null,"group":$key2}],
+                "mode":"auto","statuses":[
+                {"seq":1,"status":"applied","error":null,"prior":null,"history":null,"historyAt":null,"decided":null},
+                {"seq":2,"status":"applied","error":null,"prior":{"state":"placed"},"history":"applied",
+                "historyAt":"$at","decided":null},
+                {"seq":3,"status":"skipped","error":"rejected","prior":null,"history":null,"historyAt":null,
+                "decided":$decided}]}
+                """
+            val page =
+                """
+                {"rows":[{"order_number":"4713","verdict_reason":"price","detail":{}}],
+                "rowCount":2,"ref":"/automation/runs/RUN/routes/hold","truncated":true}
+                """
+            api { _ ->
+                for ((path, wanted) in listOf("" to status, "/batch" to rows, "/routes/hold?limit=1" to page)) {
+                    val response = client.get("/automation/runs/$run$path") { bearerAuth(token) }
+                    response.status shouldBe HttpStatusCode.OK
+                    // Without the layout only: the order of the fields and the digits of a number stay.
+                    val answer = Json.parseToJsonElement(response.bodyAsText()).toString()
+                    answer.replace("$run", "RUN").replace("${batch.id}", "BATCH") shouldBe
+                        wanted.lines().joinToString("") { it.trim() }
                 }
             }
         }
@@ -273,7 +444,7 @@ class ApplicationReadersSpec :
                         HttpStatusCode.Conflict
                 }
             }
-            ledger.findRun(id)!!.status shouldBe RunStatus.OPEN
+            runStatus(id) shouldBe RunStatus.OPEN
             transaction {
                 RunProtocol.selectAll().count() shouldBe 1L
                 RunEvaluations.selectAll().count() shouldBe 0L
