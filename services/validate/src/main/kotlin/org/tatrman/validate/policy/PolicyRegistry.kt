@@ -54,7 +54,7 @@ class PolicyRegistry(
 
     /**
      * The rules that may cover a relation without doing so by its name, with those that have a schema: its name is
-     * covered in another one, or the model binds its schema to the rule's.
+     * covered in another one, or its schema leads to the rule's in the database.
      */
     fun rulesWithNamesakes(names: ModelNames): Map<Policy, List<QualifiedName>> =
         policies
@@ -62,10 +62,20 @@ class PolicyRegistry(
                 names.all.filter { !it.isPlaced() && undecided(policy.tableMatch, it, names) }
             }.filterValues { it.isNotEmpty() }
 
+    /** The rules on a schema of which the model does not say what it is in the database, though it does of others. */
+    fun rulesOnUnboundSchema(names: ModelNames): List<Policy> =
+        policies.filter { policy ->
+            (policy.tableMatch as? TableMatcher.Namespace)?.let {
+                it.schemaCode == SchemaCode.DB && names.leavesOpen(it.namespace)
+            } == true
+        }
+
     /**
-     * Which schema a relation is read in is open in two cases: the model gives it none, or it has a namesake in
+     * A rule on a schema may cover a relation of another one that leads to the same schema of the database. Beside
+     * that, which schema a relation is read in is open in two cases: the model gives it none, or it has a namesake in
      * another one. An `exact` rule is compared by its own name, whether or not the model has its table. Neither case is
-     * open for a rule on a schema in which no connection opens; there the one way in is a name that the model binds to it.
+     * open for a rule on a schema in which no connection opens. A relation without a schema gets into that one only by
+     * a namesake in another schema that leads there, for a connection may open in the namesake's.
      */
     private fun undecided(
         matcher: TableMatcher,
@@ -79,18 +89,18 @@ class PolicyRegistry(
                 is TableMatcher.Exact ->
                     matcher.qname.schemaCode == SchemaCode.DB &&
                         matcher.qname.name.equals(relation.name, ignoreCase = true)
-                is TableMatcher.Namespace ->
+                is TableMatcher.Namespace -> {
+                    fun leads(name: QualifiedName) = names.leadInto(matcher.namespace, name) != null
                     matcher.schemaCode == SchemaCode.DB &&
-                        if (matcher.onlyByName) {
-                            names.boundTo(relation, matcher.namespace) ||
-                                // The connection may open in the schema of a namesake, and then reads that one.
-                                (
-                                    relation.isPlaced() &&
-                                        names.namesakes(relation).any { names.boundTo(it, matcher.namespace) }
-                                )
-                        } else {
-                            relation.isPlaced() || names.namesakes(relation).any { matches(matcher, it) }
-                        }
+                        (
+                            leads(relation) ||
+                                if (matcher.onlyByName) {
+                                    relation.isPlaced() && names.namesakes(relation).any(::leads)
+                                } else {
+                                    relation.isPlaced() || names.namesakes(relation).any { matches(matcher, it) }
+                                }
+                        )
+                }
             }
 
     /** The rules that match none of [relations]. */

@@ -257,7 +257,7 @@ class OnlyByNameSpec :
             }
         }
 
-        "without the word such a table is refused only when it has a namesake, as before" {
+        "without the word such a table is refused as well, with a namesake or without" {
             val of =
                 model(
                     bound(runs),
@@ -265,7 +265,7 @@ class OnlyByNameSpec :
                     bound(table("ops", "tasks"), "automation"),
                 )
             service(rules(closed(plain)), of).refuses(table("ops", "runs"), UNDECIDED)
-            service(rules(closed(plain)), of).lets(table("ops", "tasks"))
+            service(rules(closed(plain)), of).refuses(table("ops", "tasks"), UNDECIDED)
         }
 
         "a table that two packages declare is refused when one of them binds it to the schema" {
@@ -318,7 +318,7 @@ class OnlyByNameSpec :
             val ops = table("ops", "tasks")
             val of = model(bound(runs), bound(archived), bound(ops, "Automation"), unbound("note"))
             registry(rules(closed(plain))).rulesWithNamesakes(ModelNames.of(of)).values.toList() shouldContainExactly
-                listOf(listOf(archived))
+                listOf(listOf(archived, ops))
             registry(rules(closed(word))).rulesWithNamesakes(ModelNames.of(of)).values.toList() shouldContainExactly
                 listOf(listOf(ops))
             registry(rules(closed(word))).rulesWithNamesakes(ModelNames.of(snapshot)).shouldBeEmpty()

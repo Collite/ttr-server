@@ -58,6 +58,9 @@ a relation that it cannot place in the model when a rule is loaded. The plan it 
   other with `relation_undecided`, because the relation's schema is decided later. An exempt role uses both. This holds
   also for a table that has the name of a relation without a schema. Not covered is a table that only the database has,
   unless an `exact` rule names it.
+- **A rule on a schema also takes into account which schema of the database the model binds**
+  (`db-schema` under `[schemas.<name>]` in `modeler.toml`). See
+  [The schema of a rule in the database](#the-schema-of-a-rule-in-the-database).
 - **`only-by-name = true` in the `match` of a rule on a schema** is the estate's word that none of its connections opens in
   that schema, by its `default-schema` or by the `search_path` of its login. Then the two cases above go on under this rule:
   the relation without a schema, and the same name in another schema. The tables of the schema itself stay covered.
@@ -65,19 +68,40 @@ a relation that it cannot place in the model when a rule is loaded. The plan it 
 - **A view is a relation of its own.** A rule on a table does not cover the views over it: the author of a rule that
   closes a table names its views too.
 - **A rule on an entity does not cover its table.** A rule that closes the data names the table.
-- **At each new model the log names a rule that fits no relation of it,** and a rule that covers a name which a relation
-  in another schema has too.
+- **At each new model the log names a rule that fits no relation of it,** a rule that covers a name which a relation in
+  another schema has too, a relation of another schema that leads to the schema of a rule, and a rule on a schema that is
+  not bound while others are.
 
 After a change of the model a plan can be refused with `unknown_table` until `translate` has read the new model, ten
-minutes at most by default.
+minutes at most by default. The other way round, a relation that a change leads away from a rule's schema can still be read
+there for that time. Restart `translate` once `metadata` has the new model to end that time.
 
 | Code | Meaning |
 |---|---|
 | `unknown_table` | a rule on tables is loaded, and the name is not that of exactly one relation of the model. Without such a rule it is a warning, and the plan goes on |
-| `relation_undecided` | the caller is under a rule that may cover the relation or not: the model gives it no schema, or has its name in another schema too. Under a rule with `only-by-name`: the model binds its schema to the rule's. It is no missing right on the relation |
+| `relation_undecided` | the caller is under a rule that may cover the relation or not: the model gives it no schema, has its name in another schema too, or leads its schema to the rule's in the database. It is no missing right on the relation |
 
 Where a rule on tables is loaded and metadata does not give the model, the call fails with gRPC `UNAVAILABLE`, as it does
 without the model's version. That says nothing about the caller's rights.
+
+### The schema of a rule in the database
+
+A rule names a schema of the model. In the database that is the rule's own name, and every schema that the model binds a
+table of the rule's schema to. **A relation of another schema that leads to one of these is refused** to a caller under the
+rule, with `relation_undecided`, read and written, whether or not the rule's schema has a table of that name. An exempt role
+uses it.
+
+- **What a relation leads to:** the schema that its own is bound to; without a binding, the one of its schema's name.
+  Of two schemas whose names differ in letter case alone, the binding of one counts for both.
+- **A view counts by the name of its schema,** also where that is bound: the model does not say more of a view.
+- **Letter case does not count, and the database is not compared:** a table in a schema of the same name in another database
+  is refused too.
+- **The rule's predicate is not put on the other table,** and an `exact` rule goes by the name of its table, as before.
+- **Bind the schema of a rule where the model binds others.** Without that `validate` does not know where the rule's tables
+  are, and sees a table that another schema leads there only when that schema of the database has the rule's name. The log names
+  such a rule at each new model.
+- **On PostgreSQL bind every schema of the model:** a table whose schema is not bound is read where the connection opens, and
+  `validate` does not know where that is.
 
 ### A schema in which no connection opens
 
@@ -87,17 +111,13 @@ match { type = "namespace", schema = "db", namespace = "jobs", only-by-name = tr
 
 Nothing checks the word against the connections: `validate` does not know them. **Before you set it, look at every connection
 of the estate,** at its `default-schema` and at the `search_path` of its login. PostgreSQL's default is `"$user", public`, so a
-login that has the schema's name opens in it. Where a connection opens in the schema, a relation without a schema is read
-there, and the rule does not stop it.
+login that has the schema's name opens in it. Where the model binds the rule's schema to another name, the word is about both:
+no `default-schema` may be the model's name or the database's, and no `search_path` may hold the database's. Where a connection
+opens in the schema, a relation without a schema is read there, and the rule does not stop it.
 
 - **Not for a schema of the estate's own data.** A connection opens there, today or with the next one that is added.
-- **No other schema of the model may be bound to it** (`db-schema` under `[schemas.<name>]` in `modeler.toml`). `validate` looks
-  at that itself, with each new model: a caller under the rule is refused such a table with `relation_undecided`, read and
-  written, and the log names it. A relation without a schema that has the name of such a table is refused as well, for the
-  connection may open in the schema of that table. Letter case does not count. The database is not compared, so a table in a
-  schema of the same name in another database is refused too.
-- **The rule's own schema must have the same name in the model and in the database:** the model binds it to no other one.
-  `validate` makes this comparison with the name that stands in the rule.
+- **A relation that leads there from another schema of the model stays refused,** as [without the word](#the-schema-of-a-rule-in-the-database).
+  So does a relation without a schema that has the name of such a one, for the connection may open in the schema of that one.
 - **It holds for its own rule.** Another rule on the same schema without the word refuses as before, and so does an `exact` rule
   on the same name.
 - **It stands on `type = "namespace"` with `schema = "db"` alone,** as `true` or `false` without quotes. Anywhere else, or with
