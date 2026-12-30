@@ -21,7 +21,7 @@ outside this repo could notice is in.
   the step each is in, and `GET /automation/instances/{runId}` answers one with its steps. They are for a role in `ops.roles`; a person
   also sees the graph of their own preview. A migration builds two indexes on the table of runs.
 - **`automation`: when a client asks for a person, the person's role counts.** With the header `X-Ttr-On-Behalf-Of` the pause, a run's protocol,
-  `why`, a golden case, the ops artefacts and `POST /automation/refresh` ask the role of that person, and no longer the client's. A client that
+  `why`, a golden case, the ops artefacts, the approvals of a development service and `POST /automation/refresh` ask the role of that person, and no longer the client's. A client that
   sends the header and may not ask for a person is refused, `403 impersonation_not_allowed` or `client_unknown`. Without the header nothing
   changes. **Before the update:** a client that sends the header on these routes and relies on its own role needs
   the role for the person, or leaves the header out.

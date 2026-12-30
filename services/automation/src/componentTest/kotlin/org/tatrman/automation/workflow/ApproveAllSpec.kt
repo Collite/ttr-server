@@ -118,7 +118,7 @@ class ApproveAllSpec :
                         routing {
                             authenticate(AUTOMATION_AUTH) {
                                 descriptorRoutes(sources)
-                                devRoutes(true, approver) { r.bundles.served }
+                                devRoutes(true, ownRoles(verifier), approver) { r.bundles.served }
                                 requestRoutes(r.rig.runs) { false }
                             }
                         }

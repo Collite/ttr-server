@@ -221,6 +221,14 @@ class Bundles(
         return synchronized(earlier) { earlier[id] ?: fromFiles(id)?.also { earlier[id] = it } }
     }
 
+    /** As [bundle], for an answer: stored files that this version does not take are refused as a refresh refuses them. */
+    fun readable(id: String): Bundle? =
+        try {
+            bundle(id)
+        } catch (e: BundleInvalidException) {
+            throw e.refusal(book.stored(id)?.commit.orEmpty())
+        }
+
     private fun fromFiles(id: String): Bundle? {
         val stored = book.stored(id) ?: return null
         val bundle =
@@ -348,7 +356,7 @@ class Bundles(
         book
             .previews()
             .firstOrNull { it.branch == branch && allowed(branch) && !expired(it.lastUsedAt, clock.instant()) }
-            ?.let { bundle(it.bundleId) }
+            ?.let { readable(it.bundleId) }
 
     private fun candidate(
         id: String,

@@ -5,6 +5,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
@@ -65,6 +66,8 @@ class DevRoutesSpec :
             path: String,
             body: String? = null,
             served: Bundle = bundle,
+            user: String? = null,
+            declaring: Bundle? = null,
         ): Pair<HttpStatusCode, String> {
             var answer: Pair<HttpStatusCode, String>? = null
             val approver = Approver({ served }, book, now)
@@ -72,23 +75,16 @@ class DevRoutesSpec :
                 application {
                     install(ContentNegotiation) { json() }
                     install(StatusPages) { installAutomationErrors() }
-                    install(Authentication) {
-                        AutomationBearerProvider.register(
-                            this,
-                            CallerVerifier(
-                                JwksBearerVerifier(
-                                    HttpJwksKeySource(realm.jwksUrl),
-                                    TestRealm.ISSUER,
-                                    TestRealm.AUDIENCE,
-                                ),
-                            ),
-                        )
-                    }
-                    routing { authenticate(AUTOMATION_AUTH) { devRoutes(enabled, approver) { served } } }
+                    val keys = HttpJwksKeySource(realm.jwksUrl)
+                    val callers = CallerVerifier(JwksBearerVerifier(keys, TestRealm.ISSUER, TestRealm.AUDIENCE))
+                    install(Authentication) { AutomationBearerProvider.register(this, callers) }
+                    val gate = RoleGate({ declaring }, callers)
+                    routing { authenticate(AUTOMATION_AUTH) { devRoutes(enabled, gate, approver) { served } } }
                 }
                 val response =
                     client.post(path) {
                         bearerAuth(token)
+                        user?.let { header(ON_BEHALF_OF, it) }
                         if (body != null) {
                             contentType(ContentType.Application.Json)
                             setBody(body)
@@ -135,6 +131,28 @@ class DevRoutesSpec :
                     .getValue(recipe)
                     .manifest.toolchain
                     .ifBlank { null }
+        }
+
+        "through a client the person's role counts, and the approval is the person's" {
+            written.clear()
+            val chat = servedWith(CHAT)
+            val path = "/automation/dev/approvals"
+
+            suspend fun by(
+                role: String,
+                user: String,
+            ) = post(
+                true,
+                realm.service("chat", listOf(role)),
+                path,
+                approval("values"),
+                user = user,
+                declaring = chat,
+            ).first
+            by("hartland-ops", realm.person("karel", listOf("other"))) shouldBe HttpStatusCode.Forbidden
+            written shouldBe emptyList()
+            by("other", realm.person("olga", listOf("hartland-ops"))) shouldBe HttpStatusCode.Created
+            written.single().approver shouldBe "olga"
         }
 
         "what only a recipe's deployment holds is approved by the ops role of that deployment's world" {

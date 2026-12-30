@@ -444,7 +444,7 @@ fun Application.module(
                 ProtocolRecorder(ledger),
                 decisionReaders,
             )
-            devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
+            devRoutes(automation.devRoutes, gate, Approver(served, ledgerBundles, clock::instant), served)
             queryRoutes(queryStep, served, ledger, pause::holds)
             requestRoutes(workflowRuns, pause::holds)
             caseRoutes(

@@ -60,8 +60,7 @@ private suspend fun RoleGate.requireOperator(
 }
 
 private fun ApplicationCall.filter(): Instances.Filter {
-    val unknown = request.queryParameters.names() - PARAMETERS
-    if (unknown.isNotEmpty()) bad("the query has the unknown ${unknown.sorted().joinToString()}")
+    knows(PARAMETERS)
     return Instances.Filter(
         state =
             one("state")?.let { given ->
@@ -75,6 +74,12 @@ private fun ApplicationCall.filter(): Instances.Filter {
         from = moment("from"),
         to = moment("to"),
     )
+}
+
+/** Refuses a query with another name than [names]. */
+internal fun ApplicationCall.knows(names: Set<String>) {
+    val unknown = request.queryParameters.names() - names
+    if (unknown.isNotEmpty()) bad("the query has the unknown ${unknown.sorted().joinToString()}")
 }
 
 /** The value of the query's [name], null when it has none. Two of them, and a text no database has, are refused. */

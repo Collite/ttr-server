@@ -30,6 +30,8 @@ class PieceReaders(
     private val readers: DecisionReaders,
 ) {
     suspend fun bundle(call: RoutingCall): Bundle {
+        // With a slip in the name of one the answer would be of what is served.
+        call.knows(setOf("slot", "runId"))
         val slot = call.one("slot")
         val run = call.one("runId")
         return when {
@@ -69,7 +71,7 @@ class PieceReaders(
                     ) { listOfNotNull(it.getString(1)) }
                 }
             val id = (pinned.singleOrNull() ?: requestUnknown()).singleOrNull()
-            id?.let(bundles::bundle)
+            id?.let(bundles::readable)
                 ?: throw RequestRefused(RequestErrorCode.BUNDLE_UNKNOWN, "the bundle of this run is no longer kept")
         }
     }

@@ -179,6 +179,7 @@ class PieceReadersSpec :
                 r.graph("?runId=$run&slot=main") shouldBe "400 bad-request"
                 r.graph("?runId=nothing") shouldBe "400 bad-request"
                 r.graph("?slot=main&slot=main") shouldBe "400 bad-request"
+                r.graph("?runID=$run") shouldBe "400 bad-request"
                 r.rig.execute("DELETE FROM automation.bundle_files WHERE bundle_id = ?", first)
             }
             // It has loaded none of them.
@@ -190,6 +191,19 @@ class PieceReadersSpec :
                             it.getObject(1, UUID::class.java)
                         }.single()
                 r.graph("?runId=$run") shouldBe "404 bundle_unknown"
+                // Files that an earlier version took and this one does not.
+                r.rig.execute(
+                    "UPDATE automation.bundle_files SET content = ? " +
+                        "WHERE bundle_id LIKE 'preview:%' AND path LIKE '%/release_order.bundle/manifest.json'",
+                    "{}".toByteArray(),
+                ) shouldBe 1
+                val trial =
+                    r.rig
+                        .rows("SELECT id FROM automation.runs WHERE slot IS NOT NULL") {
+                            it.getObject(1, UUID::class.java)
+                        }.single()
+                r.graph("?slot=$SLOT") shouldBe "422 bundle-invalid"
+                r.graph("?runId=$trial") shouldBe "422 bundle-invalid"
             }
         }
     })

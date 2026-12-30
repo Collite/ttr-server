@@ -86,6 +86,7 @@ class InstancesSpec :
             path: String = "",
             vararg query: Pair<String, String>,
             token: String = olga,
+            instances: Instances = Instances(rig.db),
         ): Pair<Int, JsonObject> {
             lateinit var answer: Pair<Int, JsonObject>
             testApplication {
@@ -98,7 +99,7 @@ class InstancesSpec :
                     }
                     routing {
                         authenticate(AUTOMATION_AUTH) {
-                            instanceRoutes(Instances(rig.db), setOf("ops"), ownRoles(verifier))
+                            instanceRoutes(instances, setOf("ops"), ownRoles(verifier))
                         }
                     }
                 }
@@ -316,6 +317,58 @@ class InstancesSpec :
             }
         }
 
+        "a page looks at so many runs and no more, and goes on where it stopped" {
+            listed { copy ->
+                val rare = copy(1, mapOf("origin" to "rare"))
+                repeat(6) { copy(2 + it, emptyMap()) }
+                val until = "to" to "${BASE.plusSeconds(600)}"
+                val few = Instances(rig.db, lookedAt = 3)
+                val pages = mutableListOf<List<String>>()
+                var next: String? = null
+                do {
+                    val after = listOfNotNull(next?.let { "cursor" to it }).toTypedArray()
+                    val page = get("", until, "origin" to "rare", *after, instances = few)
+                    pages += page.runs()
+                    next = page.second["next"]?.let { page.second.text("next") }
+                } while (next != null)
+                pages shouldContainExactly listOf(emptyList(), emptyList(), listOf(rare))
+                val whole = get("", until, "origin" to "rare")
+                whole.runs() shouldContainExactly listOf(rare)
+                whole.second["next"].shouldBeNull()
+            }
+        }
+
+        "of a run with very many steps the first are there, and that there are more" {
+            asCaller {
+                replica("r0", RoundsDoor { if (it.label == "blocks") listOf(listOf(1L, "stock")) else emptyList() })
+                    .use { r ->
+                        r.refresh()
+                        r.rig.engine.start()
+                        val run = r.ask("lines_of_each")
+                        r.sealed(run)
+                        val all = r.get("/$run").second
+                        all["more"].shouldBeNull()
+                        val steps = all.getValue("steps").jsonArray
+                        (steps.size > 2) shouldBe true
+                        val cut = r.get("/$run", instances = Instances(r.rig.db, mostSteps = 2)).second
+                        cut.getValue("steps").jsonArray.toList() shouldBe steps.take(2)
+                        cut["more"] shouldBe JsonPrimitive(true)
+                    }
+            }
+        }
+
+        "the list is of the runs that the two indexes are over, and of no other kind" {
+            listed {
+                val quoted = Regex("'\\w+'")
+
+                fun kinds(text: String) = quoted.findAll(text).map { it.value }.toSet()
+                val sql = "SELECT indexdef FROM pg_indexes WHERE indexname IN ('runs_newest', 'runs_open')"
+                val indexes = rig.rows(sql) { it.getString(1) }
+                indexes.size shouldBe 2
+                for (index in indexes) withClue(index) { kinds(index) shouldBe kinds(Instances.KINDS) }
+            }
+        }
+
         "a query that cannot be read is refused, and nobody else reads any" {
             listed { copy ->
                 val run = copy(1, emptyMap())
@@ -329,6 +382,7 @@ class InstancesSpec :
                     "from" to "2025-01-01T00:00:00",
                     "to" to "+99999-01-01T00:00:00Z",
                     "cursor" to "bm90aGluZw",
+                    "cursor" to Instances.Cursor(Instant.parse("+1000000-01-01T00:00:00Z"), UUID.randomUUID()).text(),
                     "origin" to "",
                     "origin" to "a\u0000b",
                 )) {

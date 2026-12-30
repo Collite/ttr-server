@@ -5,12 +5,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
-import org.tatrman.automation.ledger.ENGINE_RUN_KINDS_SQL
+import org.tatrman.automation.ledger.RUN_KIND_CALL
+import org.tatrman.automation.ledger.RUN_KIND_RAW
 import org.tatrman.automation.ledger.RUN_KIND_WORKFLOW
 import java.nio.charset.StandardCharsets.UTF_8
 import java.sql.Connection
@@ -29,6 +31,10 @@ import javax.sql.DataSource
  */
 class Instances(
     private val db: DataSource,
+    /** How many runs one page looks at. The pool is the one that requests are admitted on, so no look may be long. */
+    private val lookedAt: Int = 5_000,
+    /** How many steps of a run are answered. */
+    private val mostSteps: Int = 5_000,
 ) {
     /** The states of a run, with the condition on its row. */
     enum class State(
@@ -60,7 +66,7 @@ class Instances(
         val to: Instant? = null,
     )
 
-    /** The last run of a page. A run that begins later is newer, and is on no page after it. */
+    /** The last run that a page has looked at. A run that begins later is newer, and is on no page after it. */
     data class Cursor(
         val startedAt: Instant,
         val run: UUID,
@@ -73,18 +79,25 @@ class Instances(
             fun of(text: String): Cursor? =
                 runCatching {
                     val (at, run) = Base64.getUrlDecoder().decode(text).toString(UTF_8).split(' ')
-                    Cursor(Instant.parse(at), UUID.fromString(run)).takeIf { it.text() == text }
+                    Cursor(Instant.parse(at), UUID.fromString(run)).takeIf {
+                        // The database knows fewer years than the text can name.
+                        it.text() == text && it.startedAt.atOffset(ZoneOffset.UTC).year in 1..9999
+                    }
                 }.getOrNull()
         }
     }
 
-    /** The newest first, at most [size] of them, and `next` when there are more: the cursor [after] which to go on. */
+    /**
+     * The newest first, at most [size] of them, and `next` when there may be more: the cursor [after] which to go on.
+     * Few runs may meet the filter, so it is asked of [lookedAt] runs and not of the whole ledger; a page can have
+     * fewer than [size] then, or none, and still a `next`.
+     */
     fun page(
         filter: Filter,
         after: Cursor?,
         size: Int,
     ): JsonObject {
-        val conditions = mutableListOf("r.kind IN $ENGINE_RUN_KINDS_SQL")
+        val conditions = mutableListOf("r.kind IN $KINDS")
         val values = mutableListOf<Any>()
 
         fun where(
@@ -94,27 +107,53 @@ class Instances(
             conditions += condition
             values.addAll(given)
         }
-        filter.state?.let { where(it.sql) }
+        // First what the two indexes find; the rest is asked of the runs that these leave.
+        if (filter.state == State.RUNNING) where(filter.state.sql)
+        filter.from?.let { where("r.started_at >= ?", it.atOffset(ZoneOffset.UTC)) }
+        filter.to?.let { where("r.started_at < ?", it.atOffset(ZoneOffset.UTC)) }
+        after?.let { where("(r.started_at, r.id) < (?, ?)", it.startedAt.atOffset(ZoneOffset.UTC), it.run) }
+        val (within, given) = conditions.joinToString(" AND ") to values.toList()
+        if (filter.state != State.RUNNING) filter.state?.let { where(it.sql) }
         filter.workflow?.let { where("r.recipe = ?", it) }
         filter.origin?.let { where("r.origin = ?", it) }
         filter.dryRun?.let { where("coalesce(r.dry_run, false) = ?", it) }
         if (filter.slot == null) where("r.slot IS NULL") else where("r.slot = ?", filter.slot)
-        filter.from?.let { where("r.started_at >= ?", it.atOffset(ZoneOffset.UTC)) }
-        filter.to?.let { where("r.started_at < ?", it.atOffset(ZoneOffset.UTC)) }
-        after?.let { where("(r.started_at, r.id) < (?, ?)", it.startedAt.atOffset(ZoneOffset.UTC), it.run) }
-        val found = db.readCommitted { c -> runs(c, conditions.joinToString(" AND "), values, size + 1) }
-        val shown = found.take(size)
-        return buildJsonObject {
-            put("instances", JsonArray(shown.map { it.second }))
-            if (found.size > size) put("next", shown.last().first.text())
+        return db.readCommitted { c ->
+            val last = last(c, within, given)
+            last?.let { where("(r.started_at, r.id) >= (?, ?)", it.startedAt.atOffset(ZoneOffset.UTC), it.run) }
+            val found = runs(c, conditions.joinToString(" AND "), values, size + 1)
+            val shown = found.take(size)
+            buildJsonObject {
+                put("instances", JsonArray(shown.map { it.second }))
+                (if (found.size > size) shown.last().first else last)?.let { put("next", it.text()) }
+            }
         }
     }
 
-    /** One run with its steps in the order they began; null when there is no such run. */
+    /** The last of the [lookedAt] runs that a page looks at; null when there are not so many. */
+    private fun last(
+        c: Connection,
+        within: String,
+        given: List<Any>,
+    ): Cursor? =
+        c
+            .query(
+                "SELECT r.id, r.started_at FROM automation.runs r WHERE $within " +
+                    "ORDER BY r.started_at DESC, r.id DESC OFFSET ${lookedAt - 1} LIMIT 1",
+                *given.toTypedArray(),
+            ) { Cursor(it.instant(2)!!, it.getObject(1, UUID::class.java)) }
+            .singleOrNull()
+
+    /**
+     * One run with its steps in the order they began; null when there is no such run. Of more than [mostSteps] steps
+     * the first are there, and `more`.
+     */
     fun of(run: UUID): JsonObject? =
         db.readCommitted { c ->
-            runs(c, "r.id = ? AND r.kind IN $ENGINE_RUN_KINDS_SQL", listOf(run), 1).singleOrNull()?.let { (_, head) ->
-                JsonObject(head + ("steps" to JsonArray(steps(c, run))))
+            runs(c, "r.id = ? AND r.kind IN $KINDS", listOf(run), 1).singleOrNull()?.let { (_, head) ->
+                val steps = steps(c, run)
+                val more = if (steps.size > mostSteps) mapOf("more" to JsonPrimitive(true)) else emptyMap()
+                JsonObject(head + ("steps" to JsonArray(steps.take(mostSteps))) + more)
             }
         }
 
@@ -167,7 +206,7 @@ class Instances(
         c.query(
             "SELECT step_path, kind, operation, write, state, effect, held_by, attempt, started_at, finished_at, " +
                 "replica, CASE WHEN outcome IS DISTINCT FROM 'ok' THEN error END, failure_kind, failure_code " +
-                "FROM automation.effects WHERE run_id = ? ORDER BY started_at, step_path",
+                "FROM automation.effects WHERE run_id = ? ORDER BY started_at, step_path LIMIT ${mostSteps + 1}",
             run,
         ) { row ->
             buildJsonObject {
@@ -202,6 +241,12 @@ class Instances(
     private fun ResultSet.instant(column: Int): Instant? = getObject(column, OffsetDateTime::class.java)?.toInstant()
 
     internal companion object {
+        /**
+         * The kinds of the runs that somebody asked for. The two indexes of the list are over these, word for word;
+         * without them each page would sort the table.
+         */
+        val KINDS = listOf(RUN_KIND_WORKFLOW, RUN_KIND_CALL, RUN_KIND_RAW).joinToString(", ", "(", ")") { "'$it'" }
+
         /** The runs for which [where] holds, the newest first, each with the innermost step that it is in. */
         fun select(
             where: String,

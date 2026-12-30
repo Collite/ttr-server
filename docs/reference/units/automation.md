@@ -52,8 +52,8 @@ token that the call came with, a client's or a person's. The header is refused a
 `403 impersonation_not_allowed` when the client's `may_impersonate` is not `true`, `403 client_unknown` when no world declares the
 client, `403 user_not_allowed` when the token is a service's, `401 unauthenticated` when it does not verify, and
 `503 bundle_not_loaded` while nothing is served. The client's `user_roles` are not asked here. A service that
-`ops.readerSubjects` names reads the ops artefacts as itself, with the header too. The approvals of a development service ask the
-caller alone.
+`ops.readerSubjects` names reads the ops artefacts as itself, with the header too. An approval that a client seeds on a development
+service (`POST /automation/dev/approvals`) for a person is the person's, and needs the role of that person.
 
 A deployment runs **as caller** (the door sees the caller's own token), **as author** (the deployer, mapped from the
 bundle's commit author through `AUTOMATION_AUTHOR_MAP`) or **as a named identity** (`def identity` in the world,
@@ -1210,7 +1210,8 @@ caller of their client.
 - No statement, no prompt and no expression is in it.
 
 **Which bundle.** Without a query, or with `slot=main`, it is what is served; with the branch of a preview that preview; with `runId`
-the bundle the run was pinned to, also when another one is served by now. A `slot` and a `runId` together are `400 bad-request`.
+the bundle the run was pinned to, also when another one is served by now. A `slot` and a `runId` together are `400 bad-request`,
+and so is any other name in the query.
 
 | Who | sees |
 |---|---|
@@ -1220,7 +1221,8 @@ the bundle the run was pinned to, also when another one is served by now. A `slo
 | everybody else | nothing: `403 identity` for what is served |
 
 `404 workflow_unknown`: the bundle has no workflow of this name. `404 bundle_unknown`: the run's bundle is no longer kept; its files go some
-time after nothing has used them. An operator who looks at a preview does not keep it longer.
+time after nothing has used them. `422 bundle-invalid`: its files are there, and this version of the service does not take them; `diagnostics`
+says why. An operator who looks at a preview does not keep it longer.
 
 ### The instances
 
@@ -1241,12 +1243,14 @@ direct calls:
 - **Filters:** `state`, `workflow` (also the name of a recipe or of a direct call's operation), `origin`, `dryRun`, and `from` and `to` for the
   start, each a time with its offset; `to` itself is not in it. [Trials](#a-trial-on-a-preview) are listed only with their `slot`.
   A name that is none of these is `400 bad-request`, for otherwise a slip would list everything.
-- **Pages:** `limit` runs, 50 without it and at most 200. `next` is there when there are more: give it as `cursor` with the same filters. A run that
-  begins meanwhile is newer than the page and moves nothing; ask without a cursor to see it.
+- **Pages:** `limit` runs, 50 without it and at most 200. `next` is there when there may be more: give it as `cursor` with the same filters.
+  One page looks at 5 000 runs, those of its time and for `state=running` only the running ones, and asks the other filters of these. So with
+  a filter that few runs meet **a page can be short or empty and still have a `next`**: go on until there is none, or name the time with `from`.
+  A run that begins meanwhile is newer than the page and moves nothing; ask without a cursor to see it.
 
 `GET /automation/instances/{runId}` answers the same for one run, with `steps` in the order they began: `path`, `kind`, `operation`,
 `write`, `state`, `effect`, `heldBy`, `attempt`, `startedAt`, `finishedAt`, `replica`, and of one that failed the `failure`, with the
-service's own sentence. **No row, no output and nothing of the request but its key is in it**; those are in
+service's own sentence. Of a run with more than 5 000 steps the first 5 000 are there, and `"more": true`. **No row, no output and nothing of the request but its key is in it**; those are in
 [the protocol](#the-protocol-of-a-workflow-run). `404 request_unknown`: there is no such run.
 
 The migration that comes with this builds two indexes on the ledger's table of runs. Nothing can write to it
