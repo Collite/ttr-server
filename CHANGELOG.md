@@ -16,6 +16,14 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
+  when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
+  `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422
+  callback_address_not_allowed` with `detail.reason` `query`, and a `callback_addresses` entry with one allows nothing. So is a
+  request without a `correlation` from a client with `camunda7_message`: `400 bad-request`. **Before the update** set the value of each
+  client's `callback_credential` in `credentials` and name it in the new setting `callbacks.credentials`: a client whose credential is
+  not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
+  Runs that end on an older version are not sent. More in the [reference](docs/reference/units/automation.md#the-callback).
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every

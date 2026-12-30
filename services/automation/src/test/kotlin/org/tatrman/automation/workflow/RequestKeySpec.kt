@@ -224,7 +224,7 @@ class RequestKeySpec :
             for (good in listOf(
                 allowed,
                 "$allowed/",
-                "$allowed/message?x=1",
+                "$allowed/message",
                 "HTTPS://A.example:443/engine-rest/message",
             )) {
                 withClue(good) { CallbackAddress.isUnder(good, allowed) shouldBe true }
@@ -246,6 +246,8 @@ class RequestKeySpec :
                 "https://a.example@b.example/engine-rest",
                 "https://user@a.example/engine-rest",
                 "https://a.example/engine-rest#x",
+                "https://a.example/engine-rest/message?x=1",
+                "https://a.example/engine-rest?",
                 "//a.example/engine-rest",
                 "/engine-rest",
                 "file:///engine-rest",
@@ -253,6 +255,8 @@ class RequestKeySpec :
             )) {
                 withClue(bad) { CallbackAddress.isUnder(bad, allowed) shouldBe false }
             }
+            // One that is allowed with a query allows nothing.
+            CallbackAddress.isUnder(allowed, "$allowed?x=1") shouldBe false
             CallbackAddress.isUnder("https://a.example/any", "https://a.example") shouldBe true
             CallbackAddress.isUnder("https://a.example/any", "https://a.example/") shouldBe true
         }

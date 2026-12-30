@@ -182,7 +182,10 @@ internal object RequestKey {
 
 /** Whether a callback may go to an address. */
 internal object CallbackAddress {
-    /** The same scheme, host and port as [allowed], and its path or one under it. */
+    /** A query often holds a secret, and the address is stored and shown to operators. */
+    fun hasQuery(address: String): Boolean = '?' in address.substringBefore('#')
+
+    /** The same scheme, host and port as [allowed], and its path or one under it. Neither may have a query. */
     fun isUnder(
         address: String,
         allowed: String,
@@ -203,7 +206,7 @@ internal object CallbackAddress {
         val uri = runCatching { URI(text) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase()?.takeIf { it in PORTS } ?: return null
         val host = uri.host?.lowercase() ?: return null
-        if (uri.rawUserInfo != null || uri.rawFragment != null) return null
+        if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
         val path = uri.rawPath.orEmpty()
         if (AMBIGUOUS.containsMatchIn(path) || path.split('/').any { it == "." || it == ".." }) return null
         return Address(Triple(scheme, host, if (uri.port == -1) PORTS.getValue(scheme) else uri.port), path)

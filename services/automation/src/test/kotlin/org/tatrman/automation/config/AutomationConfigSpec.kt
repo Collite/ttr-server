@@ -67,6 +67,22 @@ class AutomationConfigSpec :
                 .message shouldBe "automation.verdicts.sink must be door or direct, not table"
         }
 
+        "a callback is tried for a day, or for as many hours as the operator says" {
+            load(required).callbacks.window shouldBe Duration.ofHours(24)
+            load("$required\nautomation.callbacks.windowHours = \"48\"").callbacks.window shouldBe Duration.ofHours(48)
+            for (hours in listOf(0, -1, 721)) {
+                shouldThrow<IllegalArgumentException> { load("$required\nautomation.callbacks.windowHours = $hours") }
+                    .message shouldBe "automation.callbacks.windowHours must be from 1 to 720"
+            }
+        }
+
+        "no credential leaves with a callback but those the operator names, with or without the prefix" {
+            load(required).callbacks.credentials shouldBe emptySet()
+            load("$required\nautomation.callbacks.credentials = \"\"").callbacks.credentials shouldBe emptySet()
+            load("$required\nautomation.callbacks.credentials = \"DESK, TTR_CONN_SHOP\"").callbacks.credentials shouldBe
+                setOf("TTR_CONN_DESK", "TTR_CONN_SHOP")
+        }
+
         "the raw route is on unless the operator switches it off" {
             load(required).rawEnabled shouldBe true
             load("$required\nautomation.raw.enabled = false").rawEnabled shouldBe false
