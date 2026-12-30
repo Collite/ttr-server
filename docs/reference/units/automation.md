@@ -811,9 +811,9 @@ workflow or a recipe that asks an LLM is refused when it is asked for.
 - **What fits.** An item that is not in its list, or a `null` for it, is `unknown`. Everything else has to have the form: no field
   less or more, none twice, no text around it, not cut off, and not longer than 2 MiB. Where one text can have several records there is
   at least one.
-- **A template with its parameters.** A field of a `def template_list` is asked for as one of the templates, each with its parameters. The
-  service adds two things to the compiler's form: the template `unknown`, for a text that asks for none of them, and null for a
-  parameter that the text does not give. **The prompt has to say both, and how a date is written** (`2026-12-30`), for the form that is
+- **A template with its parameters.** A field of a `def template_list` is asked for as one of the templates, each with its parameters. What is
+  sent has two things more, whether the manifest has them or not: the template `unknown`, for a text that asks for none of them, and null
+  for a parameter that the text does not give. **The prompt has to say both, and how a date is written** (`2026-12-30`), for the form that is
   sent has no `format`. A template that is not in the list is `unknown`; one with other parameters than its own, or with a value of
   another type, does not fit. In a recipe the rules read the name of the template, or `unknown`, and the parameters are in the protocol alone.
 - **When it is asked again.** After an answer that does not fit, past the gateway's cache; after `429`, not before the time that the

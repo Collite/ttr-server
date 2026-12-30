@@ -132,8 +132,11 @@ sealed interface LlmField {
             }
         }
 
-        private fun type(schema: JsonObject) =
-            (schema["format"] ?: schema["type"] as? JsonPrimitive)?.text() ?: "value of its type"
+        private fun type(schema: JsonObject): String {
+            val type = schema["type"]
+            val one = if (type is JsonArray) type.singleOrNull { it != JsonPrimitive("null") } else type
+            return (schema["format"] ?: one)?.text() ?: "value of its type"
+        }
 
         companion object {
             private const val TEMPLATE = "template"

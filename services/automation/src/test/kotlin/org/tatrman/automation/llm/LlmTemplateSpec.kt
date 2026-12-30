@@ -5,6 +5,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -51,16 +52,40 @@ class LlmTemplateSpec :
             for (word in listOf("oneOf", "const", "format")) "${SHAPE.sent}" shouldNotContain "\"$word\""
         }
 
-        "what the compiler writes itself is not added twice" {
-            val own = SHAPE.sent.toString().replace("anyOf", "oneOf")
-            // As a compiler would: the name as a `const`, and the rest as it is sent.
-            val schema = json(Regex("""\{"type":"string","enum":\["(\w+)"]}""").replace(own, """{"const":"$1"}"""))
+        "a schema that has unknown and null already is taken the same way, and nothing is added twice" {
+            val schema = SCHEMA.withUnknownAndNull().jsonObject
+            for (said in listOf(
+                """{"const":"unknown"}""",
+                """"day":{"type":["string","null"],"format":"date"}""",
+                """"quantity":{"type":["integer","null"]}""",
+            )) {
+                "$schema" shouldContain said
+            }
             val shape = shape(schema)
             shape.sent shouldBe SHAPE.sent
-            shape.read("""{"change": {"template": "change_quantity", "params": {"quantity": null}}}""") shouldBe
-                listOf(mapOf("change" to """{"template":"change_quantity","params":{"quantity":null}}"""))
-            shape.read("""{"change": {"template": "unknown", "params": {}}}""") shouldBe
-                listOf(mapOf("change" to "unknown"))
+            for (given in listOf(
+                """{"template": "change_quantity", "params": {"quantity": 5}}""",
+                """{"template": "change_quantity", "params": {"quantity": null}}""",
+                """{"template": "change_day", "params": {"day": "2026-12-30", "before_noon": null}}""",
+                """{"template": "change_price", "params": {"price": 12.50, "wish": "something else"}}""",
+                """{"template": "cancel", "params": {}}""",
+                """{"template": "unknown", "params": {}}""",
+                """{"template": "send_money", "params": {}}""",
+                "null",
+            )) {
+                withClue(given) { shape.read("""{"change": $given}""").single()["change"] shouldBe read(given) }
+            }
+            for (given in listOf(
+                """{"template": "cancel", "params": {"why": "late"}}""",
+                """{"template": "change_quantity", "params": {}}""",
+                """{"template": "change_quantity", "params": {"quantity": "5"}}""",
+                """{"template": "change_day", "params": {"day": "tomorrow", "before_noon": null}}""",
+                """{"template": "change_price", "params": {"price": true, "wish": null}}""",
+            )) {
+                withClue(given) {
+                    shouldThrow<NoFit> { shape.read("""{"change": $given}""") }.message shouldBe refused(given)
+                }
+            }
         }
 
         "it is read as one text: the template, then its parameters in the order of the model" {
