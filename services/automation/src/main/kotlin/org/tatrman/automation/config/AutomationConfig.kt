@@ -291,6 +291,9 @@ data class WorkflowConfig(
     /** What the parts of one decision may hold in the heap, in percent of the largest heap. More fails the step. */
     val maxHeldShare: Int = 55,
 ) {
+    /** What the parts of one decision may hold, of a largest heap of [heap] bytes. */
+    fun maxHeldBytes(heap: Long): Long = heap / 100 * maxHeldShare
+
     init {
         require(smallBytes >= 0) { "automation.decide.smallBytes must not be negative" }
         require(maxHeldShare in 1..100) { "automation.decide.maxHeldShare is a percentage from 1 to 100" }

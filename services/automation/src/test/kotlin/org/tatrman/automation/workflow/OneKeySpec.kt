@@ -62,11 +62,11 @@ class OneKeySpec :
             val run = CallScope(UUID.randomUUID(), "hero", identity)
             val start = Instant.parse("2026-01-02T03:04:05Z")
             val ask = DecisionAsk("r", "sha256:f", recipe, run, "verdict", "sha256:m", key, start, LIMIT)
-            return Decisions(door, 1000, 1_000_000).decide(ask)
+            return Decisions(door, 1000, 1_000_000, Long.MAX_VALUE).decide(ask)
         }
 
         fun Decided.again(recipe: RecipePiece) =
-            Decisions({ error("nothing is read") }, 1000, 1_000_000)
+            Decisions({ error("nothing is read") }, 1000, 1_000_000, Long.MAX_VALUE)
                 .again("r", recipe, Json.parseToJsonElement("$record").jsonObject, LIMIT)!!
 
         fun Decided.said() = verdicts.rows.map { "${it.route}: ${it.because}" }

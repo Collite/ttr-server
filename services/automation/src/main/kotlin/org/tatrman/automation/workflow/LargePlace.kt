@@ -8,13 +8,20 @@ import java.util.UUID
 
 /**
  * What tells one evaluation from another before anything of it is read. With a key and without one a recipe reads parts
- * of very different sizes.
+ * of very different sizes, and so it does for two principals, of whom one may see few rows.
  */
 data class Evaluated(
     val recipe: String,
     val fingerprints: List<String>,
     val keyed: Boolean,
-)
+    val reader: Reader,
+) {
+    /** Whose rows are read, and of which world. */
+    data class Reader(
+        val world: String,
+        val principal: String,
+    )
+}
 
 /** The step's job has gone back to the engine. A job that ends with this exception counts no try. */
 internal class PlaceTaken(
@@ -48,8 +55,8 @@ internal enum class Woken {
 
 /**
  * The one place of this process for a large evaluation: two over parts at the message's limit do not fit in its memory.
- * An evaluation is small when the same one was last seen with parts that held at most [smallBytes] together; every other needs
- * the place, one not seen yet included, because a size is known only when the memory for it is used.
+ * An evaluation is small when the same one was seen with parts that held at most [smallBytes] together, and never with more;
+ * every other needs the place, one not seen yet included, because a size is known only when the memory for it is used.
  *
  * Nobody waits here on a thread, or enough large ones would stop every run. When the place is taken the job goes back to
  * the engine, and the jobs get the place in the order in which they first asked: the first is offered again as soon as the
@@ -63,8 +70,14 @@ internal class LargePlace(
     private val smallBytes: Long,
     private val pause: Duration = Duration.ofSeconds(5),
     private val now: () -> Long = System::nanoTime,
+    /** So many evaluations are remembered. One that is forgotten counts as not seen yet, and needs the place. */
+    private val maxSeen: Int = 10_000,
 ) {
-    private val small = HashSet<Evaluated>()
+    /** What was seen, true when it was large once. The one that was not asked for the longest goes first. */
+    private val seen =
+        object : LinkedHashMap<Evaluated, Boolean>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: Map.Entry<Evaluated, Boolean>) = size > maxSeen
+        }
 
     /** Who has the place, in words for the log; null when it is free. */
     private var holder: String? = null
@@ -93,7 +106,7 @@ internal class LargePlace(
                 forget()
                 val free = holder == null && (woken == job || waiting.isEmpty() || waiting.keys.first() == job)
                 when {
-                    what in small -> Asked(Turn(what, holds = false))
+                    seen[what] == false -> Asked(Turn(what, holds = false))
                     free ->
                         Asked(Turn(what, holds = true)).also {
                             holder =
@@ -206,12 +219,19 @@ internal class LargePlace(
         /** Whether it has told what it holds. */
         private var told = false
 
-        /** What it has read holds [bytes] together in the heap; the last one told is what counts the next time. */
-        fun sized(bytes: Long) {
+        /**
+         * What it has read holds [bytes] together in the heap. Large once is large from then on, however small it is now.
+         * When that is not [all] that it reads, it may be large, and is never small.
+         */
+        fun sized(
+            bytes: Long,
+            all: Boolean = true,
+        ) {
             val isSmall = bytes <= smallBytes
+            if (isSmall && !all) return
             synchronized(this@LargePlace) {
                 told = true
-                if (isSmall) small += what else small -= what
+                if (!isSmall) seen[what] = true else seen.putIfAbsent(what, false)
             }
             if (isSmall) end()
         }
@@ -220,7 +240,7 @@ internal class LargePlace(
         fun end() {
             synchronized(this@LargePlace) {
                 // Refused, out of time or broken before anything was known of it: it may be large by now.
-                if (!told) small -= what
+                if (!told) seen.remove(what, false)
                 if (!holds) return
                 holds = false
                 holder = null

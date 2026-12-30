@@ -98,7 +98,7 @@ class RunCaseSpec :
             block: (BundleReplica) -> Unit,
         ) {
             val door = Answering(parts)
-            val decide = DecideStep(Decisions(door, 1_000, keep), staging, Duration.ofSeconds(60))
+            val decide = DecideStep(Decisions(door, 1_000, keep, Long.MAX_VALUE), staging, Duration.ofSeconds(60))
             val performers =
                 ServicePerformers(
                     QueryCall(door, setOf("hero/erp"), staging, 100),

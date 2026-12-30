@@ -381,7 +381,7 @@ object KilledTyping {
                 listOf("block_id", "remark") to TypingStepsSpec.REMARKS,
             )
         val staging = LocalStagingStore(dir.resolve("staging"))
-        val decisions = Decisions(door, 1_000, 1_000_000, typist = Typist(gateway, 4, 500, 3))
+        val decisions = Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE, typist = Typist(gateway, 4, 500, 3))
         val decide = DecideStep(decisions, staging, Duration.ofSeconds(60))
         return ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
     }

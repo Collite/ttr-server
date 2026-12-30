@@ -47,9 +47,11 @@ import org.tatrman.automation.bundle.PreviewBundleSource
 import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowBundles.rewrite
+import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.mcp.identity.HttpJwksKeySource
@@ -59,6 +61,8 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -93,7 +97,15 @@ class TrialRunsSpec :
             name: String,
             performers: Performers,
             approved: (String) -> Boolean = { true },
-        ) = BundleReplica(name, { WorkflowBundles.checkout(main) }, performers, changes, verifier) { bundles ->
+            smallBytes: Long = WorkflowConfig(name).smallBytes,
+        ) = BundleReplica(
+            name,
+            { WorkflowBundles.checkout(main) },
+            performers,
+            changes,
+            verifier,
+            smallBytes,
+        ) { bundles ->
             ServedAdmission(
                 { bundles.served },
                 performers,
@@ -103,15 +115,15 @@ class TrialRunsSpec :
             )
         }
 
-        fun deciding(door: PartsDoor): Performers {
+        fun deciding(door: Door): Performers {
             val staging = LocalStagingStore(Files.createTempDirectory("trial-runs"))
-            val decide = DecideStep(Decisions(door, 1_000, 1_000_000), staging, Duration.ofSeconds(60))
+            val decide = DecideStep(Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE), staging, Duration.ofSeconds(60))
             return ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
         }
 
         val nowhere = LocalStagingStore(Files.createTempDirectory("trial-runs-none"))
 
-        fun unused() = Decisions(PartsDoor(BLOCKS to emptyList()), 1_000, 1_000_000)
+        fun unused() = Decisions(PartsDoor(BLOCKS to emptyList()), 1_000, 1_000_000, Long.MAX_VALUE)
 
         /** Refreshes the preview as maya. */
         fun BundleReplica.preview(): Bundle =
@@ -124,6 +136,21 @@ class TrialRunsSpec :
             user: String? = maya,
             id: String = "one",
         ): UUID = rig.runs.request(chat, """{$of, "requestId": "$id", "key": $key$more}""", user).id
+
+        /** Of two decisions one reads by the door [many], and the other has gone back to the engine. */
+        fun BundleReplica.oneReads(many: PartsDoor) {
+            await("the first of them reads") { many.asked.takeIf { it.isNotEmpty() } }
+            await("the second waits for the first") {
+                check(many.asked.size == 1) { "both read at once" }
+                rig
+                    .rows(
+                        "SELECT count(*) FROM engine.act_ru_job " +
+                            "WHERE type_ = 'message' AND lock_owner_ IS NULL AND duedate_ IS NOT NULL",
+                    ) { it.getInt(1) }
+                    .single()
+                    .takeIf { it == 1 }
+            }
+        }
 
         fun BundleReplica.runs() = rig.rows("SELECT count(*) FROM automation.runs") { it.getInt(1) }.single()
 
@@ -216,6 +243,77 @@ class TrialRunsSpec :
                             "true",
                         ),
                     )
+            }
+        }
+
+        "a trial by a person who sees few rows does not let large decisions of others go beside each other" {
+            for (dir in listOf(main, changed)) {
+                dir.resolve(WORLDS).let {
+                    it.writeText(
+                        it
+                            .readText()
+                            .replace("recipe: *, as: identity.automation_decider", "recipe: *, as: on_behalf_of")
+                            .replace(
+                                "recipe: still_blocked, run_as: identity.automation_decider",
+                                "recipe: still_blocked, run_as: on_behalf_of",
+                            ),
+                    )
+                }
+            }
+            val few = PartsDoor(BLOCKS to listOf(listOf(2L, 20L, "removed")))
+            val many = PartsDoor(BLOCKS to List(100) { listOf(it + 1L, 20L, "removed") })
+            val gate = CountDownLatch(1)
+            many.onRead = { check(gate.await(60, TimeUnit.SECONDS)) { "the spec never opened the gate" } }
+            val door =
+                Door { read -> (if (read.identity.principal == "maya") few else many).read(read) }
+            replica("r0", deciding(door), smallBytes = 1_000).use { a ->
+                try {
+                    a.refresh()
+                    a.preview()
+                    a.rig.engine.start()
+                    a.sealed(a.ask(STATE, "{}")).text("status") shouldBe "done"
+                    val others = (1..2).map { a.ask(STATE, "{}", more = "", user = karel, id = "karel $it") }
+                    a.oneReads(many)
+                    gate.countDown()
+                    others.forEach { a.sealed(it).text("status") shouldBe "done" }
+                } finally {
+                    gate.countDown()
+                }
+            }
+        }
+
+        "few rows in one world do not let large decisions of another go beside each other" {
+            main.resolve("model/worlds/other.ttrm").writeText(OTHER_WORLD)
+            val few = PartsDoor(BLOCKS to listOf(listOf(2L, 20L, "removed")))
+            val many = PartsDoor(BLOCKS to List(100) { listOf(it + 1L, 20L, "removed") })
+            val gate = CountDownLatch(1)
+            many.onRead = { check(gate.await(60, TimeUnit.SECONDS)) { "the spec never opened the gate" } }
+            val principals = CopyOnWriteArrayList<String>()
+            val door =
+                Door { read ->
+                    principals += read.identity.principal
+                    (if (read.world == "hero") few else many).read(read)
+                }
+            replica("r0", deciding(door), smallBytes = 1_000).use { a ->
+                try {
+                    a.refresh()
+                    a.rig.engine.start()
+                    a.sealed(a.ask(STATE, "{}", more = "", user = null)).text("status") shouldBe "done"
+                    val other = checkNotNull(Caller.of(realm.service("other-chat", listOf(DESK))))
+                    val others =
+                        (1..2).map {
+                            a.rig.runs
+                                .request(other, """{$STATE, "requestId": "$it", "key": {}}""", null)
+                                .id
+                        }
+                    a.oneReads(many)
+                    gate.countDown()
+                    others.forEach { a.sealed(it).text("status") shouldBe "done" }
+                    // The world alone tells them apart.
+                    principals.toSet() shouldBe setOf("svc-hartland-automation")
+                } finally {
+                    gate.countDown()
+                }
             }
         }
 
@@ -530,3 +628,24 @@ private val WORLD =
     def deployment state { recipe: still_blocked, run_as: identity.automation_decider }
     def deployment write_release { workflow: write_release, run_as: identity.automation_decider }
     """
+
+/** The same recipe under the same principal, for another client. */
+private val OTHER_WORLD =
+    """
+    package hartland.worlds
+    model world
+
+    def world other {
+        def engine erp { type: postgres }
+        def engine automation { type: postgres }
+        def storage erp_db { type: postgres, via: erp, hosts: [hartland] }
+        def storage automation_db { type: postgres, via: automation, writable: ["*_verdict", "*_verdict_detail"] }
+        def identity automation_decider {
+            principal: "svc-hartland-automation",
+            credential: TTR_CONN_AUTOMATION_DECIDER
+        }
+        def client other_chat { keycloak_client: "other-chat", delivery: poll, user_roles: [role.order_desk] }
+        def grant { who: role.order_desk, recipe: *, as: identity.automation_decider }
+        def deployment other_state { recipe: still_blocked, run_as: identity.automation_decider }
+    }
+    """.trimIndent()
