@@ -180,8 +180,8 @@ class PreviewRefreshSpec :
                     client
                         .get("$manifest?bundle=$id") { header(HttpHeaders.Authorization, "Bearer $maya") }
                         .status shouldBe HttpStatusCode.OK
-                    // What a run on a preview goes through: it is given at the start and confirmed before the claim.
-                    val access = it.bundles.previewAccess(id, MAYA_CALLER)
+                    // What a run on a preview goes through: it is given at the start and confirmed before the run is made.
+                    val access = requireNotNull(it.bundles.previewAt(BRANCH, MAYA_CALLER))
                     access.bundle.id shouldBe id
                     access.confirm()
 
@@ -217,7 +217,7 @@ class PreviewRefreshSpec :
                         )
                     for (other in others) {
                         it.bundles.visiblePreviews(other) shouldBe VisiblePreviews(emptyList(), incomplete = false)
-                        shouldThrow<AutomationException> { it.bundles.previewAccess(id, other) }.code shouldBe
+                        shouldThrow<AutomationException> { it.bundles.previewFor(id, other) }.code shouldBe
                             ErrorCode.BUNDLE_UNKNOWN
                     }
                     lookup.questions.size shouldBe asked
@@ -226,7 +226,7 @@ class PreviewRefreshSpec :
                     val maya = realm.person("maya", emptyList())
                     previews(maya).shouldBeEmpty()
                     described(maya, id).status shouldBe HttpStatusCode.NotFound
-                    shouldThrow<AutomationException> { it.bundles.previewAccess(id, MAYA_CALLER) }.code shouldBe
+                    shouldThrow<AutomationException> { it.bundles.previewFor(id, MAYA_CALLER) }.code shouldBe
                         ErrorCode.BUNDLE_UNKNOWN
                     // It was the lookup that refused, not a role: it was asked each time.
                     lookup.questions.size shouldBe asked + 3

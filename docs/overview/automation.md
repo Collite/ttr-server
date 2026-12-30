@@ -5,11 +5,11 @@ happens to each, and write the result back". It reads and writes only through th
 recorded in a ledger and leaves a sealed protocol that says what was read, what was decided, what was proposed and what
 was applied.
 
-**What it does today.** It serves the bundle of a model repository and says what is approved, answers governed queries,
-keeps past runs readable, and holds the engine for [workflow runs](#workflow-runs). Until 0.12.0 a caller took a recipe's
-run through open, evaluate and close. Those calls are
-[no longer served](../reference/units/automation.md#no-longer-served): the service is to take a run through its steps by
-itself, as a workflow. No workflow is served yet, so today no recipe runs.
+**What it does today.** It serves the bundle of a model repository and says what is approved, takes
+[workflow runs](#workflow-runs) through their steps, answers governed queries and keeps past runs readable. A recipe decides as
+a step of a workflow, or in [a run of its own](../reference/units/automation.md#a-single-recipe). Until 0.12.0 a caller took a
+recipe's run through open, evaluate and close. Those calls are
+[no longer served](../reference/units/automation.md#no-longer-served).
 
 There is no scheduler inside the service. The route reference and configuration are on the
 [unit page](../reference/units/automation.md).
@@ -75,7 +75,7 @@ The service runs a **workflow** by itself: the caller asks once (`POST /automati
 reads one result. An engine inside the service keeps the order of the steps and the run's deadline; the ledger's journal records each step before it runs and
 decides what may be repeated after a crash. Threads of the service's own keep the deadline, so a run is sealed on time also
 while every step is waiting for an answer. A write whose answer was lost is never sent twice unless the step says that a
-repeat does no harm; the result then says `done_not_confirmed`. The service loads the workflows of its bundle and cannot perform their steps yet, so no run can be asked for. Rules and routes:
+repeat does no harm; the result then says `done_not_confirmed`. Rules and routes:
 [unit page](../reference/units/automation.md#workflow-runs).
 
 ## Design rules
@@ -86,5 +86,6 @@ repeat does no harm; the result then says `done_not_confirmed`. The service load
   replica.
 - **Durable before visible.** Decisions, outputs and protocol entries are committed under a per-run lock before a
   response reports them; identical retries are harmless, changed ones refuse.
-- **Evidence, not side effects, in previews.** The batch of a dry run proposes inserts, updates and transitions with their
-  authored English "would" text; it called no connector and changed no model row.
+- **Evidence, not side effects, in a dry run.** It reads and decides as a real run would, and sends no write. Its
+  result names each write that was skipped, and its protocol has the reads and the decisions. What a write would have been
+  sent with is not kept.

@@ -2,11 +2,13 @@
 package org.tatrman.automation.bundle
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
@@ -78,7 +80,7 @@ class BundleLoaderSpec :
             findings.none { "is not an executor" in it } shouldBe true
         }
 
-        "every writer evidence variant loads with zero model warnings" {
+        "every writer evidence variant loads without a model warning, and says what its approvals lack" {
             for (variant in listOf("base", "unqualified", "generated-ids", "obligations", "conflict", "fulfilment")) {
                 val root =
                     ApprovalFixture.copyTo(
@@ -89,7 +91,23 @@ class BundleLoaderSpec :
                         obligationConflict = variant == "conflict",
                         fulfilment = variant == "fulfilment",
                     )
-                BundleFixture.load(root).warnings.shouldBeEmpty()
+                withClue(variant) {
+                    val loaded = BundleFixture.load(root)
+                    loaded.warnings.shouldBeEmpty()
+                    loaded.recipes.mapValues { it.value.coverage.refusal } shouldBe
+                        mapOf(
+                            "release_order" to null,
+                            "monitor_inbound" to null,
+                            "settle" to null,
+                            "decide_return" to
+                                "legacy wired action `decide_way` is not declared in the model; " +
+                                "declare it or correct the wiring",
+                        )
+                    loaded.recipes
+                        .getValue("release_order")
+                        .coverage.actions.keys
+                        .shouldNotBeEmpty()
+                }
             }
         }
 

@@ -2,7 +2,6 @@
 package org.tatrman.automation.writer
 
 import io.kotest.assertions.throwables.shouldThrow
-import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import kotlinx.serialization.json.*
 import io.kotest.engine.spec.tempdir
@@ -295,126 +294,6 @@ class DdlSpec :
             ) shouldBe
                 emptyList()
             strings("SELECT count(*)::text FROM us.release_order_verdict") shouldBe listOf("1")
-        }
-
-        "every planned fixture detail field conforms to the real PG catalog including the Core 382 marker" {
-            // Use the full H-1 output schema fixture, plus the legacy H-2 detail-bearing recipes.
-            val full = ApprovalFixture.copyTo(tempdir().toPath().resolve("conformance"))
-            val h1 = full.resolve("automation/release_order/release_order.bundle")
-            h1.toFile().deleteRecursively()
-            copyFixtureTree(
-                java.nio.file.Path
-                    .of("src/test/resources/runner/hartland/release_order.bundle"),
-                h1,
-            )
-            completeWriterCatalogs(full)
-            val loaded =
-                RecipeLoader(
-                    org.tatrman.automation.identity
-                        .AuthorMap(emptyMap()),
-                ).load(
-                    Checkout(full, "master", "conformance", "po", "po@example.org"),
-                    BundleKind.SERVED,
-                )
-            Ddl(ds, { listOf("us") }).refresh(loaded)
-            var checked = 0
-            for (recipe in loaded.recipes.values) {
-                val model = recipe.recipe
-                val contexts =
-                    model.roles
-                        ?.routes
-                        .orEmpty()
-                        .flatMap { it.detail }
-                        .distinct()
-                if (contexts.isEmpty()) continue
-                val schema = requireNotNull(model.verdictSchema)
-                val keys = model.key.map { it.substringAfterLast('.') }.toSet()
-                val key = JsonObject(keys.associateWith { JsonPrimitive("4711") })
-                val verdict =
-                    JsonObject(
-                        schema.columns.associate {
-                            it
-                                .getValue(
-                                    "name",
-                                ).jsonPrimitive.content to JsonPrimitive("value")
-                        } +
-                            key +
-                            ("route" to JsonPrimitive("selected")),
-                    )
-                val rows =
-                    mutableListOf(
-                        org.tatrman.automation.apply.ApplyRow(
-                            1,
-                            "er.entity.${schema.entity}",
-                            "insert",
-                            key,
-                            row = verdict,
-                        ),
-                    )
-                for (context in contexts) {
-                    val data =
-                        JsonObject(
-                            writerDetailColumns(
-                                recipe.manifest,
-                            ).associate { it.first to JsonPrimitive("value") } + key +
-                                mapOf(
-                                    "route" to JsonPrimitive("selected"),
-                                    "context" to JsonPrimitive(context),
-                                    "row_no" to JsonPrimitive(1),
-                                    "truncated" to JsonPrimitive(false),
-                                ),
-                        )
-                    rows +=
-                        org.tatrman.automation.apply.ApplyRow(
-                            rows.size + 1,
-                            "er.entity.${schema.detail}",
-                            "insert",
-                            key,
-                            row = data,
-                        )
-                    rows +=
-                        org.tatrman.automation.apply.ApplyRow(
-                            rows.size + 1,
-                            "er.entity.${schema.detail}",
-                            "insert",
-                            key,
-                            row =
-                                JsonObject(
-                                    data + ("truncated" to JsonPrimitive(true)),
-                                ),
-                        )
-                }
-                val preview =
-                    org.tatrman.automation.apply.PreviewPlan(
-                        "batch",
-                        "run",
-                        rows,
-                        emptyList(),
-                        source =
-                            org.tatrman.automation.apply
-                                .PlanSource(schema, emptyMap(), "automation_db"),
-                        candidateKeys = listOf(key),
-                    )
-                val plan =
-                    org.tatrman.automation.apply
-                        .ApplyPlanner(java.time.Clock.systemUTC())
-                        .plan(preview)
-                for (row in plan.rows) {
-                    val table = row.entity.removePrefix("er.entity.")
-                    val columns =
-                        strings(
-                            "SELECT column_name FROM information_schema.columns WHERE table_schema='us' AND table_name='$table'",
-                        ).toSet()
-                    for (field in row.row.orEmpty().keys + row.set.orEmpty().keys + row.key.orEmpty().keys) {
-                        withClue("${model.name}: $table.$field must be a catalog column") {
-                            (field in columns) shouldBe
-                                true
-                        }
-                    }
-                }
-                checked++
-            }
-            checked shouldBe 3 // release_order, monitor_inbound, settle; decide_return attaches no detail context.
         }
 
         "catalog time and monetary types retain the compiler precision and scale" {

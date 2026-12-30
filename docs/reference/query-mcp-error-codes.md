@@ -44,7 +44,7 @@ Raised by query-mcp before any upstream call.
 | `translator_rejected` | translate returned an ERROR (parse or unparse failure), except the missing binding mapped to `parameter_unbound` |
 | `saved_query_not_parsed` | `compile` only (`query` reports it as `translator_rejected` with the same text): the question reads an entity over a stored query that has no plan. Metadata has not parsed it yet (ask again in a moment) or could not parse it |
 | `join_unconditioned` | `compile` only (`query` reports it as `translator_rejected` with the same text): a `JOIN` with no `ON` that neither the model nor a table foreign key can condition would be a Cartesian product, so translate refuses it. A comma list or a `CROSS JOIN` is only warned. |
-| `validator_rejected` | validate rejected the plan (an ERROR, or no plan). Its ERRORs come first, so `messages[0].code` is the reason: `access_denied` (a row policy applies to the caller and cannot be enforced; the following messages name why: `policy_unresolvable_attribute`, `policy_restricted_write`, `policy_evaluation_failed`) or `column_denied`. |
+| `validator_rejected` | validate rejected the plan (an ERROR, or no plan). Its ERRORs come first, so `messages[0].code` is the reason: `access_denied` (a row policy applies to the caller and cannot be enforced; the following messages name why: `policy_unresolvable_attribute`, `policy_restricted_write`, `policy_evaluation_failed`), `column_denied`, or `unknown_table` or `relation_undecided` (see [the names in a rule](units/validate.md#the-names-in-a-rule)). |
 | `cancelled` | the gRPC call was cancelled |
 | `invalid_argument` | gRPC `INVALID_ARGUMENT` from an upstream |
 | `pipeline_failed` | an error batch from query with no code of its own |

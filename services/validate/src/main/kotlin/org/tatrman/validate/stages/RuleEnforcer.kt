@@ -72,7 +72,7 @@ class RuleEnforcer(
                         ColumnUsage.columnNames(row.where)
                 if (columnRules.any {
                         it.table == row.target &&
-                            it.column in columns &&
+                            columns.any { name -> name.equals(it.column, ignoreCase = true) } &&
                             it.action in WRITE_REFUSING_ACTIONS
                     }
                 ) {
@@ -129,7 +129,10 @@ class RuleEnforcer(
         val tableQnames = ColumnUsage.tableQnames(plan)
         val columnNames = ColumnUsage.columnNames(plan)
 
-        val applicable = rules.filter { it.table in tableQnames && it.column in columnNames }
+        val applicable =
+            rules.filter { rule ->
+                rule.table in tableQnames && columnNames.any { it.equals(rule.column, ignoreCase = true) }
+            }
         if (applicable.isEmpty()) return plan to false
 
         var rejected = false
@@ -185,7 +188,9 @@ class RuleEnforcer(
                 // ColumnRef matching a rule's column is conservatively assumed to be from that
                 // table). When multiple tables have masks on the same column name, the v1 walker
                 // can't disambiguate — both rules apply and the first match wins.
-                val rule = maskLookup.values.firstOrNull { it.column == ref.name } ?: return@rewriteColumnRefs null
+                val rule =
+                    maskLookup.values.firstOrNull { it.column.equals(ref.name, ignoreCase = true) }
+                        ?: return@rewriteColumnRefs null
                 rule.maskExpression
             }
 
@@ -221,11 +226,13 @@ class RuleEnforcer(
     ): Boolean =
         when (plan.nodeCase) {
             PlanNode.NodeCase.AGGREGATE ->
-                plan.aggregate.groupKeysList.any { it.name == column } ||
-                    plan.aggregate.aggregatesList.any { call -> call.argsList.any { it.name == column } } ||
+                plan.aggregate.groupKeysList.any { it.name.equals(column, ignoreCase = true) } ||
+                    plan.aggregate.aggregatesList.any { call ->
+                        call.argsList.any { it.name.equals(column, ignoreCase = true) }
+                    } ||
                     bareColumnRefExistsFor(plan.aggregate.input, column)
             PlanNode.NodeCase.SORT ->
-                plan.sort.sortKeysList.any { it.column.name == column } ||
+                plan.sort.sortKeysList.any { it.column.name.equals(column, ignoreCase = true) } ||
                     bareColumnRefExistsFor(plan.sort.input, column)
             // LQ — a stacked entity's boundary is a leaf for column rules (ExpressionRewriter): the body under it is
             // not masked, so its group-by keys are no skipped occurrence.

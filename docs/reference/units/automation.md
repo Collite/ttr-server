@@ -390,6 +390,7 @@ service is updated to it is told as `step-broken`.
 | `query_failed` | the query service failed and gave no reason |
 | `query_unavailable` | the query service ran out of memory |
 | `rel_conversion_failed` | the statement fits the model, but an expression or a value in it could not be converted |
+| `relation_undecided` | a policy names a schema, and this relation's schema is decided later |
 | `role_source_unavailable` | the roles of the identity could not be read |
 | `row_writes_principal` | the run's identity may not write rows |
 | `schema_ambiguous` | the statement does not fit the model or the database |
@@ -980,12 +981,24 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     you set a memory limit of your own, set the heap's share with it.
   - **What the pod holds.** About 412 MiB after its start, which is where the chart's request of 448 MiB comes from. In our runs it
     came to about 1.45 GiB under the largest decisions, file cache included, so an alert on its memory has to reckon with that.
-  - **The other services' charts set no heap**, so there it is a quarter of the pod's memory limit: 256 MiB of 1 GiB. That holds a recipe
-    like the sample. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written
-    and replaced; `translate` and `validate` were stand-ins inside the test's process.
-  - **A wide `decide` needs more, also when it is under half of the limit.** Many small columns take many times their message in memory,
-    in `automation` and in `query` alike. At 256 MiB a `decide` of 9,999 candidates ran out of memory in `query` with 20 more integer
-    columns, and in `automation` with 40 more, a message of 16 MB.
+  - **The charts of the services behind `query` set a share too.** `query` and `worker-postgres` give the heap 50 percent of their memory
+    limit of 1 GiB, `translate`, `validate` and `dispatch` 40 percent, and all five use two arenas. Here too the values were measured
+    together: with a memory limit of your own, set the share as well.
+  - **What these five held with it.** Writing and replacing the verdicts of 9,999 candidates with up to 40 integer columns more than the
+    sample recipe has, 51 columns together; four reads of 9,999 rows and about 33 MB each at the same time; and those four reads beside the
+    widest write. It was measured in the services' images on arm64, with one CPU for each, a PostgreSQL database beside them and one
+    caller, which sent what `automation` sends; `automation` itself was not part of it. With more callers at the same time the services
+    need more, and how much was not measured.
+  - **Many large steps at once can end a pod of `query` or `worker-postgres`,** and with it every call that is under way there. By default
+    Java lets the buffers outside the heap grow as large as the heap, and with a share of 50 percent the two together can reach the memory
+    limit. With the smaller heap before, single calls failed instead. It did not happen in our runs.
+  - **What their pods hold.** Up to about 180 MiB after the start, up to about 900 MiB under the widest steps, and up to about 680 MiB
+    still when the work is done. The charts' request is 512 MiB, so leave room on the node, or raise the request.
+  - **Charts without a share** leave the heap at a quarter of the memory limit, 256 MiB of 1 GiB. `worker-mssql` is one of them, and it was
+    not measured.
+  - **A wide `decide` needs more than its message, also when it is under half of the limit.** Many small columns take many times their
+    message in memory, in `automation` and in `query` alike. With a heap of 256 MiB a `decide` of 9,999 candidates ran out of memory in
+    `query` with 20 more integer columns, and in `automation` with 40 more, a message of 16 MB.
   - **The rest of the process needs room beside the heap.** With one answer of 32 MiB on its way `automation` used about 430 MiB
     outside its heap, and more with each further answer at the same time. When the heap's share is too large, the kernel ends the pod,
     and with it every step that is under way.
@@ -999,7 +1012,8 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     `JDK_JAVA_OPTIONS` with `-XX:MaxRAMPercentage=…` in the chart's `extraEnv`: it replaces the chart's own whole. Not
     `JAVA_TOOL_OPTIONS`: the chart's config fragment sets that one when it is on. `query`'s chart fills `extraEnv` itself, and a
     values file replaces the list whole: copy its entries.
-  - **Large reads add up in the heap as well.** With 256 MiB, four answers of 27 MB at the same time went well and six did not.
+  - **Large reads add up in the heap as well.** With 256 MiB in every service, four answers of 27 MB at the same time went well and six did
+    not, and of four answers of 33 MB two failed in `worker-postgres`.
 - **Two clients keep the library's 4 MiB:** the workers' for `translate`, which carries one statement or one row at a time, and
   `automation`'s for `metadata`, which asks for the model's version. Neither carries a set of rows.
 
@@ -1399,7 +1413,6 @@ Five keys have no default and the service stops at start naming every missing on
 | `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read; a read of a `decide` must stay under it. |
 | `AUTOMATION_PG_SCHEMAS` (`pgSchemas`) | empty | `world=schema` pairs: where refresh creates each world's model tables in the service's database. An unmapped world refuses refresh with `422 bundle-invalid`. |
 | `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. |
-| `AUTOMATION_WORLD_ZONES` (`worldZones`) | empty | `world=Region/City` pairs: the zone an `expect` row's `due` date is computed in. Unmapped worlds use UTC; a fixed offset or unknown zone stops the start. |
 | `AUTOMATION_AUTH_JWKS_URL` (`auth.jwksUrl`) | required | The realm's JWKS URL. |
 | `AUTOMATION_AUTH_ISSUER` (`auth.issuer`) | required | Required `iss`. |
 | `AUTOMATION_AUTH_AUDIENCE` (`auth.audience`) | unset | Required `aud` when set. |
@@ -1424,7 +1437,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_STAGING_PREFIX` / `_REGION` / `_ANONYMOUS` | `automation/staging` / `us-east-1` / `false` | Namespace in the store, S3 region, anonymous S3. S3 credentials come from the AWS default provider chain. |
 | `AUTOMATION_STAGING_EXPIRY_HOURS` (`staging.expiryHours`) | `72` | With `redis`, every output goes by itself this long after it was written, a net under the service's own clean-up. It must be longer than `retention.stagingHours`, or the service does not start. With `seaweed` set a lifecycle rule on the bucket; `local` has no expiry. |
 | `AUTOMATION_STAGING_MAX_OUTPUT_BYTES` (`staging.maxOutputBytes`) | `16777216` | The largest output a step may stage, in every kind of store. A larger one fails its step, naming the step and the size, and nothing is written; so does a write the store refuses, as when it is full. The rows that a decision was made from are only not kept then, and the step goes on. It is also the size of the largest [golden case](#a-run-as-a-golden-case). |
-| `AUTOMATION_ENGINE_URL` / `_CA` / `_CLIENT_ID` (`engine.*`) | unset / unset / `process-engine` | The process engine's REST base, its CA (PEM path) and the IdP client it is called as; `engine.timeout` `5s`. Unset leaves out the check of the deployed definitions. This is the engine outside; the next rows are the one inside the service. |
+| `AUTOMATION_ENGINE_URL` / `_CA` (`engine.*`) | unset / unset | The process engine's REST base and its CA (PEM path); `engine.timeout` `5s`. Unset leaves out the check of the deployed definitions. This is the engine outside; the next rows are the one inside the service. |
 | `HOSTNAME` (`engine.replica`) | the host's name | The name that owns the locks of the workflow jobs this process runs. Unique among live processes; a process that starts under the name of a dead one takes over its jobs at once. |
 | `AUTOMATION_ENGINE_THREADS` (`engine.threads`) | `10` | Workflow steps in flight at most (1 to 256). |
 | `engine.deadlineThreads` / `deadlineEveryMs` | `2` / `500` | Threads beside the step threads that seal a run at its deadline (0 to 16), and how often each looks. With `0` a run whose deadline passes while every step thread is in a call is sealed late. |
@@ -1441,7 +1454,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours; for a workflow's run [see there](#how-long-staged-rows-are-kept). `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
-| `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
+| `budgets.syncDefault` / `batchDefault` / `displayRows` | `60s` / `30m` / `200` | Default sync wait, default run budget, page size cap. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
 | `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |
 | `AUTOMATION_RAW_ENABLED` (`raw.enabled`) | `true` | `false` takes `POST /automation/raw/procedure` away: `404`. |

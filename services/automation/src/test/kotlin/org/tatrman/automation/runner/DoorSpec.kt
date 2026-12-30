@@ -17,6 +17,12 @@ import org.tatrman.common.v1.Severity
 import org.tatrman.plan.v1.Warning
 import org.tatrman.worker.v1.ResultBatch
 import java.math.BigDecimal
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.RunAsRef
+import org.tatrman.automation.identity.RunIdentity
+import org.tatrman.automation.identity.TokenKind
+import java.time.Duration
+import java.util.UUID
 
 private fun scopedQuery(run: (org.tatrman.query.v1.RunRequest) -> kotlinx.coroutines.flow.Flow<ResultBatch>): QueryRun =
     object : QueryRun {
@@ -39,7 +45,7 @@ private fun scopedQuery(run: (org.tatrman.query.v1.RunRequest) -> kotlinx.corout
 class DoorSpec :
     StringSpec({
         "door request pins ER SQL, run identity, roles, model, storage alias, typed bindings and ceiling" {
-            val context = runnerContext(realRecipe("release_order"))
+            val context = DoorCaller()
             val read =
                 DoorRead(
                     context.id,
@@ -90,7 +96,7 @@ class DoorSpec :
             result.warnings shouldBe setOf("security_predicate_applied")
         }
         "warnings and late cap notices accumulate across the entire Query stream" {
-            val c = runnerContext(realRecipe("release_order"))
+            val c = DoorCaller()
             val door =
                 QueryDoor(
                     scopedQuery {
@@ -122,7 +128,7 @@ class DoorSpec :
         }
 
         "scope preflight pins the identical request and refuses undeclared reads before Run" {
-            val c = runnerContext(realRecipe("release_order"))
+            val c = DoorCaller()
             val r = read(c).copy(objectsRead = setOf("er.entity.order"))
             var preflight: org.tatrman.query.v1.RunRequest? = null
             var runs = 0
@@ -167,7 +173,7 @@ class DoorSpec :
             runs shouldBe 1
         }
         "absent ER evidence, compile errors and transport failures never invoke Run" {
-            val c = runnerContext(realRecipe("release_order"))
+            val c = DoorCaller()
             for (mode in listOf("old-query", "no-plan", "error", "transport", "scope")) {
                 var runs = 0
                 val query =
@@ -223,7 +229,7 @@ class DoorSpec :
             }
         }
         "Run's scope recheck refusal discards already streamed data" {
-            val c = runnerContext(realRecipe("release_order"))
+            val c = DoorCaller()
             val door =
                 QueryDoor(
                     scopedQuery {
@@ -246,7 +252,7 @@ class DoorSpec :
         }
 
         "a named identity uses its own IdP roles rather than the caller roles" {
-            val c = runnerContext(realRecipe("release_order"))
+            val c = DoorCaller()
             val token =
                 com.auth0.jwt.JWT
                     .create()
@@ -274,12 +280,12 @@ class DoorSpec :
         }
 
         "a missing storage route fails closed before invoking Query" {
-            val c = runnerContext(realRecipe("release_order"))
+            val c = DoorCaller()
             val door = QueryDoor(scopedQuery { error("must not use default connection") }, emptyMap(), NO_TOKENS)
             shouldThrow<AutomationException> { door.read(read(c)) }.code shouldBe ErrorCode.DOOR_REFUSED
         }
         "an error batch after data discards the entire result" {
-            val c = runnerContext(realRecipe("release_order"))
+            val c = DoorCaller()
             val failure =
                 ResultBatch
                     .newBuilder()
@@ -304,7 +310,7 @@ class DoorSpec :
             e.detail.toString().contains("validator_refused") shouldBe true
         }
         "transport failure and missing Arrow schema never become empty successes" {
-            val c = runnerContext(realRecipe("release_order"))
+            val c = DoorCaller()
             for (query in listOf(
                 scopedQuery {
                     flow { throw Status.PERMISSION_DENIED.asException() }
@@ -316,7 +322,7 @@ class DoorSpec :
             }
         }
         "empty typed results succeed, while unbound placeholders and excess rows fail" {
-            val c = runnerContext(realRecipe("release_order"))
+            val c = DoorCaller()
             val columns = listOf(ManifestColumn("id", "int"))
             QueryDoor(
                 scopedQuery { flowOf(batch(Table(columns, emptyList()))) },
@@ -354,7 +360,7 @@ private fun batch(table: Table) =
         ).setBatchRowCount(table.rows.size.toLong())
         .build()
 
-private fun read(c: RunContext) =
+private fun read(c: DoorCaller) =
     DoorRead(
         c.id,
         "i",
@@ -368,3 +374,14 @@ private fun read(c: RunContext) =
         listOf(ManifestColumn("id", "int")),
         c.timeout,
     )
+
+/** The run, the person and the model that a read of these cases is made for. */
+private class DoorCaller {
+    val id: UUID = UUID.randomUUID()
+    val identity =
+        Caller("sub", "operator", setOf("ops"), TokenKind.PERSON, "not-logged").let {
+            RunIdentity(it, RunAsRef.Caller, it.principal, null)
+        }
+    val modelFp = "pinned-model"
+    val timeout: Duration = Duration.ofSeconds(30)
+}

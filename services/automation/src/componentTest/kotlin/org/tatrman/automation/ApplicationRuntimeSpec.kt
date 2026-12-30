@@ -33,10 +33,6 @@ import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
-import org.tatrman.automation.ledger.LedgerBundles
-import org.tatrman.automation.bundle.HeldFiles
-import org.tatrman.automation.apply.ApplyRow
-import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.bundle.*
 import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.automation.identity.ServiceTokens
@@ -68,6 +64,7 @@ import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import org.tatrman.automation.writer.ApplyRow
 
 /** Production module, verified JWT, git refresh, real pgmq/ledger and configured gRPC Query adapter. */
 class ApplicationRuntimeSpec :
@@ -746,8 +743,8 @@ class ApplicationRuntimeSpec :
                     withTimeout(25_000) {
                         while (Files.exists(staged) || routeRows(history) > 0) delay(25)
                     }
-                    old.findRun(open)!!.status shouldBe RunStatus.ABANDONED
-                    old.findRun(waiting)!!.status shouldBe RunStatus.FAILED
+                    runStatus(open) shouldBe RunStatus.ABANDONED
+                    runStatus(waiting) shouldBe RunStatus.FAILED
                     Files.readString(sibling) shouldBe "rows"
                     routeRows(closed) shouldBe 1L
                 }
@@ -773,13 +770,13 @@ private fun waitingRun(ledger: Ledger): UUID {
             set = buildJsonObject { put("held_for", "Sales") },
             group = key,
         )
-    ledger.completeEvaluation(
+    OldRuns.evaluated(
         id,
         EvaluationResult(VerdictSummary(mapOf("hold" to RouteSummary(1, "saved")), 0), emptyList()),
-        PreviewPlan(UUID.randomUUID().toString(), id.toString(), listOf(held), emptyList()),
+        appClock.instant(),
+        OldBatch(listOf(held)),
     )
-    ledger.closeCommitted(id, "sub-maya")
-    ledger.findRun(id)!!.status shouldBe RunStatus.WAITING
+    OldRuns.close(id, "held", appClock.instant())
     return id
 }
 
@@ -796,20 +793,15 @@ private fun pastRun(clock: Clock = appClock): UUID {
                     openingProtocol = buildJsonObject { put("event", "opened") },
                 ),
             ).runId
-    ledger.startEvaluation(id)
     val key = buildJsonObject { put("order_number", "4711") }
-    ledger.completeEvaluation(
+    OldRuns.evaluated(
         id,
         EvaluationResult(VerdictSummary(mapOf("release" to RouteSummary(1, "saved")), 0), emptyList()),
-        PreviewPlan(
-            UUID.randomUUID().toString(),
-            id.toString(),
-            listOf(ApplyRow(1, "er.entity.release_order_verdict", "insert", key, row = key)),
-            emptyList(),
-        ),
+        clock.instant(),
+        OldBatch(listOf(ApplyRow(1, "er.entity.release_order_verdict", "insert", key, row = key))),
         mapOf("release" to listOf(key)),
     )
-    ledger.closePreview(id, "sub-maya")
+    OldRuns.close(id, "preview", clock.instant())
     return id
 }
 

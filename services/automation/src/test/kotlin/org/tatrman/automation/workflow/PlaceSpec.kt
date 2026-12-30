@@ -187,7 +187,14 @@ class PlaceSpec :
 
         "a stored set that cannot be read as one is a failure at once: another try reads the same" {
             val (store, set) = staged("text", "a")
-            for (broken in listOf("no set".toByteArray(), store.get("runs/a.arrow").copyOf(40), ByteArray(0))) {
+            // The last one is a set as well, with one other value: it is not the one that the step has written.
+            val another = staged("text", "b").first.get("runs/a.arrow")
+            for (broken in listOf(
+                "no set".toByteArray(),
+                store.get("runs/a.arrow").copyOf(40),
+                ByteArray(0),
+                another,
+            )) {
                 val other =
                     object : StagingStore by store {
                         override fun get(path: String) = broken

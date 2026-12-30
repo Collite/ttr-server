@@ -10,14 +10,10 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.MutableClock
-import org.tatrman.automation.api.AutomationException
-import org.tatrman.automation.api.ErrorCode
-import org.tatrman.automation.apply.PreviewPlan
 import org.tatrman.automation.config.RetentionConfig
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.ledger.*
-import org.tatrman.automation.protocol.IslandExecution
 import org.tatrman.automation.staging.*
 import java.nio.file.Files
 import java.time.*
@@ -53,12 +49,11 @@ class StagingRetentionSpec :
             val root = Files.createTempDirectory("au-retention-close")
             val store = LocalStagingStore(root)
             val id = open()
-            ledger.putOutput(output(id))
+            OldRuns.output(output(id))
             store.putIfAbsent(output(id).path!!, byteArrayOf(1))
             store.putIfAbsent("runs/$id/orphan.arrow", byteArrayOf(2))
-            val plan = PreviewPlan(UUID.randomUUID().toString(), id.toString(), emptyList(), emptyList())
-            ledger.completeEvaluation(id, decision, plan)
-            val closed = ledger.closePreview(id, "owner")
+            OldRuns.evaluated(id, decision, t0, OldBatch(emptyList()))
+            OldRuns.close(id, "preview", t0)
             val protocol = ledger.readProtocol(id, "owner")
             val batch = ledger.readRunBatch(id, "owner")
             val progress = ledger.readRunProgress(id, "owner")
@@ -72,7 +67,6 @@ class StagingRetentionSpec :
             released(id)!!.toInstant() shouldBe clock.now
             clock.now = t0.plusSeconds(90000)
             val restarted = Ledger(Duration.ofDays(3), clock)
-            restarted.closePreview(id, "owner") shouldBe closed
             restarted.readProtocol(id, "owner") shouldBe protocol
             restarted.readRunBatch(id, "owner") shouldBe batch
             restarted.readRunProgress(id, "owner") shouldBe progress
@@ -84,9 +78,9 @@ class StagingRetentionSpec :
             val abandoned = open()
             val failed = open()
             val waiting = open()
-            ledger.markStatus(abandoned, RunStatus.ABANDONED)
-            ledger.markStatus(failed, RunStatus.FAILED)
-            ledger.markStatus(waiting, RunStatus.WAITING)
+            OldRuns.move(abandoned, RunStatus.ABANDONED, t0)
+            OldRuns.move(failed, RunStatus.FAILED, t0)
+            OldRuns.move(waiting, RunStatus.WAITING, t0)
             retention.candidates() shouldBe listOf(abandoned)
             retention.fence(abandoned) shouldBe true
             retention.fence(failed) shouldBe false
@@ -97,30 +91,15 @@ class StagingRetentionSpec :
             clock.now = t0.plusSeconds(86400)
             retention.candidates().toSet() shouldBe setOf(abandoned, failed, waiting)
             retention.fence(waiting) shouldBe true
-            ledger.findRun(waiting)!!.status shouldBe RunStatus.WAITING
+            runStatus(waiting) shouldBe RunStatus.WAITING
         }
 
-        "global expiry fences every execution publication and hides released state from other subjects" {
+        "a run is released at the global expiry before its outputs are deleted" {
             val id = open()
-            ledger.putOutput(output(id))
+            OldRuns.output(output(id))
             clock.now = t0.plusSeconds(86400)
             retention.fence(id) shouldBe true
 
-            fun gone(block: () -> Unit) {
-                shouldThrow<AutomationException>(block).code shouldBe ErrorCode.STAGING_RELEASED
-            }
-            gone { ledger.checkRunExecution(id, "owner") }
-            gone { ledger.startEvaluation(id) }
-            gone { ledger.putOutput(output(id)) }
-            gone { ledger.completeEvaluation(id, decision) }
-            gone {
-                ledger.recordExecution(
-                    id,
-                    IslandExecution("part", "p", "parts/p.sql", "postgres", emptyMap(), 1, 1, emptyList()),
-                )
-            }
-            shouldThrow<NoSuchRun> { ledger.checkRunExecution(id, "other") }
-            shouldThrow<NoSuchRun> { ledger.checkRunExecution(UUID.randomUUID(), "owner") }
             released(id) shouldBe null // The tombstone is not a claim that deletion succeeded.
             retention.sweep(id) { it shouldBe id }
             released(id)!!.toInstant() shouldBe clock.now
@@ -130,9 +109,9 @@ class StagingRetentionSpec :
             val root = Files.createTempDirectory("au-retention-retry")
             val store = LocalStagingStore(root)
             val id = open()
-            ledger.putOutput(output(id))
+            OldRuns.output(output(id))
             store.putIfAbsent(output(id).path!!, byteArrayOf(1))
-            ledger.markStatus(id, RunStatus.ABANDONED)
+            OldRuns.move(id, RunStatus.ABANDONED, t0)
             retention.fence(id) shouldBe true
             shouldThrow<IllegalStateException> {
                 retention.sweep(id) {
@@ -141,8 +120,6 @@ class StagingRetentionSpec :
                 }
             }
             released(id) shouldBe null
-            shouldThrow<AutomationException> { ledger.checkRunExecution(id, "owner") }.code shouldBe
-                ErrorCode.RUN_ABANDONED
             transaction {
                 Runs
                     .selectAll()
@@ -168,10 +145,10 @@ class StagingRetentionSpec :
             val store = LocalStagingStore(root)
             val id = open()
             val other = open()
-            ledger.putOutput(output(id).copy(path = "runs/$other/keep.arrow"))
+            OldRuns.output(output(id).copy(path = "runs/$other/keep.arrow"))
             store.putIfAbsent("runs/$other/keep.arrow", byteArrayOf(4))
             store.putIfAbsent("runs/$id/unindexed.arrow", byteArrayOf(5))
-            ledger.markStatus(id, RunStatus.ABANDONED)
+            OldRuns.move(id, RunStatus.ABANDONED, t0)
             StagingSweeper(retention, store).sweep()
             Files.exists(root.resolve("runs/$id")) shouldBe false
             store.get("runs/$other/keep.arrow").toList() shouldBe listOf<Byte>(4)
@@ -180,7 +157,7 @@ class StagingRetentionSpec :
         }
 
         "bounded scans prioritize unattempted runs even when an earlier cleanup keeps failing" {
-            val ids = (1..4).map { open().also { ledger.markStatus(it, RunStatus.ABANDONED) } }
+            val ids = (1..4).map { open().also { OldRuns.move(it, RunStatus.ABANDONED, t0) } }
             val first = retention.candidates(1).single()
             retention.fence(first) shouldBe true
             shouldThrow<IllegalStateException> { retention.sweep(first) { error("unavailable") } }
@@ -261,14 +238,14 @@ class StagingRetentionSpec :
             workflow(kind = "raw", dry = true, sealed = 2.0).isReleasedAfter(3)
         }
 
-        "publication and concurrent sweepers serialize on the run row without resurrecting released outputs" {
+        "concurrent sweepers serialize on the run row" {
             val id = open()
-            ledger.putOutput(output(id))
-            ledger.markStatus(id, RunStatus.ABANDONED)
+            OldRuns.output(output(id))
+            OldRuns.move(id, RunStatus.ABANDONED, t0)
             retention.fence(id) shouldBe true
             val entered = CountDownLatch(1)
             val finish = CountDownLatch(1)
-            val pool = Executors.newFixedThreadPool(3)
+            val pool = Executors.newFixedThreadPool(2)
             try {
                 val first =
                     pool.submit {
@@ -279,12 +256,10 @@ class StagingRetentionSpec :
                     }
                 check(entered.await(5, TimeUnit.SECONDS))
                 val second = pool.submit { retention.sweep(id) {} }
-                val late = pool.submit { shouldThrow<IllegalRunTransition> { ledger.putOutput(output(id)) } }
                 second.isDone shouldBe false
                 finish.countDown()
                 first.get(10, TimeUnit.SECONDS)
                 second.get(10, TimeUnit.SECONDS)
-                late.get(10, TimeUnit.SECONDS)
                 released(id)!!.toInstant() shouldBe t0
             } finally {
                 finish.countDown()
