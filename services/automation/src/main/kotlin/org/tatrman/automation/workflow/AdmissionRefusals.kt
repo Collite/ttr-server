@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.EndOfMemory
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.databaseError
 import org.tatrman.automation.identity.Caller
@@ -34,6 +35,7 @@ class AdmissionRefusals(
                 )
             }
         } catch (e: Exception) {
+            EndOfMemory.tell(e)
             log.error("automation: the refusal {} of a request could not be recorded{}", code, e.databaseError(), e)
         }
     }

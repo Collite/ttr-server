@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.query
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.coroutines.future.await
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -234,6 +235,7 @@ class IrisGolem(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 unavailable("iris-bff could not be reached")
             }
         return response.statusCode() to response.body()
@@ -245,7 +247,10 @@ class IrisGolem(
                 .parseToJsonElement(
                     body,
                 ).jsonObject
-        }.getOrElse { unavailable("iris-bff answered no JSON object") }
+        }.getOrElse {
+            EndOfMemory.tell(it)
+            unavailable("iris-bff answered no JSON object")
+        }
 
     private fun JsonObject.string(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
 

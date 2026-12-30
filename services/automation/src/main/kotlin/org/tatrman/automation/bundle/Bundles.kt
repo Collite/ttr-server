@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -195,6 +196,7 @@ class Bundles(
                 refused = null
                 log.info("automation: served now follows {}", bundle.id)
             } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 refreshFailed = true
                 refused = slot.bundleId to clock.instant().plus(TRY_AGAIN)
                 refreshed(NOT_FOLLOWED)
@@ -618,6 +620,7 @@ internal fun CoroutineScope.launchPreviewEviction(
         try {
             bundles.evictIdlePreviews()
         } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             // An Error too: it would end the evictions until the next start. There may be no memory to report it, and what
             // the report ends with, which can be this same error, is let go.
             try {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -149,7 +150,8 @@ class StudioChangePreviewAuthority(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 previewUnavailable()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 previewUnavailable()
             }
         when (response.statusCode()) {

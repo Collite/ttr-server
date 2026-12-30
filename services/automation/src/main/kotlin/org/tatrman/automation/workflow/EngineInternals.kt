@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.EndOfMemory
 import org.cibseven.bpm.engine.OptimisticLockingException
 import org.cibseven.bpm.engine.ProcessEngineException
 import org.cibseven.bpm.engine.ProcessEngineServices
@@ -80,7 +81,8 @@ internal class EngineInternals(
     private fun renewAll() {
         try {
             inFlight.keys.forEach(::renewQuietly)
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             // Only the report of a failed renewal can end here, when there is no memory for it. The next pass renews.
         }
     }
@@ -183,6 +185,7 @@ internal class EngineInternals(
                 work(c)
             }
         } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             // An Error too: it would stand in the way of the step's own end.
             log.warn("the job {} could not be {}: {}{}", job, what, e.javaClass.simpleName, e.code())
             null
@@ -196,6 +199,7 @@ internal class EngineInternals(
                 log.warn("the lock of job {} is no longer ours", job)
             }
         } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             // An Error too: the locks of the other steps are renewed all the same.
             log.warn("the lock of job {} could not be renewed: {}{}", job, e.javaClass.simpleName, e.code())
         }
@@ -340,6 +344,8 @@ internal class HandBacks(
         job: String?,
         exception: Throwable?,
     ) {
+        // Here is every error of a job that no step has taken: of its entry, of an end of a run, of the engine's own commit.
+        exception?.let(EndOfMemory::tell)
         if (generateSequence(exception) { it.cause }.take(10).none { it is PlaceTaken }) {
             engine.exceptionWhileExecutingJob(job, exception)
         }

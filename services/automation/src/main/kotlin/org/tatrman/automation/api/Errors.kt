@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.api
 
+import org.tatrman.automation.EndOfMemory
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.ContentType
@@ -160,7 +161,11 @@ private val RUN_PATH = Regex("^/automation/(?:dev/)?runs/([0-9A-Fa-f-]{36})(?:/|
  * 500, which a client would retry.
  */
 fun StatusPagesConfig.installAutomationErrors() {
-    exception<AutomationException> { call, e -> call.respondAutomationError(e) }
+    exception<AutomationException> { call, e ->
+        // Some are made of what a library threw.
+        EndOfMemory.tell(e)
+        call.respondAutomationError(e)
+    }
     exception<BadRequestException> { call, e ->
         val refusal = AutomationException(ErrorCode.BAD_REQUEST, e.message ?: "the request could not be read")
         call.respond(refusal.code.status, refusal.envelope())
@@ -168,6 +173,7 @@ fun StatusPagesConfig.installAutomationErrors() {
     exception<ContentTransformationException> { call, _ -> call.unsupportedMediaType() }
     status(HttpStatusCode.UnsupportedMediaType) { call, _ -> call.unsupportedMediaType() }
     exception<Throwable> { call, e ->
+        EndOfMemory.tell(e)
         log.error(
             "unhandled failure on {} {}{}",
             call.request.local.method.value,

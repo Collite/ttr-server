@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
@@ -75,8 +76,12 @@ class BatchInputs(
         ref: String,
         error: Throwable,
     ): JsonObject {
-        log.warn("the rows of a decision are not kept at {}: the service had no memory left for them", ref, error)
-        return notKept("the service had no memory left for them")
+        try {
+            log.warn("the rows of a decision are not kept at {}: the service had no memory left for them", ref, error)
+            return notKept("the service had no memory left for them")
+        } finally {
+            EndOfMemory.tell(error)
+        }
     }
 
     private fun bytes(

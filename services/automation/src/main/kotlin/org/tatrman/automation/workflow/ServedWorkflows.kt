@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.toldAsLackOfMemory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -147,7 +148,7 @@ class ServedWorkflows(
         try {
             Returns.of(c, run, place, end)
         } catch (e: Throwable) {
-            if (!e.byLackOfMemory()) throw e
+            if (!e.toldAsLackOfMemory()) throw e
             log.error("run {}: the memory ran out in the return {}", run, path, e)
             throw ValueException(FailureTexts.OUT_OF_MEMORY, FailureCode.OWN)
         }

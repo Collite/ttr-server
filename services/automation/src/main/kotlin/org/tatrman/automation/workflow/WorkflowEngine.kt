@@ -175,8 +175,17 @@ class WorkflowEngine(
      */
     fun drain(): Boolean {
         if (!drained.compareAndSet(false, true)) return true
-        executor.stopAcquiring()
-        log.info("workflow engine is stopping: {} job(s) handed back", handBack())
+        // Without memory each of the two can fail. The steps in flight are waited for all the same, or they would be cut.
+        listOf(
+            { executor.stopAcquiring() },
+            { log.info("workflow engine is stopping: {} job(s) handed back", handBack()) },
+        ).forEach {
+            try {
+                it()
+            } catch (_: Throwable) {
+                // The next one is begun, and the end of this process does not wait for a report.
+            }
+        }
         val ended = executor.awaitSteps(config.longestStep)
         // A job that a thread had taken from the queue just before, and did not begin.
         handBack()
@@ -193,7 +202,7 @@ class WorkflowEngine(
     private fun handBack(): Int =
         try {
             internals.handBack()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             log.warn(
                 "the jobs not started could not be handed back; another replica takes them when their locks lapse{}",
                 e.databaseError(),

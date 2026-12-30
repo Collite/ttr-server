@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
-import org.tatrman.automation.byLackOfMemory
+import org.tatrman.automation.EndOfMemory
+import org.tatrman.automation.toldAsLackOfMemory
 import com.auth0.jwt.JWT
 import com.google.protobuf.ByteString
 import io.grpc.ConnectivityState
@@ -351,6 +352,7 @@ class QueryDoor(
         try {
             ask()
         } catch (e: IOException) {
+            EndOfMemory.tell(e)
             refuse(IDENTITY_UNAVAILABLE, "the identity provider could not be reached")
         } catch (e: KeycloakTokenProvider.TokenEndpointStatusException) {
             // Only a 4xx is its answer to us, and 429 says that it has no time. A redirect is not followed.
@@ -440,7 +442,7 @@ class QueryDoor(
         } catch (e: StatusRuntimeException) {
             refuse(e, e.status)
         } catch (e: Exception) {
-            if (e.byLackOfMemory()) refuse(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
+            if (e.toldAsLackOfMemory()) refuse(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
             refuse("invalid-result", "door result or identity could not be read")
         }
     }
@@ -509,7 +511,7 @@ class QueryDoor(
         } catch (e: StatusRuntimeException) {
             refuse(e, e.status)
         } catch (e: Exception) {
-            if (e.byLackOfMemory()) refuse(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
+            if (e.toldAsLackOfMemory()) refuse(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
             refuse("invalid-result", "door result or identity could not be read")
         }
     }
@@ -579,13 +581,14 @@ class QueryDoor(
         } catch (e: StatusRuntimeException) {
             throw lost(e, e.status)
         } catch (e: Exception) {
-            if (e.byLackOfMemory()) throw DoorWriteFailure.Unknown(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
+            if (e.toldAsLackOfMemory()) throw DoorWriteFailure.Unknown(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
             throw DoorWriteFailure.Unknown("door-transport", "the door call failed after the request was sent")
         }
         val answers =
             try {
                 ArrowTables.decode(streams, WRITE_ANSWER).rows
             } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 throw DoorWriteFailure.Unknown("invalid-result", "the door answer could not be read")
             }
         if (answers.size != count || answers.withIndex().any { (i, row) -> (row[0] as? Number)?.toInt() != i }) {
@@ -646,6 +649,7 @@ class QueryDoor(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            EndOfMemory.tell(e)
             throw DoorWriteFailure.Refused("identity", "the run identity's token could not be read")
         }
 
@@ -671,7 +675,8 @@ class QueryDoor(
             } catch (e: AutomationException) {
                 val code = ((e.detail as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull
                 return CallOutcome.NotSent(checkNotNull(e.message), code == IDENTITY_UNAVAILABLE, code)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 currentCoroutineContext().ensureActive()
                 return CallOutcome.NotSent("the run identity has no token", again = false, "identity-refused")
             }
@@ -691,7 +696,7 @@ class QueryDoor(
         status: Status,
     ): DoorWriteFailure =
         tooLarge(status)?.let { DoorWriteFailure.TooLarge(sent = true, it) }
-            ?: OUT_OF_MEMORY.takeIf { error.byLackOfMemory() }?.let {
+            ?: OUT_OF_MEMORY.takeIf { error.toldAsLackOfMemory() }?.let {
                 DoorWriteFailure.Unknown(
                     it,
                     NO_MEMORY_FOR_ANSWER,
@@ -763,7 +768,7 @@ class QueryDoor(
     ): Nothing {
         tooLarge(status)?.let { refuse(MESSAGE_TOO_LARGE, it) }
         // Its status would read as if `query` had failed.
-        if (error.byLackOfMemory()) refuse(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
+        if (error.toldAsLackOfMemory()) refuse(OUT_OF_MEMORY, NO_MEMORY_FOR_ANSWER)
         refuse(status.code.name, status.description ?: "door refused")
     }
 

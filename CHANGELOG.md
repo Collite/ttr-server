@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
+  connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
+  exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**
+  Also, `/ready` answers `503` from the moment at which a replica stops, after a stop signal too.
 - **`automation`: the code that opened, evaluated and closed a recipe run is gone.** The calls that reached it have answered `404` since
   0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
   itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log

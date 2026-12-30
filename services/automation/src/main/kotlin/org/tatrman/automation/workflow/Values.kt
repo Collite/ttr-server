@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.toldAsLackOfMemory
 import org.tatrman.automation.byLackOfMemory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -202,7 +203,7 @@ internal object RunValues {
             } catch (e: Throwable) {
                 unread[name] =
                     when {
-                        e.byLackOfMemory() -> JsonPrimitive("the service ran out of memory")
+                        e.toldAsLackOfMemory() -> JsonPrimitive("the service ran out of memory")
                         e is StagingFailed -> JsonPrimitive("the staging store did not answer")
                         else -> throw e
                     }
