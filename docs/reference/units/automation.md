@@ -424,7 +424,7 @@ dry run is held where its real run would be.
 
 **A dry run.** With `dryRun: true` in the request, or `dry_run` at the deployment, reads are made and no write is sent: its
 effect is `skipped` and the run goes on. Only a write that [a person has to approve](#a-write-that-a-person-has-to-approve) ends the
-run in a dry one as in any other. A request can make a run dry, never the other way. What the write would have
+run, or its round of a loop, in a dry one as in any other. A request can make a run dry, never the other way. What the write would have
 answered is null, so a `return` that requires it fails the run. In the protocol the steps after a skipped write have
 `afterSkippedWrite`.
 
@@ -677,6 +677,9 @@ workflow that says `llm: closed_list_with_params`. Such a write is never sent by
 - **The run ends there**, as `done`, or as `partial` when a decision before had refused a candidate. A workflow that another one runs
   ends that one too. Its entry in `effects` has the effect `needs_approval`, the `operation` and `values`: every parameter by its name as it would have
   been sent, null where the step gives none. The key that the service would have made is not among them. There is no `returned`.
+- **In a loop only its round ends there.** That round is `done`, or `partial` as above, and the next one begins. So a run can have several
+  writes that wait, each in `effects` with the path of its round, `per_block[2]/release`. The run goes on after the loop, and when it
+  reaches its `return` it has its `returned`.
 - **Nothing waits.** The service keeps no proposal and resumes no run. Whoever asked shows the values to a person, and after their yes
   sends a new request, to a workflow that takes the values as its input and makes the write.
 - **A value that does not fit** its parameter, by type, digits, length or because it is missing, fails the step: nobody could approve it.

@@ -60,6 +60,8 @@ class CurrentCompilerLoadSpec :
                     "rate_steps",
                     "release_blocked_order",
                     "release_each",
+                    "release_lines",
+                    "release_lines_inside",
                     "release_order",
                     "try_block",
                     "two_blocks",

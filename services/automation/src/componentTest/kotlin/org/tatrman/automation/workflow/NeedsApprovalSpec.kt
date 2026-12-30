@@ -5,16 +5,19 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.runner.CallOutcome
+import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.ProcedureRoute
 import org.tatrman.automation.runner.StandInDoor
 import org.tatrman.automation.runner.StandInDoor.Meets
@@ -30,6 +33,7 @@ class NeedsApprovalSpec :
     StringSpec({
         lateinit var dir: Path
         lateinit var door: StandInDoor
+        lateinit var staging: LocalStagingStore
         beforeEach {
             door = StandInDoor("action_id").apply { script(Meets.Answer(CallOutcome.Returned(0, emptyMap()))) }
             WorkflowRig.reset()
@@ -50,6 +54,7 @@ class NeedsApprovalSpec :
 
         fun served(
             start: Boolean = true,
+            by: Door = door,
             block: (BundleReplica) -> Unit,
         ) {
             ledger(
@@ -60,13 +65,13 @@ class NeedsApprovalSpec :
                 "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
                     "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
             )
-            val staging = LocalStagingStore(Files.createTempDirectory("needs-approval"))
+            staging = LocalStagingStore(Files.createTempDirectory("needs-approval"))
             val routes = mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main"))
             val performers =
                 ServicePerformers(
-                    QueryCall(door, emptySet(), staging, 100),
+                    QueryCall(by, setOf("hero/erp"), staging, 100),
                     CallDefaults(),
-                    procedures = ProcedureCall(door, routes),
+                    procedures = ProcedureCall(by, routes),
                 )
             try {
                 BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers, compared = false).use {
@@ -172,6 +177,86 @@ class NeedsApprovalSpec :
                 b.rig.journal(run).toSet() shouldBe
                     setOf("wrote finished end - 1", "wrote/release needs_approval end needs_approval 0")
                 b.rig.engineIsEmpty()
+            }
+        }
+
+        "in a loop it ends its own round alone, also of a loop in a loop, and in a workflow that another one runs" {
+            approvalFor("write_release")
+            for ((workflow, under) in listOf("release_lines" to "", "release_lines_inside" to "seen/")) {
+                for (dry in listOf("", """, "dryRun": true""")) {
+                    WorkflowRig.reset()
+                    val rounds =
+                        RoundsDoor {
+                            val id =
+                                it.bindings.values
+                                    .single()
+                                    .value
+                            when (it.label.substringAfterLast('/')) {
+                                "blocks" -> listOf(listOf(1L, "stock"), listOf(2L, "note"))
+                                "lines" ->
+                                    if (id == 1L) {
+                                        listOf(listOf(11L, 1L), listOf(12L, 2L))
+                                    } else {
+                                        listOf(listOf(21L, 3L))
+                                    }
+                                else -> listOf(listOf("of $id", null))
+                            }
+                        }
+                    val lines =
+                        listOf(
+                            "${under}per_block[0]/per_line[0]" to 11,
+                            "${under}per_block[0]/per_line[1]" to 12,
+                            "${under}per_block[1]/per_line[0]" to 21,
+                        )
+                    served(by = rounds) { b ->
+                        val run = b.ask(workflow, """{"order": 3}""", dry)
+                        val result = b.rig.sealed(run)
+                        val journal = b.rig.journal(run)
+                        withClue("$workflow$dry: $result\n${journal.joinToString("\n")}") {
+                            result.text("status") shouldBe "done"
+                            result.getValue("returned") shouldBe json("""{"order": 3}""")
+                            result.getValue("effects").jsonArray.map {
+                                val effect = it.jsonObject
+                                Triple(effect.text("step"), effect.text("effect"), "${effect["values"]}")
+                            } shouldContainExactly
+                                lines.map { (at, id) ->
+                                    Triple("$at/wrote/release", "needs_approval", """{"block_id":$id}""")
+                                }
+                            result.getValue("rounds").jsonArray.map {
+                                val round = it.jsonObject
+                                "${round.text("step")}[${round.text("round")}] ${round.text("outcome")}"
+                            } shouldContainExactlyInAnyOrder
+                                lines.map { (at, _) -> "$at done" } + (0..1).map { "${under}per_block[$it] done" }
+                            // Nothing goes on in the round of the write, and everything around that round does.
+                            val ended = journal.associate { it.substringBefore(' ') to it.split(' ')[2] }
+                            for ((at, _) in lines) {
+                                ended["$at/wrote"] shouldBe "end"
+                                ended[at] shouldBe "end"
+                                ended.containsKey("$at/told") shouldBe false
+                            }
+                            for (n in 0..1) {
+                                ended["${under}per_block[$n]/said"] shouldBe "ok"
+                                ended["${under}per_block[$n]"] shouldBe "ok"
+                            }
+                            if (under.isNotEmpty()) {
+                                ended["seen"] shouldBe "ok"
+                                ended["said"] shouldBe "ok"
+                            }
+                            rounds.calls.sends.shouldBeEmpty()
+                            if (dry.isNotEmpty()) {
+                                val cases = RunCases(b.rig.db, staging, 1_000_000, KeptRows { null })
+                                val case = json(checkNotNull(cases.of(run)))
+                                val expected = case.getValue("result").jsonObject
+                                for (part in listOf("rounds", "effects")) expected[part] shouldBe result[part]
+                                case
+                                    .getValue("responses")
+                                    .jsonObject.keys
+                                    .none { "wrote" in it } shouldBe true
+                            }
+                        }
+                        b.rig.engineIsEmpty()
+                    }
+                }
             }
         }
 

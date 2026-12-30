@@ -16,15 +16,20 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.Logged
+import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.runner.CallOutcome
+import org.tatrman.automation.runner.Door
+import org.tatrman.automation.runner.DoorQuery
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.ProcedureRoute
+import org.tatrman.automation.runner.QueryAnswer
 import org.tatrman.automation.runner.StandInDoor
 import org.tatrman.automation.runner.StandInDoor.Meets
+import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.LocalStagingStore
 import java.nio.file.Files
 import java.nio.file.Path
@@ -62,6 +67,7 @@ class LlmStepsSpec :
         fun served(
             performers: Performers? = null,
             start: Boolean = true,
+            by: Door = door,
             block: (BundleReplica) -> Unit,
         ) {
             ledger(
@@ -77,10 +83,10 @@ class LlmStepsSpec :
             val routes = mapOf("hero/hartland_erp" to ProcedureRoute("erp-write", "erp-main"))
             val own =
                 ServicePerformers(
-                    QueryCall(door, emptySet(), staging, 100),
+                    QueryCall(by, setOf("hero/erp"), staging, 100),
                     CallDefaults(),
                     DecideStep(decisions, staging, Duration.ofSeconds(60)),
-                    procedures = ProcedureCall(door, routes),
+                    procedures = ProcedureCall(by, routes),
                     typist = typist,
                 )
             try {
@@ -256,6 +262,54 @@ class LlmStepsSpec :
                 sent shouldNotContain "oneOf"
                 // The write has no answer that a case could give.
                 b.answers(run) shouldBe json("""{"typed": {"rows": [{"change": ${JsonPrimitive(change)}}]}}""")
+            }
+        }
+
+        "in each round of a loop the LLM is asked about its own row, and each has a write that waits" {
+            gateway.says("""{"change": {"template": "change_quantity", "params": {"quantity": 5}}}""")
+            gateway.says("""{"change": {"template": "cancel", "params": {}}}""")
+            val rounds =
+                object : Door by door {
+                    override suspend fun query(query: DoorQuery): QueryAnswer {
+                        val (columns, rows) =
+                            if (query.label == "blocks") {
+                                listOf("block_id" to "int", "short_quantity" to "int") to
+                                    listOf(listOf(1L, 3L), listOf(2L, 4L))
+                            } else {
+                                val block =
+                                    query.bindings.values
+                                        .single()
+                                        .value
+                                listOf("block_type" to "text", "remark" to "text") to
+                                    listOf(listOf("stock", "remark of $block"))
+                            }
+                        val table = Table(columns.map { (name, type) -> ManifestColumn(name, type) }, rows)
+                        return QueryAnswer(table, false, emptySet(), "hero_world")
+                    }
+                }
+            served(by = rounds) { b ->
+                val run = b.ask("change_each", key = """{"order": 3}""", more = DRY)
+                val result = b.rig.sealed(run)
+                withClue("$result") {
+                    result.text("status") shouldBe "done"
+                    result.getValue("returned") shouldBe json("""{"order": 3}""")
+                    result.getValue("effects").jsonArray.map {
+                        val effect = it.jsonObject
+                        val values = effect.getValue("values").jsonObject
+                        listOf(effect.text("step"), effect.text("effect")) +
+                            listOf("block_id", "change").map { name -> values.text(name) }
+                    } shouldBe
+                        listOf(
+                            """{"template":"change_quantity","params":{"quantity":5}}""",
+                            """{"template":"cancel","params":{}}""",
+                        ).mapIndexed { n, change ->
+                            listOf("for_each_1[$n]/changed", "needs_approval", "${n + 1}", change)
+                        }
+                }
+                gateway.asked shouldHaveSize 2
+                gateway.asked.forEachIndexed { n, asked -> asked.prompt shouldContain "remark of ${n + 1}" }
+                b.answers(run).keys shouldBe
+                    setOf("blocks") + (0..1).flatMap { listOf("for_each_1[$it]/block", "for_each_1[$it]/typed") }
             }
         }
 
