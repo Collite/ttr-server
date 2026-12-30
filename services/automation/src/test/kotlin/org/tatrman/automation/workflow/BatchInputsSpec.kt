@@ -170,7 +170,7 @@ class BatchInputsSpec :
             name: String,
             recipe: RecipePiece,
             key: Map<String, BoundValue>? = null,
-        ) = Decisions(door, 1_000, 1_000_000).decide(
+        ) = Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE).decide(
             DecisionAsk(
                 name,
                 "sha256:f",
@@ -242,13 +242,13 @@ class BatchInputsSpec :
                 for ((candidate, rows) in candidates) {
                     withClue("$name $candidate") {
                         val key = checkNotNull(kept.candidate(candidate))
-                        val again = Decisions(nowhere, 1_000, 1_000_000).again(kept, key, long)!!
+                        val again = Decisions(nowhere, 1_000, 1_000_000, Long.MAX_VALUE).again(kept, key, long)!!
                         again.verdicts.rows shouldBe rows
                         again.explained.size shouldBe 1
                     }
                 }
                 val other = JsonObject(mapOf(recipe.recipe.keyColumns.single() to JsonPrimitive(99)))
-                Decisions(nowhere, 1_000, 1_000_000)
+                Decisions(nowhere, 1_000, 1_000_000, Long.MAX_VALUE)
                     .again(kept, checkNotNull(kept.candidate(other)), long)!!
                     .found shouldBe false
             }

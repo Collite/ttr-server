@@ -80,7 +80,7 @@ class DecisionsSpec :
             most: Long = Long.MAX_VALUE,
             large: Boolean = false,
             settings: List<String> = DuckDb.CLOSED,
-            sized: (Long) -> Unit = {},
+            sized: (Long, Boolean) -> Unit = { _, _ -> },
             change: (RecipeBlock) -> RecipeBlock = { it },
         ): Decided {
             val piece = bundle.pieces.getValue(recipe).recipe!!
@@ -348,14 +348,20 @@ class DecisionsSpec :
             val first = 100L * (3 * 5 + 53)
             val second = 100L * (3 * 5 + 109)
 
-            val told = mutableListOf<Long>()
+            val told = mutableListOf<Pair<Long, Boolean>>()
 
             fun over(most: Long): Decided {
                 told.clear()
                 val door = PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to invoices)
-                return decide(door, "release_payment_block", most = most, sized = { told += it })
+                return decide(door, "release_payment_block", most = most, sized = {
+                    bytes,
+                    all,
+                    ->
+                    told += bytes to all
+                })
             }
             over(first + second).verdicts.rows.size shouldBe 100
+            told shouldBe listOf(first + second to true)
             val failed = failure { over(first + second - 1) }
             failed.message shouldBe
                 "the recipe release_payment_block reads more than one decision may hold in memory: " +
@@ -363,7 +369,48 @@ class DecisionsSpec :
             failed.code shouldBe FailureCode.OWN
             failed.record.text("recipe") shouldBe "release_payment_block"
             // Also the one that is refused tells its size: it may have been small the last time.
-            told shouldBe listOf(first + second)
+            told shouldBe listOf(first + second to false)
+        }
+
+        "a decision that has read much and then fails is known as large, by whatever it fails" {
+            val nobody =
+                object : WaitingJobs {
+                    override fun waits(
+                        job: String,
+                        pause: Duration,
+                    ) = error("no job waits")
+
+                    override fun wake(job: String) = error("no job waits")
+                }
+            val reader = Evaluated.Reader("hero", "svc")
+            val what = Evaluated("release_payment_block", listOf("f", "m"), keyed = true, reader)
+            val ends =
+                mapOf<String, suspend () -> Unit>(
+                    "refused" to { throw ValueException("the second part is refused", FailureCode.OWN) },
+                    "out of time" to { delay(60_000) },
+                    "out of memory" to { throw OutOfMemoryError("Java heap space") },
+                )
+            for ((name, fails) in ends) {
+                val place = LargePlace(nobody, smallBytes = 1_000)
+                // Either of the two may be the first, so both have many rows.
+                val blocks = List(100) { listOf(it + 1L, 10L, "active", 7L) }
+                val invoices = List(100) { listOf(it + 1L, 7L, 100L, "90.00".toBigDecimal()) }
+                val door = PartsDoor(PAYMENT_BLOCKS to blocks, INVOICES to invoices)
+                door.onRead = { if (door.asked.size == 2) fails() }
+                val first = place.enter("a", UUID.randomUUID(), what)
+                shouldThrow<Throwable> {
+                    val time = Duration.ofSeconds(5)
+                    decide(door, "release_payment_block", timeout = time, large = true, sized = first::sized)
+                }
+                door.asked.size shouldBe 2
+                first.end()
+                // Another key, with few rows.
+                place.enter("b", UUID.randomUUID(), what).run {
+                    sized(10)
+                    end()
+                }
+                withClue(name) { place.enter("c", UUID.randomUUID(), what).large shouldBe true }
+            }
         }
 
         "a statement that finds no memory is no fault of the recipe" {
@@ -468,7 +515,7 @@ class DecisionsSpec :
                         val first = decide(door, recipe, mapOf(name to key))
                         val reads = door.asked.size
                         val again =
-                            Decisions(door, 1000, 1_000_000)
+                            Decisions(door, 1000, 1_000_000, Long.MAX_VALUE)
                                 .again(recipe, piece, first.kept(), AMPLE)!!
                         again.verdicts shouldBe first.verdicts
                         again.record.getValue("explain") shouldBe first.record.getValue("explain")
@@ -515,7 +562,13 @@ class DecisionsSpec :
             for (key in 1L..2L) {
                 val first = decide(whole, "still_blocked", mapOf("block_id" to key)) { it.typed() }
                 val changed = piece.with(piece.body.copy(recipe = piece.recipe.typed()), null)
-                val again = Decisions(whole, 1000, 1_000_000).again("still_blocked", changed, first.kept(), TIME)!!
+                val again =
+                    Decisions(
+                        whole,
+                        1000,
+                        1_000_000,
+                        Long.MAX_VALUE,
+                    ).again("still_blocked", changed, first.kept(), TIME)!!
                 again.verdicts shouldBe first.verdicts
                 val (columns, rows) = RecordedDecision("still_blocked", changed, first.kept()).inputs!!.values.single()
                 val read =
@@ -536,7 +589,7 @@ class DecisionsSpec :
             val first = decide(door, "still_blocked", mapOf("block_id" to 1L), statement = timed)
             first.said() shouldBe listOf("1 active: at ${start.toEpochMilli()}")
             val again =
-                Decisions(door, 1000, 1_000_000)
+                Decisions(door, 1000, 1_000_000, Long.MAX_VALUE)
                     .again("still_blocked", piece.with(piece.body, timed), first.kept(), TIME)!!
             again.verdicts shouldBe first.verdicts
             again.record.getValue("asOf") shouldBe first.record.getValue("asOf")
@@ -592,7 +645,13 @@ class DecisionsSpec :
                             .candidate,
                     ) shouldBe true
                     kept.isOf(first.kept().getValue("key").jsonObject) shouldBe true
-                    val again = Decisions(door, 1000, 1_000_000).again("still_blocked", typed, first.kept(), TIME)!!
+                    val again =
+                        Decisions(
+                            door,
+                            1000,
+                            1_000_000,
+                            Long.MAX_VALUE,
+                        ).again("still_blocked", typed, first.kept(), TIME)!!
                     again.verdicts shouldBe first.verdicts
                 }
             }

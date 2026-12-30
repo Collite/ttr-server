@@ -57,7 +57,7 @@ class LargeDecisionsSpec :
         fun decision(
             recipe: String = "demo.orders.lines",
             work: (StepCall) -> StepAnswer,
-        ) = Step("decide", write = false, evaluates = Evaluated(recipe, listOf("f"), keyed = false)) {
+        ) = Step("decide", write = false, evaluates = evaluated(recipe)) {
             most.accumulateAndGet(now.incrementAndGet(), ::maxOf)
             begun += it.run
             try {
@@ -166,6 +166,69 @@ class LargeDecisionsSpec :
             }
         }
 
+        "one in a called workflow waits like any other, and the run goes on where it stopped" {
+            val gate = gate()
+            val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
+            val inner =
+                StandIns(
+                    linkedMapOf("a" to read(), "pick" to lines),
+                    name = "inner",
+                    key = "wf_demo_inner_000000000000",
+                )
+            val outer =
+                StandIns(
+                    linkedMapOf("before" to read(), "inner" to StandIns.DO, "after" to read()),
+                    name = "outer",
+                    key = "wf_demo_outer_000000000000",
+                )
+            val plain = StandIns(linkedMapOf("pick" to lines), name = "lines", key = "wf_demo_lines_000000000000")
+            large(Served(plain, inner, outer, called = { inner.workflow.processKey })) {
+                val first = it.request("r1", workflow = "lines")
+                await("the first is made") { begun.firstOrNull() }
+                val second = it.request("r2", workflow = "outer")
+                it.waits(1)
+                it.journal(second).map { row -> row.substringBefore(' ') } shouldContainExactly
+                    listOf("before", "inner", "inner/a")
+                gate.countDown()
+                it.wokenAt(second, System.nanoTime())
+                it.sealed(first).text("status") shouldBe "done"
+                it.journal(second).map { row -> row.substringBefore(' ') } shouldContainExactly
+                    listOf("before", "inner", "inner/a", "inner/pick", "after")
+                begun shouldContainExactly listOf(first, second)
+                most.get() shouldBe 1
+            }
+        }
+
+        "one that waits is not taken again and again" {
+            val gate = gate()
+            val lines = decision { if (begun.size == 1) gate.held().let { StepAnswer.Done() } else StepAnswer.Done() }
+            val served = served("lines" to lines)
+            val taken = CopyOnWriteArrayList<UUID>()
+            val counted =
+                object : Workflows by served {
+                    override fun step(
+                        run: UUID,
+                        processKey: String,
+                        activity: String,
+                    ) = served.step(run, processKey, activity).also { taken += run }
+                }
+            large(counted) {
+                it.request("r1", workflow = "lines")
+                await("the first is made") { begun.firstOrNull() }
+                val from = System.nanoTime()
+                // More than the engine asks for at once: with fewer it looks less and less often by itself.
+                val others = (2..5).map { n -> it.request("r$n", workflow = "lines") }
+                it.waits(others.size)
+                Thread.sleep(4_000)
+                val times = others.map { run -> taken.count { it == run } }
+                // Once when it came, and once more for each pause of 5 s since.
+                val allowed = 1 + (System.nanoTime() - from) / 5_000_000_000
+                withClue("so often was each taken: $times") { times.all { n -> n <= allowed } shouldBe true }
+                gate.countDown()
+                others.forEach { run -> it.sealed(run).text("status") shouldBe "done" }
+            }
+        }
+
         "twelve at once all end, one at a time, and a run without a decision passes them" {
             val lines =
                 decision {
@@ -235,14 +298,14 @@ class LargeDecisionsSpec :
             val lines =
                 decision("demo.orders.lines") {
                     alone += it.large
-                    it.sized(1_000)
+                    it.sized(1_000, true)
                     small.held()
                     StepAnswer.Done()
                 }
             val orders =
                 decision("demo.orders.all") {
                     alone += it.large
-                    it.sized(30_000_000)
+                    it.sized(30_000_000, true)
                     large.held()
                     StepAnswer.Done()
                 }
@@ -268,7 +331,7 @@ class LargeDecisionsSpec :
             val slow = gate()
             val orders =
                 decision("demo.orders.all") {
-                    it.sized(30_000_000)
+                    it.sized(30_000_000, true)
                     if (begun.size == 1) slow.held()
                     StepAnswer.Done()
                 }
@@ -613,6 +676,9 @@ class LargeDecisionsSpec :
     }
 }
 
+private fun evaluated(recipe: String) =
+    Evaluated(recipe, listOf("f"), keyed = false, Evaluated.Reader("hero", "svc-orders"))
+
 /** A replica whose one large decision never ends, for a spec that kills it. */
 object LargeProcess {
     val SHORT = WorkflowConfig("replica-0", lockTime = Duration.ofSeconds(5), lockRenew = Duration.ofSeconds(1))
@@ -623,7 +689,7 @@ object LargeProcess {
     ) = StandIns(
         linkedMapOf(
             "pick" to
-                Step("decide", write = false, evaluates = Evaluated("demo.orders.lines", listOf("f"), keyed = false)) {
+                Step("decide", write = false, evaluates = evaluated("demo.orders.lines")) {
                     Files.writeString(
                         dir.resolve("begun"),
                         "${it.run}\n",
