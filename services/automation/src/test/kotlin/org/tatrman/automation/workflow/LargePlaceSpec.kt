@@ -96,6 +96,22 @@ class LargePlaceSpec :
             place.enter("d", RUN, of("d")).end()
         }
 
+        "a recipe that is given the set of another step may be large, whatever it was with the first one" {
+            val place = place()
+
+            fun given(set: String) = of("lines").copy(given = listOf(set))
+            place.enter("a", RUN, given("missing=first/lines")).run {
+                sized(10)
+                end()
+            }
+            // Small the last time, it takes no place; the other one is not known yet.
+            val small = place.enter("b", RUN, given("missing=first/lines"))
+            val unknown = place.enter("c", RUN, given("missing=second/lines"))
+            place.refused("d", given("missing=third/lines"))
+            small.end()
+            unknown.end()
+        }
+
         "the place is given back once, however often its end is told" {
             val place = place()
             val a = place.enter("a", RUN, of("a"))

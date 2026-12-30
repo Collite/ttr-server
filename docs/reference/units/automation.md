@@ -534,8 +534,9 @@ does not have and a value of a step that did not run are null.
 - **One value of a set.** A step may read one column of a set of rows as a single value, `block.block_type` for one. No row gives
   null, and one row gives its value. **More than one row fails the step that reads it**: the message names the value, the step that
   answered the set and the number of rows. The rows are read from the staging store at that moment. When they are no longer kept
-  (`retention.stagingHours`), or what is stored is broken, the step fails at once. When the store does not answer, the step is tried again until the run's deadline. A set as a whole cannot be read by a step yet, and a workflow that
-  does so is not admitted.
+  (`retention.stagingHours`), or what is stored is broken, the step fails at once. When the store does not answer, the step is tried again until the run's deadline. A set as a whole
+  is read by a [`decide` whose recipe is given one](#a-decision-over-a-set) and by no other step yet: a workflow that does so elsewhere is not
+  admitted.
 - **`let`, `if`, `switch`.** The expression is the SQL the compiler wrote, evaluated in a DuckDB database of its own, in memory,
   that reaches no file. An `if` without a true answer takes its `else`. A `switch` takes the first case with the same value, else its
   `else`; null is equal to no case.
@@ -726,7 +727,7 @@ A call that is let in leaves its run, as every other, and a [protocol](#the-prot
 
 A `decide` performs a recipe of the commit: for one candidate, named by its key, or for every candidate the recipe finds. This
 version performs recipes that decide by a rule set, also over texts that [an LLM has read](#what-an-llm-is-asked). A recipe with a
-`switch` of its own or with a set that is handed to it is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
+`switch` of its own is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
 
 - **What it reads, and as whom.** Each part of the decision is read once, through `query`, as the identity the run was admitted
   with, at most four at a time. With a key, a part is read for that candidate only where that cannot change the answer: not when a context
@@ -766,6 +767,26 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   [as long as the run's staging](#how-long-staged-rows-are-kept). Rows larger than `staging.maxOutputBytes` are not kept, nor are those of a
   decision by a key with more than 500,000 values; the protocol then has their size. Nor are those of a decision without a key that the store did not take. The decision and its step stand either way.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
+
+#### A decision over a set
+
+A recipe can say that a workflow gives it a set, beside what it reads by itself: a `call` reads the missing lines of an order, and the
+`decide` after it decides over them. The recipe names the set and its columns; the workflow says which step's answer it is. A commit in
+which the set lacks one of these columns, or has it in a type that does not fit, is not loaded; the message names both.
+
+- **What the decision gets.** Every row of the set, also for one candidate; the rule set takes the candidate's own rows by the key. A set
+  may have several rows for one candidate, or none. A set without a row is an empty one. A step that did not run has answered none, and the
+  `decide` fails. The candidates are never the rows of a given set: the recipe finds them itself.
+- **It is read where it is staged.** The query of the first step is not sent again, also when the `decide` is entered again on another
+  replica. When the rows are no longer kept, or what is stored is broken, the `decide` fails before it reads anything. When the store does
+  not answer, the step is tried again until the run's deadline.
+- **How much.** At most `query.maxLimit` rows; for more the step fails, and says how many there are and which step answered them. What
+  the rows hold counts as the recipe's own reads do: see [Large decisions](#large-decisions).
+- **What the protocol has.** `given` names for each set the recipe's name for it (`part`), the `step` that answered it and the number of
+  `rows`, and `withoutCandidate` and `withoutKey` as for a read. The rows are kept with those that the recipe read itself. So [why
+  not](#why-not) does not ask for the staged set again.
+- **Only in a workflow.** Asked for by itself, such a recipe is refused with `501 workflow_not_supported`, for nobody gives it the set. So is
+  a recipe that asks an LLM about the rows of a given set.
 
 #### What an LLM is asked
 
@@ -817,7 +838,7 @@ A decision holds all its rows in memory, so each replica makes one large decisio
 
 - **What is large.** A `decide` whose parts hold more than `decide.smallBytes` together in the heap. The size is known only after the reads,
   so the service goes by what it has seen: the same recipe, unchanged and in an unchanged model, with a key or without one, and with the
-  rows of the same principal in the same world. One that this process has not made yet counts as large, and one that was large once stays
+  rows of the same principal in the same world, and with the sets of the same steps when it is [given some](#a-decision-over-a-set). One that this process has not made yet counts as large, and one that was large once stays
   so until the process ends. A small one is made beside any other. The key is not part of the mark: a recipe that reads few rows with one
   key and many with another is small until it was large once. What an LLM answers does not count here, unless the decision fails because
   it holds too much.
@@ -1124,7 +1145,7 @@ check the same piece again without a database:
 
 - **`request`** is what was sent, without who sent it and without its `callback`, whose address can hold a secret.
 - **`responses`** has an entry for each step that asked somebody: a `call` that read has its `rows`; a `decide` has the rows of each part it
-  `reads`; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
+  `reads`, and not those of [a set it is given](#a-decision-over-a-set), which stand under the step that answered them; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
   A step that only computes has none. A row has its values by the names of the columns, each written as in the protocol.
   Rows that were read after a write was skipped have `"afterSkippedWrite": true` beside them: with the write done they might have been others.
 - **`asOf`** is when the run started. Its decisions took this as the time, and a check of the case has to do so too.

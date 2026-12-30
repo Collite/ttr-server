@@ -8,10 +8,13 @@ import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.runner.ArrowTables
+import org.tatrman.automation.runner.HeldRows
 import org.tatrman.automation.runner.Table
+import org.tatrman.automation.runner.TooMuchHeld
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingStore
 import java.nio.file.Files
@@ -141,6 +144,16 @@ class PlaceSpec :
             val piece = WorkflowBundles.load(dir).pieces.getValue("words_passed")
             for (own in listOf("effect", "refusedBy", "reason")) Reference(piece, "block.$own").ofSet shouldBe false
             Reference(piece, "block.block_type").ofSet shouldBe true
+            // A step may be named as one of them. Its name alone is its set.
+            for (own in listOf("effect", "refusedBy", "reason")) {
+                val workflow = piece.manifest.workflow!!
+                val steps = workflow.steps.map { if (it.name == "block") it.copy(name = own, path = own) else it }
+                val named = LoadedPiece(piece.manifest.copy(workflow = workflow.copy(steps = steps)))
+                withClue(own) {
+                    Reference(named, own).let { it.ofSet to it.path } shouldBe (true to own)
+                    Reference(named, "$own.$own").ofSet shouldBe false
+                }
+            }
         }
 
         "a column of a set that is read may have any name, also one that the service itself uses" {
@@ -189,6 +202,34 @@ class PlaceSpec :
                 shouldThrow<ValueException> { one(other to set) }.message shouldBe
                     "said.block cannot be read: what is stored of the step a/block is broken"
             }
+        }
+
+        "a set as a whole has every row and its columns, also without a row, and counts what it holds" {
+            fun whole(
+                set: Pair<StagingStore, JsonObject>,
+                released: Boolean = false,
+                held: HeldRows? = null,
+            ) = StagedSets.whole(set.first, SetAt("a/block", set.second, released), "the set block", held)
+            val held = HeldRows(1_000)
+            val three = staged("text", "a", null, "c ")
+            whole(three, held = held).rows shouldBe listOf(listOf("r", "a"), listOf("r", null), listOf("r", "c "))
+            held.bytes shouldBe three.let { whole(it).rows.sumOf { row -> row.sumOf(HeldRows::weight) } }
+            whole(staged("int")).let { it.columns.map { c -> c.name to c.type } to it.rows.size } shouldBe
+                (listOf("remark" to "text", "block_type" to "int") to 0)
+            shouldThrow<TooMuchHeld> { whole(three, held = HeldRows(10)) }
+
+            val gone = "the set block cannot be read: the rows of the step a/block are no longer kept"
+            shouldThrow<ValueException> { whole(three, released = true) }.message shouldBe gone
+
+            fun kept(get: () -> ByteArray) =
+                object : StagingStore by three.first {
+                    override fun get(path: String) = get()
+                } to three.second
+            shouldThrow<ValueException> { whole(kept { ByteArray(0) }) }.message shouldBe
+                "the set block cannot be read: what is stored of the step a/block is broken"
+            shouldThrow<StagingFailed> { whole(kept { error("away") }) }
+            three.first.delete("runs/a.arrow")
+            shouldThrow<ValueException> { whole(three) }.message shouldBe gone
         }
 
         "a set is named by the step's path in the run" {

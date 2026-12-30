@@ -129,7 +129,8 @@ internal class Reference(
     val path: String? = step?.path
 
     /** What became of a write, and no column of what its operation answers. */
-    private val ofWrite = step?.kind == WorkflowStep.CALL && step.writes == true && field in OF_A_WRITE
+    private val ofWrite =
+        '.' in text && step?.kind == WorkflowStep.CALL && step.writes == true && field in OF_A_WRITE
 
     /** True when the step answers a set. A text reads one value of it by this same reference. */
     val ofSet: Boolean = !ofWrite && (step?.out?.get("set") as? JsonPrimitive)?.content == "true"
@@ -178,6 +179,15 @@ internal object RunValues {
         val reader = Reader(c, run)
         return references.associateWith { reader.read(place, it) }
     }
+
+    /** The set that [of] names as a whole: a step's name, without a column. */
+    fun set(
+        c: Connection,
+        run: UUID,
+        place: Place,
+        of: Reference,
+        named: String,
+    ): SetAt = Reader(c, run).set(place, of, named)
 
     /** What the step that runs the workflow of [place] gives it, and beside it why a value cannot be read. */
     class Given(
@@ -239,6 +249,24 @@ internal object RunValues {
             val output = outputs.getOrPut(path) { output(path) }
             if (!of.ofSet) return of.read(output)
             return StagedSets.one(checkNotNull(place.sets), output, of, named, path) { released }
+        }
+
+        /** A step that did not run has answered no set, and an empty one would say that it found nothing. */
+        fun set(
+            place: Place,
+            of: Reference,
+            named: String,
+        ): SetAt {
+            if (place.inRound) throw ValueException("a step of a loop cannot read values yet", FailureCode.OWN)
+            if (of.path == null || !of.ofSet) {
+                throw ValueException("the manifest declares no set ${of.text}", FailureCode.OWN)
+            }
+            val path = place.at(of.path)
+            val output = outputs.getOrPut(path) { output(path) }
+            if (output?.get("ref") !is JsonPrimitive) {
+                throw ValueException("$named cannot be read: the step $path has answered none", FailureCode.OWN)
+            }
+            return SetAt(path, output, released)
         }
 
         /** In a workflow that another one runs, the request is what that one's step gives it, read where that step stands. */

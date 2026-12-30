@@ -34,10 +34,11 @@ interface Performers {
 
     /**
      * What [step] of [run] evaluates, known before it is entered; null when it decides nothing. Asked in a transaction of
-     * the engine.
+     * the engine. [piece] is the workflow it belongs to.
      */
     fun evaluates(
         run: UUID,
+        piece: LoadedPiece,
         step: WorkflowStep,
     ): Evaluated? = null
 
@@ -115,7 +116,7 @@ class ServedWorkflows(
             retryable = !write || step.retryable == true,
             operation = step.operation,
             counted = bound.counts(step.kind),
-            evaluates = bound.evaluates(run, step),
+            evaluates = bound.evaluates(run, piece, step),
         ) { performer.perform(place(run, bundle, piece, it.path), step, it) }
     }
 

@@ -12,6 +12,10 @@ import kotlinx.serialization.json.JsonObject
 import org.cibseven.bpm.engine.impl.context.Context
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.RunAsRef
+import org.tatrman.automation.identity.RunIdentity
+import org.tatrman.automation.identity.TokenKind
 import java.sql.Connection
 import java.sql.ResultSet
 import java.time.Duration
@@ -72,5 +76,25 @@ class DecideStepSpec :
                 asked shouldBe listOf(large)
                 sizes shouldBe listOf(7L)
             }
+        }
+
+        "what a step evaluates is told with the set it is given, by the workflow and the step that answers it" {
+            val bundle = WorkflowBundles.load(WorkflowBundles.compiledNow())
+            val run = UUID.randomUUID()
+            val caller = Caller("ada", "ada", emptySet(), TokenKind.SERVICE, "")
+            every { RunScopes.read(any(), run, bundle) } returns
+                CallScope(run, "hero", RunIdentity(caller, RunAsRef.Caller, "ada", credential = null))
+            val performers = ServicePerformers(mockk(), CallDefaults()).within(bundle)
+
+            fun evaluated(workflow: String): Evaluated {
+                val piece = bundle.pieces.getValue(workflow)
+                return performers.evaluates(run, piece, piece.steps.first { it.kind == WorkflowStep.DECIDE })!!
+            }
+            evaluated("decide_given").let {
+                it.recipe shouldBe "missing_given"
+                it.given shouldBe listOf("missing=decide_given/lines")
+                it.reader shouldBe Evaluated.Reader("hero", "ada")
+            }
+            evaluated("decide_typed").given shouldBe emptyList()
         }
     })

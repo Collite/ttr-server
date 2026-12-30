@@ -15,6 +15,8 @@ data class Evaluated(
     val fingerprints: List<String>,
     val keyed: Boolean,
     val reader: Reader,
+    /** The steps whose sets it is given, each with its workflow: another one's set has another size. */
+    val given: List<String> = emptyList(),
 ) {
     /** Whose rows are read, and of which world. */
     data class Reader(

@@ -14,6 +14,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.runner.ArrowTables
+import org.tatrman.automation.runner.HeldRows
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.StagingRefused
 import org.tatrman.automation.staging.StagingStore
@@ -23,6 +24,18 @@ import java.security.MessageDigest
 import java.time.OffsetDateTime
 import java.util.HexFormat
 import java.util.UUID
+
+/** A set that a step of a run has answered, by the journal alone: none of its rows is read. */
+internal class SetAt(
+    /** The step's path in the run. */
+    val path: String,
+    /** What [StagedSets.stage] gave. */
+    val output: JsonObject,
+    /** Whether the run's rows have been released. They may be there still. */
+    val released: Boolean,
+) {
+    val rows: Int = output.getValue("rows").jsonPrimitive.int
+}
 
 /** The sets that steps answer: the rows are staged, whole or not at all, and the step's output is the reference to them. */
 internal object StagedSets {
@@ -107,19 +120,43 @@ internal object StagedSets {
         path: String,
         released: () -> Boolean,
     ): JsonElement {
-        val ref = (output?.get("ref") as? JsonPrimitive)?.content ?: return JsonNull
+        if (output?.get("ref") !is JsonPrimitive) return JsonNull
         val rows = output.getValue("rows").jsonPrimitive.int
         if (rows == 0) return JsonNull
         if (rows > 1) {
             throw ValueException("$named is to be one value, and the step $path answered $rows rows", FailureCode.OWN)
         }
+        val table = ArrowTables.decode(listOf(kept(staging, output, named, path, released)))
+        val value = table.rows.single()[table.columns.indexOfFirst { it.name == of.field }]
+        // A column may have a time with a zone, which an expression never gives.
+        return Values.json((value as? OffsetDateTime)?.let(ValueType::utc) ?: value, named)
+    }
+
+    /** All rows of [set], as they were staged; also one without a row has its columns. [held] counts what they hold. */
+    fun whole(
+        staging: StagingStore,
+        set: SetAt,
+        named: String,
+        held: HeldRows? = null,
+    ): Table = ArrowTables.decode(listOf(kept(staging, set.output, named, set.path) { set.released }), held = held)
+
+    /** The bytes of the set that the step at [path] staged, or the failure of who reads it as [named]. */
+    fun kept(
+        staging: StagingStore,
+        output: JsonObject,
+        named: String,
+        path: String,
+        released: () -> Boolean,
+    ): ByteArray {
         val gone = "$named cannot be read: the rows of the step $path are no longer kept"
         if (released()) throw ValueException(gone, FailureCode.OWN)
         val bytes =
             try {
-                staging.get(ref)
+                staging.get(output.getValue("ref").jsonPrimitive.content)
             } catch (_: NoSuchFileException) {
                 throw ValueException(gone, FailureCode.OWN)
+            } catch (e: InterruptedException) {
+                throw e
             } catch (e: Exception) {
                 throw StagingFailed(e)
             }
@@ -127,10 +164,7 @@ internal object StagedSets {
         if (sum(bytes) != output["sha256"]?.jsonPrimitive?.content) {
             throw ValueException("$named cannot be read: what is stored of the step $path is broken", FailureCode.OWN)
         }
-        val table = ArrowTables.decode(listOf(bytes))
-        val value = table.rows.single()[table.columns.indexOfFirst { it.name == of.field }]
-        // A column may have a time with a zone, which an expression never gives.
-        return Values.json((value as? OffsetDateTime)?.let(ValueType::utc) ?: value, named)
+        return bytes
     }
 
     private fun sum(bytes: ByteArray): String =

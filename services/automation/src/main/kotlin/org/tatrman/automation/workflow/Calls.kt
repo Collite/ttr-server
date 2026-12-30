@@ -67,6 +67,7 @@ class ServicePerformers(
 
         override fun evaluates(
             run: UUID,
+            piece: LoadedPiece,
             step: WorkflowStep,
         ): Evaluated? {
             val recipe = step.recipe?.takeIf { step.kind == WorkflowStep.DECIDE } ?: return null
@@ -84,6 +85,7 @@ class ServicePerformers(
                 listOf(recipe.fingerprint, bundle.modelFp),
                 keyed = !step.key.isNullOrEmpty(),
                 reader,
+                step.given.orEmpty().map { (name, from) -> "$name=${piece.name}/$from" },
             )
         }
 
