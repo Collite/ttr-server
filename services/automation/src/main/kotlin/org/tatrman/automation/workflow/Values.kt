@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
-import org.tatrman.automation.byLackOfMemory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -12,12 +11,15 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.byLackOfMemory
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.DuckDb
+import org.tatrman.automation.runner.DuckDbCombiner
 import org.tatrman.automation.runner.JdbcTables
 import org.tatrman.automation.runner.PaddedConstants
+import org.tatrman.automation.runner.Table
 import org.tatrman.automation.runner.bindable
 import org.tatrman.automation.runner.padded
 import org.tatrman.automation.runner.unpadded
@@ -118,18 +120,28 @@ internal class Reference(
     piece: LoadedPiece,
     val text: String,
 ) {
-    private val source = text.substringBefore('.')
-    val field = text.substringAfter('.', source)
-    private val ofRequest = source == REQUEST
+    private val name = text.substringBefore('.')
+    val field = text.substringAfter('.', name)
+    private val ofRequest = name == REQUEST
 
-    /** A step's name is there once in a workflow. */
-    private val step: WorkflowStep? = if (ofRequest) null else piece.steps.firstOrNull { it.name == source }
+    /** A step's name is there once in a workflow. No loop names its item by it. */
+    private val step: WorkflowStep? = if (ofRequest) null else piece.steps.firstOrNull { it.name == name }
 
-    /** The step whose journal row holds the value, as the manifest names it; null for a field of the request. */
-    val path: String? = step?.path
+    private val loop: WorkflowStep? =
+        if (ofRequest || step != null) null else piece.steps.firstOrNull { it.item == name }
+
+    /** The name of a loop's item, when this is a column of it; null for every other value. */
+    val item: String? = loop?.item
+
+    /** The step that answered what the value is read from: for an item the one whose set the loop goes over. */
+    private val source: WorkflowStep? = step ?: loop?.let { l -> piece.steps.firstOrNull { it.name == l.over } }
+
+    /** Where the journal has what the value is read from, as the manifest names it; null for a field of the request. */
+    val path: String? = source?.path
 
     /** What became of a write, and no column of what its operation answers. */
-    private val ofWrite = step?.kind == WorkflowStep.CALL && step.writes == true && field in OF_A_WRITE
+    private val ofWrite =
+        '.' in text && step?.kind == WorkflowStep.CALL && step.writes == true && field in OF_A_WRITE
 
     /** True when the step answers a set. A text reads one value of it by this same reference. */
     val ofSet: Boolean = !ofWrite && (step?.out?.get("set") as? JsonPrimitive)?.content == "true"
@@ -146,7 +158,7 @@ internal class Reference(
                         ?.request
                         ?.property()
                 step?.kind == WorkflowStep.LET -> step.out
-                else -> (step?.out?.get("schema") as? JsonObject ?: step?.out)?.property()
+                else -> (source?.out?.get("schema") as? JsonObject ?: source?.out)?.property()
             },
             piece.floats,
         )
@@ -179,6 +191,26 @@ internal object RunValues {
         return references.associateWith { reader.read(place, it) }
     }
 
+    /** The set that [of] names as a whole: a step's name, without a column. */
+    fun set(
+        c: Connection,
+        run: UUID,
+        place: Place,
+        of: Reference,
+        named: String,
+    ): SetAt = Reader(c, run).set(place, of, named)
+
+    /** The sets that [references] name as wholes, each by what the step answered for it. None of their rows is read. */
+    fun sets(
+        c: Connection,
+        run: UUID,
+        place: Place,
+        references: Collection<Reference>,
+    ): Map<Reference, SetAt> {
+        val reader = Reader(c, run)
+        return references.associateWith { reader.set(place, it, "the set ${it.text}") }
+    }
+
     /** What the step that runs the workflow of [place] gives it, and beside it why a value cannot be read. */
     class Given(
         val inputs: JsonObject,
@@ -191,12 +223,32 @@ internal object RunValues {
         run: UUID,
         caller: Place.Caller,
     ): Given {
-        val reader = Reader(c, run)
+        val asked = caller.step.input.orEmpty()
+        val references = asked.mapValues { Reference(caller.place.piece, it.value.ref) }
+        return given(Reader(c, run), caller.place, references)
+    }
+
+    /** For the record of the round that [place] is of: its row of the loop's set, with every column. */
+    fun item(
+        c: Connection,
+        run: UUID,
+        place: Place,
+    ): Given {
+        val loop = checkNotNull(place.round) { "it is no round of a loop" }.loop
+        val references = Loops.columns(place.piece, loop).associateWith { Reference(place.piece, "${loop.item}.$it") }
+        return given(Reader(c, run), place, references)
+    }
+
+    private fun given(
+        reader: Reader,
+        place: Place,
+        references: Map<String, Reference>,
+    ): Given {
         val inputs = mutableMapOf<String, JsonElement>()
         val unread = mutableMapOf<String, JsonElement>()
-        for ((name, input) in caller.step.input.orEmpty()) {
+        for ((name, reference) in references) {
             try {
-                inputs[name] = reader.read(caller.place, Reference(caller.place.piece, input.ref))
+                inputs[name] = reader.read(place, reference)
             } catch (e: ValueException) {
                 unread[name] = JsonPrimitive(e.message)
             } catch (e: Throwable) {
@@ -216,6 +268,9 @@ internal object RunValues {
         private val run: UUID,
     ) {
         private val outputs = mutableMapOf<String, JsonObject?>()
+
+        /** By the set's path and the place in it. Several columns of one row are one reading, also of one that failed. */
+        private val rows = mutableMapOf<Pair<String, Int>, Result<Map<String, Any?>>>()
         private val key by lazy {
             c.query("SELECT key::text FROM automation.runs WHERE id = ?", run) { json(it.getString(1)) }.single()
         }
@@ -232,13 +287,53 @@ internal object RunValues {
             of: Reference,
             named: String = of.text,
         ): JsonElement {
-            if (place.inRound) throw ValueException("a step of a loop cannot read values yet", FailureCode.OWN)
             if (of.type == null) throw ValueException("the manifest declares no value ${of.text}", FailureCode.OWN)
             if (of.path == null) return ofRequest(place, of, named)
             val path = place.at(of.path)
             val output = outputs.getOrPut(path) { output(path) }
+            if (of.item != null) return ofItem(place, of, named, path, output)
             if (!of.ofSet) return of.read(output)
             return StagedSets.one(checkNotNull(place.sets), output, of, named, path) { released }
+        }
+
+        /** A step that did not run has answered no set, and an empty one would say that it found nothing. */
+        fun set(
+            place: Place,
+            of: Reference,
+            named: String,
+        ): SetAt {
+            if (of.path == null || !of.ofSet) {
+                throw ValueException("the manifest declares no set ${of.text}", FailureCode.OWN)
+            }
+            val path = place.at(of.path)
+            val output = outputs.getOrPut(path) { output(path) }
+            if (output?.get("ref") !is JsonPrimitive) {
+                throw ValueException("$named cannot be read: the step $path has answered none", FailureCode.OWN)
+            }
+            return SetAt(path, output, released)
+        }
+
+        private fun ofItem(
+            place: Place,
+            of: Reference,
+            named: String,
+            path: String,
+            output: JsonObject?,
+        ): JsonElement {
+            val round = checkNotNull(place.roundOf(checkNotNull(of.item))) { "${of.text} is read outside its loop" }
+            val number = round.number
+            val row =
+                rows.getOrPut(path to number) {
+                    runCatching {
+                        StagedSets.row(checkNotNull(place.sets), checkNotNull(output), number, "", path) { released }
+                    }
+                }
+            return try {
+                StagedSets.json(row.getOrThrow()[of.field], named)
+            } catch (e: ValueException) {
+                // The reading is the same for every column, and each says its own name.
+                throw if (row.isFailure) ValueException("$named${e.message}", e.code) else e
+            }
         }
 
         /** In a workflow that another one runs, the request is what that one's step gives it, read where that step stands. */
@@ -312,19 +407,40 @@ internal object Expressions {
         settings: List<String> = DuckDb.CLOSED,
     ): JsonElement {
         PaddedConstants.first(expression)?.let { throw ValueException("the expression ${padded(it)}", FailureCode.OWN) }
-        return DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD).use { c ->
+        return open().use { c ->
             c.createStatement().use { st -> settings.forEach(st::execute) }
+            val answer = telling { JdbcTables.query(c, "SELECT $expression", unpadded(inputs)) }
+            Values.json(answer.rows.single().single(), "the expression")
+        }
+    }
+
+    /** The same over whole [sets] too, each a table by its name in the expression. */
+    fun evaluate(
+        expression: String,
+        inputs: Map<String, BoundValue>,
+        sets: Map<String, Table>,
+    ): JsonElement {
+        PaddedConstants.first(expression)?.let { throw ValueException("the expression ${padded(it)}", FailureCode.OWN) }
+        return DuckDbCombiner(DuckDb.CLOSED, unpadded = true, ::open).use { db ->
             val answer =
-                try {
-                    JdbcTables.query(c, "SELECT $expression", unpadded(inputs))
-                } catch (e: SQLException) {
-                    if (e.byLackOfMemory()) throw e
-                    // Behind an empty line the database repeats the statement.
-                    throw ValueException(e.message.orEmpty().substringBefore("\n\n"), FailureCode.OWN)
+                telling {
+                    sets.forEach(db::load)
+                    db.query("SELECT $expression", inputs)
                 }
             Values.json(answer.rows.single().single(), "the expression")
         }
     }
+
+    private fun open() = DriverManager.getConnection("jdbc:duckdb:", ONE_THREAD)
+
+    private fun <T> telling(work: () -> T): T =
+        try {
+            work()
+        } catch (e: SQLException) {
+            if (e.byLackOfMemory()) throw e
+            // Behind an empty line the database repeats the statement.
+            throw ValueException(e.message.orEmpty().substringBefore("\n\n"), FailureCode.OWN)
+        }
 
     private val ONE_THREAD = Properties().apply { setProperty("threads", "1") }
 }

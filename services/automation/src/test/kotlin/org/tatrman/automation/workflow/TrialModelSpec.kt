@@ -15,6 +15,7 @@ import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.NamedFingerprint
 import org.tatrman.automation.bundle.PreviewAccess
 import org.tatrman.automation.bundle.RecipePiece
+import org.tatrman.automation.bundle.Typings
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
@@ -24,6 +25,7 @@ import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
+import org.tatrman.ttr.metadata.model.AutomationSchema
 import java.nio.file.Files
 import java.time.Duration
 import kotlin.io.path.readText
@@ -39,13 +41,22 @@ class TrialModelSpec :
         val chat = checkNotNull(Caller.of(realm.service("chat", listOf(ROLE))))
         val maya = realm.person("maya", listOf(ROLE))
 
-        val main =
+        val all =
             WorkflowBundles.compiledNow().let { dir ->
                 dir.resolve("model/worlds/hero.ttrm").let {
                     it.writeText(it.readText().trimEnd().removeSuffix("}") + WORLD + "\n}\n")
                 }
                 WorkflowBundles.load(dir).also { dir.toFile().deleteRecursively() }
             }
+
+        /** With one recipe alone that asks an LLM. */
+        val main =
+            all.copy(
+                pieces =
+                    all.pieces.filterValues { piece ->
+                        piece.name == RECIPE || piece.manifest.uses.none { it.kind == "llm_call" }
+                    } - setOf("decide_wish", "change_inside"),
+            )
         val served =
             main.pieces
                 .getValue(RECIPE)
@@ -82,13 +93,8 @@ class TrialModelSpec :
         val silent =
             main.copy(
                 pieces =
-                    main.pieces.filterValues {
-                        it.name !in
-                            setOf(
-                                RECIPE,
-                                "decide_typed",
-                                "release_blocked_order",
-                            )
+                    main.pieces.filterValues { piece ->
+                        piece.name !in setOf(RECIPE, "decide_typed", "release_blocked_order")
                     },
             )
 
@@ -106,6 +112,7 @@ class TrialModelSpec :
                     staging,
                     Duration.ofSeconds(20),
                 ),
+                typist = typist,
             )
 
         /** Everything is approved but the calls with one of the [unapproved] fingerprints. */
@@ -269,9 +276,73 @@ class TrialModelSpec :
             admit(changed(SMALL), of = """"workflow": "decide_typed", "key": {"block": 1}""").workflow.bundle shouldBe
                 PREVIEW
         }
+
+        "the call of a workflow's own step is asked for as a recipe's is" {
+            /** The workflow with its own call changed in the model, as the compiler would name it. */
+            fun changed(change: (String) -> String): Bundle {
+                val dir = WorkflowBundles.compiledNow()
+                try {
+                    dir.resolve("automation/llm_schemas.ttrm").let { file ->
+                        val before = file.readText()
+                        file.writeText(change(before).also { check(it != before) { "nothing is changed" } })
+                    }
+                    val bundle = WorkflowBundles.load(dir, compared = false)
+                    val automation = bundle.model.schemas.getValue("automation") as AutomationSchema
+                    val call = automation.llmCalls.single { it.qname.name == STEPS_CALL }
+                    val fingerprint = checkNotNull(Typings.fingerprint(automation, call))
+                    val piece = all.pieces.getValue(ASKS)
+                    val uses =
+                        piece.manifest.uses.map {
+                            if (it.kind ==
+                                "llm_call"
+                            ) {
+                                it.copy(fingerprint = fingerprint)
+                            } else {
+                                it
+                            }
+                        }
+                    val own = LoadedPiece(piece.manifest.copy(uses = uses), piece.bpmn, null)
+                    return bundle.copy(pieces = main.pieces + (ASKS to own), worlds = all.worlds)
+                } finally {
+                    dir.toFile().deleteRecursively()
+                }
+            }
+
+            fun fingerprint(of: Bundle) =
+                of.pieces
+                    .getValue(ASKS)
+                    .manifest.uses
+                    .single { it.kind == "llm_call" }
+                    .fingerprint
+            val asks = """"workflow": "$ASKS", "key": {"block": 1}"""
+            val prompt = changed { it.replace("Split this remark", "Cut this remark") }
+            val serving = main.with(all.pieces.getValue(ASKS))
+            admit(prompt, serving, setOf(fingerprint(prompt)), asks).workflow.bundle shouldBe PREVIEW
+            val model =
+                changed { text ->
+                    val call = text.substringAfter("def llm_call $STEPS_CALL")
+                    text.replace(call, call.replaceFirst(SMALL, LARGE))
+                }
+            refused(model, serving, setOf(fingerprint(model)), asks) shouldBe
+                notApproved(fingerprint(model), STEPS_CALL)
+            admit(model, serving, emptySet(), asks).workflow.bundle shouldBe PREVIEW
+            val served = fingerprint(serving)
+            refused(serving, serving, setOf(served), asks, "") shouldBe
+                listOf(
+                    "not_approved",
+                    "the llm_call $STEPS_CALL is not approved as it is served",
+                    "llm_call",
+                    STEPS_CALL,
+                    served,
+                )
+        }
     })
 
 private const val RECIPE = "release_comment_block"
+
+/** A workflow whose own step asks an LLM, and the call it makes. */
+private const val ASKS = "ask_parts"
+private const val STEPS_CALL = "remark_split"
 private const val SMALL = "typing-small"
 private const val LARGE = "typing-large"
 private const val ROLE = "hartland-order-desk"
@@ -288,5 +359,6 @@ private val WORLD =
     def grant { who: role.order_desk, recipe: *, as: identity.automation_decider }
     def grant { who: role.order_desk, workflow: *, as: identity.automation_decider }
     def deployment try_comments { recipe: $RECIPE, run_as: identity.automation_decider }
+    def deployment try_parts { workflow: ask_parts, run_as: identity.automation_decider }
     def deployment try_typed { workflow: decide_typed, run_as: identity.automation_decider }
     """

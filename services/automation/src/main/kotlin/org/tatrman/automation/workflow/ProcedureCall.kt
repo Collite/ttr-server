@@ -43,11 +43,10 @@ class ProcedureCall(
     ): String? =
         when {
             step.writes != true -> "a procedure that writes nothing cannot be called yet"
-            step.approval == "required" -> "nobody can be asked for an approval yet"
             operation.request != null && bundle.rowSchema(operation, operation.request) == null ->
                 "the model does not declare the request ${operation.request} of the operation ${step.operation}"
             else ->
-                Answered.columns(step).keys.firstOrNull { Answered(piece, step, null).type(it) == null }?.let {
+                Outputs.columns(step).keys.firstOrNull { Answered(piece, step, null).type(it) == null }?.let {
                     "the operation ${step.operation} answers $it, which is not a single value"
                 }
         }
@@ -62,6 +61,7 @@ class ProcedureCall(
         retry: Int,
         limit: Duration,
     ): StepAnswer {
+        if (step.needsApproval) return proposed(bundle, operation, place, step, call)
         val key = operation.idempotency?.let { "${call.run}/${call.path}" }
         var inputs: Map<String, JsonElement> = emptyMap()
         val c = EngineInternals.connection()
@@ -91,6 +91,28 @@ class ProcedureCall(
             )
         val sends = Sends(retry, limit, repeatable = step.retryable == true && key != null, write = true)
         return send(target, prepared, call, key, sends).saying("inputs", JsonObject(inputs))
+    }
+
+    /** Nothing leaves: the answer is what the write would be sent with. */
+    private fun proposed(
+        bundle: Bundle,
+        operation: AutomationOperation,
+        place: Place,
+        step: WorkflowStep,
+        call: StepCall,
+    ): StepAnswer {
+        var inputs: Map<String, JsonElement> = emptyMap()
+        val answer =
+            try {
+                val references = step.input.orEmpty().mapValues { (_, input) -> Reference(place.piece, input.ref) }
+                val values = RunValues.read(EngineInternals.connection(), call.run, place, references.values)
+                inputs = references.mapValues { (_, reference) -> values.getValue(reference) }
+                val columns = bundle.rowSchema(operation, operation.request)?.columns.orEmpty()
+                StepAnswer.NeedsApproval(Proposal.of(columns.filterNot { it.name == operation.idempotency }, inputs))
+            } catch (e: ValueException) {
+                StepAnswer.NotSent(checkNotNull(e.message), e.code)
+            }
+        return answer.saying("inputs", JsonObject(inputs))
     }
 
     /** The same call where no model names the procedure: its body says what an operation would. */
@@ -262,9 +284,9 @@ private class Answered(
     private val columns: JsonObject = JsonObject(emptyMap()),
 ) {
     constructor(piece: LoadedPiece, step: WorkflowStep, code: String?) : this(
-        columns(step).mapValues { ValueType.of(it.value, piece.floats) },
+        Outputs.columns(step).mapValues { ValueType.of(it.value, piece.floats) },
         code,
-        columns(step),
+        Outputs.columns(step),
     )
 
     class Read(
@@ -338,10 +360,5 @@ private class Answered(
         val exact = scale?.let { value.setScale(it, RoundingMode.UNNECESSARY) } ?: value
         require(precision == null || exact.precision() <= precision)
         return exact
-    }
-
-    companion object {
-        fun columns(step: WorkflowStep): JsonObject =
-            ((step.out?.get("schema") as? JsonObject)?.get("properties") as? JsonObject) ?: JsonObject(emptyMap())
     }
 }

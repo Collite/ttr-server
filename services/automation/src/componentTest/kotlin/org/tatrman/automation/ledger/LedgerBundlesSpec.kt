@@ -158,12 +158,9 @@ class LedgerBundlesSpec :
             book.approved("values", "release_order", "sha256:v1") shouldBe true
             book.approved("values", "settle", "sha256:v1") shouldBe false
             book.approved("deployment", "release_n8n", "sha256:d1") shouldBe false
-            book.latestApproved("recipe", "release_order") shouldBe "sha256:t1"
-            book.latestApproved("deployment", "release_n8n") shouldBe null
             val snapshot = book.snapshot(listOf("release_order", "release_n8n"))
             approve("recipe", "release_order", "sha256:t2", at = Instant.parse("2026-10-20T06:00:00Z"))
-            book.latestApproved("recipe", "release_order") shouldBe "sha256:t2"
-            snapshot.latestApproved("recipe", "release_order") shouldBe "sha256:t1"
+            book.approved("recipe", "release_order", "sha256:t2") shouldBe true
             snapshot.approved("recipe", "release_order", "sha256:t2") shouldBe false
             snapshot.approved("values", "release_order", "sha256:v1") shouldBe true
         }

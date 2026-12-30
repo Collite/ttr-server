@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions targetNamespace="http://tatrman.org/ttr-w" xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <process camunda:historyTimeToLive="P30D" id="wf_release_lines_inside_d5c03f72e0df" isExecutable="true">
+    <startEvent id="ttr_begin" />
+    <sequenceFlow id="ttr_f_begin" sourceRef="ttr_begin" targetRef="ttr_steps" />
+    <subProcess id="ttr_steps">
+      <startEvent id="ttr_start" />
+      <sequenceFlow id="ttr_f_start" sourceRef="ttr_start" targetRef="seen" />
+      <callActivity calledElement="${ttrRuns.called(execution)}" camunda:variableMappingDelegateExpression="${ttrRound}" id="seen">
+        <extensionElements>
+          <camunda:in businessKey="${execution.processBusinessKey}" />
+        </extensionElements>
+      </callActivity>
+      <sequenceFlow id="seen__gate_in" sourceRef="seen" targetRef="seen__gate" />
+      <exclusiveGateway default="seen__gate_ok" id="seen__gate" />
+      <sequenceFlow id="seen__gate_failed" sourceRef="seen__gate" targetRef="seen__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_seen_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="seen__gate_end" sourceRef="seen__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_seen_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="seen__gate_ok" sourceRef="seen__gate" targetRef="said" />
+      <endEvent id="seen__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'seen')}" />
+        </extensionElements>
+      </endEvent>
+      <callActivity calledElement="${ttrRuns.called(execution)}" camunda:variableMappingDelegateExpression="${ttrRound}" id="said">
+        <extensionElements>
+          <camunda:in businessKey="${execution.processBusinessKey}" />
+        </extensionElements>
+      </callActivity>
+      <sequenceFlow id="said__gate_in" sourceRef="said" targetRef="said__gate" />
+      <exclusiveGateway default="said__gate_ok" id="said__gate" />
+      <sequenceFlow id="said__gate_failed" sourceRef="said__gate" targetRef="said__failed">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_said_outcome == 'failed'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="said__gate_end" sourceRef="said__gate" targetRef="ttr_end">
+        <conditionExpression xsi:type="tFormalExpression">${ttr_said_outcome == 'end'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="said__gate_ok" sourceRef="said__gate" targetRef="ttr_return_1" />
+      <endEvent id="said__failed">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'step', 'said')}" />
+        </extensionElements>
+      </endEvent>
+      <endEvent id="ttr_return_1">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.done(execution)}" />
+        </extensionElements>
+      </endEvent>
+      <endEvent id="ttr_end">
+        <extensionElements>
+          <camunda:executionListener event="start" expression="${ttrRuns.done(execution)}" />
+        </extensionElements>
+      </endEvent>
+    </subProcess>
+    <sequenceFlow id="ttr_f_finish" sourceRef="ttr_steps" targetRef="ttr_finish" />
+    <endEvent id="ttr_finish" />
+    <boundaryEvent attachedToRef="ttr_steps" cancelActivity="true" id="ttr_expired">
+      <timerEventDefinition camunda:exclusive="false" id="ttr_timer">
+        <timeDuration xsi:type="tFormalExpression">${ttr_deadline}</timeDuration>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <sequenceFlow id="ttr_f_too_late" sourceRef="ttr_expired" targetRef="ttr_too_late" />
+    <endEvent id="ttr_too_late">
+      <extensionElements>
+        <camunda:executionListener event="start" expression="${ttrRuns.end(execution, 'deadline', '')}" />
+      </extensionElements>
+    </endEvent>
+  </process>
+</definitions>

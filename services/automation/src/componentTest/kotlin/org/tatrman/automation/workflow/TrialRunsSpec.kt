@@ -411,8 +411,8 @@ class TrialRunsSpec :
                     .pieces
                     .getValue("write_release")
                     .manifest.fingerprints.text
-            // As a compiler leaves it: the workflow that runs the changed one names its new fingerprint.
-            for (name in listOf("write_release", "write_inside")) {
+            // As a compiler leaves it: each workflow that runs the changed one names its new fingerprint.
+            for (name in listOf("write_release", "write_inside", "release_lines")) {
                 changed.resolve(WorkflowBundles.manifest(name)).let { file ->
                     val now = file.readText()
                     now shouldContain text

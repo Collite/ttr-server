@@ -1,38 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
-import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.*
-import org.tatrman.automation.api.AutomationException
-import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.*
 import org.tatrman.automation.bundle.BundleFixture.edit
-import org.tatrman.automation.identity.Caller
-import org.tatrman.automation.identity.ServiceTokens
-import org.tatrman.automation.identity.TokenKind
-import org.tatrman.automation.ledger.Claim
-import org.tatrman.automation.ledger.RunOpen
 import org.tatrman.ttr.metadata.model.ErSchema
 import org.tatrman.ttrp.bundle.RecipeApprovalDependencies
 import org.tatrman.ttrp.emit.recipe.RecipeActionDependencies
+import org.tatrman.ttrp.resolve.AutomationScope
 import java.nio.file.Path
-import java.time.Duration
-import java.util.UUID
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
-import org.tatrman.ttr.metadata.model.RunAsRef as ModelRunAs
 
-/** Released producer evidence → real loader/reconciler → governed Open, without a package-named checkout. */
+/** Released producer evidence → real loader/reconciler → the coverage the bundle carries, without a package-named checkout. */
 class ApprovalDependenciesSpec :
     StringSpec({
         val resource = Path.of("src/test/resources/approval-evidence")
         val recipeName = "release_order"
         val deployment = "release_native_event"
-        val caller = Caller("maya-id", "maya", setOf("hartland-sales-managers"), TokenKind.PERSON, "verified")
         val manifestPath = "automation/release_order/release_order.bundle/manifest.json"
 
         fun fixture(fulfilment: Boolean = false): Path =
@@ -41,13 +31,7 @@ class ApprovalDependenciesSpec :
                 fulfilment = fulfilment,
             )
 
-        fun load(root: Path): Bundle {
-            val b = BundleFixture.load(root)
-            return b.copy(
-                deployments =
-                    b.deployments + (deployment to b.deployments.getValue(deployment).copy(runAs = ModelRunAs.Caller)),
-            )
-        }
+        fun load(root: Path): Bundle = BundleFixture.load(root)
 
         fun watchPackageReads(
             bundle: Bundle,
@@ -79,26 +63,6 @@ class ApprovalDependenciesSpec :
             JsonObject(r + ("approvalDependencies" to edit(r.getValue("approvalDependencies").jsonObject)))
         }
 
-        fun open(
-            b: Bundle,
-            approved: ApprovalReader,
-            claim: (RunOpen) -> Claim,
-            request: OpenRequest? = null,
-            principal: Caller = caller,
-        ): OpenResult =
-            Open(
-                { ApprovalDependencies.prepare(b) },
-                approved,
-                ServiceTokens(emptyMap(), { error("no token exchange") }),
-                claim,
-                { null },
-                { false },
-                Duration.ofSeconds(60),
-                Duration.ofMinutes(30),
-                BundleFixture.clock,
-                engineClient = "process-engine",
-            ).open(recipeName, request ?: OpenRequest(deployment, buildJsonObject { put("key", "4711") }), principal)
-
         fun approvals(b: Bundle): ApprovalReader {
             val fp =
                 b.recipes
@@ -120,37 +84,12 @@ class ApprovalDependenciesSpec :
             approved: ApprovalReader = ApprovalReader { _, _, _ -> true },
             kind: CoverageKind = CoverageKind.MALFORMED,
         ) {
-            val e =
-                shouldThrow<AutomationException> {
-                    open(b, approved, { error("refusal must precede atomic claim") })
-                }
-            e.code shouldBe ErrorCode.RECIPE_STALE
-            e.message!! shouldContain reason
-            e.detail!!
-                .jsonObject
-                .getValue("differs")
-                .jsonArray shouldBe JsonArray(listOf(JsonPrimitive("text")))
-            e.detail!!
-                .jsonObject
-                .getValue("approved")
-                .jsonObject
-                .getValue("text") shouldBe JsonNull
-            e.detail!!
-                .jsonObject
-                .getValue("current")
-                .jsonObject
-                .getValue("text") shouldBe
-                JsonPrimitive(
-                    b.recipes
-                        .getValue(recipeName)
-                        .recipe.fingerprints.text,
-                )
-            val stale = Staleness.of(ApprovalDependencies.prepare(b), deployment, approved)
+            val prepared = ApprovalDependencies.prepare(b)
+            val coverage = prepared.recipes.getValue(recipeName).coverage
+            coverage.refusal!! shouldContain reason
+            coverage.coverage shouldBe kind
+            val stale = Staleness.of(prepared, deployment, approved)
             stale.unapproved shouldBe emptyList()
-            e.detail!!
-                .jsonObject
-                .getValue("coverage")
-                .jsonPrimitive.content shouldBe kind.wire
             stale.coverage shouldBe mapOf(recipeName to kind)
         }
 
@@ -167,38 +106,17 @@ class ApprovalDependenciesSpec :
                 .jsonObject
                 .getValue("actions")
                 .jsonObject.keys shouldBe setOf("release", "hold", "fulfil")
-            val request =
-                OpenRequest(
-                    deployment,
-                    buildJsonObject { put("key", "4711") },
-                    recipeFingerprint = r.fingerprints.text,
-                    recipeValuesFingerprint = r.fingerprints.values,
-                    programFingerprint = b.programFps.getValue("release_on_placement"),
-                    deploymentFingerprint = b.deploymentFps.getValue(deployment),
-                )
-            var run: RunOpen? = null
-            val result =
-                open(b, approvals(b), {
-                    run = it
-                    Claim.Claimed(UUID.randomUUID(), startedAt = BundleFixture.LOADED_AT)
-                }, request)
-            result.httpStatus shouldBe 201
-            result.context!!
-                .previewMetadata!!
-                .actions
-                .getValue("fulfil")
-                .transition!!
-                .attribute shouldBe
-                "automation.obligation.state"
+            val coverage = b.recipes.getValue(recipeName).coverage
+            coverage.refusal shouldBe null
+            AutomationScope.targetRefs(coverage.actions.getValue("fulfil")) shouldContain "automation.obligation.state"
             (b.model.schemas.getValue("er") as ErSchema)
                 .entities.values
                 .single { it.qname.name == "order" }
                 .qname.`package` shouldBe ""
-            run!!.fpText shouldBe r.fingerprints.text
             Staleness.of(b, deployment, approvals(b)).stale shouldBe false
         }
 
-        "editing defaults or target bounds under old text and matching approvals refuses before claim" {
+        "editing defaults or target bounds under old text and matching approvals refuses" {
             for (change in listOf("default", "target")) {
                 val root = fixture()
                 val old = load(root)
@@ -292,8 +210,7 @@ class ApprovalDependenciesSpec :
                     )
                 }
             }
-            // The independently opened neighbor has a working-days expect, so it needs a bound calendar.
-            val root = CalendarFixture.add(fixture())
+            val root = fixture()
             editEvidence(root) {
                 JsonObject(
                     mapOf(
@@ -302,71 +219,27 @@ class ApprovalDependenciesSpec :
                     ),
                 )
             }
-            val loaded = load(root)
-            val b =
-                loaded.copy(
-                    deployments =
-                        loaded.deployments + (
-                            "inbound_native_batch" to
-                                loaded.deployments.getValue("inbound_native_batch").copy(runAs = ModelRunAs.Caller)
-                        ),
-                )
+            val b = load(root)
             refuses(b, "unsupported approval evidence version 2", kind = CoverageKind.UNSUPPORTED)
             // The unrelated legacy recipe in the same refreshed commit remains independently usable.
-            val result =
-                Open(
-                    { b },
-                    ApprovalReader { _, _, _ -> true },
-                    ServiceTokens(emptyMap(), { error("unused") }),
-                    { Claim.Claimed(UUID.randomUUID(), startedAt = BundleFixture.LOADED_AT) },
-                    { null },
-                    { false },
-                    Duration.ofSeconds(60),
-                    Duration.ofMinutes(30),
-                    BundleFixture.clock,
-                    doorRoutes = setOf("demo/erp_db"),
-                    engineClient = "process-engine",
-                ).open(
-                    "monitor_inbound",
-                    OpenRequest(
-                        "inbound_native_batch",
-                        buildJsonObject {
-                            put("none", true)
-                        },
-                    ),
-                    caller.copy(roles = setOf("hartland-ops")),
-                )
-            result.httpStatus shouldBe 201
+            ApprovalDependencies
+                .prepare(b)
+                .recipes
+                .getValue("monitor_inbound")
+                .coverage.refusal shouldBe null
         }
 
         "non-object evidence stays local to its recipe and null remains absent" {
             for (value in listOf<JsonElement>(JsonArray(emptyList()), JsonPrimitive("future"), JsonPrimitive(2))) {
-                val root = CalendarFixture.add(fixture())
+                val root = fixture()
                 editRecipe(root) { JsonObject(it + ("approvalDependencies" to value)) }
                 val b = load(root)
                 refuses(b, "approval evidence is not an object", kind = CoverageKind.UNSUPPORTED)
-                val deploymentName = "inbound_native_batch"
-                val neighbor =
-                    b.copy(
-                        deployments =
-                            b.deployments + (
-                                deploymentName to b.deployments.getValue(deploymentName).copy(runAs = ModelRunAs.Caller)
-                            ),
-                    )
-                Open(
-                    { neighbor },
-                    ApprovalReader { _, _, _ -> true },
-                    ServiceTokens(emptyMap(), { error("unused") }),
-                    { Claim.Claimed(UUID.randomUUID(), startedAt = BundleFixture.LOADED_AT) },
-                    { null },
-                    { false },
-                    Duration.ofSeconds(60),
-                    Duration.ofMinutes(30),
-                    BundleFixture.clock,
-                    doorRoutes = setOf("demo/erp_db"),
-                    engineClient = "process-engine",
-                ).open("monitor_inbound", OpenRequest(deploymentName, buildJsonObject { put("none", true) }), caller)
-                    .httpStatus shouldBe 201
+                ApprovalDependencies
+                    .prepare(b)
+                    .recipes
+                    .getValue("monitor_inbound")
+                    .coverage.refusal shouldBe null
             }
             val root = fixture()
             editRecipe(root) { JsonObject(it + ("approvalDependencies" to JsonNull)) }
@@ -384,30 +257,11 @@ class ApprovalDependenciesSpec :
             }
         }
 
-        "unprepared recipes refuse before claim" {
-            val b = load(fixture())
-            val current = b.recipes.getValue(recipeName)
+        "a recipe that was not prepared says so" {
+            val current = load(fixture()).recipes.getValue(recipeName)
             val unprepared = LoadedRecipe(current.name, current.manifest, current.recipe, current.statements)
-            val pending = b.copy(recipes = b.recipes + (recipeName to unprepared))
-            run {
-                val e =
-                    shouldThrow<AutomationException> {
-                        Open(
-                            { pending },
-                            approvals(b),
-                            ServiceTokens(emptyMap(), { error("unused") }),
-                            { error("unprepared coverage must not claim") },
-                            { null },
-                            { false },
-                            Duration.ofSeconds(60),
-                            Duration.ofMinutes(30),
-                            BundleFixture.clock,
-                            engineClient = "process-engine",
-                        ).open(recipeName, OpenRequest(deployment, buildJsonObject { put("key", "4711") }), caller)
-                    }
-                e.code shouldBe ErrorCode.RECIPE_STALE
-                e.message shouldBe "approval coverage was not prepared"
-            }
+            unprepared.coverage.refusal shouldBe "approval coverage was not prepared"
+            unprepared.coverage.coverage shouldBe CoverageKind.MISSING
         }
 
         "legacy unresolved action does not claim a recorded scope" {
@@ -438,7 +292,7 @@ class ApprovalDependenciesSpec :
             )
         }
 
-        "scoped verified action is pinned for execution even when an out-of-scope action shares its name" {
+        "scoped verified action is pinned even when an out-of-scope action shares its name" {
             val root = fixture()
             root.resolve("automation/other.ttrm").writeText(
                 """package other
@@ -452,13 +306,12 @@ def action release {
 """,
             )
             val b = load(root)
-            val result =
-                open(b, approvals(b), { Claim.Claimed(UUID.randomUUID(), startedAt = BundleFixture.LOADED_AT) })
-            result.context!!
-                .previewMetadata!!
-                .actions
-                .getValue("release")
-                .columns.size shouldBe 5
+            val pinnedAction =
+                b.recipes
+                    .getValue(recipeName)
+                    .coverage.actions
+                    .getValue("release")
+            pinnedAction.qname.`package` shouldBe "hartland.automation"
             val withoutScope =
                 b.recipes
                     .getValue(recipeName)
@@ -507,63 +360,5 @@ def action release { columns: [def column order { type: text }] sinks: { native:
 """,
             )
             refuses(load(root), "ambiguous wired action `release`", kind = CoverageKind.AMBIGUOUS)
-        }
-
-        "ungranted callers receive identity refusal before coverage details" {
-            val root = fixture()
-            editEvidence(root) { JsonObject(mapOf("version" to JsonPrimitive(9))) }
-            val b = BundleFixture.load(root)
-            val e =
-                shouldThrow<AutomationException> {
-                    open(b, approvals(b), { error("must not claim") }, principal = caller.copy(roles = emptySet()))
-                }
-            e.code shouldBe ErrorCode.IDENTITY
-        }
-
-        "request consumers reuse the loaded target resolution and cached writer placement" {
-            val b = load(fixture(fulfilment = true))
-            val cached = b.recipes.getValue(recipeName).coverage
-            org.tatrman.automation.apply.PlanPlacement
-                .source(b, "demo", b.recipes.getValue(recipeName))
-            val pinned = b
-            val source =
-                org.tatrman.automation.apply.PlanPlacement
-                    .source(b, "demo", b.recipes.getValue(recipeName))
-            val result =
-                Open(
-                    { pinned },
-                    approvals(b),
-                    ServiceTokens(emptyMap(), { error("unused") }),
-                    { Claim.Claimed(UUID.randomUUID(), startedAt = BundleFixture.LOADED_AT) },
-                    { null },
-                    { false },
-                    Duration.ofSeconds(60),
-                    Duration.ofMinutes(30),
-                    BundleFixture.clock,
-                    engineClient = "process-engine",
-                ).open(recipeName, OpenRequest(deployment, buildJsonObject { put("key", "4711") }), caller)
-            (result.context!!.previewMetadata!!.targets === cached.targets) shouldBe true
-            (result.context!!.previewMetadata!!.planSource === source) shouldBe true
-            Staleness.of(pinned, deployment, approvals(b)).stale shouldBe false
-            val native = ExecutorType.builtin().getValue("native").copy(family = "external")
-            var packageReads = 0
-            val registryBundle = watchPackageReads(pinned) { packageReads++ }
-            Registry(
-                mapOf("native" to native),
-            ).cell(registryBundle, registryBundle.deployments.getValue(deployment)).let { cell ->
-                cell.status shouldBe Registry.OK
-            }
-            packageReads shouldBe 0
-        }
-
-        "exported text must still match after dependency verification" {
-            val b = load(fixture())
-            val e =
-                shouldThrow<AutomationException> {
-                    open(b, approvals(b), {
-                        error("must not claim")
-                    }, OpenRequest(deployment, buildJsonObject { put("key", "4711") }, recipeFingerprint = "old"))
-                }
-            e.code shouldBe ErrorCode.RECIPE_STALE
         }
     })

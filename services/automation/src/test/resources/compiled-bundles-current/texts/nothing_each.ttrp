@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// Rounds without a step: nothing of a block is named.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow nothing_each {
+    request: order_asked
+    result:  order_seen
+
+    blocks := call read_blocks_of_order(order_number: request.order)
+    per_block := for each block in blocks { }
+    return { order: request.order }
+}

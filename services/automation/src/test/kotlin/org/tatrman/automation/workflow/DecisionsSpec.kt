@@ -11,10 +11,13 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
+import java.sql.Connection
+import java.sql.DriverManager
 import java.sql.SQLException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import kotlin.io.path.readText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -44,9 +47,11 @@ import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
+import org.tatrman.automation.runner.JdbcTables
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.QueryDoor
 import org.tatrman.automation.runner.QueryRun
+import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.Table
 import org.tatrman.query.v1.RunRequest
 import java.math.BigDecimal
@@ -470,6 +475,88 @@ class DecisionsSpec :
             )
         }
 
+        "a recipe over two databases decides as its statements do in one database that has every table" {
+            val tables =
+                mapOf(
+                    "erp_db" to
+                        """
+                        CREATE TABLE order_block (block_id BIGINT, order_number BIGINT, block_type TEXT, state TEXT);
+                        INSERT INTO order_block VALUES (1, 10, 't', 'active'), (2, 20, 't', 'removed'),
+                          (3, 30, 't', NULL), (4, 40, 't', 'odd'), (5, NULL, 't', 'active'), (6, 10, 't', 'expired');
+                        """,
+                    "automation_db" to
+                        """
+                        CREATE TABLE earlier_verdict (run TEXT, block_id BIGINT, order_number BIGINT, route TEXT);
+                        INSERT INTO earlier_verdict VALUES ('r1', 1, 10, 'removed'), ('r1', 2, 20, 'active'),
+                          ('r2', 4, 10, 'waiting'), ('r2', 9, 90, 'active'), ('r3', NULL, NULL, 'active');
+                        """,
+                )
+            val recipes =
+                bundle.pieces.values
+                    .filter { piece ->
+                        piece.recipe
+                            ?.recipe
+                            ?.parts
+                            .orEmpty()
+                            .mapNotNull { it.storage }
+                            .toSet()
+                            .size > 1
+                    }.associate { it.manifest.name to it.recipe!! }
+            // A new recipe over two databases has to be read here, and its tables added.
+            recipes.keys shouldBe setOf("block_before", "order_seen_before")
+            for ((name, recipe) in recipes) {
+                // The rules of the first read only the block's own state: here they read what the other database has.
+                val statement =
+                    recipe.statement(recipe.decision!!.combine.file).let {
+                        if (name == "block_before") it.replace("r.\"state\"", "r.\"before\"") else it
+                    }
+                val apart = tables.mapValues { (_, sql) -> database(sql) }
+                val together = database(tables.values.joinToString("\n"))
+                try {
+                    for (part in recipe.recipe.parts) {
+                        together.createStatement().use {
+                            it.execute("CREATE VIEW \"${part.name}\" AS ${recipe.statement(part.file)}")
+                        }
+                    }
+                    val wanted =
+                        JdbcTables.query(together, statement, emptyMap()).let { answer ->
+                            fun List<Any?>.of(column: String) = this[answer.columns.indexOfFirst { it.name == column }]
+                            answer.rows.map { row ->
+                                val key = row.of("block_id")
+                                val refused = row.of("ttr_refused")
+                                key to
+                                    if (refused == null) {
+                                        "$key ${row.of("route")}: ${row.of("because")}"
+                                    } else {
+                                        "$key $refused [${row.of("ttr_refused_names")}]"
+                                    }
+                            }
+                        }
+                    val door =
+                        Door { read ->
+                            val source = apart.getValue(read.storage)
+                            val rows = synchronized(source) { JdbcTables.query(source, read.sql, read.bindings).rows }
+                            ReadResult(Table(read.columns, rows))
+                        }
+
+                    fun told(key: Map<String, Any?>?) =
+                        decide(door, name, key, statement = statement).verdicts.rows.map { row ->
+                            val id = row.candidate.values.single()
+                            row.refused?.let { "$id ${it.reason} ${it.names}" } ?: "$id ${row.route}: ${row.because}"
+                        }
+                    withClue(name) {
+                        wanted.map { it.first } shouldBe (1L..6L).toList()
+                        // Rows that all say the same would not show that the second database was read.
+                        wanted.map { it.second.substringAfter(' ') }.toSet().size shouldNotBe 1
+                        told(null) shouldBe wanted.map { it.second }
+                        for ((key, said) in wanted) told(mapOf("block_id" to key)) shouldBe listOf(said)
+                    }
+                } finally {
+                    (apart.values + together).forEach { it.close() }
+                }
+            }
+        }
+
         "a key decides for its candidate what the recipe without a key decides for it" {
             val doors = doors()
             // Every recipe that a step can ask by a key: a new one has to be added here.
@@ -818,6 +905,196 @@ class DecisionsSpec :
                 "the decision of the recipe still_blocked answers no [ttr_refused_names]"
         }
 
+        /** The statement of [recipe] as it was compiled, in the place of `t` in [text]. */
+        fun around(
+            recipe: String,
+            text: String,
+        ): String {
+            val piece = bundle.pieces.getValue(recipe).recipe!!
+            val compiled = piece.statement(piece.decision!!.combine.file).trim().removeSuffix(";")
+            return "WITH t AS ($compiled) $text"
+        }
+
+        /** What is wrong with an answer, by its numbers: without a key, without a candidate, repeated, unanswered. */
+        fun NotDecided.misfits() =
+            record.getValue("misfits").jsonObject.let { all ->
+                listOf("withoutKey", "withoutCandidate", "candidatesRepeated", "candidatesUnanswered")
+                    .also { all.keys shouldBe it.toSet() }
+                    .map { all.text(it).toInt() }
+            }
+
+        val twoBlocks = listOf(listOf(1L, 10L, "active"), listOf(2L, 20L, "active"))
+        val whole = "SELECT * FROM t UNION ALL"
+        val noKey = "$whole SELECT * REPLACE (NULL AS block_id) FROM t WHERE block_id = 1"
+        val stranger = "$whole SELECT * REPLACE (block_id + 100 AS block_id) FROM t WHERE block_id = 1"
+        val repeated = "$whole SELECT * FROM t WHERE block_id = 1"
+        val unanswered = "SELECT * FROM t WHERE block_id <> 1"
+
+        "an answer that does not fit its candidates is no decision: the record has the numbers, the message no key" {
+            for ((text, numbers) in listOf(
+                noKey to listOf(1, 0, 0, 0),
+                stranger to listOf(0, 1, 0, 0),
+                repeated to listOf(0, 0, 1, 0),
+                unanswered to listOf(0, 0, 0, 1),
+            )) {
+                for (key in listOf(null, mapOf("block_id" to 1L))) {
+                    withClue("$text $key") {
+                        val door = PartsDoor(BLOCKS to twoBlocks)
+                        val failed =
+                            failure { decide(door, "still_blocked", key, statement = around("still_blocked", text)) }
+                        failed.misfits() shouldBe numbers
+                        val (none, other, more, without) = numbers
+                        failed.message shouldBe
+                            "the decision of the recipe still_blocked does not fit its candidates: $none rows " +
+                            "without a key, $other rows about no candidate, $more candidates with too many rows and " +
+                            "$without without any"
+                        failed.code shouldBe FailureCode.OWN
+                        door.asked.size shouldBe 1
+                    }
+                }
+            }
+        }
+
+        "a fault about another candidate fails the decision of the one that was asked for too" {
+            for ((text, numbers) in listOf(repeated to listOf(0, 0, 1, 0), unanswered to listOf(0, 0, 0, 1))) {
+                failure {
+                    decide(
+                        PartsDoor(BLOCKS to twoBlocks),
+                        "still_blocked",
+                        mapOf("block_id" to 2L),
+                        statement = around("still_blocked", text),
+                    ) { recipe -> recipe.copy(parts = recipe.parts.map { it.copy(keyed = false) }) }
+                }.misfits() shouldBe numbers
+            }
+        }
+
+        "where every matching row counts, a candidate may have more rows than one, and has one at least" {
+            val door = PartsDoor(BLOCKS to twoBlocks + listOf(listOf(3L, 0L, "removed")))
+
+            fun by(text: String) = decide(door, "notify_block", statement = around("notify_block", text))
+            // The first two have two rows each, and the third has one that says that nothing matched.
+            by("SELECT * FROM t").verdicts.rows.size shouldBe 5
+            by(repeated).verdicts.rows.size shouldBe 7
+            failure { by(unanswered) }.misfits() shouldBe listOf(0, 0, 0, 1)
+            failure { by("SELECT * FROM t WHERE route IS NOT NULL") }.misfits() shouldBe listOf(0, 0, 0, 1)
+            failure { by(stranger) }.misfits() shouldBe listOf(0, 2, 0, 0)
+            failure { by(noKey) }.misfits() shouldBe listOf(2, 0, 0, 0)
+        }
+
+        "in a first table a candidate that no row takes has its row, and so has one that is refused" {
+            val otherwise =
+                decide(
+                    PartsDoor(PAYMENT_BLOCKS to listOf(listOf(1L, 10L, "active", 7L)), INVOICES to emptyList()),
+                    "release_payment_block",
+                )
+            otherwise.verdicts.rows.size shouldBe 1
+            val refused = decide(PartsDoor(LINES to listOf(listOf(1L, 5L, 1L)), LIMITS to emptyList()), "line_fits")
+            refused.refused() shouldBe listOf("1 missing_input [low, high]")
+        }
+
+        "of a recipe whose manifest does not say the mode only the rows about nobody are known to be wrong" {
+            fun by(text: String) =
+                decide(PartsDoor(BLOCKS to twoBlocks), "still_blocked", statement = around("still_blocked", text)) {
+                    it.copy(decision = it.decision.copy(mode = emptyMap()))
+                }
+            by(repeated).verdicts.rows.size shouldBe 3
+            by(unanswered).verdicts.rows.size shouldBe 1
+            failure { by(stranger) }.misfits() shouldBe listOf(0, 1, 0, 0)
+            failure { by(noKey) }.misfits() shouldBe listOf(1, 0, 0, 0)
+        }
+
+        "without a candidate there is no row to have, and one that comes is about nobody" {
+            val door = PartsDoor(BLOCKS to emptyList())
+            decide(door, "still_blocked").let {
+                it.verdicts.rows shouldBe emptyList()
+                it.record.containsKey("misfits") shouldBe false
+            }
+            val made =
+                "SELECT 7 AS block_id, 'a' AS route, 'b' AS because, NULL AS ttr_refused, NULL AS ttr_refused_names, " +
+                    "NULL AS ttr_explain"
+            failure { decide(door, "still_blocked", statement = made) }.misfits() shouldBe listOf(0, 1, 0, 0)
+        }
+
+        "a row is about its candidate also when the answer writes the key in another form" {
+            val text = "SELECT * REPLACE (CAST(block_id AS DECIMAL(10, 2)) AS block_id) FROM t"
+            for (key in listOf(null, mapOf("block_id" to 1L))) {
+                val door = PartsDoor(BLOCKS to twoBlocks)
+                val decided = decide(door, "still_blocked", key, statement = around("still_blocked", text))
+                decided.verdicts.rows.size shouldBe (if (key == null) 2 else 1)
+            }
+        }
+
+        "a key is its candidate's in every form that a source gives and the statement's database does not keep" {
+            fun of(type: String): (RecipeBlock) -> RecipeBlock =
+                { recipe ->
+                    recipe.copy(
+                        parts =
+                            recipe.parts.map { part ->
+                                part.copy(
+                                    columns =
+                                        part.columns.map { if (it.name == "block_id") it.copy(type = type) else it },
+                                )
+                            },
+                    )
+                }
+            // Finer than a microsecond, which is as fine as that database is; it cuts toward 1970.
+            val times =
+                listOf(
+                    "2026-01-02T03:04:05.1234567",
+                    "1950-01-02T03:04:05.1234567",
+                    "1969-12-31T23:59:59.9999999",
+                    "1753-01-01T00:00:00.0000001",
+                    "9999-12-31T23:59:59.9999999",
+                ).map(LocalDateTime::parse)
+            for ((type, keys) in listOf(
+                "timestamp" to times,
+                "timestamptz" to times.map { it.atOffset(ZoneOffset.UTC) },
+                "timestamptz" to times.map { it.atOffset(ZoneOffset.ofHours(2)) },
+                "decimal" to listOf("1.10", "2.125", "3").map(String::toBigDecimal),
+                "text" to listOf("A1   ", "   ", " A1"),
+                "float" to listOf(0.1, 1e300, -0.0),
+                "date" to listOf("2026-01-02", "1969-12-31").map(LocalDate::parse),
+                "bool" to listOf(true, false),
+            )) {
+                val door = PartsDoor(BLOCKS to keys.mapIndexed { i, key -> listOf(key, 10L + i, "active") })
+                withClue("$type $keys") {
+                    decide(door, "still_blocked", change = of(type)).verdicts.rows.size shouldBe keys.size
+                    for (key in keys) {
+                        val asked = mapOf("block_id" to key)
+                        decide(door, "still_blocked", asked, change = of(type)).verdicts.rows.size shouldBe 1
+                    }
+                }
+            }
+            // A read cannot be asked for a key of so many digits, but one of all rows can have it.
+            val long = listOf("1".repeat(38), "2").map { listOf(it.toBigDecimal(), 10L, "active") }
+            decide(PartsDoor(BLOCKS to long), "still_blocked", change = of("decimal")).verdicts.rows.size shouldBe 2
+            // The statement cannot tell these two apart, so they are one candidate twice.
+            val close = listOf(times.first(), times.first().plusNanos(1)).map { listOf(it, 10L, "active") }
+            failure {
+                decide(PartsDoor(BLOCKS to close), "still_blocked", change = of("timestamp"))
+            }.message shouldContain "(duplicate-key)"
+        }
+
+        "a decision made again is held against its candidates too, and one of an old record still stands" {
+            val piece = bundle.pieces.getValue("still_blocked").recipe!!
+            val part = piece.decision!!.parts.single()
+            // As a run kept it before a stray row ended a decision: the source took another block's key for this one's.
+            val record =
+                Json
+                    .parseToJsonElement(
+                        """{"recipe": "still_blocked", "fingerprint": "sha256:f", "asOf": "2026-01-02T03:04:05Z",
+                        "key": {"block_id": 1}, "parameters": {}, "reads": [], "inputs": {"${part.name}": {"columns": [
+                          {"name": "block_id", "type": "int"}, {"name": "order_number", "type": "int"},
+                          {"name": "state", "type": "text"}], "rows": [[1, 10, "active"], [2, 20, "removed"]]}}}""",
+                    ).jsonObject
+
+            fun by(text: String) =
+                Decisions(PartsDoor(), 1000, 1_000_000, Long.MAX_VALUE)
+                    .again("still_blocked", piece.with(piece.body, around("still_blocked", text)), record, AMPLE)!!
+            by("SELECT * FROM t").said() shouldBe listOf("1 active: the block is active")
+            failure { by(repeated) }.misfits() shouldBe listOf(0, 0, 1, 0)
+        }
+
         "the record has the reads, the instant, the parameters and the rows; for a key the whole explanation" {
             val door =
                 PartsDoor(
@@ -888,6 +1165,41 @@ class DecisionsSpec :
             )) {
                 door.warnings = setOf(warning)
                 failure { decide(door, "still_blocked") }.message.orEmpty() shouldContain "($code)"
+            }
+        }
+
+        "one read that is narrowed or cut gives no decision, whichever of the recipe's reads it is" {
+            fun blocks(count: Long) = PAYMENT_BLOCKS to (1L..count).map { listOf(it, 10L * it, "active", 7L) }
+
+            fun invoices(count: Long) =
+                INVOICES to (1L..count).map { listOf(1L, 7L, 100L + it, "900.00".toBigDecimal()) }
+            val recipe = "release_payment_block"
+            val door = PartsDoor(blocks(2), invoices(2))
+            decide(door, recipe).verdicts.candidates shouldBe 2
+            for (read in listOf(PAYMENT_BLOCKS, INVOICES)) {
+                door.warned = { asked -> asked.columns.map { it.name } == read }
+                for (key in listOf(null, mapOf("block_id" to 1L))) {
+                    for ((warning, code) in mapOf(
+                        "security_predicate_applied" to "restricted-view",
+                        "top_n_applied" to "candidates-truncated",
+                    )) {
+                        withClue("$warning of the read $read, for the key $key") {
+                            door.warnings = setOf(warning)
+                            failure { decide(door, recipe, key) }.message.orEmpty() shouldContain "($code)"
+                        }
+                    }
+                }
+            }
+            // The ceiling is counted for each read, and here only one of them reaches it.
+            decide(PartsDoor(blocks(2), invoices(2)), recipe, ceiling = 3).verdicts.candidates shouldBe 2
+            for ((name, many) in mapOf(
+                "the blocks" to PartsDoor(blocks(3), invoices(1)),
+                "the invoices" to PartsDoor(blocks(1), invoices(3)),
+            )) {
+                withClue("$name are as many as the ceiling") {
+                    failure { decide(many, recipe, ceiling = 3) }.message shouldBe
+                        "a read of the recipe $recipe may not be complete (candidates-truncated)"
+                }
             }
         }
 
@@ -1068,6 +1380,9 @@ private fun refuse(
 ): Nothing = throw AutomationException(ErrorCode.DOOR_REFUSED, message, buildJsonObject { put("code", code) })
 
 private fun JsonObject.text(name: String): String = getValue(name).jsonPrimitive.content
+
+private fun database(sql: String): Connection =
+    DriverManager.getConnection("jdbc:duckdb:").also { made -> made.createStatement().use { it.execute(sql) } }
 
 /** The same recipe with another manifest, and with another text of its decision. */
 private fun RecipePiece.with(

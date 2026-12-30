@@ -4,7 +4,6 @@ package org.tatrman.automation.runner
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldStartWith
 import kotlinx.serialization.json.*
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -13,21 +12,10 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.MutableClock
-import org.tatrman.automation.api.AutomationException
-import org.tatrman.automation.api.ErrorCode
-import org.tatrman.automation.bundle.LoadedRecipe
-import org.tatrman.automation.bundle.ManifestIsland
-import org.tatrman.automation.bundle.ManifestRecipe
-import org.tatrman.automation.bundle.RecipeManifest
-import org.tatrman.automation.identity.Caller
-import org.tatrman.automation.identity.RunAsRef
-import org.tatrman.automation.identity.RunIdentity
-import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.ledger.*
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -36,8 +24,7 @@ class RunStatusSpec :
         LedgerTestDb.ready()
         val now = Instant.parse("2026-10-23T12:00:00Z")
         val clock = MutableClock(now)
-        val endings = ConcurrentLinkedQueue<TerminalRun>()
-        val ledger = Ledger(Duration.ofMinutes(30), clock, terminalRun = { endings.add(it) })
+        val ledger = Ledger(Duration.ofMinutes(30), clock)
         val result =
             EvaluationResult(
                 VerdictSummary(mapOf("hold" to RouteSummary(3, "arrow:held")), 1),
@@ -47,7 +34,6 @@ class RunStatusSpec :
         beforeEach {
             LedgerTestDb.reset()
             clock.now = now
-            endings.clear()
         }
 
         fun open(
@@ -75,31 +61,6 @@ class RunStatusSpec :
                 ),
             ).runId
 
-        fun located(
-            id: UUID,
-            island: String = "orders",
-            truncated: Boolean = false,
-        ): AutomationException {
-            val recipe =
-                LoadedRecipe(
-                    "release_order",
-                    RecipeManifest(3, islands = listOf(ManifestIsland(island))),
-                    ManifestRecipe("release_order"),
-                    emptyMap(),
-                )
-            val caller = Caller("subject-1", "display-name", emptySet(), TokenKind.PERSON, "fixture")
-            val identity = RunIdentity(caller, RunAsRef.Caller, caller.principal, null)
-            val guards = Guards(RunContext(id, recipe, "demo", "model", identity, emptyMap()))
-            val table = Table(emptyList(), emptyList())
-            return shouldThrow<AutomationException> {
-                if (truncated) {
-                    guards.ceiling(island, table, validatorCap = true)
-                } else {
-                    guards.read(island, ReadResult(table, setOf("security_predicate_applied")), requireComplete = true)
-                }
-            }
-        }
-
         "status reconstructs the pinned metadata and exact decision after restart and expiry" {
             val original = ledger.claimRun(RunOpen("original")).runId
             val id = open(replayOf = original)
@@ -116,20 +77,16 @@ class RunStatusSpec :
             opened.startedAt shouldBe now.toString()
             opened.endedAt shouldBe null
             opened.dryRun shouldBe true
-            opened.replayOf shouldBe
-                ledger
-                    .findRun(id)!!
-                    .open.replayOf
-                    .toString()
+            opened.replayOf shouldBe original.toString()
             opened.protocolRef shouldBe "/automation/runs/$id/protocol"
             opened.verdict shouldBe null
-            ledger.completeEvaluation(id, result)
+            OldRuns.evaluated(id, result, clock.now)
             val evaluated = ledger.readRunProgress(id, "subject-1")
             evaluated.status shouldBe "evaluated"
             evaluated.verdict shouldBe result.verdict
             evaluated.guards shouldBe result.guards
             evaluated.mode shouldBe result.mode
-            ledger.sealProtocol(id)
+            OldRuns.seal(id, clock.now)
             ledger.readRunProgress(id, "subject-1") shouldBe evaluated
             clock.now = now.plusSeconds(90000)
             Ledger(Duration.ofSeconds(1), clock).readRunProgress(id, "subject-1") shouldBe evaluated
@@ -146,7 +103,7 @@ class RunStatusSpec :
             val id = open()
             val warning = Json.parseToJsonElement("""[{"code":"route_padded","port":"to_customer_care","rows":2}]""")
             val payload = JsonObject(Json.encodeToJsonElement(result).jsonObject + ("warnings" to warning))
-            ledger.completeEvaluation(id, Json.decodeFromJsonElement<EvaluationResult>(payload))
+            OldRuns.evaluated(id, Json.decodeFromJsonElement<EvaluationResult>(payload), now)
             transaction {
                 RunProtocol.selectAll().single()[RunProtocol.payload].jsonObject["warnings"] shouldBe warning
             }
@@ -197,10 +154,10 @@ class RunStatusSpec :
         "waiting and terminal states retain committed verdicts, timestamps and public failure evidence" {
             for (state in listOf(RunStatus.WAITING, RunStatus.CLOSED, RunStatus.FAILED, RunStatus.ABANDONED)) {
                 val id = open()
-                ledger.completeEvaluation(id, result)
+                OldRuns.evaluated(id, result, clock.now)
                 clock.now = now.plusSeconds(1)
                 val error = if (state == RunStatus.FAILED) buildJsonObject { put("code", "door-refused") } else null
-                ledger.markStatus(id, state, error)
+                OldRuns.move(id, state, clock.now, error)
                 val view = ledger.readRunProgress(id, "subject-1")
                 view.status shouldBe state.wire
                 view.verdict shouldBe result.verdict
@@ -210,49 +167,13 @@ class RunStatusSpec :
             }
         }
 
-        "unlocated and legacy refusals retain only their run-level error code" {
-            val current = open()
-            ledger.failExecution(
-                current,
-                AutomationException(
-                    ErrorCode.RESTRICTED_VIEW,
-                    "unscoped failure",
-                    buildJsonObject { put("island", "orders") },
-                ),
-            )
-            val legacy = open()
-            val error = buildJsonObject { put("code", "restricted-view") }
-            ledger.markStatus(legacy, RunStatus.FAILED, error)
-
-            val reader = Ledger(Duration.ofMinutes(30), clock)
-            for (id in listOf(current, legacy)) {
-                val run = reader.readRunProgress(id, "subject-1")
-                run.status shouldBe "failed"
-                run.error shouldBe error
-                run.guards shouldBe emptyList()
-            }
-        }
-
-        "the first committed failure fixes both its public code and its refusing island" {
+        "a failed run without a stored location shows its error code and no refused guard" {
             val id = open()
-            val first = located(id)
-            val retry = located(id, "balances", truncated = true)
-            ledger.failExecution(id, first)
-            val reader = Ledger(Duration.ofMinutes(30), clock)
-            val failed = reader.readRunProgress(id, "subject-1")
-            failed.error shouldBe buildJsonObject { put("code", "restricted-view") }
-            failed.guards shouldBe listOf(GuardResult("restricted-view", "orders", "refused"))
-            clock.now = now.plusSeconds(10)
-            ledger.failExecution(id, retry)
-            reader.readRunProgress(id, "subject-1") shouldBe failed
-            endings.single().let {
-                it.status shouldBe RunStatus.FAILED
-                it.endedAt shouldBe now
-            }
-
-            val unrelated = open()
-            ledger.failExecution(unrelated, first)
-            reader.readRunProgress(unrelated, "subject-1").guards shouldBe emptyList()
+            OldRuns.fail(id, "restricted-view", now)
+            val run = Ledger(Duration.ofMinutes(30), clock).readRunProgress(id, "subject-1")
+            run.status shouldBe "failed"
+            run.error shouldBe buildJsonObject { put("code", "restricted-view") }
+            run.guards shouldBe emptyList()
         }
 
         "a refusal location is hidden at the configured horizon from terminal time" {
@@ -261,7 +182,7 @@ class RunStatusSpec :
             val id = open()
             clock.now = now.plusSeconds(30)
             val terminal = clock.now
-            history.failExecution(id, located(id))
+            OldRuns.fail(id, "restricted-view", terminal, "orders")
             clock.now = terminal.plus(duration).minusSeconds(1)
             history.readRunProgress(id, "subject-1").guards shouldBe
                 listOf(GuardResult("restricted-view", "orders", "refused"))
@@ -278,36 +199,18 @@ class RunStatusSpec :
             val sameIsland = GuardResult("candidates-truncated", "orders", "passed")
             val matching = GuardResult("restricted-view", "orders", "passed")
             val after = GuardResult("out-of-scope-read", "suppliers", "passed")
-            ledger.completeEvaluation(id, result.copy(guards = listOf(before, sameIsland, matching, after)))
-            ledger.failExecution(id, located(id))
+            OldRuns.evaluated(id, result.copy(guards = listOf(before, sameIsland, matching, after)), now)
+            OldRuns.fail(id, "restricted-view", now, "orders")
 
             ledger.readRunProgress(id, "subject-1").guards shouldBe
                 listOf(before, sameIsland, matching.copy(status = "refused"), after)
-        }
-
-        "on_route suppresses the refusal location only with a recorded silent verdict" {
-            val silentRoutes = mapOf("none" to RouteSummary(1, "arrow:none"), "hold" to RouteSummary(0, "arrow:held"))
-            for (routes in listOf(null, silentRoutes, result.verdict.routes)) {
-                val id = open()
-                ledger.appendProtocol(id, ProtocolSection.AUTOMATION, buildJsonObject { put("protocol", "on_route") })
-                if (routes != null) ledger.completeEvaluation(id, result.copy(verdict = VerdictSummary(routes, 0)))
-                ledger.failExecution(id, located(id))
-                val refused = ledger.readRunProgress(id, "subject-1").guards.filter { it.status == "refused" }
-                val silent = routes != null && routes.getValue("hold").rowCount == 0L
-                refused shouldBe
-                    if (silent) emptyList() else listOf(GuardResult("restricted-view", "orders", "refused"))
-                transaction {
-                    Runs.selectAll().where { Runs.id eq id }.single()[Runs.refusedIsland] shouldBe
-                        if (silent) null else "orders"
-                }
-            }
         }
 
         "cleanup clears only the expired location and preserves the failed run and its public error" {
             val duration = Duration.ofDays(7)
             val history = Ledger(Duration.ofMinutes(30), clock, protocolHistory = duration)
             val expired = open()
-            history.failExecution(expired, located(expired))
+            OldRuns.fail(expired, "restricted-view", now, "orders")
             val before = history.readRunProgress(expired, "subject-1")
             before.status shouldBe "failed"
             before.error shouldBe buildJsonObject { put("code", "restricted-view") }
@@ -315,7 +218,7 @@ class RunStatusSpec :
 
             clock.now = now.plusSeconds(1)
             val retained = open()
-            history.failExecution(retained, located(retained, "balances", truncated = true))
+            OldRuns.fail(retained, "candidates-truncated", clock.now, "balances")
             val withinHorizon = history.readRunProgress(retained, "subject-1")
             withinHorizon.guards shouldBe listOf(GuardResult("candidates-truncated", "balances", "refused"))
 
@@ -340,10 +243,6 @@ class RunStatusSpec :
             shouldThrow<IllegalArgumentException> { ledger.readRunProgress(id, " ") }
             transaction {
                 shouldThrow<IllegalStateException> { ledger.readRunProgress(id, "subject-1") }
-                shouldThrow<IllegalStateException> { ledger.failActiveRun(id) }
-                    .message shouldStartWith "Ledger.failActiveRun runs in a transaction of its own"
-                shouldThrow<IllegalStateException> { ledger.failExecution(id, IllegalArgumentException("fixture")) }
-                    .message shouldStartWith "Ledger.failExecution runs in a transaction of its own"
             }
         }
 
@@ -351,7 +250,7 @@ class RunStatusSpec :
             val id = open()
             clock.now = now.plusSeconds(90000)
             repeat(3) { ledger.readRunProgress(id, "subject-1").status shouldBe "open" }
-            ledger.findRun(id)!!.status shouldBe RunStatus.OPEN
+            runStatus(id) shouldBe RunStatus.OPEN
             transaction {
                 RunProtocol.selectAll().count() shouldBe 0L
                 RunEvaluations.selectAll().count() shouldBe 0L

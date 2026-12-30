@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+// A round that can fail by its own text, by the one of a workflow it runs, and by its write.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow release_each {
+    request: order_asked
+    result:  order_seen
+
+    blocks := call read_blocks_of_order(order_number: request.order)
+    per_block := for each block in blocks {
+        if block.block_type = "credit" { fail "a person releases a credit block" }
+        checked := do checked_block(block: block.block_id)
+        freed   := call release_order_block(block_id: block.block_id)
+    }
+    return { order: request.order }
+}

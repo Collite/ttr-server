@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "release_lines_inside",
+  "fingerprints": {
+    "text": "sha256:32a9c932c97b80ecf282c535359c98cd9767592d49c86b505befa52483931780",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "workflow",
+      "name": "block_words",
+      "fingerprint": "sha256:5b78f7c2d2c482ee6408d6b4d59a02565360d6c5c36ff170de38eebf5ce4f2b9"
+    },
+    {
+      "kind": "workflow",
+      "name": "release_lines",
+      "fingerprint": "sha256:a0968afa91a66c81cef4293d95ad92993ed79e07343f936bdf9f48540adb56bc"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/release_lines_inside.bpmn",
+      "sha256": "sha256:586c04e2e87dd74aa145a2d23ab4efc279d38e800b1a5c0a51881fc96429208f"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/release_lines_inside.bpmn",
+      "sha256": "sha256:586c04e2e87dd74aa145a2d23ab4efc279d38e800b1a5c0a51881fc96429208f",
+      "binding": 1,
+      "processKey": "wf_release_lines_inside_d5c03f72e0df"
+    },
+    "steps": [
+      {
+        "kind": "do",
+        "name": "seen",
+        "path": "seen",
+        "workflow": {
+          "name": "release_lines",
+          "fingerprint": "sha256:a0968afa91a66c81cef4293d95ad92993ed79e07343f936bdf9f48540adb56bc",
+          "processKey": "wf_release_lines_ef1717838c2e"
+        },
+        "in": {
+          "order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "order"
+          ],
+          "properties": {
+            "order": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      {
+        "kind": "do",
+        "name": "said",
+        "path": "said",
+        "workflow": {
+          "name": "block_words",
+          "fingerprint": "sha256:5b78f7c2d2c482ee6408d6b4d59a02565360d6c5c36ff170de38eebf5ce4f2b9",
+          "processKey": "wf_block_words_985953508a6f"
+        },
+        "in": {
+          "block": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "order": "seen.order"
+        }
+      }
+    ]
+  }
+}

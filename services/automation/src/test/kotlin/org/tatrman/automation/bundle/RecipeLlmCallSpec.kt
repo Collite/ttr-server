@@ -7,6 +7,9 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import kotlinx.serialization.json.Json
+import org.tatrman.automation.llm.withUnknownAndNull
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.readText
@@ -58,6 +61,29 @@ class RecipeLlmCallSpec :
                 .shouldBeEmpty()
         }
 
+        "a manifest that has unknown and null for a template already is taken as one without them" {
+            fun wishes(change: (Path) -> Unit = {}) =
+                load(change)
+                    .pieces
+                    .getValue("wish_block")
+                    .recipe!!
+                    .decision!!
+                    .typings
+                    .single()
+                    .call
+            val said =
+                wishes { dir ->
+                    dir.resolve(WorkflowBundles.manifest("wish_block")).let {
+                        it.writeText("${Json.parseToJsonElement(it.readText()).withUnknownAndNull()}")
+                    }
+                }
+            "${said.schema}" shouldContain """{"const":"unknown"}"""
+            "${wishes().schema}" shouldNotContain """{"const":"unknown"}"""
+            said.readable shouldBe true
+            val wish = said.fields.single { it.name == "wish" }
+            said.field(wish)!!.sent shouldBe wishes().field(wish)!!.sent
+        }
+
         "a call whose text is not the one the recipe was compiled with refuses the commit" {
             val file = "automation/operations.ttrm"
             for ((from, to) in listOf(
@@ -77,6 +103,33 @@ class RecipeLlmCallSpec :
             val dir = WorkflowBundles.manifest(recipe)
             problems { it.change(dir, "\"order_remark_type\"", "\"another\"") } shouldContain
                 "bundle $recipe: its LLM call another is not in the model"
+        }
+
+        "a call about a set that is given to the recipe refuses no commit, and is no call that can be made" {
+            val given = """"given": [{"name": "handed", "schema": "remarks", "columns": []}], "llmCalls": ["""
+            val dir = WorkflowBundles.compiledNow()
+            dir.resolve(WorkflowBundles.manifest(recipe)).let {
+                it.writeText(
+                    it.readText().replace("\"island\": \"remarks\"", "\"island\": \"handed\"").replace(
+                        "\"llmCalls\": [",
+                        given,
+                    ),
+                )
+            }
+            val piece =
+                WorkflowBundles
+                    .load(dir)
+                    .pieces
+                    .getValue(recipe)
+                    .recipe!!
+            piece.recipe.asksOfGiven.map { it.llmCall.name } shouldBe listOf("order_remark_type")
+            piece.decision!!.typings.shouldBeEmpty()
+        }
+
+        "a recipe with a set that is given still reads no relation that nobody fills" {
+            val dir = WorkflowBundles.manifest("missing_given")
+            problems { it.change(dir, "\"name\": \"missing\"", "\"name\": \"other\"") } shouldContain
+                "bundle missing_given: its decision reads missing, which is the answer of no LLM call"
         }
 
         "a decision that reads answers nobody asks for, or a call without its rows, refuses the commit" {

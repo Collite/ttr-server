@@ -8,7 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * gets the rows of that key, as the database behind the real door would give them.
  */
 class PartsDoor(
-    private vararg val rows: Pair<List<String>, List<List<Any?>>>,
+    vararg val rows: Pair<List<String>, List<List<Any?>>>,
 ) : Door {
     val asked = CopyOnWriteArrayList<DoorRead>()
 
@@ -19,6 +19,19 @@ class PartsDoor(
     @Volatile
     var warnings: Set<String> = emptySet()
 
+    /** The reads that [warnings] are said of. */
+    @Volatile
+    var warned: (DoorRead) -> Boolean = { true }
+
+    /** The rows that a call of a query gets; null when no query is expected. */
+    @Volatile
+    var answers: ((DoorQuery) -> Table)? = null
+
+    override suspend fun query(query: DoorQuery): QueryAnswer {
+        val rows = checkNotNull(answers) { "this door answers no query" }(query)
+        return QueryAnswer(rows, truncated = false, warnings = emptySet(), world = query.world)
+    }
+
     override suspend fun read(read: DoorRead): ReadResult {
         asked += read
         onRead(read)
@@ -27,7 +40,7 @@ class PartsDoor(
         val by = KEYED.find(read.sql)?.groupValues?.get(1)
         val found = if (by == null) all else all.filter { it[names.indexOf(by)] == read.bindings.getValue(KEY).value }
         found.forEach { read.held?.add(it) }
-        return ReadResult(Table(read.columns, found), warnings)
+        return ReadResult(Table(read.columns, found), if (warned(read)) warnings else emptySet())
     }
 
     private companion object {
