@@ -413,6 +413,26 @@ class LargePlaceSpec :
             lines[1] shouldContain "2 wait(s)"
         }
 
+        "an expression over whole sets is known by its step, and is told apart from a recipe" {
+            fun expression(step: String) = of("").copy(step = step)
+            val place = place()
+            place.enter("a", RUN, expression("total")).sized(10)
+            // The same step is known as small; another one of the same workflow, and a recipe, are not.
+            val large = place.enter("l", RUN, expression("largest"))
+            place.enter("b", RUN, expression("total")).sized(10)
+            val lines =
+                Logged(Level.INFO).use { logged ->
+                    place.refused("c", expression("asks"))
+                    place.refused("d", of(""))
+                    logged.of(LargePlace::class.java)
+                }
+            lines.first() shouldContain "the expression of the step asks in the run $RUN waits for the large one of " +
+                "the expression of the step largest in the run $RUN"
+            shouldThrow<PlaceTaken> { place.enter("c", RUN, expression("asks")) }.message shouldBe
+                "the expression of the step asks waits for the place of a large evaluation"
+            large.end()
+        }
+
         "the engine's warning is kept out for a job that waits, and told for every other conflict" {
             val told = mutableListOf<Throwable?>()
             val handler = HandBacks(ExecuteJobHelper.ExceptionLoggingHandler { _, e -> told += e })

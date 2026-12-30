@@ -589,7 +589,7 @@ A `for each` carries out its steps once for each row of a set, one round after t
 
 - **The path.** `per_block[2]/release` is the step `release` in the third round of the loop `per_block`: rounds are counted from 0. A loop
   without a name has the one the compiler gives it, `for_each_1`. In the address of `why`, `[` and `]` are written `%5B` and `%5D`. A write
-  has a key of its own in each round, and a round that is entered again sends nothing that was sent.
+  has a key of its own in each round. A round that is entered again, after a restart for one, does not send again what was answered.
 - **The item** is the round's row. A step names a column of it, `block.block_id`, also in a loop inside the loop. It is read from the staging
   store when the step reads it, so an item that cannot be read fails that step.
 - **What a round came to.** A step that fails, a `fail` and a failed `do` end their round, and the next one begins. In `rounds` of the

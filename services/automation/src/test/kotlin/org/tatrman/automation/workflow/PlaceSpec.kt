@@ -9,7 +9,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.automation.bundle.ManifestColumn
+import org.tatrman.automation.bundle.WorkflowBranch
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.HeldRows
 import org.tatrman.automation.runner.Table
@@ -107,6 +109,37 @@ class PlaceSpec :
             named("lines_of_each", "for_each_1") shouldBe setOf("block_id", "block_type")
             named("release_each", "per_block") shouldBe setOf("block_id", "block_type")
             named("nothing_each", "per_block") shouldBe emptySet()
+
+            // In a branch alone.
+            val loop =
+                bundle.pieces
+                    .getValue("lines_of_each")
+                    .steps
+                    .first { it.name == "for_each_1" }
+            val inBranch = WorkflowBranch(JsonPrimitive(true), "then", loop.steps.orEmpty())
+            Loops.named(loop.copy(steps = listOf(WorkflowStep("if", branches = listOf(inBranch))))) shouldBe
+                setOf("block_id", "block_type")
+        }
+
+        "a loop goes over a set of which the manifest declares every column" {
+            val piece = bundle.pieces.getValue("lines_of_each")
+            val loop = piece.steps.first { it.name == "for_each_1" }
+            ValuePerformers.lacks(piece, loop) shouldBe null
+            ValuePerformers.lacks(piece, loop.copy(over = "nothing")) shouldBe
+                "it goes over nothing, which the manifest does not declare as a set"
+            ValuePerformers.lacks(piece, loop.copy(over = "request")) shouldBe
+                "it goes over request, which the manifest does not declare as a set"
+        }
+
+        "an expression reads as a whole only what the manifest declares as a set" {
+            val piece = bundle.pieces.getValue("count_lines")
+            val step = piece.steps.first { it.name == "number" }
+            ValuePerformers.lacks(piece, step) shouldBe null
+            for (ref in listOf("nothing", "largest", "request.order")) {
+                val other = step.copy(input = step.input!!.mapValues { it.value.copy(ref = ref) })
+                ValuePerformers.lacks(piece, other) shouldBe
+                    "it reads the set $ref as a whole, which the manifest does not declare as a set"
+            }
         }
 
         fun staged(
@@ -232,6 +265,20 @@ class PlaceSpec :
                 shouldThrow<ValueException> { one(other to set) }.message shouldBe
                     "said.block cannot be read: what is stored of the step a/block is broken"
             }
+        }
+
+        "a round reads the row at its own place, by the names of the columns" {
+            val three = staged("text", "a", null, "c ")
+
+            fun row(
+                number: Int,
+                released: Boolean = false,
+            ) = StagedSets.row(three.first, three.second, number, "block.block_type", "a/block") { released }
+            row(0) shouldBe mapOf("remark" to "r", "block_type" to "a")
+            row(1) shouldBe mapOf("remark" to "r", "block_type" to null)
+            row(2) shouldBe mapOf("remark" to "r", "block_type" to "c ")
+            shouldThrow<ValueException> { row(0, released = true) }.message shouldBe
+                "block.block_type cannot be read: the rows of the step a/block are no longer kept"
         }
 
         "a set as a whole has every row and its columns, also without a row, and counts what it holds" {
