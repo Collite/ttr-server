@@ -20,8 +20,9 @@ outside this repo could notice is in.
   0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
   itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log
   line `automation: obligation placement unavailable in pinned world …` is gone.
-  The setting `budgets.detailLimit` is gone too; a deployment that still sets it starts as before, and it has no effect. No table
-  changes.
+  Three settings that only such runs read are gone too: `budgets.detailLimit`, `worldZones` (`AUTOMATION_WORLD_ZONES`) and
+  `engine.clientId` (`AUTOMATION_ENGINE_CLIENT_ID`, in the chart's values as well). A deployment that still sets them starts as before,
+  and they have no effect. No table changes.
 - **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
   only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
   SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in
