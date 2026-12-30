@@ -564,7 +564,9 @@ class RunCaseSpec :
                 }
                 with("""{"inputsRef": {"notKept": true, "why": "too large"}}""", "large").first shouldBe
                     "409 inputs_not_kept"
-                with("""{"llmCalls": {"notKept": true, "bytes": 2000000}}""", "typed").first shouldBe
+                // What is left of the calls names the relation that an LLM answered.
+                val calls = """[{"relation": "typing", "call": "order_remark_type", "form": "sha256:0"}]"""
+                with("""{"llmCalls": {"notKept": true, "bytes": 2000000, "calls": $calls}}""", "typed").first shouldBe
                     "409 inputs_not_kept"
             }
         }

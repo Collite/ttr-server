@@ -86,7 +86,9 @@ class LlmGatewaySpec :
                 val forms =
                     calls.map { call ->
                         shouldThrow<LlmFailure> { gateway.ask(call()) }
-                        gateway.asked.last().form.also { call().shape.form shouldBe it }
+                        val sent = gateway.asked.last()
+                        call().shape.form shouldBe sent.form
+                        sent.form
                     }
                 forms.toSet() shouldHaveSize 3
             }
