@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "workflow",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -17,7 +17,7 @@
     {
       "kind": "recipe",
       "name": "notify_block",
-      "fingerprint": "sha256:e328a1460b372707865a0703d26b32b67ae2f06c4781ceffedb1ddfeabc41b91"
+      "fingerprint": "sha256:fdc7e0876fb2e83d662841d97f6b946460bc80d2398192ebf3e98efb5bdef1f7"
     }
   ],
   "files": [
@@ -66,7 +66,7 @@
         "path": "notices",
         "recipe": {
           "name": "notify_block",
-          "fingerprint": "sha256:e328a1460b372707865a0703d26b32b67ae2f06c4781ceffedb1ddfeabc41b91"
+          "fingerprint": "sha256:fdc7e0876fb2e83d662841d97f6b946460bc80d2398192ebf3e98efb5bdef1f7"
         },
         "key": {
           "block_id": "request.block"

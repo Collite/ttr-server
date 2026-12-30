@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "workflow",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -10,14 +10,14 @@
   "name": "ask_agent",
   "fingerprints": {
     "text": "sha256:d7d58db09e91044f6dcaa9f912c0daa60205a5420b007b1483a44e08a1b9cdf6",
-    "values": "sha256:9550e709011e42b4e6db10e0f3484fae2ed0fbf5e8b23c8d130158c3206bef4d",
+    "values": "sha256:5c03c57c1b192d041c36d9ceb1633116916064ad7c10bf8d23c4f344f919ba79",
     "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
   },
   "uses": [
     {
       "kind": "operation",
       "name": "ask_words",
-      "fingerprint": "sha256:514ec914f7f5352d8000fc10fecba19bf9fb8846d4ae8292b647622b49828e2f"
+      "fingerprint": "sha256:1cd8f50942cc0f3ac6cef4ec247469a7f1a2607dbb700a6485de851a9d7363a0"
     }
   ],
   "files": [

@@ -196,19 +196,17 @@ class Open(
             if (baselineValues != null && !snapshot.approved("values", recipeName, baselineValues)) {
                 stale(current + ("values" to baselineValues), listOf("values"), latest)
             }
-            // D-185 / D-137: a text fp moved only by a toolchain bump is a rebuild, not a new approval — the latest
-            // approved text row was given under another (recorded) toolchain and the current values are approved.
+            // Another compiler may write another text for the same recipe. Whether something else changed too, the
+            // service cannot say: it names the two versions, and the person who approves looks.
             val served = recipe.manifest.toolchain
-            val rebuild =
-                "text" in missing &&
-                    "values" !in missing &&
-                    served.isNotBlank() &&
-                    snapshot.latestToolchain("recipe", recipeName).let { it != null && it != served }
+            val before = snapshot.latestToolchain("recipe", recipeName)
             stale(
                 current,
                 if (draftValues) missing - "values" else missing,
                 latest,
-                if (rebuild) listOf("text") else emptyList(),
+                before
+                    ?.takeIf { "text" in missing && served.isNotBlank() && it != served }
+                    ?.let { Toolchains(approved = it, current = served) },
             )
         }
         val requested = OpenPort.resolve(executionBundle, recipe, program, request.port)
@@ -568,11 +566,17 @@ class Open(
             .idempotencyKey("open", material)
     }
 
+    /** The compiler of the recipe that was approved last, and of the served one. */
+    private class Toolchains(
+        val approved: String,
+        val current: String,
+    )
+
     private fun stale(
         current: Map<String, String>,
         differs: List<String>,
         approved: Map<String, String?>,
-        rebuild: List<String> = emptyList(),
+        toolchains: Toolchains? = null,
     ) {
         if (differs.isEmpty()) return
         val recipeDiff = differs.filter { it == "text" || it == "values" }
@@ -595,12 +599,20 @@ class Open(
                 put("differs", JsonArray(group.map(::JsonPrimitive)))
                 put("approved", JsonObject(group.associateWith { approved[it]?.let(::JsonPrimitive) ?: JsonNull }))
                 put("current", JsonObject(group.associateWith { JsonPrimitive(current.getValue(it)) }))
-                if (rebuild.isNotEmpty()) put("rebuild", JsonArray(rebuild.map(::JsonPrimitive)))
+                toolchains?.let {
+                    putJsonObject("toolchain") {
+                        put("approved", it.approved)
+                        put("current", it.current)
+                    }
+                }
             }
         if (recipeDiff.isNotEmpty()) {
             throw AutomationException(
                 ErrorCode.RECIPE_STALE,
-                "recipe fingerprint differs",
+                toolchains?.let {
+                    "recipe fingerprint differs: compiled by ${it.current}, approved before as compiled by " +
+                        "${it.approved}; look at what changed, then approve it"
+                } ?: "recipe fingerprint differs",
                 detail,
             )
         }
