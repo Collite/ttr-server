@@ -156,9 +156,31 @@ exception details and inherited diagnostic context.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/automation/ops/package.ttrm` | The bundled automation ops TTR-M package; `Accept: application/x-tar+gzip` returns it as a tarball. ETag and `If-None-Match`. |
-| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` substituted. |
+| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` and `ops.onlyByName` substituted: for the entities `run` and `deployment`, and for every table in the schemas `automation`, `engine` and `pgmq`. A rule on an entity does not cover its table. A caller without a role in `ops.roles` is refused with `access_denied`. |
 
 Both need a role in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
+
+The rules go by these names in the model, whatever the connection. A model that names the service's schemas otherwise, or
+has a view over their tables, needs a rule of its own. A schema of the estate's own that is called `engine` is covered too.
+
+**The entities without a binding** (`obligation`, `state_history`, `approvals`, the verdicts) have no schema in the model. Under
+a rule on a schema `validate` therefore refuses them, with `relation_undecided`, to every caller outside the ops roles, a
+workflow's own identity included, and so it does with a table that has the name of one of the service's own. An estate opens them
+in one of two ways: it binds the entities in its model, or it sets `ops.onlyByName = true`, which puts the word
+[`only-by-name`](validate.md#a-schema-in-which-no-connection-opens) into the rules on the three schemas.
+
+- **What must be true before you set it:** no connection of the estate opens in `automation`, `engine` or `pgmq`, by its
+  `default-schema` or by the `search_path` of its login, and no other schema of the model is bound to one of them.
+- **With `translate` 0.11.50,** and with a later one until its changelog says otherwise, an estate has either the entities `run` and
+  `deployment` over `query` or this word, not both.
+- **It works on the route alone.** An estate that writes its rules itself, in `policies.fragment` of the chart or in `validate`'s
+  own values, writes the word itself.
+- **Either way opens the view `approvals` too,** to every caller without a rule against it.
+
+In the schema that `AUTOMATION_PG_SCHEMAS` names for a world, the service makes a view `approvals` onto its own table. It
+shows who approved what, and their notes. The ops policies do not cover the view, because the workflows read it under
+their own identity. An estate that wants it closed to others names it in a rule of its own, with that identity and the ops
+roles exempt: `exact` with `db..approvals`, for the model gives it no schema.
 
 **The pause**
 
@@ -1541,6 +1563,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount `POST /automation/dev/approvals`. |
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |
 | `ops.roles` | empty | Realm roles whose callers read the protocols of runs, also of runs that others opened, and the ops artefacts. Empty: nobody reads a protocol by the route. Names are compared exactly, upper and lower case too: a misspelt one opens nothing, and nothing says so. It has no environment variable: an installation sets it in the chart's `configFragment.content`, as `automation.ops.roles = ["<operator role>"]`, with the name its own realm gives that role. It needs `AUTOMATION_AUTH_AUDIENCE`, or the service does not start. |
+| `ops.onlyByName` | `false` | `true` is the estate's word that none of its connections opens in the schemas `automation`, `engine` and `pgmq`; it goes into the offered [ops policies](#http-routes) and changes nothing else. It has no environment variable, and it needs `AUTOMATION_AUTH_AUDIENCE`, as `ops.roles`. |
 | `ops.readerSubjects` / `ops.importDeployments` | empty | Which service subjects read the ops artefacts too, and which may import runs for which deployments. |
 | `OTEL_ENABLED_AUTOMATION` | `false` | OpenTelemetry export; `AUTOMATION_OTEL_PROTOCOL` (default `grpc`). |
 
