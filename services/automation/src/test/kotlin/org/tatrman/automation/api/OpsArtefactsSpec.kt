@@ -62,7 +62,14 @@ class OpsArtefactsSpec :
 
         "the published policy artefact resolves roles and omits the exemption when none are configured" {
             val restrictive = ConfigFactory.parseString(opsPolicies(emptySet())).getConfigList("validate.policies")
-            restrictive.size shouldBe 3
+            restrictive.map { it.getString("id") } shouldBe
+                listOf(
+                    "automation_ops_run",
+                    "automation_ops_deployment",
+                    "automation_ops_ledger",
+                    "automation_ops_engine",
+                    "automation_ops_queues",
+                )
             restrictive.all { !it.hasPath("exempt-roles") } shouldBe true
             val restricted = ConfigFactory.parseString(opsPolicies(setOf("z", "a"))).getConfigList("validate.policies")
             restricted.all { it.getStringList("exempt-roles") == listOf("a", "z") } shouldBe true
