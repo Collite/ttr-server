@@ -17,6 +17,7 @@ import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.PieceManifest
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.exec
@@ -143,7 +144,19 @@ class WorkflowRuns(
         val json = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull().orEmpty()
 
         fun text(name: String) = (json[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        return AdmissionRefusals.Asked(text("requestId"), text("workflow") ?: text("recipe"))
+        val (kind, name) =
+            text("workflow")?.let { PieceManifest.WORKFLOW to it } ?: (PieceManifest.RECIPE to text("recipe"))
+        val key =
+            runCatching {
+                val key = json["key"] as? JsonObject
+                // What a preview declares can be another key; nothing says here that the caller may read it.
+                if (key == null || name == null || (text("slot") ?: RunRequest.MAIN) != RunRequest.MAIN) {
+                    null
+                } else {
+                    RefusedKey.of(key, admission.declaredKey(kind, name, key))
+                }
+            }.getOrNull()
+        return AdmissionRefusals.Asked(text("requestId"), name, key)
     }
 
     /** [onBehalfOf] is the token of the person who asks through [caller]; only a trial's reader needs one. */

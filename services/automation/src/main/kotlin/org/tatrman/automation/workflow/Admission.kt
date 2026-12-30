@@ -36,6 +36,13 @@ import org.tatrman.ttr.metadata.model.WorldClient
 fun interface Admission {
     /** The client this token was issued to. What the three questions are answered from does not change between them. */
     fun client(caller: Caller): ClientAdmission
+
+    /** What the served workflow or recipe [name] declares as the key of a request; null for one that is not known. */
+    fun declaredKey(
+        kind: String,
+        name: String,
+        key: JsonObject,
+    ): JsonObject? = null
 }
 
 interface ClientAdmission {
@@ -102,6 +109,16 @@ class ServedAdmission(
                 w.clients.firstOrNull { it.keycloakClient == id }?.let { w to it }
             } ?: throw RequestRefused(RequestErrorCode.CLIENT_UNKNOWN, "the client $id is not declared")
         return OfClient(id, caller, bundle, world, declared)
+    }
+
+    override fun declaredKey(
+        kind: String,
+        name: String,
+        key: JsonObject,
+    ): JsonObject? {
+        val piece = served()?.pieces?.get(name)?.takeIf { it.manifest.kind == kind } ?: return null
+        val runs = if (kind == PieceManifest.RECIPE) SingleRecipe.of(piece, keyed = key.isNotEmpty()) else piece
+        return runs.manifest.workflow?.request
     }
 
     private inner class OfClient(

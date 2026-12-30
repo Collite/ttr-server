@@ -19,20 +19,19 @@ class RefusedKeySpec :
         fun kept(
             body: String,
             schema: JsonObject? = declared,
-        ) = RefusedKey.of(body, schema)?.toString()
+        ) = RefusedKey.of(json(body)["key"], schema)?.toString()
 
         "a key as it is declared" {
             kept("""{"key": {"order": "SO-1", "line": 2}}""") shouldBe """{"order":"SO-1","line":2}"""
         }
 
         for ((why, body) in listOf(
-            "a body that is no JSON" to """{"key": {"order": """,
-            "a body that is no object" to """[{"key": {"order": "SO-1"}}]""",
             "a body without a key" to """{"workflow": "w"}""",
             "a key that is no object" to """{"key": "SO-1"}""",
             "a key with a field that is not declared" to """{"key": {"order": "SO-1", "note": "x"}}""",
             "a key with a field missing" to """{"key": {"line": 2}}""",
             "a value of another type" to """{"key": {"order": 7}}""",
+            "a word that JSON does not have" to """{"key": {"order": SO1}}""",
             "a NUL in a value, which the ledger cannot store" to """{"key": {"order": "a\u0000b"}}""",
         )) {
             "none for $why" {
