@@ -696,7 +696,20 @@ class TypingSpec :
                             .size
                     decided(bytes.toLong()).record[part] shouldBe whole[part]
                     val less = decided(bytes - 1L)
-                    less.record[part] shouldBe json("""{"notKept": true, "bytes": $bytes$values}""")
+                    val size = json("""{"notKept": true, "bytes": $bytes$values}""").jsonObject
+                    if (part == "inputs") {
+                        less.record[part] shouldBe size
+                    } else {
+                        val call =
+                            whole
+                                .getValue(part)
+                                .jsonArray
+                                .single()
+                                .jsonObject
+                        val textless = JsonObject(call - "asked")
+                        less.record[part] shouldBe JsonObject(size + ("calls" to JsonArray(listOf(textless))))
+                        call["form"] shouldBe JsonPrimitive(gateway.asked.last().form)
+                    }
                     less.verdicts.rows
                         .single()
                         .route shouldBe "release"
