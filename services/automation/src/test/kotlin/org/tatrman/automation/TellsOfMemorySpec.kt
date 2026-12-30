@@ -129,7 +129,7 @@ class TellsOfMemorySpec :
                 true
         }
 
-        "a thread of a library that such an error ends tells; that and any other error goes on to where it went before" {
+        "a thread that such an error ends tells; it and any other error goes on to where it went before" {
             val first = Thread.getDefaultUncaughtExceptionHandler()
             val errors = System.err
             val another = IllegalStateException("another")
