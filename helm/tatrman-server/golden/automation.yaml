@@ -999,6 +999,11 @@ spec:
               value: polars:7301
             - name: DISPATCH_WORKER_POSTGRES_ENDPOINT
               value: postgres:7303
+            
+            - name: JDK_JAVA_OPTIONS
+              value: "-XX:MaxRAMPercentage=40"
+            - name: MALLOC_ARENA_MAX
+              value: "2"
           readinessProbe:
             httpGet:
               path: /ready
@@ -2070,6 +2075,11 @@ spec:
               value: translate
             - name: TRANSLATE_SERVER_GRPC_PORT
               value: "7276"
+            
+            - name: JDK_JAVA_OPTIONS
+              value: "-XX:MaxRAMPercentage=50"
+            - name: MALLOC_ARENA_MAX
+              value: "2"
           readinessProbe:
             httpGet:
               path: /ready
@@ -2210,6 +2220,11 @@ spec:
               value: validate
             - name: DISPATCH_SERVER
               value: dispatch
+            
+            - name: JDK_JAVA_OPTIONS
+              value: "-XX:MaxRAMPercentage=50"
+            - name: MALLOC_ARENA_MAX
+              value: "2"
           readinessProbe:
             httpGet:
               path: /ready
@@ -2366,6 +2381,11 @@ spec:
               value: metadata
             - name: METADATA_GRPC_PORT
               value: "7261"
+            
+            - name: JDK_JAVA_OPTIONS
+              value: "-XX:MaxRAMPercentage=40"
+            - name: MALLOC_ARENA_MAX
+              value: "2"
           readinessProbe:
             httpGet:
               path: /ready
@@ -2433,6 +2453,11 @@ spec:
               value: metadata
             - name: METADATA_GRPC_PORT
               value: "7261"
+            
+            - name: JDK_JAVA_OPTIONS
+              value: "-XX:MaxRAMPercentage=40"
+            - name: MALLOC_ARENA_MAX
+              value: "2"
           readinessProbe:
             httpGet:
               path: /ready
