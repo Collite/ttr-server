@@ -47,12 +47,9 @@ class ValuesSpec :
             }
         }
 
-        "a return may read one value of a set; a set as a whole and what the manifest does not declare are refused" {
+        "a return may read one value of a set, and an expression all of it; what is not declared is refused" {
             piece("trailing_names") { it.replace("\"blocks\": \"b_\"", "\"blocks\": \"a_.block_id\"") }.lacks() shouldBe
-                listOf(
-                    "a step of the kind call cannot be performed yet",
-                    "it reads the set a_ as a whole, and a step can only read one value of a set yet",
-                )
+                listOf("a step of the kind call cannot be performed yet")
             piece("answer_only") { it.replace("\"request.message\"", "\"request.other\"") }.lacks() shouldBe
                 listOf("it reads request.other, which the manifest does not declare as a single value")
             piece(

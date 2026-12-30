@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -16,7 +17,9 @@ import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.delivery.Sealing
+import org.tatrman.automation.journal.CalledRows
 import org.tatrman.automation.journal.Cause
+import org.tatrman.automation.journal.OUTCOME_FAILED
 import org.tatrman.automation.journal.OUTCOME_OK
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
@@ -142,6 +145,7 @@ class RunCases(
                 val result = row.getString(6)?.let(::json) ?: unavailable("it has not ended")
                 if (!row.getBoolean(5)) unavailable("it was not a dry one")
                 decided(result)
+                roundsDecided(c, run)
                 Stored(
                     buildJsonObject {
                         put("kind", if (row.getString(3) == SingleRecipe.WORKFLOW) "recipe" else "workflow")
@@ -151,7 +155,7 @@ class RunCases(
                     request(c, run),
                     row.getObject(8, OffsetDateTime::class.java).toInstant(),
                     answers(c, run),
-                    JsonObject(RESULT.filter { it in result }.associateWith(result::getValue)),
+                    JsonObject(RESULT.filter { it in result }.associateWith(result::getValue) + rounds(result)),
                     row.getBoolean(7),
                 )
             }.singleOrNull()
@@ -172,6 +176,41 @@ class RunCases(
                 val what = if (step == null) "it failed" else "the step $step failed"
                 unavailable("$what, and that is not what the piece decides")
             }
+        }
+    }
+
+    private class Round(
+        val path: String,
+        val failed: Boolean,
+        /** Of its failure, null when that has none but `step`. */
+        val kind: String?,
+        val at: String,
+    )
+
+    /**
+     * The same of the rounds, whose failures are not the run's. One that failed because each round of a loop inside it did
+     * is judged by those.
+     */
+    private fun roundsDecided(
+        c: Connection,
+        run: UUID,
+    ) {
+        val rounds =
+            c.query(
+                "SELECT step_path, outcome, failure_kind, " +
+                    "coalesce(effect_detail ->> '${CalledRows.FAILED_AT}', step_path) " +
+                    "FROM automation.effects WHERE run_id = ? AND kind = '${Loops.ROUND}' " +
+                    "ORDER BY started_at, step_path",
+                run,
+            ) { Round(it.getString(1), it.getString(2) == OUTCOME_FAILED, it.getString(3), it.getString(4)) }
+        // The loops of which each round failed.
+        val lost =
+            rounds
+                .groupBy { checkNotNull(RoundPath.of(it.path)).loop }
+                .filterValues { of -> of.all { it.failed } }
+                .keys
+        rounds.firstOrNull { it.failed && it.kind !in DECIDED && it.at !in lost }?.let {
+            unavailable("the round ${it.path} failed at ${it.at}, and that is not what the piece decides")
         }
     }
 
@@ -354,6 +393,10 @@ class RunCases(
 
         /** Of the run's result, what a case expects: the end and what was returned, the decisions and the effects. */
         private val RESULT = listOf("status", "returned", "decisions", "refused", "effects", "failure")
+
+        /** Only of a run that had some: the case of a workflow without a loop says nothing of rounds. */
+        private fun rounds(result: JsonObject): Map<String, JsonElement> =
+            result.filter { (name, value) -> name == "rounds" && value is JsonArray && value.isNotEmpty() }
 
         /** What was asked in the request that the protocol [recorded] of a dry run. */
         fun asked(recorded: JsonObject): JsonObject =

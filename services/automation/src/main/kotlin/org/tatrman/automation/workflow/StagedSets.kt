@@ -127,10 +127,31 @@ internal object StagedSets {
             throw ValueException("$named is to be one value, and the step $path answered $rows rows", FailureCode.OWN)
         }
         val table = ArrowTables.decode(listOf(kept(staging, output, named, path, released)))
-        val value = table.rows.single()[table.columns.indexOfFirst { it.name == of.field }]
-        // A column may have a time with a zone, which an expression never gives.
-        return Values.json((value as? OffsetDateTime)?.let(ValueType::utc) ?: value, named)
+        return json(table.rows.single()[table.columns.indexOfFirst { it.name == of.field }], named)
     }
+
+    /**
+     * One row of the set at [path] by the names of its columns, the one at the place [number]. The places of a staged set do
+     * not change. No other row becomes values.
+     */
+    fun row(
+        staging: StagingStore,
+        output: JsonObject,
+        number: Int,
+        named: String,
+        path: String,
+        released: () -> Boolean,
+    ): Map<String, Any?> {
+        val table = ArrowTables.decode(listOf(kept(staging, output, named, path, released)), only = number)
+        val names = table.columns.map { it.name }
+        return names.zip(table.rows.single()).toMap()
+    }
+
+    /** A column may have a time with a zone, which an expression never gives. */
+    fun json(
+        value: Any?,
+        named: String,
+    ): JsonElement = Values.json((value as? OffsetDateTime)?.let(ValueType::utc) ?: value, named)
 
     /** All rows of [set], as they were staged; also one without a row has its columns. [held] counts what they hold. */
     fun whole(

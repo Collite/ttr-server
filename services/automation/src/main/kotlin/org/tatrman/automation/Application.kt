@@ -317,6 +317,8 @@ fun Application.module(
                 },
             ),
             ProcedureCall(door, automation.door.procedureRoutes),
+            automation.workflow.maxRounds,
+            automation.workflow.maxHeldBytes(Runtime.getRuntime().maxMemory()),
         )
     val workflows = workflowsOf(bundles, performers)
     // It stops the start when the database does not suit it.

@@ -288,6 +288,8 @@ data class WorkflowConfig(
     val smallBytes: Long = 2L shl 20,
     /** What the parts of one decision may hold in the heap, in percent of the largest heap. More fails the step. */
     val maxHeldShare: Int = 55,
+    /** The most rounds that a loop may bring its run to when it begins. */
+    val maxRounds: Int = MAX_ROUNDS,
 ) {
     /** What the parts of one decision may hold, of a largest heap of [heap] bytes. */
     fun maxHeldBytes(heap: Long): Long = heap / 100 * maxHeldShare
@@ -295,6 +297,7 @@ data class WorkflowConfig(
     init {
         require(smallBytes >= 0) { "automation.decide.smallBytes must not be negative" }
         require(maxHeldShare in 1..100) { "automation.decide.maxHeldShare is a percentage from 1 to 100" }
+        require(maxRounds in 1..10_000) { "automation.engine.maxRounds must be in 1..10000" }
         require(longestStep > Duration.ZERO) { "automation.engine.longestStepSeconds must be positive" }
         require(databaseSilence >= Duration.ofSeconds(1)) { "a database may be silent for a second at least" }
         require(replica.isNotBlank()) { "automation.engine.replica must not be blank" }
@@ -311,6 +314,8 @@ data class WorkflowConfig(
     }
 
     internal companion object {
+        const val MAX_ROUNDS = 1_000
+
         /** An absent key takes the default above. */
         fun load(c: Config): WorkflowConfig {
             val d = WorkflowConfig(replicaName(c))
@@ -338,6 +343,7 @@ data class WorkflowConfig(
                 longestStep = Duration.ofSeconds(long("engine.longestStepSeconds", d.longestStep.seconds)),
                 smallBytes = long("decide.smallBytes", d.smallBytes),
                 maxHeldShare = long("decide.maxHeldShare", d.maxHeldShare.toLong()).toInt(),
+                maxRounds = if (c.hasPath("engine.maxRounds")) c.getInt("engine.maxRounds") else d.maxRounds,
             )
         }
 

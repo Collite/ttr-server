@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+// A loop without a name and one inside it, which reads the items of both.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow lines_of_each {
+    request: order_asked
+    result:  order_seen
+
+    blocks := call read_blocks_of_order(order_number: request.order)
+    for each block in blocks {
+        lines := call read_missing_lines(order_number: block.block_id)
+        per_line := for each line in lines {
+            if line.short_quantity > 10 { fail "too many are missing" }
+            said := do block_words(block: line.block_id, note: block.block_type)
+        }
+    }
+    return { order: request.order }
+}

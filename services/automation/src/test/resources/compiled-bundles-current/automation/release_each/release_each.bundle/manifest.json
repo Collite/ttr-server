@@ -1,0 +1,232 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "release_each",
+  "fingerprints": {
+    "text": "sha256:61222863fb52e95b668e808b515b77147dd73351eb9ccd6b9568dd89a051c7f1",
+    "values": "sha256:62aebb6ffc8de4635428b8fc2da2d8a8e84d518db521ac2b64659bb681fd5031",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_blocks_of_order",
+      "fingerprint": "sha256:7df3c48fc37da83a24503eb12b576734c626f97bf6886c9bdf4ff962fe2fce66"
+    },
+    {
+      "kind": "operation",
+      "name": "release_order_block",
+      "fingerprint": "sha256:411e6f342b49255d0ff9a19a8c6c4024e6547621963045bcee5c222e23ecb50e"
+    },
+    {
+      "kind": "workflow",
+      "name": "checked_block",
+      "fingerprint": "sha256:69ecbdfcbbe81148c02bb7f862c980fbd0f24d8bb59f12d82b6bd598a382880a"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/release_each.bpmn",
+      "sha256": "sha256:10ad1800634d2e0980153d6ce69666e2e8a65b5f2848e5b96da8d12428491521"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/release_each.bpmn",
+      "sha256": "sha256:10ad1800634d2e0980153d6ce69666e2e8a65b5f2848e5b96da8d12428491521",
+      "binding": 1,
+      "processKey": "wf_release_each_5cb099045924"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "blocks",
+        "path": "blocks",
+        "operation": "read_blocks_of_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "block_type"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "block_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "for_each",
+        "name": "per_block",
+        "path": "per_block",
+        "over": "blocks",
+        "item": "block",
+        "bodyProcessKey": "wf_release_each_5cb099045924__per_block",
+        "steps": [
+          {
+            "kind": "if",
+            "name": "if_1",
+            "path": "per_block/if_1",
+            "expr": "CAST((CAST(:block_block_type AS TEXT) = 'credit') AS BOOLEAN)",
+            "in": {
+              "block_block_type": {
+                "ref": "block.block_type",
+                "set": false
+              }
+            },
+            "branches": [
+              {
+                "value": true,
+                "branch": "then",
+                "steps": [
+                  {
+                    "kind": "fail",
+                    "id": "ttr_fail_1",
+                    "message": "a person releases a credit block"
+                  }
+                ]
+              },
+              {
+                "value": "else",
+                "branch": "else",
+                "steps": []
+              }
+            ]
+          },
+          {
+            "kind": "do",
+            "name": "checked",
+            "path": "per_block/checked",
+            "workflow": {
+              "name": "checked_block",
+              "fingerprint": "sha256:69ecbdfcbbe81148c02bb7f862c980fbd0f24d8bb59f12d82b6bd598a382880a",
+              "processKey": "wf_checked_block_5ed00f146823"
+            },
+            "in": {
+              "block": {
+                "ref": "block.block_id",
+                "set": false
+              }
+            },
+            "out": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "kind": "call",
+            "name": "freed",
+            "path": "per_block/freed",
+            "operation": "release_order_block",
+            "write": true,
+            "retryable": true,
+            "in": {
+              "block_id": {
+                "ref": "block.block_id",
+                "set": false
+              }
+            },
+            "out": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "result_code"
+                ],
+                "properties": {
+                  "result_code": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "set": false
+            },
+            "timeout": {
+              "amount": 30,
+              "unit": "seconds"
+            },
+            "approval": "none",
+            "taint": "none",
+            "mode": "sync"
+          }
+        ]
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "order": "request.order"
+        }
+      }
+    ]
+  }
+}

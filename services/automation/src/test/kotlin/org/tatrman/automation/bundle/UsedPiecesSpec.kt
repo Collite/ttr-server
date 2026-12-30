@@ -123,7 +123,7 @@ class UsedPiecesSpec :
 
         "an operation that changed refuses the commit, with every workflow that calls it" {
             val calling = callers("release_order_block")
-            calling shouldBe listOf("release_blocked_order", "try_block", "write_release")
+            calling shouldBe listOf("release_blocked_order", "release_each", "try_block", "write_release")
             for ((from, to) in listOf(
                 "\"erp.release_order_block\"" to "\"erp.another\"",
                 "2: refused \"no such block\"" to "2: done",
@@ -463,7 +463,7 @@ class UsedPiecesSpec :
                 }
             shouldThrow<BundleInvalidException> {
                 WorkflowBundles.loader().load(WorkflowBundles.checkout(dir), BundleKind.PREVIEW)
-            }.diagnostics.size shouldBe 3
+            }.diagnostics.size shouldBe 4
         }
 
         "of two LLM calls with one name a recipe has its own, and none when neither is, in a stored bundle too" {

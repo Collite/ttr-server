@@ -16,6 +16,12 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each
+  row, one round after the other. The result has every round in `rounds`, which was always empty until now. A run with some failed
+  rounds ends `partial`, and one whose loop failed in every round ends `failed`. A `let`, an `if` and a `switch` read a set as a table.
+  Before, a workflow with either was not admitted. New setting: `engine.maxRounds` (`AUTOMATION_ENGINE_MAX_ROUNDS`, 1,000): a loop
+  that would bring its run to more rounds fails before its first one. With a loop inside a loop a run can have more.
+  More in the reference: [A loop over a set](docs/reference/units/automation.md#a-loop-over-a-set).
 - **`automation`: the code that opened, evaluated and closed a recipe run is gone.** The calls that reached it have answered `404` since
   0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
   itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log

@@ -119,7 +119,7 @@ class CallsSpec :
                 "a call of the operation gone (unknown) cannot be made yet"
             lacks { it.replace("\"write\": false", "\"write\": true") } shouldBe "a query that writes cannot be made"
             lacks { it.replaceFirst("\"set\": false", "\"set\": true") } shouldBe
-                "it reads the set request.order as a whole, and a step can only read one value of a set yet"
+                "it hands on the set request.order as a whole, and none can be yet"
         }
 
         "a call of a procedure that writes can be made; each other call says what is missing" {
