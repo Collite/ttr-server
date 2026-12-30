@@ -142,6 +142,8 @@ internal class UsedPieces(
                     (given == ValueType.NUMBER && ((column as JsonObject)["scale"] as? JsonPrimitive)?.intOrNull == 0)
             "decimal" -> given in setOf(ValueType.INTEGER, ValueType.NUMBER, ValueType.FLOAT)
             "timestamp" -> given in setOf(ValueType.TIME, ValueType.DATE)
+            // The compiler writes so whatever it has no word for, as a `money`: it says nothing of the column.
+            "text" -> given != null
             else -> given != null && TYPES[given] == wanted
         }
 

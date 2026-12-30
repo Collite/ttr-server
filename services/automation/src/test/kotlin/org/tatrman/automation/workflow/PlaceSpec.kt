@@ -8,6 +8,7 @@ import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.runner.ArrowTables
@@ -143,6 +144,16 @@ class PlaceSpec :
             val piece = WorkflowBundles.load(dir).pieces.getValue("words_passed")
             for (own in listOf("effect", "refusedBy", "reason")) Reference(piece, "block.$own").ofSet shouldBe false
             Reference(piece, "block.block_type").ofSet shouldBe true
+            // A step may be named as one of them. Its name alone is its set.
+            for (own in listOf("effect", "refusedBy", "reason")) {
+                val workflow = piece.manifest.workflow!!
+                val steps = workflow.steps.map { if (it.name == "block") it.copy(name = own, path = own) else it }
+                val named = LoadedPiece(piece.manifest.copy(workflow = workflow.copy(steps = steps)))
+                withClue(own) {
+                    Reference(named, own).let { it.ofSet to it.path } shouldBe (true to own)
+                    Reference(named, "$own.$own").ofSet shouldBe false
+                }
+            }
         }
 
         "a column of a set that is read may have any name, also one that the service itself uses" {

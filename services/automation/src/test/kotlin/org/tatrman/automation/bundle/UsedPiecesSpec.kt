@@ -10,6 +10,7 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldStartWith
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -551,7 +552,8 @@ class UsedPiecesSpec :
             for ((type, fitting) in mapOf(
                 "int" to setOf("integer", "whole"),
                 "decimal" to setOf("integer", "whole", "decimal", "float"),
-                "text" to setOf("text"),
+                // It stands there also for a type that the compiler has no word for.
+                "text" to columns.keys - "list",
                 "date" to setOf("date"),
                 "timestamp" to setOf("date", "time"),
                 "bool" to setOf("bool"),
@@ -564,6 +566,50 @@ class UsedPiecesSpec :
                 it shouldContain "$asked with the column text as text, and the recipe has it as int"
                 it shouldContain "$asked with the column list as a type that is not known, and the recipe has it as int"
             }
+        }
+
+        "a column that nobody reads may have any type of a database, for the recipe has it as text" {
+            // Each as the compiler writes it for the step; for the recipe it writes `text`.
+            val columns =
+                mapOf(
+                    "bigint" to """{"type": "integer"}""",
+                    "smallint" to """{"type": "integer"}""",
+                    "long" to """{"type": "integer"}""",
+                    "money" to """{"type": "number", "precision": 19, "scale": 4}""",
+                    "numeric" to """{"type": "number", "precision": 19, "scale": 2}""",
+                    "real" to """{"type": "number"}""",
+                    "bit" to """{"type": "boolean"}""",
+                    "datetime2" to """{"type": "string", "format": "date-time"}""",
+                )
+            val last = Regex("""\{\s*"name": "short_quantity",\s*"type": "int"\s*}""")
+
+            fun load(given: Map<String, String>): Bundle {
+                val dir = WorkflowBundles.compiledNow()
+                val more = given.entries.joinToString(prefix = "{", postfix = "}") { "\"${it.key}\": ${it.value}" }
+                dir.declare("decide_given", "steps.0.out.schema.properties", more)
+                val recipe = dir.resolve(WorkflowBundles.manifest("missing_given"))
+                val text = recipe.readText()
+                recipe.writeText(
+                    last.replace(text) { found ->
+                        found.value + columns.keys.joinToString("") { """, {"name": "$it", "type": "text"}""" }
+                    },
+                )
+                return WorkflowBundles.load(dir)
+            }
+            load(columns).let {
+                it.warnings.shouldBeEmpty()
+                val given =
+                    it.pieces
+                        .getValue("missing_given")
+                        .recipe!!
+                        .recipe.given
+                given.single().columns.map { c -> c.name } shouldBe
+                    listOf("block_id", "short_quantity") + columns.keys
+            }
+            // One that is not there is missing, whatever the recipe says of its type.
+            shouldThrow<BundleInvalidException> { load(columns - "money") }.diagnostics.single() shouldStartWith
+                "bundle decide_given: its step verdicts gives the recipe missing_given the set lines, " +
+                "which has no column money"
         }
 
         "a set without a column that the recipe declares refuses the commit, and both are named" {

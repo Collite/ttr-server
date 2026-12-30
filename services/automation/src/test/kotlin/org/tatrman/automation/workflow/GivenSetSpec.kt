@@ -214,6 +214,24 @@ class GivenSetSpec :
             }.message shouldBe "the recipe missing_given is given no column short_quantity by the step lines"
         }
 
+        "a column keeps the type that the set has it in, whatever the recipe says of it" {
+            val more = listOf("packed", "agreed").map { ManifestColumn(it, "text") }
+            val block = recipe.recipe.copy(given = listOf(ManifestGiven("missing", SHORT + more)))
+            val texts = RecipePiece.files(recipe.body).associate { (file, _) -> file to recipe.statement(file) }
+            val columns = SHORT + listOf(ManifestColumn("packed", "int"), ManifestColumn("agreed", "bool"))
+            val rows = short.mapIndexed { i, row -> row + listOf(i.toLong(), i == 0) }.toTypedArray()
+            val given = mapOf("missing" to set(*rows, columns = columns))
+            val decided =
+                decisions().decide(ask(given, key = 1L, of = RecipePiece(recipe.body.copy(recipe = block), texts)))
+            decided.said() shouldBe told.take(1)
+            decided.record
+                .getValue("inputs")
+                .jsonObject
+                .getValue("missing")
+                .jsonObject
+                .getValue("rows") shouldBe json("[[1, 3, 0, true], [1, 4, 1, false], [2, 1, 2, false]]")
+        }
+
         "a text of the set is compared without the blanks at its end" {
             val columns = listOf(SHORT[0], ManifestColumn("mark", "text"))
             val statement =
