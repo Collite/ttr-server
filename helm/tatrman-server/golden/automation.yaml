@@ -711,6 +711,8 @@ spec:
               value: "hartland/hartland_erp=erp-write/erp-main"
             - name: AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES
               value: "33554432"
+            - name: AUTOMATION_MAX_REQUEST_BYTES
+              value: "1048576"
             - name: AUTOMATION_DECIDE_SMALL_BYTES
               value: "2097152"
             - name: AUTOMATION_DECIDE_MAX_HELD_SHARE

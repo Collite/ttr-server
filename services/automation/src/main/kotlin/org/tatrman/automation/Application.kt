@@ -18,6 +18,7 @@ import org.tatrman.automation.api.ServedBundle
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.api.DecisionReaders
+import org.tatrman.automation.api.bodiesUpTo
 import org.tatrman.automation.api.caseRoutes
 import org.tatrman.automation.api.descriptorRoutes
 import org.tatrman.automation.api.directCallsClosed
@@ -442,6 +443,9 @@ fun Application.module(
     routing {
         healthRoutes(sources)
         authenticate(AUTOMATION_AUTH) {
+            bodiesUpTo(automation.maxRequestBytes) { caller, path, code ->
+                refusals.record(caller, AdmissionRefusals.Asked(workflow = path), code)
+            }
             followingBundle(bundles)
             durableRunRoutes(
                 RunStatusReader(ledger),

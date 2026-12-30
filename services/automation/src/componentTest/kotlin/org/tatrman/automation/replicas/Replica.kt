@@ -96,8 +96,13 @@ class Replica(
         path: String,
         body: String = "",
         token: String? = null,
-    ): HttpResponse<String> =
-        send(token, path) { header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)) }
+    ): HttpResponse<String> = post(path, HttpRequest.BodyPublishers.ofString(body), token)
+
+    fun post(
+        path: String,
+        body: HttpRequest.BodyPublisher,
+        token: String?,
+    ): HttpResponse<String> = send(token, path) { header("Content-Type", "application/json").POST(body) }
 
     fun put(
         path: String,
