@@ -238,6 +238,9 @@ class Decisions(
         /** The parameters, and what the run gives a statement; none until they are read. */
         private var bindings: Map<String, BoundValue> = emptyMap()
 
+        /** What is wrong with the rows of the answer; null while nothing is known to be. */
+        private var misfits: Misfits? = null
+
         /** What a door, a transport or a database said: for the protocol, not for the caller. */
         @Volatile
         private var cause: String? = null
@@ -345,7 +348,7 @@ class Decisions(
         ): Decided {
             val parts = read.filterKeys { it in island.parts }
             var typed = before.orEmpty()
-            val answer =
+            val (candidates, answer) =
                 try {
                     DuckDbCombiner(settings, unpadded = true).use { db ->
                         inTime(db) {
@@ -353,14 +356,15 @@ class Decisions(
                                 db.load(name, table)
                                 if (over()) throw late()
                             }
-                            val candidates = known(candidates(parts, db))
+                            val found = candidates(parts, db)
+                            val candidates = known(found)
                             if (before == null) {
                                 read.forEach { (part, table) -> count(part, table, candidates) }
                                 sets.forEach { (name, table) -> count(name, table, candidates) }
                                 typed = typed(read, candidates, db)
                             }
                             typed.forEach { db.load(it.name, it.table) }
-                            db.query(ask.recipe.statement(island.combine.file), bindings)
+                            found to db.query(ask.recipe.statement(island.combine.file), bindings)
                         }
                     }
                 } catch (e: SQLException) {
@@ -373,6 +377,7 @@ class Decisions(
                 }
             val remarks = typed.flatMap { it.remarks }.groupBy({ it.first }, { it.second })
             val told = Answer(ask.name, recipe.keyColumns, answer, ask.key, remarks.takeIf { typing != null })
+            fits(candidates, answer)
             val verdicts = Verdicts(ask.name, told.rows)
             // What it was made from: the rows of the parts and of the sets that are given, and what an LLM typed.
             val given = parts.mapKeys { it.key.name } + sets + typed.associate { it.name to it.table }
@@ -383,6 +388,20 @@ class Decisions(
                 ) + if (keep && ask.key != null) mapOf("inputs" to kept(given)) else emptyMap()
             val batch = if (keep && ask.key == null) BatchInputs(given, maxRecordBytes) else null
             return Decided(verdicts, told.decided, record(more), told.explained, batch)
+        }
+
+        /**
+         * A verdict steers a write, so the answer is held against [candidates], and against all of them: with a key the
+         * statement may rightly have decided others too.
+         */
+        private fun fits(
+            candidates: Table,
+            answer: Table,
+        ) {
+            val found = CandidateKeys.misfits(candidates, answer, recipe.keyColumns, recipe.decision.once)
+            if (!found.any) return
+            misfits = found
+            throw found.failure(ask.name)
         }
 
         /** The rows of a read that are about no candidate: they are in its record, or they end the decision. */
@@ -673,6 +692,7 @@ class Decisions(
                 typing?.record()?.takeIf { it.isNotEmpty() }?.let { calls ->
                     put(StepRecords.LLM_CALLS, bounded(JsonSize.of(calls)) { calls })
                 }
+                misfits?.let { put("misfits", it.counts()) }
                 more.forEach { (name, value) -> put(name, value) }
                 cause?.let { put("cause", clean(it)) }
             }
