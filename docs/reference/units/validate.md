@@ -102,7 +102,7 @@ there, and the rule does not stop it.
   on the same name.
 - **It stands on `type = "namespace"` with `schema = "db"` alone,** as `true` or `false` without quotes. Anywhere else, or with
   another value, the service does not start and names the rule.
-- **`validate` 0.11.41 and before ignore the word:** they refuse as without it.
+- **`validate` 0.11.42 and before ignore the word:** they refuse as without it.
 
 ### Procedures
 
