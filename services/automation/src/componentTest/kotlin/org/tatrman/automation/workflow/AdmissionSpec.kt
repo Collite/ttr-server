@@ -21,6 +21,7 @@ import com.typesafe.config.ConfigFactory
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotContain
@@ -388,6 +389,30 @@ class AdmissionSpec :
                     r.rig.rows("SELECT request_id FROM automation.runs") { it.getString(1) } shouldBe listOf("used")
                     r.refused().map { it.last() } shouldBe listOf(answer.code()).filter { it != "unauthenticated" }
                 }
+            }
+        }
+
+        "the record of a refusal keeps the key where the piece asked for declares it, and else none" {
+            val stranger = realm.service("process-engine", listOf("hartland-sales"))
+            val nul = """{"order": "a\u0000b", "block": 2}"""
+            val asked =
+                listOf(
+                    blocked.copy(token = stranger) to """{"block": 2, "order": 1}""",
+                    blocked.copy(key = """{"order": 1}""") to null,
+                    blocked.copy(workflow = "nothing") to null,
+                    blocked.copy(key = nul) to null,
+                    blocked.copy(raw = """{"workflow": "release_blocked_order", "key": {"order": """) to null,
+                )
+            served { r ->
+                for ((request, kept) in asked) {
+                    withClue(request.body()) {
+                        val before = r.refusedKeys().size
+                        ask(request).status.value shouldBeGreaterThanOrEqual 400
+                        // Always recorded, also when its key cannot be.
+                        r.refusedKeys().drop(before) shouldBe listOf(kept)
+                    }
+                }
+                r.nothingStarted()
             }
         }
 
@@ -1281,6 +1306,9 @@ private fun BundleReplica.refused(): List<List<String?>> =
     rig.rows("SELECT client, request_id, workflow, code FROM automation.admission_refusals ORDER BY id") { rs ->
         (1..4).map { rs.getString(it) }
     }
+
+private fun BundleReplica.refusedKeys(): List<String?> =
+    rig.rows("SELECT key::text FROM automation.admission_refusals ORDER BY id") { it.getString(1) }
 
 /** The result, once there is one, whoever asked for it. */
 private suspend fun BundleReplica.sealed(run: String): JsonObject =
