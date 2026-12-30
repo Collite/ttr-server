@@ -203,6 +203,9 @@ class CallsSpec :
             val manifest = "ask_parts/ask_parts.bundle/manifest.json"
             lacks("ask_parts", typist, manifest) { it.replace("\"write\": false", "\"write\": true") } shouldBe
                 "the operation split_remark asks an LLM, and such a call writes nothing"
+            val text = Regex("(\"remark_type\": \\{\\s+\"type\"): \"string\"")
+            lacks("ask_parts", typist, manifest) { it.replace(text, "$1: \"integer\"") } shouldBe
+                "the operation split_remark answers remark_type, which is not declared as a text"
         }
 
         "a name that two operations have is not one of them: the step is refused, and the load warns" {

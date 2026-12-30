@@ -29,6 +29,9 @@ class ProposalSpec :
                 """{"invoice":7,"amount":null,"paid_on":null,"said":"ok"}"""
             of("""{"invoice": 7, "amount": 1234.50, "paid_on": "2026-12-30", "said": "žluť"}""").toString() shouldBe
                 """{"invoice":7,"amount":1234.50,"paid_on":"2026-12-30","said":"žluť"}"""
+            // A database counts characters, and one of these is two in a text of Java.
+            of("""{"invoice": 7, "said": "😀😀😀😀"}""").toString() shouldBe
+                """{"invoice":7,"amount":null,"paid_on":null,"said":"😀😀😀😀"}"""
         }
 
         "a value that does not fit its parameter is refused, by the parameter's name and without the value" {
@@ -41,6 +44,7 @@ class ProposalSpec :
                 """{"invoice": 7, "amount": 1.234}""" to "amount must have at most 2 digits after the point",
                 """{"invoice": 7, "paid_on": "tomorrow"}""" to "paid_on must be string (date)",
                 """{"invoice": 7, "said": "maybe"}""" to "said must have at most 4 characters",
+                """{"invoice": 7, "said": "😀😀😀😀😀"}""" to "said must have at most 4 characters",
                 """{"invoice": 7, "other": 1, "said": "maybe"}""" to "said must have at most 4 characters",
             )) {
                 withClue(given) {
