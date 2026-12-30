@@ -167,6 +167,8 @@ fun StatusPagesConfig.installAutomationErrors() {
         call.respondAutomationError(e)
     }
     exception<BadRequestException> { call, e ->
+        // Ktor makes one of whatever ends the reading of a body.
+        EndOfMemory.tell(e)
         val refusal = AutomationException(ErrorCode.BAD_REQUEST, e.message ?: "the request could not be read")
         call.respond(refusal.code.status, refusal.envelope())
     }

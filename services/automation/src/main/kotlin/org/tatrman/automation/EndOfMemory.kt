@@ -109,6 +109,8 @@ internal class EndOfMemory(
 
         /** From now on the process ends by [end] when its memory has run out. */
         fun install(end: EndOfMemory) {
+            // What it asks of an error is made ready while there is memory.
+            IllegalStateException().byLackOfMemory()
             end.start()
             ofProcess = end
         }
