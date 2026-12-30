@@ -15,6 +15,7 @@ import java.sql.SQLException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import kotlin.io.path.readText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -935,6 +936,57 @@ class DecisionsSpec :
                 val decided = decide(door, "still_blocked", key, statement = around("still_blocked", text))
                 decided.verdicts.rows.size shouldBe (if (key == null) 2 else 1)
             }
+        }
+
+        "a key is its candidate's in every form that a source gives and the statement's database does not keep" {
+            fun of(type: String): (RecipeBlock) -> RecipeBlock =
+                { recipe ->
+                    recipe.copy(
+                        parts =
+                            recipe.parts.map { part ->
+                                part.copy(
+                                    columns =
+                                        part.columns.map { if (it.name == "block_id") it.copy(type = type) else it },
+                                )
+                            },
+                    )
+                }
+            // Finer than a microsecond, which is as fine as that database is; it cuts toward 1970.
+            val times =
+                listOf(
+                    "2026-01-02T03:04:05.1234567",
+                    "1950-01-02T03:04:05.1234567",
+                    "1969-12-31T23:59:59.9999999",
+                    "1753-01-01T00:00:00.0000001",
+                    "9999-12-31T23:59:59.9999999",
+                ).map(LocalDateTime::parse)
+            for ((type, keys) in listOf(
+                "timestamp" to times,
+                "timestamptz" to times.map { it.atOffset(ZoneOffset.UTC) },
+                "timestamptz" to times.map { it.atOffset(ZoneOffset.ofHours(2)) },
+                "decimal" to listOf("1.10", "2.125", "3").map(String::toBigDecimal),
+                "text" to listOf("A1   ", "   ", " A1"),
+                "float" to listOf(0.1, 1e300, -0.0),
+                "date" to listOf("2026-01-02", "1969-12-31").map(LocalDate::parse),
+                "bool" to listOf(true, false),
+            )) {
+                val door = PartsDoor(BLOCKS to keys.mapIndexed { i, key -> listOf(key, 10L + i, "active") })
+                withClue("$type $keys") {
+                    decide(door, "still_blocked", change = of(type)).verdicts.rows.size shouldBe keys.size
+                    for (key in keys) {
+                        val asked = mapOf("block_id" to key)
+                        decide(door, "still_blocked", asked, change = of(type)).verdicts.rows.size shouldBe 1
+                    }
+                }
+            }
+            // A read cannot be asked for a key of so many digits, but one of all rows can have it.
+            val long = listOf("1".repeat(38), "2").map { listOf(it.toBigDecimal(), 10L, "active") }
+            decide(PartsDoor(BLOCKS to long), "still_blocked", change = of("decimal")).verdicts.rows.size shouldBe 2
+            // The statement cannot tell these two apart, so they are one candidate twice.
+            val close = listOf(times.first(), times.first().plusNanos(1)).map { listOf(it, 10L, "active") }
+            failure {
+                decide(PartsDoor(BLOCKS to close), "still_blocked", change = of("timestamp"))
+            }.message shouldContain "(duplicate-key)"
         }
 
         "a decision made again is held against its candidates too, and one of an old record still stands" {

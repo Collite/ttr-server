@@ -13,6 +13,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 /** Rows that belong to no candidate of a decision. */
 internal class Strays(
@@ -194,16 +195,25 @@ internal object CandidateKeys {
         return at
     }
 
-    /** One value for all the ways a database, a request and a step write it. A column of a fixed width pads its texts. */
+    /**
+     * One value for all the ways a database, a request and a step write it. A column of a fixed width pads its texts, and
+     * the database of a decision keeps no time finer than a microsecond, though a source may give one.
+     */
     fun comparable(value: Any?): Any? =
         when (value) {
             is Double -> if (value.isFinite()) BigDecimal(value.toString()).stripTrailingZeros() else value
             is Number -> BigDecimal(value.toString()).stripTrailingZeros()
-            is OffsetDateTime -> value.toInstant()
-            is LocalDateTime -> value.toInstant(ZoneOffset.UTC)
+            is OffsetDateTime -> inMicros(value.toInstant())
+            is LocalDateTime -> inMicros(value.toInstant(ZoneOffset.UTC))
             is LocalDate -> value.atStartOfDay().toInstant(ZoneOffset.UTC)
-            is Instant -> value
+            is Instant -> inMicros(value)
             is String -> unpadded(value)
             else -> value
         }
+
+    /** Cut toward 1970, as the driver of that database cuts a time that it is given. */
+    private fun inMicros(time: Instant): Instant {
+        val earlier = time.truncatedTo(ChronoUnit.MICROS)
+        return if (time < Instant.EPOCH && earlier < time) earlier.plus(1, ChronoUnit.MICROS) else earlier
+    }
 }
