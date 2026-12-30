@@ -34,6 +34,7 @@ import org.tatrman.validate.policy.GrpcPolicyMetadataClient
 import org.tatrman.validate.policy.PolicyConfigLoader
 import org.tatrman.validate.policy.PolicyEngine
 import org.tatrman.validate.policy.PolicyRegistry
+import org.tatrman.validate.policy.RelationPlacer
 import org.tatrman.validate.roles.BearerRoleSource
 import org.tatrman.validate.roles.KtorWhoisRoleLookup
 import org.tatrman.validate.roles.RoleSource
@@ -91,7 +92,15 @@ fun Application.module(config: Config) {
         config.hasPath("validate.use-fixture-model") &&
             config.getBoolean("validate.use-fixture-model")
 
-    val securityClient = pickSecurityClient(config, useFixture)
+    // Stage 3.2 fold: policy evaluation is in-process. Load policies from HOCON
+    // (validate.policies) and key on the bearer roles carried in the request context.
+    val registry =
+        if (useFixture) {
+            PolicyRegistry(emptyList())
+        } else {
+            PolicyRegistry(PolicyConfigLoader.load(config), PolicyConfigLoader.loadProcedures(config))
+        }
+    val securityClient = pickSecurityClient(config, useFixture, registry)
     val metadataClient = pickMetadataClient(config, useFixture)
 
     val securityApplier = SecurityApplier(securityClient)
@@ -186,6 +195,8 @@ fun Application.module(config: Config) {
             metadataClient = metadataClient,
             adminRole = adminRole,
             roleSource = roleSource,
+            relationPlacer =
+                if (registry.hasTableRules()) RelationPlacer(registry, metadataClient::getSnapshot) else null,
         )
 
     val grpcPort = config.getInt("grpc.port")
@@ -312,6 +323,7 @@ private fun buildLlmGatewayClient(config: Config): LlmGatewayClient? {
 private fun pickSecurityClient(
     config: Config,
     useFixture: Boolean,
+    registry: PolicyRegistry,
 ): SecurityClient {
     if (useFixture) {
         log.warn(
@@ -326,9 +338,6 @@ private fun pickSecurityClient(
                 .build()
         }
     }
-    // Stage 3.2 fold: policy evaluation is in-process. Load policies from HOCON
-    // (validate.policies) and key on the bearer roles carried in the request context.
-    val registry = PolicyRegistry(PolicyConfigLoader.load(config), PolicyConfigLoader.loadProcedures(config))
     val policyMetadata =
         GrpcPolicyMetadataClient(
             host = config.getString("metadata.host"),

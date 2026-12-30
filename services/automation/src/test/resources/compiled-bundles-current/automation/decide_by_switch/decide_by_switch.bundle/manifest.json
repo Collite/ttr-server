@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "workflow",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -17,7 +17,7 @@
     {
       "kind": "recipe",
       "name": "switch_block",
-      "fingerprint": "sha256:218b31588344e2c5af7ab07f0ad8fcc10d52db188d3fe51bdf95501bcee5bdd1"
+      "fingerprint": "sha256:d1bc0fafa3a111dcf343f566a85be47497ef1f8de0bc765a8fc3e86376cc9366"
     }
   ],
   "files": [
@@ -73,7 +73,7 @@
         "path": "verdict",
         "recipe": {
           "name": "switch_block",
-          "fingerprint": "sha256:218b31588344e2c5af7ab07f0ad8fcc10d52db188d3fe51bdf95501bcee5bdd1"
+          "fingerprint": "sha256:d1bc0fafa3a111dcf343f566a85be47497ef1f8de0bc765a8fc3e86376cc9366"
         },
         "key": {
           "block_id": "request.block"

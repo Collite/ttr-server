@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "workflow",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -10,14 +10,14 @@
   "name": "write_settle",
   "fingerprints": {
     "text": "sha256:d38f17cdf899a5804445331c37569435ddb3175a98977d48c21d59006a78b059",
-    "values": "sha256:378e2a1af41e5d9de68211711feb3f20700a3a18da818bb2e67df60a7108bcab",
+    "values": "sha256:8a5e9ce776084895d5a50fc747f725d60e178e209301678b07b31726a6e91244",
     "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
   },
   "uses": [
     {
       "kind": "operation",
       "name": "settle_invoice",
-      "fingerprint": "sha256:6d51e2afd37b702f565ecf75ad5023f9520c0adbf4dceb16c07ecb13c5f7ab18"
+      "fingerprint": "sha256:36205e3b4fe351f7fd9a67f95e1e1526c0e78a2bb6d54a3ca994d0f53924ed21"
     }
   ],
   "files": [

@@ -16,6 +16,14 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
+  covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
+  commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every
+  workflow and every recipe of the model's repository with 0.23.3 and commit them; after it, refresh and approve them again:** they
+  have new fingerprints. **What an operation names, and what its query reads, must stand in `model/` or `automation/`;** with a part of
+  it in a third model root no new commit loads until that part is moved. The served bundle and the runs that began with it go on. The
+  finding ends with "and approve it again", and one for a name that leads to nothing says which folders the service reads. More in the
+  [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
 - **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
   only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
   SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in
@@ -63,6 +71,10 @@ outside this repo could notice is in.
   `422 bundle-invalid`, and the served bundle stays. **Commit a change of the model together with the pieces that were compiled again
   for it**; the finding names them, the compiler's version and the service's. Bundles that are stored are not compared again.
   More in the [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
+- **`translate`, `validate`: the names in a plan are the model's.** `translate` writes the model's own name of a table into
+  a plan. `validate` compares its rules with that name, and refuses a relation that it cannot place in the model when a rule
+  is loaded. Where it cannot be decided whether a rule covers a relation, a caller under that rule is refused with
+  `relation_undecided`. More in the [reference](docs/reference/units/validate.md#the-names-in-a-rule).
 - **`llm-gateway` chart: a seeded key can have limits of its own.** An entry of `keySeed.teams` takes `budgetUsd` (US
   dollars a month) and `rpmLimit` (requests a minute). The gateway takes the smaller of the team's number and the key's.
   A value that is not a number above 0 is refused. An entry without the two fields leaves its key's row as it is. The
