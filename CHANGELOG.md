@@ -16,6 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
+  to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
+  search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and
+  `validate` together:
+  - **Look at `db-schema` in `modeler.toml`:** it must be the schema's name in the database, letter by letter. A wrong one was ignored
+    before; now the table is not found.
+  - **The binding holds on every connection, in reads and in writes.** Where one model serves several connections and their
+    `default-schema` or search path chose between copies of the tables, all of them now use the schema of the binding: leave that schema
+    unbound there, or give each copy a model of its own.
 - **`validate`, `automation`: an estate can say, on a rule for a schema, that none of its connections opens in that schema.** More in the
   [reference](docs/reference/units/validate.md#a-schema-in-which-no-connection-opens).
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
