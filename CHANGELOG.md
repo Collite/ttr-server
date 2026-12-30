@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the code that opened, evaluated and closed a recipe run is gone.** The calls that reached it have answered `404` since
+  0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
+  itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log
+  line `automation: obligation placement unavailable in pinned world …` is gone. No table changes.
 - **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
   only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
   SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in

@@ -86,5 +86,5 @@ repeat does no harm; the result then says `done_not_confirmed`. The service load
   replica.
 - **Durable before visible.** Decisions, outputs and protocol entries are committed under a per-run lock before a
   response reports them; identical retries are harmless, changed ones refuse.
-- **Evidence, not side effects, in previews.** The batch of a dry run proposes inserts, updates and transitions with their
-  authored English "would" text; it called no connector and changed no model row.
+- **Evidence, not side effects, in a dry run.** It reads and decides as a real run would, and sends no write; its result and
+  its protocol have what would have been sent.
