@@ -11,7 +11,8 @@ Monday at 05:00 UTC (the OpenMetadata conformance).
 | Job | What it checks | Reproduce locally |
 |---|---|---|
 | `build` | `./gradlew build`: compile, the mocked unit tests, ktlint and the wire-compatibility gate for every Kotlin unit; then the grounding kernel from a consumer's side | `./gradlew build`; the consumer check: the `publishToMavenLocal` tasks of the job, then `./gradlew -p scripts/verify-grounding-kernel build` |
-| `component-test` | the Testcontainers tier of the Kotlin units; the document store's database cases are skipped here and run in `docwh-store-db` | `just test-component` (needs Docker) |
+| `component-test-workflow`, `component-test-rest` | the Testcontainers tier of the Kotlin units in two parts that run side by side: the specs of `automation`'s package `workflow` whose names begin A to P, and every other spec; the document store's database cases are skipped here and run in `docwh-store-db` | `just test-component` for both, or `just test-component-workflow` and `just test-component-rest` (need Docker) |
+| `component-test` | fails unless both parts succeeded, and shows their numbers of cases | read the two parts |
 | `docwh-store-db` | builds `images/docwh-postgres` (amd64, no push) and runs the document store's database cases strictly, so a missing image fails instead of skipping | `docker build -t local-docwh-postgres:dev images/docwh-postgres`, then `just test-docwh-store-db local-docwh-postgres:dev` (needs Docker) |
 | `conformance` | the gating service-level conformance corpora (resolver, fuzzy match, grounding) and their content hashes | `just conformance-service-level` ([run the conformance suite](run-conformance.md)) |
 | `docs-check` | the specs of the catalog generator and of the download retries, the generated catalog is current, every unit has `docs/unit.toml`, the docs site builds with `mkdocs build --strict` | `python3 -m unittest discover -s scripts/tests -p 'test_catalog_gen.py'` and `just docs-check` (needs `uv`) |
@@ -34,7 +35,7 @@ run starts. A failed test or a compile error stays red after one run. Below that
 own download again. The standalone build `scripts/verify-grounding-kernel` does not read that file, so there only the
 script helps. To reproduce a step, run the command without the script.
 
-The jobs that run Gradle have a time limit (90 minutes for `build`, 75 for `component-test`, 40 for `docwh-store-db`,
+The jobs that run Gradle have a time limit (90 minutes for `build`, 75 for each part of the component tier, 40 for `docwh-store-db`,
 30 for `conformance`, 20 for the others), because a build that hangs does not fail by itself. It must leave room for
 the longest step to run three times, with the waits. A `build` job that runs into it prints a
 thread dump of its Java processes in the step "thread dump of a cancelled build".

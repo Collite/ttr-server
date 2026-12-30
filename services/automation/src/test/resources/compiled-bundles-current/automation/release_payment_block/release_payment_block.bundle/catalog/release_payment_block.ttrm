@@ -11,5 +11,5 @@ def recipe release_payment_block {
     routes: [release, keep],
     kinds: ["sql"],
     mode: "per-candidate",
-    fingerprints: { text: "sha256:cc9a10dfaeac32c4bc401013b17e9f329a9f537bb171c1f68d494c6bd921a202", values: "sha256:251d40f588dfd6d251b17efd63db474a701b3a46a2fb37317e081fdc5e5d13e5", labels: "sha256:ff3e1365008a0dfc652a2fd33a28db4c1bcb2b519efa5f1b9f139b9c0b0b0843" }
+    fingerprints: { text: "sha256:706154c48706299da977f885771e43a097cacbae532ac397cc32ff7a3918904f", values: "sha256:251d40f588dfd6d251b17efd63db474a701b3a46a2fb37317e081fdc5e5d13e5", labels: "sha256:ff3e1365008a0dfc652a2fd33a28db4c1bcb2b519efa5f1b9f139b9c0b0b0843" }
 }

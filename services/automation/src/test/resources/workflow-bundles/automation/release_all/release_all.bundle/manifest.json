@@ -10,14 +10,14 @@
   "name": "release_all",
   "fingerprints": {
     "text": "sha256:9b4ee210976e40dea186191eedf7a5f34a523302e93d3692c8dccc96f0646de2",
-    "values": "sha256:399cdb62b8ae7297840bc3957ea9d3d68a6558f363420367f348c3a4d0ab0943",
+    "values": "sha256:c9e20632dd3dcf2fdaa2b0d8df5991455ac0aff4272ca21aa1cd361bf21f7cdc",
     "labels": "sha256:ee29cfcf4b879edfa6ab2c30f8529f313bbb113423eead332a4df89425ada241"
   },
   "uses": [
     {
       "kind": "operation",
       "name": "read_orders",
-      "fingerprint": "sha256:4630f9367b3ea81876d056892a171a28f1be01dc55288996f7bbf934e8635204"
+      "fingerprint": "sha256:047b1bef5b8ba2f8221673d72eded4ab729d648951dd40f50c614e4481ecb2c7"
     },
     {
       "kind": "workflow",

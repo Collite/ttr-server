@@ -85,7 +85,26 @@ tasks.test {
     inputs.file("../translate/src/test/resources/statement-lines.json")
 }
 
+// In CI the component tier runs in two parts side by side (`.github/workflows/ci.yml`; `just test-component-workflow`
+// and `just test-component-rest`). `-PcomponentPart=workflow` takes the specs of the package `workflow` whose names
+// begin A to P, `-PcomponentPart=rest` takes everything else, and without the property every spec runs.
+val componentPart = providers.gradleProperty("componentPart").orNull
+
+// The one rule of both parts. It reads the class file, so a nested or generated class (`Spec$1`) goes with its spec.
+val isInWorkflowPart = { file: FileTreeElement ->
+    !file.isDirectory &&
+        file.path.substringBeforeLast('/') == "org/tatrman/automation/workflow" &&
+        file.name.first() in 'A'..'P'
+}
+
 tasks.named<Test>("componentTest") {
+    when (componentPart) {
+        null -> Unit
+        // A directory has to pass, or Gradle never looks into it.
+        "workflow" -> include { it.isDirectory || isInWorkflowPart(it) }
+        "rest" -> exclude { isInWorkflowPart(it) }
+        else -> error("componentPart is `workflow` or `rest`, not `$componentPart`")
+    }
     jvmArgs("--add-opens=java.base/java.nio=ALL-UNNAMED")
     inputs.dir("src/test/resources/bundles")
     inputs.dir("src/test/resources/approval-evidence")

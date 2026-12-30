@@ -15,6 +15,7 @@ searched under `services/`, `workers/`, `tools/`, `infra/` and `shared/libs/{kot
 | `fmt` | ktlint autoformat, whole repository |
 | `build-py [module]` · `test-py [module] [args]` · `lint-py [module]` | the Python lane only; extra `test-py` arguments go to pytest |
 | `test-component` | the Testcontainers component tier, `./gradlew componentTest --continue` (needs Docker) |
+| `test-component-workflow` · `test-component-rest` | the same tier in the two parts that CI runs side by side (needs Docker) |
 | `check` | `lint`, `test`, then `docs-check` |
 
 ## Docs and catalog
