@@ -202,6 +202,7 @@ class PlaceSpec :
 
             val gone = "the set block cannot be read: the rows of the step a/block are no longer kept"
             shouldThrow<ValueException> { whole(three, released = true) }.message shouldBe gone
+
             fun kept(get: () -> ByteArray) =
                 object : StagingStore by three.first {
                     override fun get(path: String) = get()

@@ -120,7 +120,10 @@ internal object Typings {
     ): List<Typing> {
         val calls = body.recipe.llmCalls.associateBy { it.island }
         // A set that is handed to the recipe stands among the contexts too.
-        val given = body.recipe.given.map { it.name }.toSet()
+        val given =
+            body.recipe.given
+                .map { it.name }
+                .toSet()
         problems +=
             (decision.contexts - calls.keys - given)
                 .map { "its decision reads $it, which is the answer of no LLM call" }

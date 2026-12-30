@@ -108,7 +108,8 @@ internal class UsedPieces(
                     .orEmpty()
                     .associateBy { it.name }
             step.given.orEmpty().flatMap { (name, from) ->
-                val schema = piece.steps.firstOrNull { it.name == from }?.out?.get("schema") as? JsonObject
+                val out = piece.steps.firstOrNull { it.name == from }?.out
+                val schema = out?.get("schema") as? JsonObject
                 val columns = schema?.get("properties") as? JsonObject
                 // A step that answers no set is told where the workflow is asked for.
                 if (columns == null) return@flatMap emptyList()

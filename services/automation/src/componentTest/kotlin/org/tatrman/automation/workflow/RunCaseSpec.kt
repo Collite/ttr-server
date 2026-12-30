@@ -277,7 +277,8 @@ class RunCaseSpec :
                         status shouldBe "200"
                         json(text).at("responses", "lines") shouldBe
                             json("""{"rows": [{"block_id": 5, "short_quantity": 2}]}""")
-                        json(text).at("responses", "verdicts", "reads").jsonObject.values.single() shouldBe
+                        val reads = json(text).at("responses", "verdicts", "reads").jsonObject
+                        reads.values.single() shouldBe
                             json("""[{"block_id": 5, "substitute_agreed": false}]""")
                         "${json(text).at("result", "decisions")}" shouldContain "2 pieces short"
                     }
