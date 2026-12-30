@@ -1,0 +1,15 @@
+// What the workflow that looks at sets as a whole answers.
+package hartland.automation
+model automation
+
+def schema lines_counted {
+    columns: [
+        def column how_many { type: int },
+        def column largest { type: int, optional: true },
+        def column total { type: int, optional: true },
+        def column all_big { type: bool, optional: true },
+        def column asks { type: bool, optional: true },
+        def column of_order { type: bool, optional: true },
+        def column both { type: int }
+    ]
+}

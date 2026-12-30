@@ -217,6 +217,7 @@ class BundleReplica(
     smallBytes: Long = WorkflowConfig(name).smallBytes,
     /** False to serve a commit that is not taken in, as one that was stored before. */
     compared: Boolean = true,
+    configured: (WorkflowConfig) -> WorkflowConfig = { it },
     admissionOf: (Bundles) -> Admission = { EveryClient(ServedWorkflows(it, performers)) },
 ) : AutoCloseable {
     /** The commit the next refresh finds. */
@@ -242,7 +243,7 @@ class BundleReplica(
     val rig =
         WorkflowRig(
             ServedWorkflows(bundles, performers),
-            WorkflowConfig(name, smallBytes = smallBytes),
+            configured(WorkflowConfig(name, smallBytes = smallBytes)),
             admission = admissionOf(bundles),
             callers = callers,
         ).also { engine = it.engine }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.tatrman.validate.client.MetadataClient
 import org.tatrman.validate.policy.PolicyEngine
+import org.tatrman.validate.policy.RelationPlacer
 import org.tatrman.validate.roles.BearerRoleSource
 import org.tatrman.validate.roles.RoleSource
 import org.tatrman.validate.roles.RoleSourceUnavailableException
@@ -66,6 +67,8 @@ class ValidateServiceImpl(
     private val metadataClient: MetadataClient,
     private val adminRole: String = "query-platform-admin",
     private val roleSource: RoleSource = BearerRoleSource(),
+    /** Set where a rule on tables is loaded: without one a relation the model does not have is a warning. */
+    private val relationPlacer: RelationPlacer? = null,
 ) : ValidateServiceGrpcKt.ValidateServiceCoroutineImplBase() {
     override suspend fun validate(request: ValidateRequest): ValidateResponse {
         val incomingPlan = request.plan
@@ -199,12 +202,27 @@ class ValidateServiceImpl(
             )
         }
 
+        // The rules are compared with the model's own names, and the plan goes on with the names they were compared
+        // with. A procedure's plan names no relation.
+        val plan =
+            if (relationPlacer == null || !applySecurity || callsProcedure) {
+                incomingPlan
+            } else {
+                when (val result = relationPlacer.place(incomingPlan, PolicyEngine.callerOf(contextBuilder.build()))) {
+                    is RelationPlacer.Placed -> result.plan
+                    is RelationPlacer.Refused -> {
+                        responseMessages.addAll(result.messages)
+                        return rejection(contextBuilder.build(), emptyList(), responseMessages)
+                    }
+                }
+            }
+
         // Section B — SECURITY: the engine's decision. Its filters are placed after RULES, below.
         val applied = mutableListOf<org.tatrman.validate.v1.SecurityRuleApplied>()
         val allowed: SecurityApplier.Decision.Allowed? =
             if (applySecurity) {
                 // sql-security is a HARD dependency too — same fail-fast posture as metadata above.
-                when (val decision = evaluateSecurityOrFail(incomingPlan, contextBuilder.build())) {
+                when (val decision = evaluateSecurityOrFail(plan, contextBuilder.build())) {
                     is SecurityApplier.Denied -> {
                         if (callsProcedure) throw procedureDenied(incomingPlan, contextBuilder, decision.messages)
                         responseMessages.addAll(decision.messages)
@@ -226,7 +244,7 @@ class ValidateServiceImpl(
         // Section C — RULES (DF-V01 column deny/mask enforcement + TopN), on the plan AS ASKED: the
         // security filters are not in it yet, so a MASK on a policy's own column cannot rewrite the
         // policy's filter, and no column is denied because only the filter names it.
-        val rulesResult = ruleEnforcer.enforce(incomingPlan, options, allowed?.columnRules.orEmpty(), effectiveRoles)
+        val rulesResult = ruleEnforcer.enforce(plan, options, allowed?.columnRules.orEmpty(), effectiveRoles)
         responseMessages.addAll(rulesResult.messages)
         if (rulesResult.rejected) {
             return rejection(contextBuilder.build(), applied, responseMessages)

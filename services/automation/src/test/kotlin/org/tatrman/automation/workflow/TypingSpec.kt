@@ -248,8 +248,26 @@ class TypingSpec :
             }
         }
 
+        "a template is its name to a rule, and the record has its parameters" {
+            StandInGateway().use { gateway ->
+                gateway.answering = {
+                    if ("Friday" in it) {
+                        """{"remark_type": {"template": "release_now", "params": {"day": "2026-01-09"}}}"""
+                    } else {
+                        """{"remark_type": {"template": "no_request", "params": {}}}"""
+                    }
+                }
+                val door = door(listOf(1L, "come on Friday"), listOf(1L, "thanks"))
+                val decided = gateway.decide(door, recipe = compiled.templated())
+                val row = decided.verdicts.rows.single()
+                row.because shouldBe "2 remarks, none asks for a change"
+                row.remarks shouldBe listOf(Remark("come on Friday", "release_now"), Remark("thanks", "no_request"))
+                "${decided.record.calls()}" shouldContain "2026-01-09"
+            }
+        }
+
         "a blank text is unknown, whether the call answers with one record or with several, and nobody is asked" {
-            for (recipe in listOf(compiled, compiled.split())) {
+            for (recipe in listOf(compiled, compiled.split(), compiled.templated())) {
                 for (blank in listOf(null, "", " \n")) {
                     StandInGateway().use { gateway ->
                         gateway.answering = { """{"rows": [{"part": "thanks", "remark_type": "no_request"}]}""" }
@@ -1007,6 +1025,31 @@ private fun RecipePiece.split(): RecipePiece {
         )
     val with: RecipeBody = body.copy(recipe = recipe.copy(llmCalls = listOf(rows)))
     return RecipePiece(with, texts(), mapOf("typing" to LlmCallText("typing-small", "Split: {remark}", 2, null)))
+}
+
+/** The same recipe with a template where the call has an item: `release_now` with a day, `no_request` without a parameter. */
+private fun RecipePiece.templated(): RecipePiece {
+    fun template(
+        name: String,
+        params: String,
+    ) = """{"type": "object", "additionalProperties": false, "required": ["template", "params"],
+        "properties": {"template": {"const": "$name"}, "params": {"type": "object", "properties": {$params}}}}"""
+    val call = recipe.llmCalls.single()
+    val day = """"day": {"type": "string", "format": "date"}"""
+    val templates = "${template("release_now", day)}, ${template("no_request", "")}"
+    val templated =
+        call.copy(
+            schema =
+                json(
+                    """{"type": "object", "additionalProperties": false, "required": ["remark_type"],
+                        "properties": {"remark_type": {"oneOf": [$templates]}}}""",
+                ).jsonObject,
+            out =
+                call.out.copy(
+                    columns = call.out.columns.map { if (it.of == "closed") it.copy(of = "templated") else it },
+                ),
+        )
+    return RecipePiece(body.copy(recipe = recipe.copy(llmCalls = listOf(templated))), texts(), llmTexts)
 }
 
 /** Everything that the service logs while [work] runs, at any level. */

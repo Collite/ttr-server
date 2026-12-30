@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// A step asks an LLM for an item of a closed list, and a branch goes by it.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow ask_kind {
+    request: note_asked
+    result:  note_kind
+
+    typed := call type_order_remark(remark: request.note)
+    if typed.remark_type = "hold" { release := call release_order_block(block_id: request.block) }
+    return { kind: typed.remark_type }
+}

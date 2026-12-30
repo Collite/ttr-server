@@ -228,7 +228,8 @@ class RecipeAdmissionSpec :
             for ((recipe, why) in listOf(
                 "switch_block" to "a switch of its own",
                 "release_comment_block" to "asks an LLM, and no LLM gateway is set up",
-                "missing_given" to "is given a set",
+                "missing_given" to
+                    "decides over the set missing, which only a step of a workflow can give it",
             )) {
                 withClue(recipe) {
                     val (code, message) = refused { admit("""$RECIPE "$recipe"""", bundle = more) }

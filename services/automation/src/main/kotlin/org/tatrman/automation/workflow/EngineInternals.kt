@@ -113,20 +113,27 @@ internal class EngineInternals(
     /**
      * Runs a step under its job's lock and renews the lock until the step ends. Only the jobs of steps in flight are
      * renewed: renewing all of this process's jobs would keep a failed one locked for ever.
+     *
+     * [begun]: the block is a part of what the job does after its step. As long as the lock is ours it goes on, also in a
+     * process that is stopping.
      */
     fun <T> hold(
         job: String?,
+        begun: Boolean = false,
         block: () -> T,
     ): T {
         if (job == null) return block()
         // The engine hands a job back without counting a try when it sees this exception.
-        if (!renew(job, lockTime.dividedBy(10))) {
-            throw OptimisticLockingException("the lock of job $job was lost before its step began")
+        if (!renew(job, if (begun) Duration.ZERO else lockTime.dividedBy(10))) {
+            val how = if (begun) "while it went on" else "before its step began"
+            throw OptimisticLockingException("the lock of job $job was lost $how")
         }
         inFlight.merge(job, 1, Int::plus)
         try {
             // Asked after the job is in flight: [handBack] either sees it there, or stops it here.
-            if (draining) throw OptimisticLockingException("job $job is not begun, because this replica is stopping")
+            if (draining && !begun) {
+                throw OptimisticLockingException("job $job is not begun, because this replica is stopping")
+            }
             return block()
         } finally {
             if (inFlight.computeIfPresent(job) { _, calls -> (calls - 1).takeIf { it > 0 } } == null) lost -= job

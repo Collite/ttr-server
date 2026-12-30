@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0
+// Which change a customer asks for: an LLM call picks a template for each wish, and the rule set reads which one.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+import hartland.model.*
+
+recipe {
+    key: order_block.block_id
+
+    candidates blocks(out blocks) target erp """sql
+        SELECT b.block_id, b.order_number, b.state
+        FROM   er.entity.order_block b
+    """
+
+    context remarks(in blocks, out rows) target erp """sql
+        SELECT b.block_id, r.remark
+        FROM   blocks b JOIN er.entity.order_remark r ON r.order_number = b.order_number
+    """
+
+    context wishes(in remarks, out rows) llm block_wish per candidate (remark: remarks.remark)
+
+    decision verdict(in blocks, in wishes) {
+        rules wished(wishes: wishes)
+    }
+}

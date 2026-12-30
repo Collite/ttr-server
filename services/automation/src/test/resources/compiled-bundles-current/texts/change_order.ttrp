@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+// A write that follows a template an LLM has filled waits for a person.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow change_order {
+    request: note_asked
+    result:  change_given
+    llm: closed_list_with_params
+
+    typed   := call type_order_change(remark: request.note, block: request.block)
+    changed := call change_order(block_id: request.block, change: typed.change)
+    return { effect: changed.effect, wanted: typed.change }
+}

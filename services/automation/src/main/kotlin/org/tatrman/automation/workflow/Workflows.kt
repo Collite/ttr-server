@@ -67,6 +67,12 @@ sealed interface StepAnswer {
         val own: Int? = null,
     ) : StepAnswer
 
+    /** A write that a person has to approve: it is not sent, and its workflow ends here. [values] are what it would be sent with. */
+    data class NeedsApproval(
+        val values: JsonObject,
+        override val evaluation: JsonObject? = null,
+    ) : StepAnswer
+
     /** Nothing of a write was started: the step fails, and there is no effect. [own] as at [Wrote], [code] as at [Failed]. */
     data class NotSent(
         val message: String,
@@ -82,6 +88,14 @@ sealed interface StepAnswer {
         override val evaluation: JsonObject? get() = null
     }
 }
+
+/** What is kept of a round's row: [record], for the protocol, has all of it, and [named] what the steps of the round name. */
+class RoundItem(
+    val record: JsonObject,
+    val named: JsonObject,
+    /** Whether every column could be read. */
+    val whole: Boolean = true,
+)
 
 /** What the text says of an end: the `return` or the `fail` behind it. */
 sealed interface WorkflowEnd {
@@ -106,8 +120,12 @@ class Step(
     val operation: String? = null,
     /** The step counts each of its sends before it leaves. Otherwise every entry into it counts as one. */
     val counted: Boolean = false,
-    /** For a decision, which may be too large to be made beside another one. */
+    /** For a decision and an expression over whole sets, which may be too large to be made beside another one. */
     val evaluates: Evaluated? = null,
+    /** A write that a person has to approve. Nothing of it leaves, in a dry run or in any other. */
+    val awaitsApproval: Boolean = false,
+    /** The step's name where its activity has another id, as the task after a loop has. */
+    val name: String? = null,
     val perform: (StepCall) -> StepAnswer,
 ) {
     init {
@@ -147,6 +165,23 @@ interface Workflows {
         run: UUID,
         path: String,
     ): JsonObject = JsonObject(emptyMap())
+
+    /** The row of a loop's set that the round at [path] has. */
+    fun item(
+        run: UUID,
+        path: String,
+    ): RoundItem = RoundItem(JsonObject(emptyMap()), JsonObject(emptyMap()))
+
+    /**
+     * How many rounds the loop behind an activity has, which stands at [path] in the run. The engine asks before each round,
+     * and the answer stays the same.
+     */
+    fun rounds(
+        run: UUID,
+        processKey: String,
+        activity: String,
+        path: String,
+    ): Int = 0
 
     /**
      * The process that the `do` behind an activity runs, for this run: two runs of one file may be pinned to different

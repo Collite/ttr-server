@@ -90,8 +90,9 @@ class WorkflowEngine(
             beans =
                 mapOf<Any, Any>(
                     "ttrStep" to TtrStep(workflows, Journal(service, config.replica, pause), internals, place),
-                    "ttrRuns" to TtrRuns(workflows, sealing, calledRows),
-                    "ttrRound" to TtrRound(sealing, calledRows),
+                    "ttrRuns" to TtrRuns(workflows, sealing, calledRows, internals),
+                    "ttrRound" to TtrRound(workflows, sealing, calledRows, internals),
+                    "ttrSets" to TtrSets(workflows),
                 )
         }
 

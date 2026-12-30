@@ -127,8 +127,8 @@ expect_heap_lines "a chart without a heap share renders no JVM option" 0 "$(depl
 expect_lines "a chart with a heap share renders it" \
   "$(deployment_of metadata --set metadata.jvm.maxRamPercentage=62.5)" "$(heap_share 62.5)"
 expect_lines "the heap share stands beside the config fragment's own variable" \
-  "$(deployment_of dispatch --set dispatch.jvm.maxRamPercentage=40 --set dispatch.configFragment.content=a=1)" \
-  "$(heap_share 40)" '- name: JAVA_TOOL_OPTIONS~ +value: "-Dconfig.file='
+  "$(deployment_of dispatch --set dispatch.jvm.maxRamPercentage=45 --set dispatch.configFragment.content=a=1)" \
+  "$(heap_share 45)" '- name: JAVA_TOOL_OPTIONS~ +value: "-Dconfig.file='
 own=$(deployment_of metadata --set metadata.jvm.maxRamPercentage=40 \
   --set-json 'metadata.extraEnv=[{"name":"JDK_JAVA_OPTIONS","value":"-Xmx700m"}]')
 expect_heap_lines "an own JDK_JAVA_OPTIONS in extraEnv is the only one" 1 "$own"
@@ -147,6 +147,11 @@ expect_lines "an own MALLOC_ARENA_MAX in extraEnv is kept" "$own" '- name: MALLO
 
 expect_lines "automation: the heap share, the arenas and the memory limit they were measured with" \
   "$(automation_deployment)" "$(heap_share 40)" "$arenas" 'limits:~ +cpu: "1"~ +memory: 1536Mi~'
+
+for measured in query:50 postgres:50 translate:40 validate:40 dispatch:40; do
+  expect_lines "${measured%:*}: the heap share, the arenas and the memory limit they were measured with" \
+    "$(deployment_of "${measured%:*}")" "$(heap_share "${measured#*:}")" "$arenas" 'limits:~ +cpu: "1"~ +memory: 1Gi~'
+done
 
 owner="- name: HOSTNAME~ +valueFrom:~ +fieldRef:~ +fieldPath: metadata.name~"
 expect_lines "automation: one replica with Recreate" "$(automation_deployment)" \
