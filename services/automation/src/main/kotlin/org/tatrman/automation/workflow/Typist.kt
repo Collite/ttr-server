@@ -66,6 +66,8 @@ internal class TypingAsk(
     /** What a text was taken for: an item, or a template. */
     private val type = call.fields.firstOrNull { it.of == CLOSED } ?: call.fields.firstOrNull { it.of == TEMPLATED }
 
+    val shape: LlmShape by lazy { call.shape() }
+
     /** How many rows have a text, known before any prompt is made. */
     val withText: Int = rows.rows.count(::hasText)
 
@@ -197,16 +199,9 @@ class Typist(
 
             suspend fun put(): LlmAnswer {
                 asked = true
-                val call = ask.call
+                val name = ask.call.llmCall.name
                 val rest = left()
-                val shape =
-                    LlmShape(
-                        call.fields.associate { it.name to checkNotNull(call.field(it)) },
-                        call.out.rows,
-                        call.schema,
-                    )
-                val question =
-                    LlmQuestion(call.llmCall.name, ask.text.model, prompt, shape, ask.text.sends ?: defaultSends)
+                val question = LlmQuestion(name, ask.text.model, prompt, ask.shape, ask.text.sends ?: defaultSends)
                 return try {
                     gateway.ask(question, run, minOf(ask.text.timeout ?: rest, rest)).also {
                         answer = it
@@ -255,19 +250,21 @@ class Typist(
             }
         }
 
-        /** Per call every prompt that was sent, what was answered, and by which model. */
+        /** Per call the form it was asked in, every prompt that was sent, what was answered, and by which model. */
         fun record(): JsonArray =
             JsonArray(
                 asks.map { ask ->
+                    val asked = questions.filter { it.ask === ask && it.asked }
                     buildJsonObject {
                         put("relation", ask.call.island)
                         put("call", ask.call.llmCall.name)
                         put("fingerprint", ask.call.llmCall.fingerprint)
                         put("model", ask.text.model)
+                        if (asked.isNotEmpty()) put("form", ask.shape.form)
                         put("rows", ask.rows.rows.size)
                         put("withoutText", ask.rows.rows.size - ask.withText)
                         ask.strays.counts().forEach { (name, count) -> put(name, count) }
-                        put("asked", JsonArray(questions.filter { it.ask === ask && it.asked }.map(::told)))
+                        put("asked", JsonArray(asked.map(::told)))
                     }
                 },
             )

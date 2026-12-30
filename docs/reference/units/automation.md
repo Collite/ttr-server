@@ -904,11 +904,16 @@ workflow or a recipe that asks an LLM is refused when it is asked for.
 - **What the result has.** Each entry of `decisions` has `remarks`, a list of `{text, type}` in the order of the rows: the text, or the part of
   it that the LLM named, and the item or the template. What a call does not have is left out. The client reads the texts too.
 - **What is kept.** The protocol's `llmCalls` has every prompt, the answer, the model that was asked for and the one that answered, and how
-  often it was sent, up to `staging.maxOutputBytes`. A question without an answer has the code in `failed`, or `given-up` when another one
-  had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
+  often it was sent, up to `staging.maxOutputBytes`; above it the record has the size, and of each call all but its questions and answers.
+  A question without an answer has the code in `failed`, or `given-up` when another one had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
   rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none; the last two are left out when there
   are none. No text is in the service's log.
   **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
+- **In which form it was asked.** `form` of a call in `llmCalls` is the SHA-256 of the JSON schema of the answer, byte for byte as it was
+  sent. The prompt and the model are not in it; they stand beside it. **The approval of a call does not cover this form:** a new version of
+  the service, or a model compiled with another one of the compiler, can ask in another form, and the approval stays. So compare `form`
+  before and after such an update, and where it differs, look at the answers again. A call that asked nobody has no `form`, and neither has
+  one in a protocol that was written before this version.
 - **Entered again.** A step that is entered again before it ended asks again, and may get other answers. What is decided is what
   its last entry read.
 
@@ -962,7 +967,7 @@ what fits, when it is asked again and what is kept are as [for a recipe](#what-a
 - **A text that is missing or blank** is not sent: a field of a closed list or of a template list is `unknown`, a free text is the text as it was read.
 - **How often and how long.** The operation or the step may say `retry` and `timeout`, and so may the `def llm_call`. The smaller holds.
 - **In the protocol** the step has its `inputs` and `llmCalls`, both whole: `staging.maxOutputBytes` bounds a decision's record, not this
-  one. The result has nothing of the question. Of the answer it has what the
+  one. `form` is there as [for a recipe](#what-an-llm-is-asked). The result has nothing of the question. Of the answer it has what the
   workflow returns, and the values of a [write that a person has to approve](#a-write-that-a-person-has-to-approve).
 
 ### The verdict table
