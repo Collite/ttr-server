@@ -24,8 +24,6 @@ outside this repo could notice is in.
   it in a third model root no new commit loads until that part is moved. The served bundle and the runs that began with it go on. The
   finding ends with "and approve it again", and one for a name that leads to nothing says which folders the service reads. More in the
   [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
-- **`automation`: `409 recipe-stale` names two compilers.** When the approved text of a recipe is another compiler's, `detail.toolchain` has
-  `approved` and `current`, the two versions, and the message says to look at what changed. The field `detail.rebuild` is gone.
 - **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
   only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
   SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in
