@@ -93,7 +93,11 @@ enum class WorkflowSection(
     ADDENDUM("addendum"),
 }
 
-/** What opening a run records (AU contracts §2 `runs`). The fingerprints are the approved-against set (D-60). */
+/**
+ * What opening a run records (AU contracts §2 `runs`). The fingerprints are the approved-against set (D-60).
+ * The service opens the runs of queries and imports with it. What only a recipe's own run had, the specs alone still set, to
+ * write runs of earlier versions: the four fingerprints, [dryRun], [replayOf], [budgetBatch] and [mode].
+ */
 data class RunOpen(
     val recipe: String,
     val program: String? = null,
