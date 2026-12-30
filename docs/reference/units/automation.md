@@ -750,6 +750,9 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   when a read was refused. It is not sent again; only a read that had no token yet, because the identity provider was not
   reached, is tried again. A refused read is told by [its code](#workflow-runs), as any text from outside. It fails too when two candidates have one key (`duplicate-key`), or one has none (`null-key`); nothing is
   decided for the others then. With a key, only the key that was asked for is looked at: another candidate's does not fail the step.
+- **An answer that fits its candidates.** The step fails when the decision's own statement answers a row without a key, a row about no
+  candidate, more than one row for a candidate, or none for one. In a table with `mode: all` a candidate may have several rows. The message
+  has the four numbers and no key, and so has the protocol, as `misfits`. It is not tried again: it is a fault of the compiled statement.
 - **When.** Every evaluation is as of the start of the run. It may take `engine.longestStepSeconds` in all, the reads and the decision, and no more than what
   is left of the run's time. A step that is entered again before it ended decides anew, and its verdicts replace the earlier ones.
 - **A candidate without a route.** `refused` in the result names it with the `reason`, `no_row`, `two_rows` or `missing_input`, and

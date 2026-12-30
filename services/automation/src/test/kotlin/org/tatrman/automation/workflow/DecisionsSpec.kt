@@ -818,6 +818,145 @@ class DecisionsSpec :
                 "the decision of the recipe still_blocked answers no [ttr_refused_names]"
         }
 
+        /** The statement of [recipe] as it was compiled, in the place of `t` in [text]. */
+        fun around(
+            recipe: String,
+            text: String,
+        ): String {
+            val piece = bundle.pieces.getValue(recipe).recipe!!
+            val compiled = piece.statement(piece.decision!!.combine.file).trim().removeSuffix(";")
+            return "WITH t AS ($compiled) $text"
+        }
+
+        /** What is wrong with an answer, by its numbers: without a key, without a candidate, repeated, unanswered. */
+        fun NotDecided.misfits() =
+            record.getValue("misfits").jsonObject.let { all ->
+                listOf("withoutKey", "withoutCandidate", "candidatesRepeated", "candidatesUnanswered")
+                    .also { all.keys shouldBe it.toSet() }
+                    .map { all.text(it).toInt() }
+            }
+
+        val twoBlocks = listOf(listOf(1L, 10L, "active"), listOf(2L, 20L, "active"))
+        val whole = "SELECT * FROM t UNION ALL"
+        val noKey = "$whole SELECT * REPLACE (NULL AS block_id) FROM t WHERE block_id = 1"
+        val stranger = "$whole SELECT * REPLACE (block_id + 100 AS block_id) FROM t WHERE block_id = 1"
+        val repeated = "$whole SELECT * FROM t WHERE block_id = 1"
+        val unanswered = "SELECT * FROM t WHERE block_id <> 1"
+
+        "an answer that does not fit its candidates is no decision: the record has the numbers, the message no key" {
+            for ((text, numbers) in listOf(
+                noKey to listOf(1, 0, 0, 0),
+                stranger to listOf(0, 1, 0, 0),
+                repeated to listOf(0, 0, 1, 0),
+                unanswered to listOf(0, 0, 0, 1),
+            )) {
+                for (key in listOf(null, mapOf("block_id" to 1L))) {
+                    withClue("$text $key") {
+                        val door = PartsDoor(BLOCKS to twoBlocks)
+                        val failed =
+                            failure { decide(door, "still_blocked", key, statement = around("still_blocked", text)) }
+                        failed.misfits() shouldBe numbers
+                        val (none, other, more, without) = numbers
+                        failed.message shouldBe
+                            "the decision of the recipe still_blocked does not fit its candidates: $none rows " +
+                            "without a key, $other rows about no candidate, $more candidates with too many rows and " +
+                            "$without without any"
+                        failed.code shouldBe FailureCode.OWN
+                        door.asked.size shouldBe 1
+                    }
+                }
+            }
+        }
+
+        "a fault about another candidate fails the decision of the one that was asked for too" {
+            for ((text, numbers) in listOf(repeated to listOf(0, 0, 1, 0), unanswered to listOf(0, 0, 0, 1))) {
+                failure {
+                    decide(
+                        PartsDoor(BLOCKS to twoBlocks),
+                        "still_blocked",
+                        mapOf("block_id" to 2L),
+                        statement = around("still_blocked", text),
+                    ) { recipe -> recipe.copy(parts = recipe.parts.map { it.copy(keyed = false) }) }
+                }.misfits() shouldBe numbers
+            }
+        }
+
+        "where every matching row counts, a candidate may have more rows than one, and has one at least" {
+            val door = PartsDoor(BLOCKS to twoBlocks + listOf(listOf(3L, 0L, "removed")))
+
+            fun by(text: String) = decide(door, "notify_block", statement = around("notify_block", text))
+            // The first two have two rows each, and the third has one that says that nothing matched.
+            by("SELECT * FROM t").verdicts.rows.size shouldBe 5
+            by(repeated).verdicts.rows.size shouldBe 7
+            failure { by(unanswered) }.misfits() shouldBe listOf(0, 0, 0, 1)
+            failure { by("SELECT * FROM t WHERE route IS NOT NULL") }.misfits() shouldBe listOf(0, 0, 0, 1)
+            failure { by(stranger) }.misfits() shouldBe listOf(0, 2, 0, 0)
+            failure { by(noKey) }.misfits() shouldBe listOf(2, 0, 0, 0)
+        }
+
+        "in a first table a candidate that no row takes has its row, and so has one that is refused" {
+            val otherwise =
+                decide(
+                    PartsDoor(PAYMENT_BLOCKS to listOf(listOf(1L, 10L, "active", 7L)), INVOICES to emptyList()),
+                    "release_payment_block",
+                )
+            otherwise.verdicts.rows.size shouldBe 1
+            val refused = decide(PartsDoor(LINES to listOf(listOf(1L, 5L, 1L)), LIMITS to emptyList()), "line_fits")
+            refused.refused() shouldBe listOf("1 missing_input [low, high]")
+        }
+
+        "of a recipe whose manifest does not say the mode only the rows about nobody are known to be wrong" {
+            fun by(text: String) =
+                decide(PartsDoor(BLOCKS to twoBlocks), "still_blocked", statement = around("still_blocked", text)) {
+                    it.copy(decision = it.decision.copy(mode = emptyMap()))
+                }
+            by(repeated).verdicts.rows.size shouldBe 3
+            by(unanswered).verdicts.rows.size shouldBe 1
+            failure { by(stranger) }.misfits() shouldBe listOf(0, 1, 0, 0)
+            failure { by(noKey) }.misfits() shouldBe listOf(1, 0, 0, 0)
+        }
+
+        "without a candidate there is no row to have, and one that comes is about nobody" {
+            val door = PartsDoor(BLOCKS to emptyList())
+            decide(door, "still_blocked").let {
+                it.verdicts.rows shouldBe emptyList()
+                it.record.containsKey("misfits") shouldBe false
+            }
+            val made =
+                "SELECT 7 AS block_id, 'a' AS route, 'b' AS because, NULL AS ttr_refused, NULL AS ttr_refused_names, " +
+                    "NULL AS ttr_explain"
+            failure { decide(door, "still_blocked", statement = made) }.misfits() shouldBe listOf(0, 1, 0, 0)
+        }
+
+        "a row is about its candidate also when the answer writes the key in another form" {
+            val text = "SELECT * REPLACE (CAST(block_id AS DECIMAL(10, 2)) AS block_id) FROM t"
+            for (key in listOf(null, mapOf("block_id" to 1L))) {
+                val door = PartsDoor(BLOCKS to twoBlocks)
+                val decided = decide(door, "still_blocked", key, statement = around("still_blocked", text))
+                decided.verdicts.rows.size shouldBe (if (key == null) 2 else 1)
+            }
+        }
+
+        "a decision made again is held against its candidates too, and one of an old record still stands" {
+            val piece = bundle.pieces.getValue("still_blocked").recipe!!
+            val part = piece.decision!!.parts.single()
+            // As a run kept it before a stray row ended a decision: the source took another block's key for this one's.
+            val record =
+                Json
+                    .parseToJsonElement(
+                        """{"recipe": "still_blocked", "fingerprint": "sha256:f", "asOf": "2026-01-02T03:04:05Z",
+                        "key": {"block_id": 1}, "parameters": {}, "reads": [], "inputs": {"${part.name}": {"columns": [
+                          {"name": "block_id", "type": "int"}, {"name": "order_number", "type": "int"},
+                          {"name": "state", "type": "text"}], "rows": [[1, 10, "active"], [2, 20, "removed"]]}}}""",
+                    ).jsonObject
+
+            fun by(text: String) =
+                Decisions(PartsDoor(), 1000, 1_000_000, Long.MAX_VALUE)
+                    .again("still_blocked", piece.with(piece.body, around("still_blocked", text)), record, AMPLE)!!
+            by("SELECT * FROM t").said() shouldBe listOf("1 active: the block is active")
+            failure { by(repeated) }.misfits() shouldBe listOf(0, 0, 1, 0)
+        }
+
         "the record has the reads, the instant, the parameters and the rows; for a key the whole explanation" {
             val door =
                 PartsDoor(
