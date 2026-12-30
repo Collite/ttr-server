@@ -37,6 +37,8 @@ class HeldProcess(
             ProcessBuilder(
                 File(System.getProperty("java.home"), "bin/java").path,
                 OwnTemporaryFiles.option,
+                // As the service is started: without it no set can be staged.
+                "--add-opens=java.base/java.nio=ALL-UNNAMED",
                 "-Xmx512m",
                 "-cp",
                 System.getProperty("java.class.path"),
@@ -52,9 +54,13 @@ class HeldProcess(
         what: String,
         read: () -> T?,
     ): T =
-        await("$what; its process says: ${log.path}", Duration.ofSeconds(90)) {
-            check(process.isAlive) { "the process ended by itself:\n${log.readText().takeLast(3000)}" }
-            read()
+        try {
+            await(what, Duration.ofSeconds(90)) {
+                check(process.isAlive) { "the process ended by itself" }
+                read()
+            }
+        } catch (e: IllegalStateException) {
+            throw IllegalStateException("${e.message}; its process says:\n${log.readText().takeLast(3000)}", e)
         }
 
     fun open() = dir.resolve("open").createFile()

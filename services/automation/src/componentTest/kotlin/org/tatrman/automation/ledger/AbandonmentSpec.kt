@@ -15,8 +15,6 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.MutableClock
 import org.tatrman.automation.obs.AutomationTelemetry
-import org.tatrman.automation.runner.EvaluationResult
-import org.tatrman.automation.runner.VerdictSummary
 import java.time.Duration
 import java.time.Instant
 import java.util.Collections
@@ -34,7 +32,6 @@ class AbandonmentSpec :
         val counted = Collections.synchronizedList(mutableListOf<String>())
         val endings = Collections.synchronizedList(mutableListOf<TerminalRun>())
         val ledger = Ledger(budget, clock, terminalRun = { endings += it }, abandoned = { counted += it.recipe })
-        val result = EvaluationResult(VerdictSummary(emptyMap(), 0), emptyList())
         val log = LedgerLog()
         afterSpec { log.close() }
 
@@ -55,28 +52,23 @@ class AbandonmentSpec :
                 RunOpen("release_order", idempotencyKey = key, budgetBatch = batch, budgetSync = sync),
             ).runId
 
-        fun status(id: UUID) = ledger.findRun(id)!!.status
-
         fun outputs(id: UUID) = transaction { RunOutputs.selectAll().where { RunOutputs.run eq id }.count() }
 
-        fun output(
-            id: UUID,
-            port: String = "rows",
-        ) = RunOutput(id, "placed", port, 1, 12, "runs/$id/$port.arrow", "sha256:abc")
+        fun output(id: UUID) = RunOutput(id, "placed", "rows", 1, 12, "runs/$id/rows.arrow", "sha256:abc")
 
         "clock abandonment covers every executing status and unkeyed runs at the strict grace boundary" {
             val ids =
                 listOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED).map { state ->
-                    open().also { id -> if (state != RunStatus.OPEN) ledger.markStatus(id, state) }
+                    open().also { id -> if (state != RunStatus.OPEN) OldRuns.move(id, state, clock.now) }
                 }
-            ledger.putOutput(output(ids.first()))
+            OldRuns.output(output(ids.first()))
             clock.now = t0 + budget + IdempotencyPolicy.GRACE
             ledger.abandonExpiredRuns() shouldBe emptyList()
             // PostgreSQL timestamps have microsecond precision; no floating-point conversion may lose this edge.
             clock.now = clock.now.plusNanos(1000)
             ledger.abandonExpiredRuns().toSet() shouldBe ids.toSet()
             ids.forEach { id ->
-                status(id) shouldBe RunStatus.ABANDONED
+                runStatus(id) shouldBe RunStatus.ABANDONED
                 transaction {
                     val row = Runs.selectAll().where { Runs.id eq id }.single()
                     row[Runs.endedAt]!!.toInstant() shouldBe clock.now
@@ -97,18 +89,18 @@ class AbandonmentSpec :
             val long = open(batch = Duration.ofMillis(Long.MAX_VALUE))
             val protected =
                 listOf(RunStatus.WAITING, RunStatus.CLOSED, RunStatus.FAILED, RunStatus.ABANDONED).associateWith {
-                    open().also { id -> ledger.markStatus(id, it) }
+                    open().also { id -> OldRuns.move(id, it, clock.now) }
                 }
             clock.now = t0 + Duration.ofMinutes(6)
             ledger.abandonExpiredRuns() shouldBe listOf(sync)
-            status(batch) shouldBe RunStatus.OPEN
-            status(default) shouldBe RunStatus.OPEN
+            runStatus(batch) shouldBe RunStatus.OPEN
+            runStatus(default) shouldBe RunStatus.OPEN
             clock.now = t0 + Duration.ofMinutes(8)
             ledger.abandonExpiredRuns() shouldBe listOf(batch)
             clock.now = t0 + Duration.ofDays(365)
             ledger.abandonExpiredRuns() shouldBe listOf(default)
-            status(long) shouldBe RunStatus.OPEN
-            protected.forEach { (state, id) -> status(id) shouldBe state }
+            runStatus(long) shouldBe RunStatus.OPEN
+            protected.forEach { (state, id) -> runStatus(id) shouldBe state }
             counted.size shouldBe 3
         }
 
@@ -130,32 +122,9 @@ class AbandonmentSpec :
             ledger.abandonExpiredRuns() shouldBe emptyList()
             clock.now = clock.now.plusSeconds(1) // ~3 min after Open
             ledger.abandonExpiredRuns() shouldBe listOf(event)
-            status(batch) shouldBe RunStatus.OPEN
+            runStatus(batch) shouldBe RunStatus.OPEN
             clock.now = t0 + Duration.ofMinutes(30) + IdempotencyPolicy.GRACE + Duration.ofSeconds(1)
             ledger.abandonExpiredRuns() shouldBe listOf(batch)
-        }
-
-        "⚑AU-S31-4 (review-273 F4): the deadline follows the mode — an on_event run may not proceed after budget_sync" {
-            fun opened(mode: String?) =
-                ledger
-                    .claimRun(
-                        RunOpen(
-                            "release_order",
-                            budgetSync = Duration.ofSeconds(60),
-                            budgetBatch = Duration.ofMinutes(30),
-                            mode = mode,
-                        ),
-                    ).runId
-            val event = opened("on_event")
-            val batch = opened("batch")
-            val legacy = opened(null) // a pre-V10 row stays batch-first
-            clock.now = t0 + Duration.ofSeconds(61)
-            shouldThrow<org.tatrman.automation.api.AutomationException> { ledger.startEvaluation(event) }.code shouldBe
-                org.tatrman.automation.api.ErrorCode.BUDGET
-            ledger.startEvaluation(batch)
-            ledger.startEvaluation(legacy)
-            status(batch) shouldBe RunStatus.RUNNING
-            status(legacy) shouldBe RunStatus.RUNNING
         }
 
         "each abandoned run is logged once with its id and reason; an idle sweep logs nothing" {
@@ -234,7 +203,7 @@ class AbandonmentSpec :
             }
             try {
                 shouldThrow<java.sql.SQLException> { ledger.abandonExpiredRuns() }
-                status(id) shouldBe RunStatus.OPEN
+                runStatus(id) shouldBe RunStatus.OPEN
                 log.abandoned() shouldBe emptyList()
             } finally {
                 transaction { exec("DROP FUNCTION automation.refuse_abandon() CASCADE") }
@@ -266,7 +235,7 @@ class AbandonmentSpec :
                 swept.size shouldBe 7
                 swept.toSet() shouldBe ids
                 counted.size shouldBe 7
-                status(live) shouldBe RunStatus.OPEN
+                runStatus(live) shouldBe RunStatus.OPEN
             } finally {
                 pool.shutdownNow()
             }
@@ -284,7 +253,7 @@ class AbandonmentSpec :
                         pool.submit {
                             transaction {
                                 // Hold the status update uncommitted while another pod sweeps its older snapshot.
-                                ledger.markStatus(id, state)
+                                OldRuns.move(id, state, clock.now)
                                 locked.countDown()
                                 check(finish.await(10, TimeUnit.SECONDS))
                             }
@@ -294,7 +263,7 @@ class AbandonmentSpec :
                     finish.countDown()
                     changing.get(10, TimeUnit.SECONDS)
                     ledger.abandonExpiredRuns() shouldBe emptyList()
-                    status(id) shouldBe state
+                    runStatus(id) shouldBe state
                 } finally {
                     finish.countDown()
                     pool.shutdownNow()
@@ -323,8 +292,8 @@ class AbandonmentSpec :
                 val fresh = claim.get(10, TimeUnit.SECONDS).runId
                 sweep.get(10, TimeUnit.SECONDS).all { it == old } shouldBe true
                 fresh shouldNotBe old
-                status(old) shouldBe RunStatus.ABANDONED
-                status(fresh) shouldBe RunStatus.OPEN
+                runStatus(old) shouldBe RunStatus.ABANDONED
+                runStatus(fresh) shouldBe RunStatus.OPEN
                 ledger.claimRun(RunOpen("release_order", idempotencyKey = "engine:1")) shouldBe
                     Claim.Running(fresh, RunStatus.OPEN, dryRun = false)
                 counted.size shouldBe 1
@@ -335,21 +304,16 @@ class AbandonmentSpec :
             }
         }
 
-        "a swept run frees its key and refuses late begin, output, decision and failure writes" {
+        "a swept run frees its key and keeps the outputs it had" {
             val old = open("engine:2")
-            ledger.putOutput(output(old))
+            OldRuns.output(output(old))
             clock.now = t0 + Duration.ofHours(1)
             ledger.abandonExpiredRuns() shouldBe listOf(old)
             val fresh = open("engine:2")
             fresh shouldNotBe old
-            shouldThrow<IllegalRunTransition> { ledger.startEvaluation(old) }
-            shouldThrow<IllegalRunTransition> { ledger.putOutput(output(old)) }
-            shouldThrow<IllegalRunTransition> { ledger.putOutput(output(old, "late")) }
-            shouldThrow<IllegalRunTransition> { ledger.completeEvaluation(old, result) }
-            ledger.failActiveRun(old) shouldBe false
             endings.map { it.status } shouldBe listOf(RunStatus.ABANDONED)
-            status(old) shouldBe RunStatus.ABANDONED
-            status(fresh) shouldBe RunStatus.OPEN
+            runStatus(old) shouldBe RunStatus.ABANDONED
+            runStatus(fresh) shouldBe RunStatus.OPEN
             outputs(old) shouldBe 1L
             transaction { RunProtocol.selectAll().count() } shouldBe 0L
         }
@@ -360,74 +324,17 @@ class AbandonmentSpec :
             clock.now = t0.plusSeconds(3600)
             val fresh = ledger.claimRun(RunOpen("new_recipe", idempotencyKey = "stale-key")) as Claim.Claimed
             fresh.abandoned shouldBe old
-            status(fresh.runId) shouldBe RunStatus.OPEN
-            status(old) shouldBe RunStatus.ABANDONED
+            runStatus(fresh.runId) shouldBe RunStatus.OPEN
+            runStatus(old) shouldBe RunStatus.ABANDONED
             ledger.abandonExpiredRuns() shouldBe emptyList()
             counted.toList() shouldBe listOf("statement")
             endings.toList() shouldBe
                 listOf(TerminalRun("statement", RUN_KIND_QUERY, RunStatus.ABANDONED, t0, clock.now))
         }
 
-        "the first concurrent failure commits once and a retry can claim a new run under the same key" {
-            val first = open("failing-key")
-            clock.now = t0.plusSeconds(5)
-            val pool = Executors.newFixedThreadPool(4)
-            try {
-                val reports = List(8) { pool.submit<Boolean> { ledger.failActiveRun(first, protocol = true) } }
-                reports.count { it.get(10, TimeUnit.SECONDS) } shouldBe 1
-                val fresh = open("failing-key")
-                fresh shouldNotBe first
-                status(first) shouldBe RunStatus.FAILED
-                status(fresh) shouldBe RunStatus.OPEN
-                counted.toList() shouldBe emptyList()
-                endings.toList() shouldBe
-                    listOf(TerminalRun("release_order", RUN_KIND_RECIPE, RunStatus.FAILED, t0, clock.now))
-            } finally {
-                pool.shutdownNow()
-            }
-        }
-
-        "outputs refuse terminal, waiting, sealed and nested writes, retaining the existing immutable row" {
-            for (state in listOf(RunStatus.CLOSED, RunStatus.FAILED, RunStatus.ABANDONED, RunStatus.WAITING)) {
-                val id = open()
-                ledger.putOutput(output(id))
-                ledger.markStatus(id, state)
-                shouldThrow<IllegalRunTransition> { ledger.putOutput(output(id)) }
-                shouldThrow<IllegalRunTransition> { ledger.putOutput(output(id, "late")) }
-                outputs(id) shouldBe 1L
-            }
-            val sealed = open()
-            ledger.sealProtocol(sealed)
-            shouldThrow<ProtocolSealed> { ledger.putOutput(output(sealed)) }
-            outputs(sealed) shouldBe 0L
-            val nested = open()
-            shouldThrow<IllegalStateException> { transaction { ledger.putOutput(output(nested)) } }
-            outputs(nested) shouldBe 0L
+        "a sweep takes one to a thousand runs, in a transaction of its own" {
             shouldThrow<IllegalStateException> { transaction { ledger.abandonExpiredRuns() } }
             shouldThrow<IllegalArgumentException> { ledger.abandonExpiredRuns(0) }
             shouldThrow<IllegalArgumentException> { ledger.abandonExpiredRuns(1001) }
-        }
-
-        "concurrent identical output publishers share one immutable row through READ COMMITTED locking" {
-            for (state in listOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED)) {
-                val id = open()
-                if (state != RunStatus.OPEN) ledger.markStatus(id, state)
-                val start = CountDownLatch(1)
-                val pool = Executors.newFixedThreadPool(4)
-                try {
-                    val jobs =
-                        (1..8).map {
-                            pool.submit {
-                                start.await()
-                                ledger.putOutput(output(id))
-                            }
-                        }
-                    start.countDown()
-                    jobs.forEach { it.get(10, TimeUnit.SECONDS) }
-                    outputs(id) shouldBe 1L
-                } finally {
-                    pool.shutdownNow()
-                }
-            }
         }
     })

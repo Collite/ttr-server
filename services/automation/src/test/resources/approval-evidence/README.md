@@ -17,8 +17,5 @@ proposals and a conflicting-date companion. Fulfilment wires qualified stdlib
 obligation transitions and keeps evidence for both project and injected stdlib
 targets. All native sinks survive the grammar cut: writer, transition, obligation.
 
-The component cases cover governed Open/evaluate, retries, close/restart, exact
-keys, defaults, and obligation lookup refusals with the real PostgreSQL ledger.
-Query tables are canned except where the fulfilment tests execute SQL in DuckDB.
-Physical writes, process-engine delivery and live Hartland certification belong
-to their own stages.
+The cases cover what the load of a bundle says of its approval evidence. Physical
+writes and live certification belong to their own stages.

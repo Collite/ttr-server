@@ -38,18 +38,14 @@ enum class CoverageKind(
 
 /** Resolve once at load; approval and execution consume these same pinned objects. */
 object ApprovalDependencies {
-    private val log = org.slf4j.LoggerFactory.getLogger(ApprovalDependencies::class.java)
     private val evidenceJson = Json
 
     fun unprepared() = Checked(refusal = "approval coverage was not prepared", coverage = CoverageKind.MISSING)
 
     data class Checked(
         val actions: Map<String, AutomationAction> = emptyMap(),
-        /** Wired action → authored target ref → the exact result used by the verifier. */
-        val targets: Map<String, Map<String, TargetResolution.Resolved>> = emptyMap(),
         val refusal: String? = null,
         val coverage: CoverageKind? = null,
-        val defaultsWithoutEvidence: Boolean = false,
     )
 
     fun prepare(bundle: Bundle): Bundle {
@@ -67,28 +63,7 @@ object ApprovalDependencies {
                     bundle.recipes.mapValues { (_, recipe) ->
                         recipe.copy(coverage = resolver.check(recipe.recipe))
                     },
-            ).also { prepared ->
-                if (prepared.recipes.values.any { recipe ->
-                        recipe.coverage.actions.values.any {
-                            AutomationScope.needsObligationLookup(it)
-                        }
-                    }
-                ) {
-                    // Warm both successes and refusals while preparing the immutable bundle, outside sessions' lock.
-                    prepared.worlds.keys.forEach { world ->
-                        try {
-                            org.tatrman.automation.apply.PreviewObligationStorage
-                                .resolve(prepared, world)
-                        } catch (e: Exception) {
-                            // Cache the original failure; Open rethrows it before claiming. Re-preparing the
-                            // same snapshot must neither retry placement nor repeat its warm-up warning.
-                            if (prepared.prepared.warnedObligationPlacements.add(world)) {
-                                log.warn("automation: obligation placement unavailable in pinned world {}", world, e)
-                            }
-                        }
-                    }
-                }
-            }
+            )
     }
 
     /** Explicit recomputation seam for constructing changed immutable snapshots, not a request-path check. */
@@ -196,7 +171,6 @@ object ApprovalDependencies {
                         actions = actions,
                         refusal = "action approval evidence is missing",
                         coverage = CoverageKind.MISSING,
-                        defaultsWithoutEvidence = true,
                     )
                 }
             }
@@ -226,14 +200,7 @@ object ApprovalDependencies {
                         )
                 }
             if (refusal != null) return refusal
-            return Checked(
-                actions,
-                actions.mapValues { (_, action) ->
-                    AutomationScope.targetRefs(action).associateWith { ref ->
-                        resolved.getValue(ref) as TargetResolution.Resolved
-                    }
-                },
-            )
+            return Checked(actions)
         }
     }
 }

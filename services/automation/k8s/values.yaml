@@ -160,7 +160,6 @@ credentials: []
 engine:
   url: ""
   ca: ""
-  clientId: process-engine
   # The embedded workflow engine: the longest a step's call may take.
   longestStepSeconds: 120
 

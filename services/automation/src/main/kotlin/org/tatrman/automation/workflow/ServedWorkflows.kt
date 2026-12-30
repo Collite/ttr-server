@@ -12,6 +12,7 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.staging.StagingStore
 import java.sql.Connection
@@ -59,6 +60,9 @@ interface Performers {
         piece: LoadedPiece,
         step: WorkflowStep,
     ): String?
+
+    /** The most rounds that a loop may bring its run to when it begins. */
+    val maxRounds: Int get() = WorkflowConfig.MAX_ROUNDS
 
     /** Calls a procedure that no model names, as [asked] of the raw route. */
     fun raw(
@@ -117,6 +121,8 @@ class ServedWorkflows(
             operation = step.operation,
             counted = bound.counts(step.kind),
             evaluates = bound.evaluates(run, piece, step),
+            awaitsApproval = write && step.needsApproval,
+            name = step.name,
         ) { performer.perform(place(run, bundle, piece, it.path), step, it) }
     }
 
@@ -163,6 +169,36 @@ class ServedWorkflows(
             put("inputs", given.inputs)
             if (given.unread.isNotEmpty()) put("unread", given.unread)
         }
+    }
+
+    override fun item(
+        run: UUID,
+        path: String,
+    ): RoundItem {
+        val inside = place(run, pinned(run), null, "$path/")
+        val item = RunValues.item(EngineInternals.connection(), run, inside)
+        val named = Loops.named(checkNotNull(inside.round).loop)
+        return RoundItem(
+            buildJsonObject {
+                put("item", item.inputs)
+                if (item.unread.isNotEmpty()) put("unread", item.unread)
+            },
+            JsonObject(item.inputs.filterKeys { it in named }),
+            whole = item.unread.isEmpty(),
+        )
+    }
+
+    override fun rounds(
+        run: UUID,
+        processKey: String,
+        activity: String,
+        path: String,
+    ): Int {
+        val bundle = pinned(run)
+        val (piece, loop) =
+            checkNotNull(bundle.stepAt(processKey, activity)) { "process $processKey has no loop at $activity" }
+        val place = place(run, bundle, piece, path)
+        return Loops.rounds(EngineInternals.connection(), run, place, loop, performers.within(bundle).maxRounds)
     }
 
     /** Of the step or the end at [path] of [piece]; that one need not be of the bundle when it is the run's own. */

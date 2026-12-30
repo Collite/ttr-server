@@ -52,7 +52,7 @@ class DecideStep(
             recipe.llmCalls.isNotEmpty() && !decisions.asksLlm ->
                 "the recipe $name asks an LLM, and no LLM gateway is set up"
             recipe.llmCalls.any { !it.readable } ->
-                "the recipe $name asks an LLM for an answer from a list of templates, and none can be read yet"
+                "the recipe $name asks an LLM for an answer of a form that is not known here"
             recipe.asksOfGiven.isNotEmpty() ->
                 "the recipe $name asks an LLM about the rows of a set that it is given, and no step can do that yet"
             missing != null -> notGiven(name, piece, missing)

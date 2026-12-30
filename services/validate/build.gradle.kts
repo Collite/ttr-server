@@ -70,6 +70,8 @@ dependencies {
     implementation(project(":shared:libs:kotlin:logging-config"))
     // Fork Stage 5.3 — optional whois role-enrichment source (UserRecord shapes + GET /whois client).
     implementation(project(":shared:libs:kotlin:whois-common"))
+    // How a binding names its entity: as translate reads it.
+    implementation(project(":shared:libs:kotlin:translate-snapshot"))
     implementation(libs.caffeine)
     implementation(project(":shared:proto"))
 
@@ -98,6 +100,14 @@ dependencies {
     testImplementation(libs.wiremock)
     // LQ C-2 — the translator (and its HartlandJoinModel fixture) produces the plan the security stage wraps.
     testImplementation(testFixtures(libs.tatrman.ttr.translator))
+    // The real translate makes the plans whose names the rules are compared with. Its classes only: its resources
+    // (application.conf) would merge into validate's.
+    val translateClasses =
+        rootProject
+            .project(":services:translate")
+            .layout.buildDirectory
+            .dir("classes/kotlin/main")
+    testImplementation(files(translateClasses).builtBy(":services:translate:compileKotlin"))
 
     // Component tier (WS-C1 T3) — proves Validate's tenant-isolation policy decision **enforces** on a
     // real Postgres: the predicate the PolicyEngine emits, applied as a WHERE clause, denies

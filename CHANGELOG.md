@@ -16,6 +16,28 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
+  the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
+  with `approval: required` is not sent: the run ends there, in a loop only the round, and the result has the effect `needs_approval`
+  with the operation and the values. Both were refused with `501 workflow_not_supported` before. A client that reads `effects` has
+  to know the new effect.
+- **`automation`: an LLM's answer can be a template with its parameters, in a step and in a recipe.** A call that answers from a
+  `def template_list` was refused with `501 workflow_not_supported` before. The model may answer `unknown`, and null for a parameter.
+- **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
+  `409 case_not_available` before.
+- **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each
+  row, one round after the other. The result has every round in `rounds`, which was always empty until now. A run with some failed
+  rounds ends `partial`, and one whose loop failed in every round ends `failed`. A `let`, an `if` and a `switch` read a set as a table.
+  Before, a workflow with either was not admitted. New setting: `engine.maxRounds` (`AUTOMATION_ENGINE_MAX_ROUNDS`, 1,000): a loop
+  that would bring its run to more rounds fails before its first one. With a loop inside a loop a run can have more.
+  More in the reference: [A loop over a set](docs/reference/units/automation.md#a-loop-over-a-set).
+- **`automation`: the code that opened, evaluated and closed a recipe run is gone.** The calls that reached it have answered `404` since
+  0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
+  itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log
+  line `automation: obligation placement unavailable in pinned world …` is gone.
+  Three settings that only such runs read are gone too: `budgets.detailLimit`, `worldZones` (`AUTOMATION_WORLD_ZONES`) and
+  `engine.clientId` (`AUTOMATION_ENGINE_CLIENT_ID`, in the chart's values as well). A deployment that still sets them starts as before,
+  and they have no effect. No table changes.
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every
@@ -48,6 +70,15 @@ outside this repo could notice is in.
   share with the limit. An own request stays as well; 448Mi is a little more than the service holds at
   rest. A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
+- **`query`, `translate`, `validate`, `dispatch`, `worker-postgres`: the charts set the heap's share.** The heap gets 50 percent of the memory
+  limit in `query` and `worker-postgres` and 40 percent in the other three (`jvm.maxRamPercentage`), and the C library uses two arenas
+  (`jvm.mallocArenas`). Before, the heap was a quarter of the limit, and steps with about 10,000 wide rows ran out of memory in `query`.
+  Limit (1Gi) and request (512Mi) stay. **An estate that sets its own memory limit for one of them keeps it, and the heap gets the new
+  share of that one:** below 1Gi set a share of your own, because what is outside the heap does not shrink with the limit. The pods hold
+  more than before under large steps and after them. Many large steps at once can now end the pod of `query` or `worker-postgres`, and not
+  only the one call, because the heap and the buffers outside it can together reach the limit; it did not happen in our runs.
+  A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
+  More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
   pod's memory limit, and the number of the C library's arenas. A chart that sets neither renders as before, and an own
   `JDK_JAVA_OPTIONS` or `MALLOC_ARENA_MAX` in `extraEnv` stands alone.
@@ -69,6 +100,10 @@ outside this repo could notice is in.
   `422 bundle-invalid`, and the served bundle stays. **Commit a change of the model together with the pieces that were compiled again
   for it**; the finding names them, the compiler's version and the service's. Bundles that are stored are not compared again.
   More in the [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
+- **`translate`, `validate`: the names in a plan are the model's.** `translate` writes the model's own name of a table into
+  a plan. `validate` compares its rules with that name, and refuses a relation that it cannot place in the model when a rule
+  is loaded. Where it cannot be decided whether a rule covers a relation, a caller under that rule is refused with
+  `relation_undecided`. More in the [reference](docs/reference/units/validate.md#the-names-in-a-rule).
 - **`llm-gateway` chart: a seeded key can have limits of its own.** An entry of `keySeed.teams` takes `budgetUsd` (US
   dollars a month) and `rpmLimit` (requests a minute). The gateway takes the smaller of the team's number and the key's.
   A value that is not a number above 0 is refused. An entry without the two fields leaves its key's row as it is. The

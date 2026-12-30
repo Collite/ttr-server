@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "ask_kind",
+  "fingerprints": {
+    "text": "sha256:53d5dc404da0344b9fa608ce96873a016083df3d529a70afceb34d27d702d9e8",
+    "values": "sha256:b30533dd1b2d722dbb1b45174939e8b0209912a2cd2680d2de415e86a2118ebd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "closed_list",
+      "name": "order_remark_types",
+      "fingerprint": "sha256:b21f7df1c8f251d75a9fe70da686bbef3e1bcc53484e9ab3bddbc7d05b0d1bf0"
+    },
+    {
+      "kind": "llm_call",
+      "name": "order_remark_type",
+      "fingerprint": "sha256:1dfcbc3808461db2a2e73e98d18a3789d58916434e91a04855768d0eb6edcd63"
+    },
+    {
+      "kind": "operation",
+      "name": "release_order_block",
+      "fingerprint": "sha256:411e6f342b49255d0ff9a19a8c6c4024e6547621963045bcee5c222e23ecb50e"
+    },
+    {
+      "kind": "operation",
+      "name": "type_order_remark",
+      "fingerprint": "sha256:9225f3c854b841124200435baf4bb62a504afca7586a5dfe0a0009c82ef187c3"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/ask_kind.bpmn",
+      "sha256": "sha256:31f013813dfae4ff3e8e3c8f4cd28743beb5ff6403d177f069b3f0985916bf4b"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/ask_kind.bpmn",
+      "sha256": "sha256:31f013813dfae4ff3e8e3c8f4cd28743beb5ff6403d177f069b3f0985916bf4b",
+      "binding": 1,
+      "processKey": "wf_ask_kind_e0162590328c"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "typed",
+        "path": "typed",
+        "operation": "type_order_remark",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "remark": {
+            "ref": "request.note",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "remark_type"
+            ],
+            "properties": {
+              "remark_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": false
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "if",
+        "name": "if_1",
+        "path": "if_1",
+        "expr": "CAST((CAST(:typed_remark_type AS TEXT) = 'hold') AS BOOLEAN)",
+        "in": {
+          "typed_remark_type": {
+            "ref": "typed.remark_type",
+            "set": false
+          }
+        },
+        "branches": [
+          {
+            "value": true,
+            "branch": "then",
+            "steps": [
+              {
+                "kind": "call",
+                "name": "release",
+                "path": "release",
+                "operation": "release_order_block",
+                "write": true,
+                "retryable": true,
+                "in": {
+                  "block_id": {
+                    "ref": "request.block",
+                    "set": false
+                  }
+                },
+                "out": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "result_code"
+                    ],
+                    "properties": {
+                      "result_code": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "set": false
+                },
+                "timeout": {
+                  "amount": 30,
+                  "unit": "seconds"
+                },
+                "approval": "none",
+                "taint": "closed",
+                "mode": "sync"
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": []
+          }
+        ]
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "kind": "typed.remark_type"
+        }
+      }
+    ]
+  }
+}

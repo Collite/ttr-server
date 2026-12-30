@@ -123,7 +123,15 @@ class UsedPiecesSpec :
 
         "an operation that changed refuses the commit, with every workflow that calls it" {
             val calling = callers("release_order_block")
-            calling shouldBe listOf("release_blocked_order", "try_block", "write_release")
+            calling shouldBe
+                listOf(
+                    "ask_kind",
+                    "change_inside",
+                    "release_blocked_order",
+                    "release_each",
+                    "try_block",
+                    "write_release",
+                )
             for ((from, to) in listOf(
                 "\"erp.release_order_block\"" to "\"erp.another\"",
                 "2: refused \"no such block\"" to "2: done",
@@ -254,11 +262,32 @@ class UsedPiecesSpec :
             val recipe = "release_comment_block"
             findings { it.change(operations, "asks to wait with the order", "asks to wait") } shouldBe
                 listOf(
-                    notTheOne(recipe, "closed list order_remark_types"),
-                    notTheOne(recipe, "LLM call order_remark_type"),
-                )
+                    "ask_kind" to "order_remark_type",
+                    "ask_parts" to "remark_split",
+                    recipe to "order_remark_type",
+                    "wish_block" to "block_wish",
+                ).flatMap { (piece, call) ->
+                    listOf(notTheOne(piece, "closed list order_remark_types"), notTheOne(piece, "LLM call $call"))
+                }
             findings { it.change(operations, "typing-small", "typing-large") } shouldBe
-                listOf(notTheOne(recipe, "LLM call order_remark_type"))
+                listOf("ask_kind", recipe).map { notTheOne(it, "LLM call order_remark_type") }
+        }
+
+        "a template of a list that changed refuses the commit too" {
+            val asking = listOf("change_after", "change_each", "change_order")
+            for ((from, to) in listOf(
+                "quantity: int" to "quantity: decimal",
+                "asks for another quantity" to "asks for more",
+                "        change_quantity:" to "        change_number:",
+            )) {
+                withClue(to) {
+                    val calls = asking.map { it to "order_change" } + ("wish_block" to "block_wish")
+                    findings { it.change("automation/llm_schemas.ttrm", from, to) } shouldBe
+                        calls.flatMap { (piece, call) ->
+                            listOf(notTheOne(piece, "LLM call $call"), notTheOne(piece, "template list order_changes"))
+                        }
+                }
+            }
         }
 
         "a template list is looked for as a closed one is" {
@@ -268,7 +297,7 @@ class UsedPiecesSpec :
                 change(operations, "def closed_list order_remark_types", "def template_list order_remark_types")
                 change(operations, "closed_list.order_remark_types", "template_list.order_remark_types")
             }
-            findings { it.templates() }.filter { "bundle" in it } shouldBe
+            findings { it.templates() }.filter { "bundle $recipe:" in it } shouldBe
                 listOf(
                     "bundle $recipe: its template list order_remark_types does not stand in its uses",
                     "bundle $recipe: its closed list order_remark_types is not in the model",
@@ -463,7 +492,7 @@ class UsedPiecesSpec :
                 }
             shouldThrow<BundleInvalidException> {
                 WorkflowBundles.loader().load(WorkflowBundles.checkout(dir), BundleKind.PREVIEW)
-            }.diagnostics.size shouldBe 3
+            }.diagnostics.size shouldBe callers("release_order_block").size
         }
 
         "of two LLM calls with one name a recipe has its own, and none when neither is, in a stored bundle too" {

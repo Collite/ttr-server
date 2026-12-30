@@ -29,6 +29,13 @@ class Logged(
 
     fun errors(): List<String> = events.filter { it.level == Level.ERROR }.map { it.formattedMessage }
 
+    /** Every line, and beside it what each thing that was thrown says. */
+    fun texts(): List<String> =
+        events.flatMap { event ->
+            generateSequence(event.throwableProxy) { it.cause }.mapNotNull { it.message }.toList() +
+                event.formattedMessage
+        }
+
     /** Of the deadline threads only. */
     fun ofDeadlines(): List<String> =
         events.filter { it.loggerName.endsWith(".DeadlineThreads") }.map { it.formattedMessage }

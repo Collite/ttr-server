@@ -10,6 +10,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.RunIdentity
@@ -29,14 +30,21 @@ data class CallDefaults(
     val timeout: Duration = Duration.ofSeconds(120),
 )
 
-/** What the service carries out: values, calls whose operation is a query, and decisions. */
+/** What the service carries out: values, calls of a query, of a procedure and of an LLM, and decisions. */
 class ServicePerformers(
     private val queries: QueryCall,
     private val defaults: CallDefaults,
     /** Null where nothing can decide, as in a spec without one. */
     private val decide: DecideStep? = null,
     private val procedures: ProcedureCall? = null,
+    override val maxRounds: Int = WorkflowConfig.MAX_ROUNDS,
+    /** What the sets that one expression reads may hold in the heap. */
+    private val maxHeldBytes: Long = Long.MAX_VALUE,
+    /** Null where no LLM gateway is set up. */
+    typist: Typist? = null,
 ) : Performers by ValuePerformers {
+    private val llm = typist?.let { LlmStep(it, queries.staging) }
+
     override val sets: StagingStore get() = queries.staging
 
     override fun within(bundle: Bundle): Performers = InBundle(bundle)
@@ -60,8 +68,10 @@ class ServicePerformers(
                 WorkflowStep.DECIDE ->
                     decide?.let { d -> Performer { place, step, call -> d.perform(bundle, place, step, call) } }
                         ?: ValuePerformers.of(kind)
-                else -> ValuePerformers.of(kind)
+                else -> ValuePerformers.of(kind, maxRounds, maxHeldBytes)
             }
+
+        override val maxRounds: Int get() = this@ServicePerformers.maxRounds
 
         override fun counts(kind: String) = kind == WorkflowStep.CALL
 
@@ -70,7 +80,8 @@ class ServicePerformers(
             piece: LoadedPiece,
             step: WorkflowStep,
         ): Evaluated? {
-            val recipe = step.recipe?.takeIf { step.kind == WorkflowStep.DECIDE } ?: return null
+            val recipe = step.recipe?.takeIf { step.kind == WorkflowStep.DECIDE }
+            if (recipe == null && ValuePerformers.sets(step).isEmpty()) return null
             val reader =
                 try {
                     RunScopes.read(EngineInternals.connection(), run, bundle).let {
@@ -80,12 +91,17 @@ class ServicePerformers(
                     // It reads nothing: its step fails by the same words.
                     return null
                 }
+            if (recipe == null) {
+                // How large the sets are is known by the steps that answer them, and by whose rows those read.
+                val text = listOf(piece.name, piece.manifest.fingerprints.text, bundle.modelFp)
+                return Evaluated("", text, keyed = false, reader, step = checkNotNull(step.name))
+            }
             return Evaluated(
                 recipe.name,
                 listOf(recipe.fingerprint, bundle.modelFp),
                 keyed = !step.key.isNullOrEmpty(),
                 reader,
-                step.given.orEmpty().map { (name, from) -> "$name=${piece.name}/$from" },
+                given = step.given.orEmpty().map { (name, from) -> "$name=${piece.name}/$from" },
             )
         }
 
@@ -106,11 +122,16 @@ class ServicePerformers(
                 kind == PROCEDURE && procedures != null ->
                     procedures.lacks(bundle, checkNotNull(operation), piece, step)
                         ?: ValuePerformers.unreadable(piece, step)
+                kind == LLM && llm == null ->
+                    "the operation ${step.operation} asks an LLM, and no LLM gateway is set up"
+                kind == LLM ->
+                    LlmStep.lacks(bundle, checkNotNull(operation), piece, step)
+                        ?: ValuePerformers.unreadable(piece, step)
                 kind == "http" -> "the operation ${step.operation} calls a web service, and none can be called yet"
                 kind == "golem" -> "the operation ${step.operation} asks an agent, and none can be asked yet"
                 kind != QUERY -> "a call of the operation ${step.operation} (${kind ?: "unknown"}) cannot be made yet"
                 step.writes != false -> "a query that writes cannot be made"
-                step.approval == "required" -> "nobody can be asked for an approval yet"
+                step.needsApproval -> "a query is not approved by anybody"
                 else -> language(checkNotNull(operation)) ?: ValuePerformers.unreadable(piece, step)
             }
         }
@@ -141,6 +162,9 @@ class ServicePerformers(
             if (operation.operationKind == PROCEDURE) {
                 return checkNotNull(procedures).perform(bundle, operation, place, step, call, sends, limit)
             }
+            if (operation.operationKind == LLM) {
+                return checkNotNull(llm).perform(bundle, operation, place, step, call, limit)
+            }
             var inputs: Map<String, JsonElement> = emptyMap()
             val answer =
                 try {
@@ -164,6 +188,7 @@ class ServicePerformers(
     private companion object {
         const val QUERY = "query"
         const val PROCEDURE = "procedure"
+        const val LLM = "llm"
         const val NO_SINK = "nothing says where its verdicts go"
     }
 }
@@ -197,6 +222,7 @@ internal fun StepAnswer.saying(
         is StepAnswer.Failed -> copy(evaluation = all)
         is StepAnswer.Wrote -> copy(evaluation = all)
         is StepAnswer.NotSent -> copy(evaluation = all)
+        is StepAnswer.NeedsApproval -> copy(evaluation = all)
         is StepAnswer.Settled -> this
     }
 }

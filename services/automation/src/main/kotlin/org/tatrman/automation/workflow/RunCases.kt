@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -16,7 +17,10 @@ import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.delivery.Sealing
+import org.tatrman.automation.journal.CalledRows
 import org.tatrman.automation.journal.Cause
+import org.tatrman.automation.journal.Journal
+import org.tatrman.automation.journal.OUTCOME_FAILED
 import org.tatrman.automation.journal.OUTCOME_OK
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
@@ -96,10 +100,19 @@ class RunCases(
             override val bytes = StepRecords.bytes(reference)
         }
 
+        /** What an LLM answered a step that asked about one text: a value for each column. */
+        class Record(
+            override val path: String,
+            val values: JsonObject,
+            override val afterSkippedWrite: Boolean,
+        ) : Answer
+
         /** The rows of a decision by a key, which are in its entry of the protocol. */
         class Keyed(
             override val path: String,
             val seq: Long,
+            /** The relations among them that an LLM answered. */
+            val typed: kotlin.collections.Set<String>,
             override val bytes: Long,
             override val afterSkippedWrite: Boolean,
             /** The parts that are the set of another step. The case has them there, and not twice. */
@@ -110,6 +123,7 @@ class RunCases(
         class Batch(
             override val path: String,
             val reference: JsonObject,
+            val typed: kotlin.collections.Set<String>,
             override val afterSkippedWrite: Boolean,
             val given: kotlin.collections.Set<String>,
         ) : Answer {
@@ -142,6 +156,7 @@ class RunCases(
                 val result = row.getString(6)?.let(::json) ?: unavailable("it has not ended")
                 if (!row.getBoolean(5)) unavailable("it was not a dry one")
                 decided(result)
+                roundsDecided(c, run)
                 Stored(
                     buildJsonObject {
                         put("kind", if (row.getString(3) == SingleRecipe.WORKFLOW) "recipe" else "workflow")
@@ -151,7 +166,7 @@ class RunCases(
                     request(c, run),
                     row.getObject(8, OffsetDateTime::class.java).toInstant(),
                     answers(c, run),
-                    JsonObject(RESULT.filter { it in result }.associateWith(result::getValue)),
+                    JsonObject(RESULT.filter { it in result }.associateWith(result::getValue) + rounds(result)),
                     row.getBoolean(7),
                 )
             }.singleOrNull()
@@ -175,6 +190,41 @@ class RunCases(
         }
     }
 
+    private class Round(
+        val path: String,
+        val failed: Boolean,
+        /** Of its failure, null when that has none but `step`. */
+        val kind: String?,
+        val at: String,
+    )
+
+    /**
+     * The same of the rounds, whose failures are not the run's. One that failed because each round of a loop inside it did
+     * is judged by those.
+     */
+    private fun roundsDecided(
+        c: Connection,
+        run: UUID,
+    ) {
+        val rounds =
+            c.query(
+                "SELECT step_path, outcome, failure_kind, " +
+                    "coalesce(effect_detail ->> '${CalledRows.FAILED_AT}', step_path) " +
+                    "FROM automation.effects WHERE run_id = ? AND kind = '${Loops.ROUND}' " +
+                    "ORDER BY started_at, step_path",
+                run,
+            ) { Round(it.getString(1), it.getString(2) == OUTCOME_FAILED, it.getString(3), it.getString(4)) }
+        // The loops of which each round failed.
+        val lost =
+            rounds
+                .groupBy { checkNotNull(RoundPath.of(it.path)).loop }
+                .filterValues { of -> of.all { it.failed } }
+                .keys
+        rounds.firstOrNull { it.failed && it.kind !in DECIDED && it.at !in lost }?.let {
+            unavailable("the round ${it.path} failed at ${it.at}, and that is not what the piece decides")
+        }
+    }
+
     private fun request(
         c: Connection,
         run: UUID,
@@ -191,10 +241,13 @@ class RunCases(
         run: UUID,
     ): List<Answer> {
         val after = StepRecords.afterSkippedWrite(c, run)
+        val askedLlm = StepRecords.askedLlm(c, run)
         return c
             .query(
                 "SELECT step_path, kind, write, effect, outcome, output::text FROM automation.effects " +
                     "WHERE run_id = ? AND kind IN ('${WorkflowStep.CALL}', '${WorkflowStep.DECIDE}') " +
+                    // Nothing answers it: that the run ended there, and with which values, is in the result.
+                    "AND state <> '${Journal.NEEDS_APPROVAL}' " +
                     "ORDER BY started_at, step_path",
                 run,
             ) { row ->
@@ -204,7 +257,9 @@ class RunCases(
                 when {
                     row.getString(2) == WorkflowStep.DECIDE -> decision(c, run, path, ok, path in after)
                     row.getBoolean(3) -> if (row.getString(4) == SKIPPED) Answer.Skipped(path) else unanswered(path)
-                    else -> if (ok && output != null) Answer.Set(path, output, path in after) else unanswered(path)
+                    !ok || output == null -> unanswered(path)
+                    path in askedLlm && !StagedSets.isReference(output) -> Answer.Record(path, output, path in after)
+                    else -> Answer.Set(path, output, path in after)
                 }
             }
     }
@@ -218,10 +273,11 @@ class RunCases(
         after: Boolean,
     ): Answer {
         val decision = StepRecords.decision(c, run, path) ?: unanswered(path)
-        // Without the answers the case would look whole and not be: what an LLM typed stands among the rows that were read.
-        if (decision.askedLlm) unavailable("the step $path asked an LLM, and a case does not have such answers yet")
-        decision.inputBytes?.let { return Answer.Keyed(path, decision.seq, it, after, decision.given) }
-        decision.staged?.let { return Answer.Batch(path, it, after, decision.given) }
+        val typed = decision.typed.orEmpty()
+        // Without the names what an LLM answered would stand among the rows that were read, as if a database had them.
+        val told = decision.typed?.isEmpty() != true
+        if (told) decision.inputBytes?.let { return Answer.Keyed(path, decision.seq, typed, it, after, decision.given) }
+        if (told) decision.staged?.let { return Answer.Batch(path, it, typed, after, decision.given) }
         if (!ok && !decision.hadInputs) unanswered(path)
         throw RequestRefused(
             RequestErrorCode.INPUTS_NOT_KEPT,
@@ -242,33 +298,62 @@ class RunCases(
                 after(answer)
             }
         }
+        is Answer.Record ->
+            fields {
+                field("rows") { rows(answer.values.keys.toList(), sequenceOf(answer.values.values.toList())) }
+                after(answer)
+            }
         is Answer.Keyed -> {
             val inputs =
                 db.readCommitted { c -> StepRecords.inputs(c, run, answer.seq) } ?: throw StagedSets.released()
-            reads(answer) {
+            reads(answer, answer.typed) { give ->
                 (inputs - answer.given).forEach { (name, part) ->
                     val rows = part.jsonObject.getValue("rows").jsonArray
-                    field(name) { rows(columns(part.jsonObject), rows.asSequence().map { it.jsonArray }) }
+                    give(name, columns(part.jsonObject), rows.asSequence().map { it.jsonArray })
                 }
             }
         }
         is Answer.Batch -> {
             val bytes = StagedSets.read(staging, answer.reference)
-            reads(answer) {
+            reads(answer, answer.typed) { give ->
                 BatchInputs.parts(bytes) { head, rows ->
                     val name = BatchInputs.name(head)
                     // Its rows are to be read to the end, also when nobody wants them.
-                    if (name in answer.given) rows.forEach { _ -> } else field(name) { rows(columns(head), rows) }
+                    if (name in answer.given) rows.forEach { _ -> } else give(name, columns(head), rows)
                 }
             }
         }
     }
 
+    /** What was read, and apart from it the relations [typed] that an LLM answered. [parts] gives them all, each time. */
     private fun Text.reads(
         answer: Answer,
-        parts: Text.Fields.() -> Unit,
+        typed: Set<String>,
+        parts: ((String, List<String>, Sequence<List<JsonElement>>) -> Unit) -> Unit,
     ) = fields {
-        field("reads") { fields(parts) }
+        field("reads") {
+            fields {
+                parts { name, columns, rows ->
+                    // Whoever gives the rows reads on behind them.
+                    if (name in typed) rows.count() else field(name) { rows(columns, rows) }
+                }
+            }
+        }
+        if (typed.isNotEmpty()) {
+            field("answers") {
+                fields {
+                    parts { name, columns, rows ->
+                        if (name in
+                            typed
+                        ) {
+                            field(name) { fields { field("rows") { rows(columns, rows) } } }
+                        } else {
+                            rows.count()
+                        }
+                    }
+                }
+            }
+        }
         after(answer)
     }
 
@@ -354,6 +439,10 @@ class RunCases(
 
         /** Of the run's result, what a case expects: the end and what was returned, the decisions and the effects. */
         private val RESULT = listOf("status", "returned", "decisions", "refused", "effects", "failure")
+
+        /** Only of a run that had some: the case of a workflow without a loop says nothing of rounds. */
+        private fun rounds(result: JsonObject): Map<String, JsonElement> =
+            result.filter { (name, value) -> name == "rounds" && value is JsonArray && value.isNotEmpty() }
 
         /** What was asked in the request that the protocol [recorded] of a dry run. */
         fun asked(recorded: JsonObject): JsonObject =

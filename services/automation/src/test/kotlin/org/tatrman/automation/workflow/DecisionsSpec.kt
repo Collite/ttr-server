@@ -11,6 +11,8 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
+import java.sql.Connection
+import java.sql.DriverManager
 import java.sql.SQLException
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -45,9 +47,11 @@ import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorRead
+import org.tatrman.automation.runner.JdbcTables
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.QueryDoor
 import org.tatrman.automation.runner.QueryRun
+import org.tatrman.automation.runner.ReadResult
 import org.tatrman.automation.runner.Table
 import org.tatrman.query.v1.RunRequest
 import java.math.BigDecimal
@@ -469,6 +473,88 @@ class DecisionsSpec :
                         LIMITS to listOf(listOf(1L, 6L, 9L), listOf(2L, 1L, 9L), listOf(3L, 1L, 2L)),
                     ),
             )
+        }
+
+        "a recipe over two databases decides as its statements do in one database that has every table" {
+            val tables =
+                mapOf(
+                    "erp_db" to
+                        """
+                        CREATE TABLE order_block (block_id BIGINT, order_number BIGINT, block_type TEXT, state TEXT);
+                        INSERT INTO order_block VALUES (1, 10, 't', 'active'), (2, 20, 't', 'removed'),
+                          (3, 30, 't', NULL), (4, 40, 't', 'odd'), (5, NULL, 't', 'active'), (6, 10, 't', 'expired');
+                        """,
+                    "automation_db" to
+                        """
+                        CREATE TABLE earlier_verdict (run TEXT, block_id BIGINT, order_number BIGINT, route TEXT);
+                        INSERT INTO earlier_verdict VALUES ('r1', 1, 10, 'removed'), ('r1', 2, 20, 'active'),
+                          ('r2', 4, 10, 'waiting'), ('r2', 9, 90, 'active'), ('r3', NULL, NULL, 'active');
+                        """,
+                )
+            val recipes =
+                bundle.pieces.values
+                    .filter { piece ->
+                        piece.recipe
+                            ?.recipe
+                            ?.parts
+                            .orEmpty()
+                            .mapNotNull { it.storage }
+                            .toSet()
+                            .size > 1
+                    }.associate { it.manifest.name to it.recipe!! }
+            // A new recipe over two databases has to be read here, and its tables added.
+            recipes.keys shouldBe setOf("block_before", "order_seen_before")
+            for ((name, recipe) in recipes) {
+                // The rules of the first read only the block's own state: here they read what the other database has.
+                val statement =
+                    recipe.statement(recipe.decision!!.combine.file).let {
+                        if (name == "block_before") it.replace("r.\"state\"", "r.\"before\"") else it
+                    }
+                val apart = tables.mapValues { (_, sql) -> database(sql) }
+                val together = database(tables.values.joinToString("\n"))
+                try {
+                    for (part in recipe.recipe.parts) {
+                        together.createStatement().use {
+                            it.execute("CREATE VIEW \"${part.name}\" AS ${recipe.statement(part.file)}")
+                        }
+                    }
+                    val wanted =
+                        JdbcTables.query(together, statement, emptyMap()).let { answer ->
+                            fun List<Any?>.of(column: String) = this[answer.columns.indexOfFirst { it.name == column }]
+                            answer.rows.map { row ->
+                                val key = row.of("block_id")
+                                val refused = row.of("ttr_refused")
+                                key to
+                                    if (refused == null) {
+                                        "$key ${row.of("route")}: ${row.of("because")}"
+                                    } else {
+                                        "$key $refused [${row.of("ttr_refused_names")}]"
+                                    }
+                            }
+                        }
+                    val door =
+                        Door { read ->
+                            val source = apart.getValue(read.storage)
+                            val rows = synchronized(source) { JdbcTables.query(source, read.sql, read.bindings).rows }
+                            ReadResult(Table(read.columns, rows))
+                        }
+
+                    fun told(key: Map<String, Any?>?) =
+                        decide(door, name, key, statement = statement).verdicts.rows.map { row ->
+                            val id = row.candidate.values.single()
+                            row.refused?.let { "$id ${it.reason} ${it.names}" } ?: "$id ${row.route}: ${row.because}"
+                        }
+                    withClue(name) {
+                        wanted.map { it.first } shouldBe (1L..6L).toList()
+                        // Rows that all say the same would not show that the second database was read.
+                        wanted.map { it.second.substringAfter(' ') }.toSet().size shouldNotBe 1
+                        told(null) shouldBe wanted.map { it.second }
+                        for ((key, said) in wanted) told(mapOf("block_id" to key)) shouldBe listOf(said)
+                    }
+                } finally {
+                    (apart.values + together).forEach { it.close() }
+                }
+            }
         }
 
         "a key decides for its candidate what the recipe without a key decides for it" {
@@ -1082,6 +1168,41 @@ class DecisionsSpec :
             }
         }
 
+        "one read that is narrowed or cut gives no decision, whichever of the recipe's reads it is" {
+            fun blocks(count: Long) = PAYMENT_BLOCKS to (1L..count).map { listOf(it, 10L * it, "active", 7L) }
+
+            fun invoices(count: Long) =
+                INVOICES to (1L..count).map { listOf(1L, 7L, 100L + it, "900.00".toBigDecimal()) }
+            val recipe = "release_payment_block"
+            val door = PartsDoor(blocks(2), invoices(2))
+            decide(door, recipe).verdicts.candidates shouldBe 2
+            for (read in listOf(PAYMENT_BLOCKS, INVOICES)) {
+                door.warned = { asked -> asked.columns.map { it.name } == read }
+                for (key in listOf(null, mapOf("block_id" to 1L))) {
+                    for ((warning, code) in mapOf(
+                        "security_predicate_applied" to "restricted-view",
+                        "top_n_applied" to "candidates-truncated",
+                    )) {
+                        withClue("$warning of the read $read, for the key $key") {
+                            door.warnings = setOf(warning)
+                            failure { decide(door, recipe, key) }.message.orEmpty() shouldContain "($code)"
+                        }
+                    }
+                }
+            }
+            // The ceiling is counted for each read, and here only one of them reaches it.
+            decide(PartsDoor(blocks(2), invoices(2)), recipe, ceiling = 3).verdicts.candidates shouldBe 2
+            for ((name, many) in mapOf(
+                "the blocks" to PartsDoor(blocks(3), invoices(1)),
+                "the invoices" to PartsDoor(blocks(1), invoices(3)),
+            )) {
+                withClue("$name are as many as the ceiling") {
+                    failure { decide(many, recipe, ceiling = 3) }.message shouldBe
+                        "a read of the recipe $recipe may not be complete (candidates-truncated)"
+                }
+            }
+        }
+
         "a refused read is named by its code; what the door said is for the record only, and it is not repeated" {
             val door = PartsDoor(BLOCKS to emptyList())
             door.onRead = { refuse("PERMISSION_DENIED", "no rights on db7.internal") }
@@ -1259,6 +1380,9 @@ private fun refuse(
 ): Nothing = throw AutomationException(ErrorCode.DOOR_REFUSED, message, buildJsonObject { put("code", code) })
 
 private fun JsonObject.text(name: String): String = getValue(name).jsonPrimitive.content
+
+private fun database(sql: String): Connection =
+    DriverManager.getConnection("jdbc:duckdb:").also { made -> made.createStatement().use { it.execute(sql) } }
 
 /** The same recipe with another manifest, and with another text of its decision. */
 private fun RecipePiece.with(

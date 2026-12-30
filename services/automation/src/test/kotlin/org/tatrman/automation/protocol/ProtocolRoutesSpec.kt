@@ -23,11 +23,8 @@ import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.ProtocolSection
-import org.tatrman.automation.runner.BoundValue
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
-import java.math.BigDecimal
-import java.time.Instant
 import java.util.UUID
 
 class ProtocolRoutesSpec :
@@ -209,24 +206,5 @@ class ProtocolRoutesSpec :
                 error.getOrDefault("detail", JsonNull) shouldBe JsonNull
             }
             verify(exactly = 0) { ledger.readProtocol(any()) }
-        }
-
-        "declared parameter values retain nulls, exact decimals and canonical temporal values" {
-            val params =
-                ProtocolRecorder.parameters(
-                    mapOf(
-                        "amount" to BoundValue("decimal", BigDecimal("12345678901234567890.123456789")),
-                        "as_of" to BoundValue("timestamptz", Instant.parse("2026-10-23T12:00:00Z")),
-                        "optional" to BoundValue("text", null),
-                    ),
-                )
-            Json
-                .encodeToJsonElement(params)
-                .jsonObject["amount"]!!
-                .jsonObject["value"]
-                .toString() shouldBe
-                "12345678901234567890.123456789"
-            params.getValue("as_of").value shouldBe JsonPrimitive("2026-10-23T12:00:00Z")
-            params.getValue("optional").value shouldBe JsonNull
         }
     })

@@ -7,6 +7,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import org.tatrman.automation.llm.LlmField
+import org.tatrman.ttr.metadata.model.AutomationLlmCall
 import org.tatrman.ttr.metadata.model.AutomationSchema
 import org.tatrman.ttr.metadata.model.CallRetry
 import org.tatrman.ttr.metadata.world.AutomationFingerprints
@@ -24,23 +26,35 @@ data class ManifestLlmCall(
 ) {
     val fields: List<ManifestLlmColumn> get() = out.columns.filter { it.of != KEY }
 
-    /** Whether each field is an item of a closed list or a free text; nothing else can be read here. */
-    val readable: Boolean get() = fields.all { it.of == FREE || (it.of == CLOSED && items(it.name) != null) }
+    /** Whether each field is of a kind that can be read here. */
+    val readable: Boolean get() = fields.all { field(it) != null }
 
-    /** The items of the closed list that the field [name] is one of; null for a free text. */
-    fun items(name: String): Set<String>? {
+    /** What the answer's field [of] can be; null when the schema does not say it in a way that is known here. */
+    fun field(of: ManifestLlmColumn): LlmField? =
+        when (of.of) {
+            FREE -> LlmField.FreeText
+            CLOSED -> items(of.name)?.let(LlmField::ClosedItem)
+            TEMPLATED -> schemaOf(of.name)?.let(LlmField.Template::of)
+            else -> null
+        }
+
+    private fun schemaOf(name: String): JsonObject? {
         val record = if (out.rows) schema["items"] as? JsonObject else schema
-        val field = (record?.get("properties") as? JsonObject)?.get(name) as? JsonObject
-        return (field?.get("enum") as? JsonArray)
+        return (record?.get("properties") as? JsonObject)?.get(name) as? JsonObject
+    }
+
+    /** The items of the closed list that the field [name] is one of; null for another field. */
+    fun items(name: String): Set<String>? =
+        (schemaOf(name)?.get("enum") as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             ?.toSet()
             ?.minus(UNKNOWN)
-    }
 
     companion object {
         const val KEY = "key"
         const val CLOSED = "closed"
         const val FREE = "free"
+        const val TEMPLATED = "templated"
 
         /** A member of every closed list. */
         const val UNKNOWN = "unknown"
@@ -195,27 +209,36 @@ internal object Typings {
                 val own = model.llmCalls.filter { it.qname.name == named.name }
                 // Whether it is the one the recipe was compiled with, [UsedPieces] says, and once.
                 val call = own.firstOrNull { fingerprint(model, it) == named.fingerprint } ?: own.singleOrNull()
-                val text = call?.model
-                val prompt = call?.prompt
-                val timeout = call?.timeout?.let(BundleLoader::duration)
                 when {
                     own.isEmpty() -> problems += "its LLM call ${named.name} is not in the model"
                     call == null -> problems += "the model has several LLM calls ${named.name}, and none is its own"
-                    text == null || prompt == null ->
-                        problems += "its LLM call ${named.name} names no model or has no prompt"
-                    call.timeout != null && timeout == null ->
-                        problems += "its LLM call ${named.name} has a time-out this Server cannot read"
-                    else ->
-                        return@mapNotNull typing.call.island to
-                            LlmCallText(text, prompt, sends(call.retry), timeout)
+                    else -> return@mapNotNull text(call, problems)?.let { typing.call.island to it }
                 }
                 null
             }.toMap()
 
+    /** What the text says of [call]; null when it does not say it all, and [problems] have why. */
+    fun text(
+        call: AutomationLlmCall,
+        problems: MutableList<String>,
+    ): LlmCallText? {
+        val name = call.qname.name
+        val model = call.model
+        val prompt = call.prompt
+        val timeout = call.timeout?.let(BundleLoader::duration)
+        when {
+            model == null || prompt == null -> problems += "its LLM call $name names no model or has no prompt"
+            call.timeout != null && timeout == null ->
+                problems += "its LLM call $name has a time-out this Server cannot read"
+            else -> return LlmCallText(model, prompt, sends(call.retry), timeout)
+        }
+        return null
+    }
+
     /** Null for a call that names a list which is not there. */
-    private fun fingerprint(
+    fun fingerprint(
         model: AutomationSchema,
-        call: org.tatrman.ttr.metadata.model.AutomationLlmCall,
+        call: AutomationLlmCall,
     ): String? = runCatching { AutomationFingerprints.llmCall(call, model) }.getOrNull()
 
     private fun sends(retry: CallRetry?): Int? =

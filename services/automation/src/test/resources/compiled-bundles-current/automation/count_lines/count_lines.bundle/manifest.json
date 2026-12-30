@@ -1,0 +1,338 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "count_lines",
+  "fingerprints": {
+    "text": "sha256:878faab247c4ed6f4b5c9cc083adc417fdefc2e5da0b04c8bf8f9a14c32fd891",
+    "values": "sha256:052273062b8c131841d284df255dceaa203d97b55c910398ca84d0437818aa33",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_missing_lines",
+      "fingerprint": "sha256:feacc4871a01d2cb079186ab53efd26cbda66cb918e53707ffd2be41141ad81e"
+    },
+    {
+      "kind": "operation",
+      "name": "read_order_block",
+      "fingerprint": "sha256:c1a49630f12a8696add568bc0fdf75d3ee007d0db4100930cc76e26517752f5f"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/count_lines.bpmn",
+      "sha256": "sha256:90526439654430a769d5c0cfaba408b02054af5b29ad098e152dfa01a3c95868"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "how_many",
+        "both"
+      ],
+      "properties": {
+        "how_many": {
+          "type": "integer"
+        },
+        "largest": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "all_big": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "asks": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "of_order": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "both": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/count_lines.bpmn",
+      "sha256": "sha256:90526439654430a769d5c0cfaba408b02054af5b29ad098e152dfa01a3c95868",
+      "binding": 1,
+      "processKey": "wf_count_lines_ccb485d34760"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "lines",
+        "path": "lines",
+        "operation": "read_missing_lines",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "short_quantity"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "short_quantity": {
+                "type": "integer"
+              }
+            }
+          },
+          "set": true
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "call",
+        "name": "block",
+        "path": "block",
+        "operation": "read_order_block",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "block_id": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_type"
+            ],
+            "properties": {
+              "block_type": {
+                "type": "string"
+              },
+              "remark": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "let",
+        "name": "number",
+        "path": "number",
+        "expr": "CAST((SELECT count(*) FROM \"lines\" r WHERE TRUE) AS BIGINT)",
+        "in": {
+          "lines": {
+            "ref": "lines",
+            "set": true
+          }
+        },
+        "out": {
+          "type": "integer"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "largest",
+        "path": "largest",
+        "expr": "CAST((SELECT CASE WHEN count(*) FILTER (WHERE CAST(r.\"short_quantity\" AS BIGINT) IS NULL) > 0 THEN NULL ELSE max(CAST(r.\"short_quantity\" AS BIGINT)) END FROM \"lines\" r WHERE TRUE) AS BIGINT)",
+        "in": {
+          "lines": {
+            "ref": "lines",
+            "set": true
+          }
+        },
+        "out": {
+          "type": "integer"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "total",
+        "path": "total",
+        "expr": "CAST((SELECT CASE WHEN count(*) FILTER (WHERE CAST(r.\"short_quantity\" AS BIGINT) IS NULL) > 0 THEN NULL ELSE CAST(COALESCE(sum(CAST(r.\"short_quantity\" AS BIGINT)), 0) AS BIGINT) END FROM \"lines\" r WHERE TRUE) AS BIGINT)",
+        "in": {
+          "lines": {
+            "ref": "lines",
+            "set": true
+          }
+        },
+        "out": {
+          "type": "integer"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "all_big",
+        "path": "all_big",
+        "expr": "CAST((SELECT CASE WHEN count(*) FILTER (WHERE NOT m.t) > 0 THEN FALSE WHEN count(*) FILTER (WHERE m.t IS NULL) > 0 THEN NULL ELSE TRUE END FROM (SELECT CAST((CAST(r.\"short_quantity\" AS BIGINT) > CAST(1 AS BIGINT)) AS BOOLEAN) AS t FROM \"lines\" r WHERE TRUE) m) AS BOOLEAN)",
+        "in": {
+          "lines": {
+            "ref": "lines",
+            "set": true
+          }
+        },
+        "out": {
+          "type": "boolean"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "asks",
+        "path": "asks",
+        "expr": "CAST((SELECT CASE WHEN count(*) FILTER (WHERE m.t) > 0 THEN TRUE WHEN count(*) FILTER (WHERE m.t IS NULL) > 0 THEN NULL ELSE FALSE END FROM (SELECT CAST((CAST(r.\"remark\" AS TEXT) = 'hold') AS BOOLEAN) AS t FROM \"block\" r WHERE TRUE) m) AS BOOLEAN)",
+        "in": {
+          "block": {
+            "ref": "block",
+            "set": true
+          }
+        },
+        "out": {
+          "type": "boolean"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "of_order",
+        "path": "of_order",
+        "expr": "CAST((SELECT CASE WHEN count(*) FILTER (WHERE m.t) > 0 THEN TRUE WHEN count(*) FILTER (WHERE m.t IS NULL) > 0 THEN NULL ELSE FALSE END FROM (SELECT CAST((CAST(r.\"block_id\" AS BIGINT) = CAST(:request_order AS BIGINT)) AS BOOLEAN) AS t FROM \"lines\" r WHERE TRUE) m) AS BOOLEAN)",
+        "in": {
+          "lines": {
+            "ref": "lines",
+            "set": true
+          },
+          "request_order": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "boolean"
+        }
+      },
+      {
+        "kind": "let",
+        "name": "both",
+        "path": "both",
+        "expr": "CAST(CAST((SELECT count(*) FROM \"lines\" r WHERE TRUE) + (SELECT count(*) FROM \"block\" r WHERE TRUE) AS BIGINT) AS BIGINT)",
+        "in": {
+          "lines": {
+            "ref": "lines",
+            "set": true
+          },
+          "block": {
+            "ref": "block",
+            "set": true
+          }
+        },
+        "out": {
+          "type": "integer"
+        }
+      },
+      {
+        "kind": "if",
+        "name": "if_1",
+        "path": "if_1",
+        "expr": "CAST((SELECT CASE WHEN count(*) FILTER (WHERE m.t) > 0 THEN TRUE WHEN count(*) FILTER (WHERE m.t IS NULL) > 0 THEN NULL ELSE FALSE END FROM (SELECT CAST((CAST(r.\"short_quantity\" AS BIGINT) > CAST(100 AS BIGINT)) AS BOOLEAN) AS t FROM \"lines\" r WHERE TRUE) m) AS BOOLEAN)",
+        "in": {
+          "lines": {
+            "ref": "lines",
+            "set": true
+          }
+        },
+        "branches": [
+          {
+            "value": true,
+            "branch": "then",
+            "steps": [
+              {
+                "kind": "fail",
+                "id": "ttr_fail_1",
+                "message": "far too many are missing"
+              }
+            ]
+          },
+          {
+            "value": "else",
+            "branch": "else",
+            "steps": []
+          }
+        ]
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "how_many": "number",
+          "largest": "largest",
+          "total": "total",
+          "all_big": "all_big",
+          "asks": "asks",
+          "of_order": "of_order",
+          "both": "both"
+        }
+      }
+    ]
+  }
+}

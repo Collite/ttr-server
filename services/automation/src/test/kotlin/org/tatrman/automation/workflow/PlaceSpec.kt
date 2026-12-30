@@ -5,12 +5,16 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.ManifestColumn
+import org.tatrman.automation.bundle.WorkflowBranch
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.HeldRows
 import org.tatrman.automation.runner.Table
@@ -62,6 +66,85 @@ class PlaceSpec :
             }
         }
 
+        "a step in a round stands under the loop with the round's number, and one outside it where the loop stands" {
+            val round = place("release_order", "per_block[2]/released")
+            round.piece.name shouldBe "release_order"
+            round.round!!.number shouldBe 2
+            round.at("per_block/released") shouldBe "per_block[2]/released"
+            round.at("blocks") shouldBe "blocks"
+            round.roundOf("block") shouldBe round.round
+            round.roundOf("line") shouldBe null
+            // A workflow that a round runs has steps of its own, and nothing of the round.
+            val called = place("release_order", "per_block[2]/released/release")
+            called.at("release") shouldBe "per_block[2]/released/release"
+            called.round shouldBe null
+            called.roundOf("block") shouldBe null
+        }
+
+        "in a loop inside a loop each item is the one of its own round" {
+            val inner = place("lines_of_each", "for_each_1[3]/per_line[0]/said")
+            inner.at("for_each_1/per_line/said") shouldBe "for_each_1[3]/per_line[0]/said"
+            inner.at("for_each_1/lines") shouldBe "for_each_1[3]/lines"
+            inner.at("blocks") shouldBe "blocks"
+            inner.roundOf("line")!!.number shouldBe 0
+            inner.roundOf("block")!!.number shouldBe 3
+        }
+
+        "the path of a round is a loop's name and a number, and the rounds around a path are the outermost first" {
+            RoundPath.of("per_block") shouldBe null
+            RoundPath.of("a[1]/per_line[12]")!!.let { it.loop to it.number } shouldBe ("a[1]/per_line" to 12)
+            RoundPath.around("a/b") shouldBe emptyList()
+            RoundPath.around("a[1]/x/b[2]/c") shouldBe listOf("a[1]", "a[1]/x/b[2]")
+            RoundPath.around("a[1]/x/b[2]") shouldBe listOf("a[1]")
+        }
+
+        "the columns of a row that a loop names are those of its steps, also of a loop inside it and of a branch" {
+            fun named(
+                workflow: String,
+                loop: String,
+            ) = Loops.named(
+                bundle.pieces
+                    .getValue(workflow)
+                    .steps
+                    .first { it.name == loop },
+            )
+            named("release_order", "per_block") shouldBe setOf("block_id")
+            named("lines_of_each", "for_each_1") shouldBe setOf("block_id", "block_type")
+            named("release_each", "per_block") shouldBe setOf("block_id", "block_type")
+            named("nothing_each", "per_block") shouldBe emptySet()
+
+            // In a branch alone.
+            val loop =
+                bundle.pieces
+                    .getValue("lines_of_each")
+                    .steps
+                    .first { it.name == "for_each_1" }
+            val inBranch = WorkflowBranch(JsonPrimitive(true), "then", loop.steps.orEmpty())
+            Loops.named(loop.copy(steps = listOf(WorkflowStep("if", branches = listOf(inBranch))))) shouldBe
+                setOf("block_id", "block_type")
+        }
+
+        "a loop goes over a set of which the manifest declares every column" {
+            val piece = bundle.pieces.getValue("lines_of_each")
+            val loop = piece.steps.first { it.name == "for_each_1" }
+            ValuePerformers.lacks(piece, loop) shouldBe null
+            ValuePerformers.lacks(piece, loop.copy(over = "nothing")) shouldBe
+                "it goes over nothing, which the manifest does not declare as a set"
+            ValuePerformers.lacks(piece, loop.copy(over = "request")) shouldBe
+                "it goes over request, which the manifest does not declare as a set"
+        }
+
+        "an expression reads as a whole only what the manifest declares as a set" {
+            val piece = bundle.pieces.getValue("count_lines")
+            val step = piece.steps.first { it.name == "number" }
+            ValuePerformers.lacks(piece, step) shouldBe null
+            for (ref in listOf("nothing", "largest", "request.order")) {
+                val other = step.copy(input = step.input!!.mapValues { it.value.copy(ref = ref) })
+                ValuePerformers.lacks(piece, other) shouldBe
+                    "it reads the set $ref as a whole, which the manifest does not declare as a set"
+            }
+        }
+
         fun staged(
             type: String,
             vararg values: Any?,
@@ -90,6 +173,20 @@ class PlaceSpec :
             set: Pair<StagingStore, JsonObject?>,
             released: Boolean = false,
         ) = StagedSets.one(set.first, set.second, block, "said.block", "a/block") { released }
+
+        "a record that has a column ref, or one of each name that a set's reference has, is none" {
+            StagedSets.isReference(StagedSets.reference("runs/a.arrow", 0, ByteArray(0))) shouldBe true
+            for (record in listOf(
+                """{"kind": "hold"}""",
+                """{"ref": "A-17"}""",
+                """{"ref": null, "bytes": null}""",
+                """{"ref": "A-17", "rows": "1", "bytes": "12", "sha256": "x"}""",
+            )) {
+                withClue(record) {
+                    StagedSets.isReference(Json.parseToJsonElement(record).jsonObject) shouldBe false
+                }
+            }
+        }
 
         "the one value of a set comes as its type is written in JSON" {
             for ((type, value, json) in listOf(
@@ -187,7 +284,14 @@ class PlaceSpec :
 
         "a stored set that cannot be read as one is a failure at once: another try reads the same" {
             val (store, set) = staged("text", "a")
-            for (broken in listOf("no set".toByteArray(), store.get("runs/a.arrow").copyOf(40), ByteArray(0))) {
+            // The last one is a set as well, with one other value: it is not the one that the step has written.
+            val another = staged("text", "b").first.get("runs/a.arrow")
+            for (broken in listOf(
+                "no set".toByteArray(),
+                store.get("runs/a.arrow").copyOf(40),
+                ByteArray(0),
+                another,
+            )) {
                 val other =
                     object : StagingStore by store {
                         override fun get(path: String) = broken
@@ -195,6 +299,20 @@ class PlaceSpec :
                 shouldThrow<ValueException> { one(other to set) }.message shouldBe
                     "said.block cannot be read: what is stored of the step a/block is broken"
             }
+        }
+
+        "a round reads the row at its own place, by the names of the columns" {
+            val three = staged("text", "a", null, "c ")
+
+            fun row(
+                number: Int,
+                released: Boolean = false,
+            ) = StagedSets.row(three.first, three.second, number, "block.block_type", "a/block") { released }
+            row(0) shouldBe mapOf("remark" to "r", "block_type" to "a")
+            row(1) shouldBe mapOf("remark" to "r", "block_type" to null)
+            row(2) shouldBe mapOf("remark" to "r", "block_type" to "c ")
+            shouldThrow<ValueException> { row(0, released = true) }.message shouldBe
+                "block.block_type cannot be read: the rows of the step a/block are no longer kept"
         }
 
         "a set as a whole has every row and its columns, also without a row, and counts what it holds" {
@@ -249,7 +367,7 @@ class PlaceSpec :
             ValuePerformers.lacks(piece, step) shouldBe null
             val whole = step.copy(input = step.input!!.mapValues { it.value.copy(ref = "block", set = true) })
             ValuePerformers.lacks(piece, whole) shouldBe
-                "it reads the set block as a whole, and a step can only read one value of a set yet"
+                "it hands on the set block as a whole, and none can be yet"
         }
     })
 
