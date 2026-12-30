@@ -36,7 +36,7 @@ data class VerdictSummary(
     val none: Long,
 )
 
-/** The evaluate response is also the immutable decision section recorded by the journal callback. */
+/** A recipe run's decision, as the ledger and the decision section of its protocol keep it. Only read. */
 @Serializable
 data class EvaluationResult(
     val verdict: VerdictSummary,
@@ -53,7 +53,7 @@ data class EvaluationWarning(
     val rows: Int,
 )
 
-/** Stable evidence for evaluate/protocol. It names policy and island, never candidate values or credentials. */
+/** The stored evidence of a guard. It names policy and island, never candidate values or credentials. */
 @Serializable
 data class GuardResult(
     val code: String,
@@ -82,7 +82,7 @@ data class DryRunAction(
     val decided: JsonObject? = null,
 ) {
     init {
-        // S2.2: a wet run journals the same evidence at evaluate (dryRun false); its rows apply at close.
+        // Also of a run that was not dry: what it applied is on the batch's rows.
         require(event == "preview")
     }
 }
