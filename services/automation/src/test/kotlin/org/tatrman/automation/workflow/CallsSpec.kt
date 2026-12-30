@@ -123,7 +123,7 @@ class CallsSpec :
                 "a call of the operation gone (unknown) cannot be made yet"
             lacks { it.replace("\"write\": false", "\"write\": true") } shouldBe "a query that writes cannot be made"
             lacks { it.replaceFirst("\"set\": false", "\"set\": true") } shouldBe
-                "it reads the set request.order as a whole, and a step can only read one value of a set yet"
+                "it hands on the set request.order as a whole, and none can be yet"
         }
 
         "a call of a procedure that writes can be made; each other call says what is missing" {
@@ -311,8 +311,39 @@ class CallsSpec :
             }
             lacks("decide_typed", bundle = WorkflowBundles.load(templated), typist = typist) shouldBe
                 "the recipe release_comment_block asks an LLM for an answer of a form that is not known here"
-            lacks("decide_given") shouldBe
-                "the recipe missing_given is given a set as a whole, and a step can only read one value of a set yet"
+            lacks("decide_given") shouldBe null
+
+            fun given(
+                name: String,
+                from: String,
+                to: String,
+            ): Bundle {
+                val dir = WorkflowBundles.compiledNow()
+                dir.resolve(WorkflowBundles.manifest(name)).let {
+                    val text = it.readText()
+                    check(from in text) { "$from is not in the manifest of $name" }
+                    it.writeText(text.replace(from, to))
+                }
+                return WorkflowBundles.load(dir)
+            }
+            val left = given("decide_given", "\"missing\": \"lines\"", "\"other\": \"lines\"")
+            lacks("decide_given", bundle = left) shouldBe
+                "the recipe missing_given decides over the set missing, and the step does not give it"
+            for (source in listOf("request.order", "nobody")) {
+                val single = given("decide_given", "\"missing\": \"lines\"", "\"missing\": \"$source\"")
+                lacks("decide_given", bundle = single) shouldBe
+                    "the recipe missing_given is given what the manifest does not declare as a set"
+            }
+            // The compiler lets an LLM be asked about a set. The commit is taken in, and the workflow alone refused.
+            val typed =
+                given(
+                    "release_comment_block",
+                    "\"llmCalls\": [",
+                    """"given": [{"name": "remarks", "schema": "remarks", "columns": []}], "llmCalls": [""",
+                )
+            lacks("decide_typed", bundle = typed, typist = typist) shouldBe
+                "the recipe release_comment_block asks an LLM about the rows of a set that it is given, " +
+                "and no step can do that yet"
             lacks("decide_state", decides = false) shouldBe "nothing says where its verdicts go"
             val table = VerdictTable(NoDoor, { _, _ -> true }, emptySet(), 1)
             val older =

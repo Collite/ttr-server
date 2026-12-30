@@ -23,15 +23,6 @@ enum class RunStatus(
 
     val terminal: Boolean get() = this == CLOSED || this == FAILED || this == ABANDONED
 
-    /** The statuses this one may move to. `waiting` is left by its last decision, or fails when nothing can decide it. */
-    val next: Set<RunStatus>
-        get() =
-            when (this) {
-                OPEN, RUNNING, EVALUATED -> setOf(RUNNING, EVALUATED, WAITING, CLOSED, FAILED, ABANDONED) - this
-                WAITING -> setOf(CLOSED, FAILED)
-                CLOSED, FAILED, ABANDONED -> emptySet()
-            }
-
     companion object {
         fun of(wire: String): RunStatus = entries.firstOrNull { it.wire == wire } ?: error("unknown run status `$wire`")
     }

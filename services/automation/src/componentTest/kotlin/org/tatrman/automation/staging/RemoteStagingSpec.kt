@@ -18,6 +18,7 @@ import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.config.RetentionConfig
 import org.tatrman.automation.config.StagingConfig
 import org.tatrman.automation.ledger.*
+import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.Table
 import org.tatrman.testkit.containers.withMemoryLimit
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider
@@ -204,17 +205,17 @@ class RemoteStagingSpec :
                 val id = UUID.randomUUID()
                 val sibling = UUID.randomUUID()
                 val table = Table(listOf(ManifestColumn("id", "int")), listOf(listOf(42L)))
-                lateinit var output: StagedOutput
+                val path = "runs/$id/i.rows.arrow"
                 StagingStores.open(c).use { store ->
-                    output = Staging(store) {}.put(id, "i", "rows", table)
+                    store.putIfAbsent(path, ArrowTables.encode(table))
                     store.putIfAbsent("runs/$id/orphan.arrow", byteArrayOf(2))
                     store.putIfAbsent("runs/$sibling/keep.arrow", byteArrayOf(3))
                 }
                 StagingStores.open(c).use { store ->
-                    Staging(store) {}.read(output).rows shouldBe table.rows
+                    ArrowTables.decode(listOf(store.get(path)), table.columns).rows shouldBe table.rows
                     store.deleteRun(id)
                     store.deleteRun(id)
-                    shouldThrow<Exception> { store.get(output.output.path!!) }
+                    shouldThrow<Exception> { store.get(path) }
                     store.get("runs/$sibling/keep.arrow").toList() shouldBe listOf<Byte>(3)
                     store.deleteRun(sibling)
                 }
@@ -230,9 +231,8 @@ class RemoteStagingSpec :
                 val sibling = ledger.claimRun(RunOpen("other", callerSubject = "owner")).runId
                 StagingStores.open(c).use { store ->
                     store.putIfAbsent(path, byteArrayOf(1))
-                    ledger.putOutput(RunOutput(id, "i", "rows", 1, 1, path, "sha256:unused"))
-                    // Lifecycle primitive suffices here; the complete preview/close path is covered separately.
-                    ledger.markStatus(id, RunStatus.CLOSED)
+                    OldRuns.output(RunOutput(id, "i", "rows", 1, 1, path, "sha256:unused"))
+                    OldRuns.move(id, RunStatus.CLOSED, clock.now)
                     store.putIfAbsent("runs/$sibling/keep.arrow", byteArrayOf(4))
                     val sweeper = StagingSweeper(retention, store)
                     clock.now = clock.now.plusSeconds(3599)
@@ -248,7 +248,7 @@ class RemoteStagingSpec :
                     sweeper.sweep()
                     shouldThrow<Exception> { store.get("runs/$id/late.arrow") }
                     store.get("runs/$sibling/keep.arrow").toList() shouldBe listOf<Byte>(4)
-                    ledger.markStatus(sibling, RunStatus.ABANDONED)
+                    OldRuns.move(sibling, RunStatus.ABANDONED, clock.now)
                     sweeper.sweep()
                     shouldThrow<Exception> { store.get("runs/$sibling/keep.arrow") }
                 }

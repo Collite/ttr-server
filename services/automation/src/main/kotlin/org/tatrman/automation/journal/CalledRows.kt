@@ -31,11 +31,17 @@ sealed interface CalledEnd {
     ) : CalledEnd
 }
 
+/** What is kept of a row beside its end: [entry] is for the protocol, and [output] stays in the row. */
+class Said(
+    val entry: JsonObject,
+    val output: JsonObject? = null,
+)
+
 /**
- * The rows of the steps that run another workflow. Nothing is performed at such a step itself, so its row says only that the
- * run is inside, and then what the called workflow ended with. As every row of the journal it is a transaction of its own:
- * the engine may come back to either end of the call, and finds what it wrote. Only while a run is [starting] is it written
- * on that transaction's connection, as a run's result is.
+ * The rows of the steps that run another workflow, and those of the rounds of a loop. Nothing is performed at such a step
+ * itself, so its row says only that the run is inside, and then what the called workflow ended with. As every row of the
+ * journal it is a transaction of its own: the engine may come back to either end of the call, and finds what it wrote.
+ * Only while a run is [starting] is it written on that transaction's connection, as a run's result is.
  */
 class CalledRows(
     private val db: DataSource,
@@ -47,12 +53,39 @@ class CalledRows(
         return if (own == null) db.readCommitted(block) else block(own)
     }
 
-    /** The run is about to enter the workflow that the step at [path] runs. */
+    /**
+     * The run is about to enter the workflow that the step at [path] runs, or the round there. [output] is asked only when
+     * there is something to write, and as at [end] the run is not locked meanwhile.
+     */
     fun begin(
         run: UUID,
         path: String,
         instance: String,
-    ) = onRun { c -> if (!lockRun(c, run).sealed) insert(c, run, path, instance) }
+        kind: String = WorkflowStep.DO,
+        output: () -> JsonObject? = { null },
+    ) {
+        if (onRun { c -> over(c, run, path) }) return
+        val kept = output()
+        onRun { c -> if (!lockRun(c, run).sealed) insert(c, run, path, instance, kind, kept) }
+    }
+
+    /** Whether what failed at [path] was held: by a cancel, the deadline or the pause. Then the run ends, and no round goes on. */
+    fun held(
+        run: UUID,
+        path: String,
+    ): Boolean =
+        onRun { c ->
+            c
+                .query(
+                    "SELECT EXISTS (SELECT 1 FROM automation.effects f JOIN automation.effects e " +
+                        "ON e.run_id = f.run_id " +
+                        "AND e.step_path = coalesce(f.effect_detail ->> '$FAILED_AT', f.step_path) " +
+                        "WHERE f.run_id = ? AND f.step_path = ? AND e.held_by IS NOT NULL)",
+                    run,
+                    path,
+                ) { it.getBoolean(1) }
+                .single()
+        }
 
     /**
      * The called workflow has ended. A row has one end, and a sealed run changes no more. [end] and [record], which is for
@@ -63,7 +96,8 @@ class CalledRows(
         path: String,
         instance: String,
         end: () -> CalledEnd,
-        record: () -> JsonObject,
+        kind: String = WorkflowStep.DO,
+        record: () -> Said,
     ) {
         if (onRun { c -> over(c, run, path) }) return
         val ended = end()
@@ -71,7 +105,7 @@ class CalledRows(
         onRun { c ->
             if (lockRun(c, run).sealed) return@onRun
             // A run that was inside before such a step had a row, comes here without one.
-            insert(c, run, path, instance)
+            insert(c, run, path, instance, kind, said.output)
             write(c, run, path, ended, said)
         }
     }
@@ -102,14 +136,18 @@ class CalledRows(
         run: UUID,
         path: String,
         instance: String,
+        kind: String,
+        output: JsonObject?,
     ) = c.exec(
         "INSERT INTO automation.effects (run_id, step_path, kind, write, retryable, state, attempt, engine_instance, " +
-            "replica) VALUES (?, ?, '${WorkflowStep.DO}', false, true, 'started', 1, ?, ?) " +
+            "replica, output) VALUES (?, ?, ?, false, true, 'started', 1, ?, ?, ?::jsonb) " +
             "ON CONFLICT (run_id, step_path) DO NOTHING",
         run,
         path,
+        kind,
         instance,
         replica,
+        output?.toString(),
     )
 
     private class Told(
@@ -143,7 +181,7 @@ class CalledRows(
         run: UUID,
         path: String,
         end: CalledEnd,
-        said: JsonObject,
+        said: Said,
     ) {
         val told = (end as? CalledEnd.Failed)?.let { told(c, run, it) }
         val outcome =
@@ -155,12 +193,13 @@ class CalledRows(
         val at = told?.let { mapOf(FAILED_AT to JsonPrimitive(it.at)) }.orEmpty()
         val written =
             c.exec(
-                "UPDATE automation.effects SET state = ?, outcome = ?, output = ?::jsonb, error = ?, " +
-                    "failure_code = ?, failure_kind = ?, effect_detail = ?::jsonb, finished_at = clock_timestamp() " +
+                "UPDATE automation.effects SET state = ?, outcome = ?, output = coalesce(?::jsonb, output), " +
+                    "error = ?, failure_code = ?, failure_kind = ?, effect_detail = ?::jsonb, " +
+                    "finished_at = clock_timestamp() " +
                     "WHERE run_id = ? AND step_path = ? AND state = 'started'",
                 if (told == null) "finished" else "failed",
                 outcome,
-                (end as? CalledEnd.Returned)?.output?.toString(),
+                ((end as? CalledEnd.Returned)?.output ?: said.output)?.toString(),
                 told?.error?.let(::storable),
                 told?.code,
                 told?.kind,
@@ -168,7 +207,7 @@ class CalledRows(
                 run,
                 path,
             )
-        if (written == 1) stepEntry(c, run, path, 1, outcome, JsonObject(said + at))
+        if (written == 1) stepEntry(c, run, path, 1, outcome, JsonObject(said.entry + at))
     }
 
     /** Whether a step of the called workflow has ended it, as a write does that has to wait for somebody. */

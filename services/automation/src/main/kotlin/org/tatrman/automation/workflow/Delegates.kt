@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.cibseven.bpm.engine.OptimisticLockingException
 import org.cibseven.bpm.engine.delegate.DelegateExecution
 import org.cibseven.bpm.engine.delegate.DelegateVariableMapping
 import org.cibseven.bpm.engine.delegate.JavaDelegate
 import org.cibseven.bpm.engine.delegate.VariableScope
+import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParse
 import org.cibseven.bpm.engine.impl.context.Context
 import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity
 import org.cibseven.bpm.engine.variable.VariableMap
@@ -20,6 +22,7 @@ import org.tatrman.automation.journal.CalledEnd
 import org.tatrman.automation.journal.CalledRows
 import org.tatrman.automation.journal.Entry
 import org.tatrman.automation.journal.Journal
+import org.tatrman.automation.journal.Said
 import org.tatrman.automation.sqlState
 import java.time.Duration
 import java.util.UUID
@@ -34,13 +37,29 @@ private fun processOf(execution: DelegateExecution): String = (execution as Exec
 private fun callerOf(execution: DelegateExecution): ExecutionEntity? =
     (execution as ExecutionEntity).processInstance.superExecution
 
-/** Where a step stands in its run: `fetch/write` is the step `write` of the workflow that the step `fetch` runs. */
+/** The engine's own variable, on every round of a loop and on nothing the round calls. */
+private const val ROUND = "loopCounter"
+
+private val DelegateExecution.isRound: Boolean get() = hasVariable(ROUND)
+
+/** What the process that [activity] calls is called in a path: the name of its `do`, or of the loop with the round. */
+private fun nameOf(activity: DelegateExecution): String {
+    val name = activity.currentActivityId
+    return if (activity.isRound) RoundPath.of(name, activity.getVariable(ROUND) as Int).toString() else name
+}
+
+/**
+ * Where a step stands in its run: `fetch/write` is the step `write` of the workflow that the step `fetch` runs, and
+ * `per_line[2]/write` the one of the third round of the loop `per_line`.
+ */
 private fun pathOf(
     execution: DelegateExecution,
     step: String,
 ): String =
     generateSequence(callerOf(execution), ::callerOf)
-        .fold(step) { path, caller -> "${caller.currentActivityId}/$path" }
+        .fold(step) { path, caller -> "${nameOf(caller)}/$path" }
+
+private fun jobOf(): String? = Context.getCommandContext().currentJob?.id
 
 /** `${ttrStep}` in the BPMN: the one delegate behind every step; the activity's id is the step's name. */
 internal class TtrStep(
@@ -50,11 +69,13 @@ internal class TtrStep(
     private val place: LargePlace,
 ) : JavaDelegate {
     override fun execute(execution: DelegateExecution) {
-        val name = execution.currentActivityId
+        val activity = execution.currentActivityId
         val process = processOf(execution)
         val run = runOf(execution)
-        val step = checkNotNull(workflows.step(run, process, name)) { "process $process has no step $name" }
-        val job = Context.getCommandContext().currentJob?.id
+        val step = checkNotNull(workflows.step(run, process, activity)) { "process $process has no step $activity" }
+        // The task after a loop is the loop's end, and the gate after it asks for the loop's outcome.
+        val name = step.name ?: activity
+        val job = jobOf()
         val path = pathOf(execution, name)
         val answer =
             try {
@@ -169,18 +190,16 @@ internal class TtrStep(
     }
 }
 
-/** The engine's own variable, on every round of a loop and on nothing the round calls. */
-private const val ROUND = "loopCounter"
-
 /**
  * `${ttrRuns}` in the BPMN: the ends of a workflow, and the process a `do` runs. An end of the run's own process seals the
- * run. One of a called process ends the `do` that runs it, and the caller goes on by that; only the deadline seals the
- * run from there, as nothing goes on after it.
+ * run. One of a called process ends the `do` that runs it, and the caller goes on by that; one of a round ends the round
+ * alone. What ends the run from there too is the deadline, and in a round every step that was held.
  */
-class TtrRuns(
+internal class TtrRuns(
     private val workflows: Workflows,
     private val sealing: Sealing,
     private val rows: CalledRows,
+    private val internals: EngineInternals,
 ) {
     fun done(execution: DelegateExecution) {
         val caller = callerOf(execution)
@@ -189,7 +208,6 @@ class TtrRuns(
             sealing.seal(runOf(execution), null, execution.currentActivityId, returned = end?.values)
             return
         }
-        if (caller.hasVariable(ROUND)) return
         endCalled(execution, caller) {
             when (val end = endOf(execution)) {
                 is WorkflowEnd.Return -> returned(execution, end)
@@ -204,8 +222,8 @@ class TtrRuns(
         step: String,
     ) {
         val at = step.ifEmpty { null }?.let { pathOf(execution, it) }
-        val caller = callerOf(execution)?.takeUnless { it.hasVariable(ROUND) }
-        if (caller != null && at != null) {
+        val caller = callerOf(execution)
+        if (caller != null && at != null && !(caller.isRound && rows.held(runOf(execution), at))) {
             endCalled(execution, caller) { CalledEnd.Failed(at, kind, message(execution, kind)) }
         } else {
             sealing.seal(runOf(execution), kind, at, message(execution, kind))
@@ -223,8 +241,19 @@ class TtrRuns(
         end: () -> CalledEnd,
     ) {
         val run = runOf(execution)
-        val path = pathOf(caller, caller.currentActivityId)
-        rows.end(run, path, caller.processInstanceId, end) { workflows.given(run, path) }
+        val path = pathOf(caller, nameOf(caller))
+        if (!caller.isRound) {
+            rows.end(run, path, caller.processInstanceId, end) { Said(workflows.given(run, path)) }
+            return
+        }
+        // Many rounds without a step are one job, which has to stay ours for all of them.
+        internals.hold(jobOf(), begun = true) {
+            rows.end(run, path, caller.processInstanceId, end, Loops.ROUND) {
+                val item = workflows.item(run, path)
+                // What the beginning has kept is not overwritten by less.
+                Said(item.record, kept(item).takeIf { item.whole })
+            }
+        }
     }
 
     /** Values that cannot be returned fail the `do`. That is not thrown: the engine would come back to this end. */
@@ -253,13 +282,29 @@ class TtrRuns(
     }
 }
 
+/** In the row of a round. What the result says of the round's row is what its steps name of it. */
+private fun kept(item: RoundItem) = JsonObject(mapOf("item" to item.named))
+
+/** `${ttrSets}` in the BPMN: what a loop goes over. The engine counts by it, and the rows themselves never get there. */
+class TtrSets(
+    private val workflows: Workflows,
+) {
+    fun of(execution: DelegateExecution): Collection<Int> {
+        val activity = execution.currentActivityId.removeSuffix(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX)
+        val rounds = workflows.rounds(runOf(execution), processOf(execution), activity, pathOf(execution, activity))
+        return List(rounds) { it }
+    }
+}
+
 /**
  * `${ttrRound}` in the BPMN: what a called process is given, and what the caller takes from it. Its file has a deadline
  * timer of its own, which must not fire together with the run's: which of the two sealed the run would be chance.
  */
 internal class TtrRound(
+    private val workflows: Workflows,
     private val sealing: Sealing,
     private val rows: CalledRows,
+    private val internals: EngineInternals,
 ) : DelegateVariableMapping {
     /** An exception here sends the run back to the step before, so what cannot be read of the inputs is not asked here. */
     override fun mapInputVariables(
@@ -268,8 +313,14 @@ internal class TtrRound(
     ) {
         val run = runOf(execution)
         variables["ttr_deadline"] = (sealing.rest(run) + MARGIN).toString()
-        if (execution.hasVariable(ROUND)) return
-        rows.begin(run, pathOf(execution, execution.currentActivityId), execution.processInstanceId)
+        val path = pathOf(execution, nameOf(execution))
+        if (!execution.isRound) {
+            rows.begin(run, path, execution.processInstanceId)
+            return
+        }
+        internals.hold(jobOf(), begun = true) {
+            rows.begin(run, path, execution.processInstanceId, Loops.ROUND) { kept(workflows.item(run, path)) }
+        }
     }
 
     override fun mapOutputVariables(
@@ -277,7 +328,7 @@ internal class TtrRound(
         called: VariableScope,
     ) {
         // A round of a loop has no outcome of its own here: the task after the loop takes them all from the journal.
-        if (execution.hasVariable(ROUND)) return
+        if (execution.isRound) return
         val step = execution.currentActivityId
         execution.setVariable("ttr_${step}_outcome", rows.outcome(runOf(execution), pathOf(execution, step)))
     }

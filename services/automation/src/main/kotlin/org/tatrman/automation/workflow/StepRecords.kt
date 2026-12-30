@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -36,6 +37,13 @@ internal object StepRecords {
     ) {
         /** Where the rows of a decision without a key are; null when they were not kept. */
         val staged: JsonObject? = (record[DecideStep.INPUTS] as? JsonObject)?.takeIf { "ref" in it }
+
+        /** Which of the rows are a set that another step answered. */
+        val given: Set<String> =
+            (record[Decisions.GIVEN] as? JsonArray)
+                .orEmpty()
+                .map { ((it as JsonObject).getValue("part") as JsonPrimitive).content }
+                .toSet()
 
         /** The size of the rows wherever they are kept; null when they are not. */
         val keptBytes: Long? get() = inputBytes ?: staged?.let(::bytes)

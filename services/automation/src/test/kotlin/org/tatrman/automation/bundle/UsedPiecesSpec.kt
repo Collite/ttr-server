@@ -10,6 +10,7 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldStartWith
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.bundle.WorkflowBundles.declare
 import org.tatrman.automation.bundle.WorkflowBundles.withNextAnswer
 import org.tatrman.automation.config.PreviewsConfig
 import java.nio.file.Path
@@ -122,7 +124,14 @@ class UsedPiecesSpec :
         "an operation that changed refuses the commit, with every workflow that calls it" {
             val calling = callers("release_order_block")
             calling shouldBe
-                listOf("ask_kind", "change_inside", "release_blocked_order", "try_block", "write_release")
+                listOf(
+                    "ask_kind",
+                    "change_inside",
+                    "release_blocked_order",
+                    "release_each",
+                    "try_block",
+                    "write_release",
+                )
             for ((from, to) in listOf(
                 "\"erp.release_order_block\"" to "\"erp.another\"",
                 "2: refused \"no such block\"" to "2: done",
@@ -537,4 +546,116 @@ class UsedPiecesSpec :
                 .getValue("typing")
                 .model shouldBe "typing-small"
         }
+
+        "a set that a step gives a recipe has the columns that the recipe declares, each of a type that fits" {
+            val columns =
+                mapOf(
+                    "integer" to """{"type": "integer"}""",
+                    "whole" to """{"type": ["number", "null"], "precision": 12, "scale": 0}""",
+                    "decimal" to """{"type": "number", "precision": 12, "scale": 2}""",
+                    "float" to """{"type": "number"}""",
+                    "text" to TEXT,
+                    "date" to """{"type": "string", "format": "date"}""",
+                    "time" to """{"type": "string", "format": "date-time"}""",
+                    "bool" to """{"type": "boolean"}""",
+                    "list" to """{"type": "array"}""",
+                )
+            val declared = Regex("""\{\s*"name": "short_quantity",\s*"type": "int"\s*}""")
+
+            /** What is said of a commit whose set has every one of them, and whose recipe declares each as a [type]. */
+            fun refused(type: String): List<String> {
+                val dir = WorkflowBundles.compiledNow()
+                val all = columns.entries.joinToString(prefix = "{", postfix = "}") { "\"${it.key}\": ${it.value}" }
+                dir.declare("decide_given", "steps.0.out.schema.properties", all)
+                val recipe = dir.resolve(WorkflowBundles.manifest("missing_given"))
+                val text = recipe.readText()
+                withClue("the recipe declares the column once") { declared.findAll(text).count() shouldBe 1 }
+                recipe.writeText(
+                    declared.replace(text) { columns.keys.joinToString { """{"name": "$it", "type": "$type"}""" } },
+                )
+                return shouldThrow<BundleInvalidException> { WorkflowBundles.load(dir) }
+                    .diagnostics
+                    .filter { "gives the recipe" in it }
+                    .map { it.substringBefore("; compile ") }
+            }
+            for ((type, fitting) in mapOf(
+                "int" to setOf("integer", "whole"),
+                "decimal" to setOf("integer", "whole", "decimal", "float"),
+                // It stands there also for a type that the compiler has no word for.
+                "text" to columns.keys - "list",
+                "date" to setOf("date"),
+                "timestamp" to setOf("date", "time"),
+                "bool" to setOf("bool"),
+            )) {
+                val said = refused(type).map { it.substringAfter("with the column ").substringBefore(" as ") }
+                withClue(type) { said shouldBe (columns.keys - fitting).toList() }
+            }
+            val asked = "bundle decide_given: its step verdicts gives the recipe missing_given the set lines"
+            refused("int").let {
+                it shouldContain "$asked with the column text as text, and the recipe has it as int"
+                it shouldContain "$asked with the column list as a type that is not known, and the recipe has it as int"
+            }
+        }
+
+        "a column that nobody reads may have any type of a database, for the recipe has it as text" {
+            // Each as the compiler writes it for the step; for the recipe it writes `text`.
+            val columns =
+                mapOf(
+                    "bigint" to """{"type": "integer"}""",
+                    "smallint" to """{"type": "integer"}""",
+                    "long" to """{"type": "integer"}""",
+                    "money" to """{"type": "number", "precision": 19, "scale": 4}""",
+                    "numeric" to """{"type": "number", "precision": 19, "scale": 2}""",
+                    "real" to """{"type": "number"}""",
+                    "bit" to """{"type": "boolean"}""",
+                    "datetime2" to """{"type": "string", "format": "date-time"}""",
+                )
+            val last = Regex("""\{\s*"name": "short_quantity",\s*"type": "int"\s*}""")
+
+            fun load(given: Map<String, String>): Bundle {
+                val dir = WorkflowBundles.compiledNow()
+                val more = given.entries.joinToString(prefix = "{", postfix = "}") { "\"${it.key}\": ${it.value}" }
+                dir.declare("decide_given", "steps.0.out.schema.properties", more)
+                val recipe = dir.resolve(WorkflowBundles.manifest("missing_given"))
+                val text = recipe.readText()
+                recipe.writeText(
+                    last.replace(text) { found ->
+                        found.value + columns.keys.joinToString("") { """, {"name": "$it", "type": "text"}""" }
+                    },
+                )
+                return WorkflowBundles.load(dir)
+            }
+            load(columns).let {
+                it.warnings.shouldBeEmpty()
+                val given =
+                    it.pieces
+                        .getValue("missing_given")
+                        .recipe!!
+                        .recipe.given
+                given.single().columns.map { c -> c.name } shouldBe
+                    listOf("block_id", "short_quantity") + columns.keys
+            }
+            // One that is not there is missing, whatever the recipe says of its type.
+            shouldThrow<BundleInvalidException> { load(columns - "money") }.diagnostics.single() shouldStartWith
+                "bundle decide_given: its step verdicts gives the recipe missing_given the set lines, " +
+                "which has no column money"
+        }
+
+        "a set without a column that the recipe declares refuses the commit, and both are named" {
+            findings { dir ->
+                dir.resolve(WorkflowBundles.manifest("decide_given")).let {
+                    it.writeText(it.readText().replace("short_quantity", "quantity"))
+                }
+            } shouldContain
+                "bundle decide_given: its step verdicts gives the recipe missing_given the set lines, " +
+                "which has no column short_quantity"
+            // More columns than the recipe reads are no fault, and neither is a commit that was taken in before.
+            val dir = WorkflowBundles.compiledNow()
+            dir.declare("decide_given", "steps.0.out.schema.properties", """{"remark": {"type": "string"}}""")
+            WorkflowBundles.load(dir).warnings.isEmpty() shouldBe true
+            dir.declare("decide_given", "steps.0.out.schema.properties", """{"short_quantity": $TEXT}""")
+            WorkflowBundles.load(dir, compared = false).pieces.containsKey("decide_given") shouldBe true
+        }
     })
+
+private const val TEXT = """{"type": "string"}"""

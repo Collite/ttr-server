@@ -2,7 +2,6 @@
 package org.tatrman.automation.bundle
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 
 /** What the manifest of a `kind: recipe` holds beside its head, as far as this service performs it. */
 @Serializable
@@ -23,12 +22,23 @@ data class RecipeBlock(
     val decision: RecipeDecision,
     val llmCalls: List<ManifestLlmCall> = emptyList(),
     /** The sets that are handed to the recipe. */
-    val given: List<JsonObject> = emptyList(),
+    val given: List<ManifestGiven> = emptyList(),
     /** The table that the recipe's verdicts are kept in, by the entity the build made for it. */
     val verdictSchema: ManifestVerdictSchema? = null,
 ) {
     val keyColumns: List<String> get() = key.map { it.substringAfterLast('.') }
+
+    /** The LLM calls that ask about the rows of a set that is [given]. No statement of the recipe finds those. */
+    val asksOfGiven: List<ManifestLlmCall>
+        get() = given.map { it.name }.toSet().let { names -> llmCalls.filter { it.input.island in names } }
 }
+
+/** A set that a step of a workflow answers, as the relation [name] of the recipe. */
+@Serializable
+data class ManifestGiven(
+    val name: String,
+    val columns: List<ManifestColumn> = emptyList(),
+)
 
 @Serializable
 data class RecipeDecision(

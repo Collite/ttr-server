@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 import org.tatrman.automation.journal.CalledRows
 import org.tatrman.automation.journal.Cause
 import org.tatrman.automation.journal.LockedRun
+import org.tatrman.automation.journal.OUTCOME_FAILED
 import org.tatrman.automation.journal.OUTCOME_OK
 import org.tatrman.automation.journal.endOpenWrites
 import org.tatrman.automation.journal.ending
@@ -25,6 +26,8 @@ import org.tatrman.automation.journal.storable
 import org.tatrman.automation.ledger.RUN_KIND_WORKFLOW
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
+import org.tatrman.automation.workflow.Loops
+import org.tatrman.automation.workflow.RoundPath
 import org.tatrman.automation.workflow.SingleRecipe
 import org.tatrman.automation.workflow.ValueException
 import org.tatrman.automation.workflow.Verdicts
@@ -95,7 +98,8 @@ class Sealing(
             if (state.sealed) return@onRun
             val cause = state.ending ?: Cause.DEADLINE
             endOpenWrites(c, run, cause, if (state.late || kind == Cause.DEADLINE.kind) "deadline" else "no_answer")
-            var failure = failure(steps(c, run), kind, step, state, message)
+            val rows = steps(c, run)
+            var failure = failure(rows, kind, step, state, message)
             var values: JsonObject? = null
             if (failure == null && read != null) {
                 try {
@@ -104,7 +108,7 @@ class Sealing(
                     failure = Failure(step, STEP, storable(FailureTexts.read(e.message.orEmpty(), e.code)))
                 }
             }
-            val result = result(c, run, failure, values)
+            val result = result(c, run, rows, failure, values)
             c.exec(
                 "UPDATE automation.runs SET status = ?, partial = r.body ->> 'status' = '$PARTIAL', result = r.body, " +
                     "sealed_at = (r.body ->> 'sealedAt')::timestamptz, " +
@@ -128,22 +132,36 @@ class Sealing(
         val code: FailureCode,
         /** Of a step that runs a workflow: the path of what failed in that one. */
         val failedAt: String?,
-    )
+        val state: String,
+        /** A row that is not a step's: the one of a [round][Loops.ROUND] of a loop. */
+        val round: Boolean,
+        /** What a round's row says of the row that the loop has for it. */
+        val item: JsonObject?,
+    ) {
+        /** The rounds that it stands in. */
+        val around = RoundPath.around(path)
+    }
+
+    /** The rounds that have an end. What failed in one of them has failed that one, and not the run. */
+    private fun ended(rows: List<StepRow>): Set<String> =
+        rows.filter { it.round && it.state != "started" }.map { it.path }.toSet()
 
     /**
      * The reason the workflow names is refined from the ledger. A cancel wins over everything. A step that was held ends the
      * run by what held it, and a run past its deadline is never done. No text from outside is in it ([FailureTexts]).
      * A failure inside a called workflow is named by where it was and as it was there, a `fail` of a text among them. That
-     * one ends the run whichever end comes here, for nothing goes on after it.
+     * one ends the run whichever end comes here, for nothing goes on after it; one in a round ends only the round.
      */
     private fun failure(
-        steps: List<StepRow>,
+        rows: List<StepRow>,
         end: String?,
         at: String?,
         run: LockedRun,
         message: String?,
     ): Failure? {
-        val ended = steps.firstOrNull { it.failedAt != null && it.kind == FAIL }
+        val over = ended(rows)
+        val steps = rows.filter { !it.round && it.around.none(over::contains) }
+        val ended = steps.firstOrNull { it.failedAt != null && it.kind == FAIL && it.around.isEmpty() }
         val named = ended ?: steps.firstOrNull { it.path == at }
         val step = named?.failedAt?.takeIf { ended != null || end == STEP } ?: at
         val kind = if (ended != null) FAIL else end
@@ -188,7 +206,8 @@ class Sealing(
     ): List<StepRow> =
         c.query(
             "SELECT step_path, outcome, held_by, error, failure_kind, failure_code, " +
-                "effect_detail ->> '${CalledRows.FAILED_AT}' FROM automation.effects " +
+                "effect_detail ->> '${CalledRows.FAILED_AT}', state, kind = '${Loops.ROUND}', " +
+                "CASE WHEN kind = '${Loops.ROUND}' THEN (output -> 'item')::text END FROM automation.effects " +
                 "WHERE run_id = ? ORDER BY started_at, step_path",
             run,
         ) {
@@ -200,8 +219,46 @@ class Sealing(
                 it.getString(5),
                 FailureCode.stored(it.getString(6)),
                 it.getString(7),
+                it.getString(8),
+                it.getBoolean(9),
+                it.getString(10)?.let { item -> Json.parseToJsonElement(item).jsonObject },
             )
         }
+
+    /**
+     * The rounds of the run's loops, in the order they began. One that the run's end met open has failed, by what was held
+     * in it. A round that came to its end is `partial` when something in it was refused, or a round inside it failed.
+     */
+    private fun rounds(
+        rows: List<StepRow>,
+        refused: List<JsonObject>,
+    ): List<JsonObject> {
+        val rounds = rows.filter { it.round }
+
+        fun failed(round: StepRow) = round.state == "started" || round.outcome == OUTCOME_FAILED
+        val lessThanWhole =
+            (rounds.filter(::failed).map { it.path } + refused.map { (it.getValue("step") as JsonPrimitive).content })
+                .flatMap(RoundPath::around)
+                .toSet()
+        val held = rows.filter { it.heldBy != null }.flatMap { row -> row.around.map { it to row.path } }.toMap()
+        return rounds.map { round ->
+            val at = checkNotNull(RoundPath.of(round.path)) { "${round.path} is no path of a round" }
+            buildJsonObject {
+                put("step", at.loop)
+                put("round", at.number)
+                put("item", round.item ?: JsonObject(emptyMap()))
+                put(
+                    "outcome",
+                    when {
+                        failed(round) -> FAILED
+                        round.path in lessThanWhole -> PARTIAL
+                        else -> DONE
+                    },
+                )
+                (round.failedAt ?: held[round.path].takeIf { round.state == "started" })?.let { put("failedAt", it) }
+            }
+        }
+    }
 
     /** One [part] of what the run's decisions came to, each entry with its step. */
     private fun verdicts(
@@ -224,10 +281,11 @@ class Sealing(
                 }
             }.flatten()
 
-    /** `result/v1`. What no step can fill yet (rounds) is there and empty. */
+    /** `result/v1`. */
     private fun result(
         c: Connection,
         run: UUID,
+        rows: List<StepRow>,
         failure: Failure?,
         /** Null for a run that ended without a `return`: at a write that waits for a person. */
         returned: JsonObject?,
@@ -256,13 +314,12 @@ class Sealing(
                 }
             }
         val refused = verdicts(c, run, Verdicts.REFUSED)
+        val rounds = rounds(rows, refused)
         val status =
-            if (failure != null) {
-                "failed"
-            } else if (refused.isEmpty()) {
-                "done"
-            } else {
-                PARTIAL
+            when {
+                failure != null -> FAILED
+                refused.isNotEmpty() || rounds.any { it["outcome"] != JsonPrimitive(DONE) } -> PARTIAL
+                else -> DONE
             }
         return c
             .query(
@@ -297,7 +354,7 @@ class Sealing(
                     put("decisions", JsonArray(verdicts(c, run, Verdicts.DECISIONS)))
                     put("refused", JsonArray(refused))
                     put("effects", JsonArray(effects))
-                    put("rounds", JsonArray(emptyList()))
+                    put("rounds", JsonArray(rounds))
                     put("failure", failure?.let(::json) ?: JsonNull)
                     put("protocol", "/automation/runs/$run/protocol")
                 }
@@ -319,7 +376,11 @@ class Sealing(
         /** The kind of a failure that the text itself says. */
         const val FAIL = "fail"
 
-        /** The status of a run that reached its end with candidates that got no route. */
+        /** The status of a run, and the outcomes of a round. */
+        private const val DONE = "done"
+        private const val FAILED = "failed"
+
+        /** It reached its end, with candidates that got no route or with rounds that failed. */
         private const val PARTIAL = "partial"
     }
 }

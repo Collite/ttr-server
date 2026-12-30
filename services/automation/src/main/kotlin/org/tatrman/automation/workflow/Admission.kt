@@ -416,9 +416,8 @@ internal object WorkflowPieces {
 
     /**
      * The refusal of a workflow with a value whose type cannot be read, for a run would find it out after its writes, or
-     * with a step that cannot be performed: its own, or one of a workflow it runs. A loop and a
-     * call that is answered later are not built, whatever the performers say: a loop would do its work once, and the
-     * call would be sent again when its answer comes.
+     * with a step that cannot be performed: its own, or one of a workflow it runs. A call that
+     * is answered later is not built, whatever the performers say: it would be sent again when its answer comes.
      */
     fun unsupported(
         bundle: Bundle,
@@ -439,7 +438,6 @@ internal object WorkflowPieces {
             for (step in p.steps) {
                 val lacks =
                     when {
-                        step.kind == WorkflowStep.FOR_EACH -> "a loop cannot be run yet"
                         step.mode != null && step.mode != "sync" -> "a call that is answered later cannot be made yet"
                         else -> performers.within(bundle).lacks(p, step)
                     } ?: continue

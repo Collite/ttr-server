@@ -7,8 +7,6 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
-import org.tatrman.automation.api.AutomationException
-import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.config.RetentionConfig
 import java.sql.Connection
 import java.time.Clock
@@ -16,14 +14,6 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
-
-/** Called inside the execution transaction, after ownership and the run lock where applicable. */
-internal fun ensureStagingAvailable(id: UUID) {
-    val row = Runs.selectAll().where { Runs.id eq id }.single()
-    if (row[Runs.stagingReleasedAt] != null) {
-        throw AutomationException(ErrorCode.STAGING_RELEASED, "the run's staged outputs have been released")
-    }
-}
 
 /** Two durable steps: fence publications, then delete blobs and mark the index released. */
 open class StagingRetention(

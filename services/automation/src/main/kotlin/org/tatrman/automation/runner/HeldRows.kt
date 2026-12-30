@@ -12,7 +12,13 @@ import java.util.concurrent.atomic.AtomicLong
 internal class TooMuchHeld(
     val bytes: Long,
     val most: Long,
-) : RuntimeException("$bytes bytes are held, and $most may be", null, false, false)
+) : RuntimeException("$bytes bytes are held, and $most may be", null, false, false) {
+    /** For a message. Rounded up, so that what is over the most is seldom told as the same number. */
+    fun megabytes(): String {
+        fun Long.rounded() = (this + 999_999) / 1_000_000
+        return "${bytes.rounded()} MB when it was stopped, and ${most.rounded()} MB is the most"
+    }
+}
 
 /**
  * Counts what rows hold in the heap while they are read, over all the reads that share it, and stops them above [most]:

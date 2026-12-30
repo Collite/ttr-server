@@ -322,7 +322,7 @@ the replica that sent last ends the step, and the protocol has what the other on
 
 A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
 deadline, and the first end wins. The result says `done`, `partial` or `failed`. `partial` is a run that came to
-its end and has [candidates without a route](#decisions). A failed run names the `step`, the `kind` (`step`, `fail`, `deadline`,
+its end and has [candidates without a route](#decisions) or [rounds of a loop that failed](#a-loop-over-a-set). A failed run names the `step`, the `kind` (`step`, `fail`, `deadline`,
 `cancelled`, `paused`, `refused_candidate` or `no_candidate`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
 with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
 in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise; when several sends
@@ -390,6 +390,7 @@ service is updated to it is told as `step-broken`.
 | `query_failed` | the query service failed and gave no reason |
 | `query_unavailable` | the query service ran out of memory |
 | `rel_conversion_failed` | the statement fits the model, but an expression or a value in it could not be converted |
+| `relation_undecided` | a policy names a schema, and this relation's schema is decided later |
 | `role_source_unavailable` | the roles of the identity could not be read |
 | `row_writes_principal` | the run's identity may not write rows |
 | `schema_ambiguous` | the statement does not fit the model or the database |
@@ -534,8 +535,13 @@ does not have and a value of a step that did not run are null.
 - **One value of a set.** A step may read one column of a set of rows as a single value, `block.block_type` for one. No row gives
   null, and one row gives its value. **More than one row fails the step that reads it**: the message names the value, the step that
   answered the set and the number of rows. The rows are read from the staging store at that moment. When they are no longer kept
-  (`retention.stagingHours`), or what is stored is broken, the step fails at once. When the store does not answer, the step is tried again until the run's deadline. A set as a whole cannot be read by a step yet, and a workflow that
-  does so is not admitted.
+  (`retention.stagingHours`), or what is stored is broken, the step fails at once. When the store does not answer, the step is tried again until the run's deadline.
+- **A whole set.** A `let`, an `if` and a `switch` may read a set as a table, for one `count(*) FROM lines`. The table has the columns and
+  types that the operation declares, also when the set has no row. The rows are read from the staging store like one value. All the sets
+  of one expression may hold in memory what [one decision](#large-decisions) may, and a larger one fails the step; a large one waits for the
+  place of a large decision. The protocol has the set's reference and its number of rows, and none of the rows. A
+  [`decide` whose recipe is given a set](#a-decision-over-a-set) reads one too. To hand a set on as a whole to a `do` or a `call` is not
+  possible yet, and a workflow that does so is not admitted.
 - **`let`, `if`, `switch`.** The expression is the SQL the compiler wrote, evaluated in a DuckDB database of its own, in memory,
   that reaches no file. An `if` without a true answer takes its `else`. A `switch` takes the first case with the same value, else its
   `else`; null is equal to no case.
@@ -564,8 +570,7 @@ The branch a step took is kept with its answer, so a step that is entered again 
 
 ### A workflow that runs another
 
-A `do` runs another workflow of the same bundle as a part of the run, and that one may run others in turn. A `do` inside a loop is
-not carried out yet, as no loop is.
+A `do` runs another workflow of the same bundle as a part of the run, and that one may run others in turn.
 
 - **The path.** A step of the called workflow stands under the step that runs it: `answer/message` is the step `message` of the
   workflow that the step `answer` runs. Results, failures, the protocol, `why` and `automation.effects` all name it so. In the address of
@@ -580,6 +585,32 @@ not carried out yet, as no loop is.
 - **The deadline, the cancel and the pause** are the run's, and hold inside as they do outside.
 - **In the protocol** the `do` has an entry when it ends, with the `inputs` it gave. `unread` has the ones that could not be read, each
   with the reason, and `failedAt` the path of what failed inside.
+
+### A loop over a set
+
+A `for each` carries out its steps once for each row of a set, one round after the other, in the order of the rows.
+
+- **The path.** `per_block[2]/release` is the step `release` in the third round of the loop `per_block`: rounds are counted from 0. A loop
+  without a name has the one the compiler gives it, `for_each_1`. In the address of `why`, `[` and `]` are written `%5B` and `%5D`. A write
+  has a key of its own in each round. A round that is entered again, after a restart for one, does not send again what was answered.
+- **The item** is the round's row. A step names a column of it, `block.block_id`, also in a loop inside the loop. It is read from the staging
+  store when the step reads it, so an item that cannot be read fails that step.
+- **What a round came to.** A step that fails, a `fail` and a failed `do` end their round, and the next one begins. In `rounds` of the
+  result each has its loop as `step`, its number as `round`, its `item` and its `outcome`: `done`, `failed`, or `partial` when a candidate in it was
+  refused or a round of a loop inside it failed. A failed one also has `failedAt`, the path of what failed; it is absent when the
+  deadline met the round while a step of it waited for an answer. `effects`, `decisions` and `refused` have the entries of all
+  rounds.
+- **What the loop came to.** When some rounds failed, the run goes on and ends `partial`. **When every round failed, the loop fails, and the
+  run ends there:** `failure` names the loop, how many rounds it had, and what failed in the first one. A set without rows gives no
+  round, and the loop succeeds.
+- **What the caller sees of an item.** Only the columns that the steps of the loop name; `{}` when they name none, or when the item could not be
+  read. The whole row is in the protocol, in the entry that the round gets at its end. The round that
+  was under way when the run ended has none.
+- **How many rounds.** Before its first round a loop adds its rows to the rounds that the run has begun until then, in all its loops and in
+  the workflows it calls. When that is more than `engine.maxRounds`, the loop fails, and the message has the numbers. **With a loop inside a
+  loop a run can have more rounds than the setting,** for those that the outer one has still ahead are not counted. With a setting of 6, an
+  outer loop of 5 rows may begin, and in its first round one of 4 rows: together 9 rounds.
+- **The deadline, the cancel and the pause** end the run also from within a round. In its result the round that was under way is `failed`.
 
 ### Calls
 
@@ -742,7 +773,7 @@ A call that is let in leaves its run, as every other, and a [protocol](#the-prot
 
 A `decide` performs a recipe of the commit: for one candidate, named by its key, or for every candidate the recipe finds. This
 version performs recipes that decide by a rule set, also over texts that [an LLM has read](#what-an-llm-is-asked). A recipe with a
-`switch` of its own or with a set that is handed to it is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
+`switch` of its own is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
 
 - **What it reads, and as whom.** Each part of the decision is read once, through `query`, as the identity the run was admitted
   with, at most four at a time. With a key, a part is read for that candidate only where that cannot change the answer: not when a context
@@ -782,6 +813,26 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   [as long as the run's staging](#how-long-staged-rows-are-kept). Rows larger than `staging.maxOutputBytes` are not kept, nor are those of a
   decision by a key with more than 500,000 values; the protocol then has their size. Nor are those of a decision without a key that the store did not take. The decision and its step stand either way.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
+
+#### A decision over a set
+
+A recipe can say that a workflow gives it a set, beside what it reads by itself: a `call` reads the missing lines of an order, and the
+`decide` after it decides over them. The recipe names the set and its columns; the workflow says which step's answer it is. A commit in
+which the set lacks one of these columns, or has it in a type that does not fit, is not loaded; the message names both.
+
+- **What the decision gets.** Every row of the set, also for one candidate; the rule set takes the candidate's own rows by the key. A set
+  may have several rows for one candidate, or none. A set without a row is an empty one. A step that did not run has answered none, and the
+  `decide` fails. The candidates are never the rows of a given set: the recipe finds them itself.
+- **It is read where it is staged.** The query of the first step is not sent again, also when the `decide` is entered again on another
+  replica. When the rows are no longer kept, or what is stored is broken, the `decide` fails before it reads anything. When the store does
+  not answer, the step is tried again until the run's deadline.
+- **How much.** At most `query.maxLimit` rows; for more the step fails, and says how many there are and which step answered them. What
+  the rows hold counts as the recipe's own reads do: see [Large decisions](#large-decisions).
+- **What the protocol has.** `given` names for each set the recipe's name for it (`part`), the `step` that answered it and the number of
+  `rows`, and `withoutCandidate` and `withoutKey` as for a read. The rows are kept with those that the recipe read itself. So [why
+  not](#why-not) does not ask for the staged set again.
+- **Only in a workflow.** Asked for by itself, such a recipe is refused with `501 workflow_not_supported`, for nobody gives it the set. So is
+  a recipe that asks an LLM about the rows of a given set.
 
 #### What an LLM is asked
 
@@ -838,7 +889,7 @@ A decision holds all its rows in memory, so each replica makes one large decisio
 
 - **What is large.** A `decide` whose parts hold more than `decide.smallBytes` together in the heap. The size is known only after the reads,
   so the service goes by what it has seen: the same recipe, unchanged and in an unchanged model, with a key or without one, and with the
-  rows of the same principal in the same world. One that this process has not made yet counts as large, and one that was large once stays
+  rows of the same principal in the same world, and with the sets of the same steps when it is [given some](#a-decision-over-a-set). One that this process has not made yet counts as large, and one that was large once stays
   so until the process ends. A small one is made beside any other. The key is not part of the mark: a recipe that reads few rows with one
   key and many with another is small until it was large once. What an LLM answers does not count here, unless the decision fails because
   it holds too much.
@@ -855,7 +906,7 @@ A decision holds all its rows in memory, so each replica makes one large decisio
   time goes on. The waiting ones get the place in the order in which they first asked. A cancel ends such a run at its next offer, about
   seven seconds later. With several replicas, a free one takes a decision that a busy one gave back only after 5 to 20 seconds, because
   the busy one often takes it again first and gives it back once more.
-- **What else takes the place.** A question "[why not](#why-not)" and a [golden case](#a-run-as-a-golden-case), when they load more than 1 MiB of
+- **What else takes the place.** A step whose expression reads [a whole set](#values-between-steps), by the same rule as a decision. A question "[why not](#why-not)" and a [golden case](#a-run-as-a-golden-case), when they load more than 1 MiB of
   kept rows. They get it only when it is free and nobody waits for it; otherwise they are answered `503 why_busy`.
 - **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come.
   A number or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more.
@@ -998,12 +1049,24 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     you set a memory limit of your own, set the heap's share with it.
   - **What the pod holds.** About 412 MiB after its start, which is where the chart's request of 448 MiB comes from. In our runs it
     came to about 1.45 GiB under the largest decisions, file cache included, so an alert on its memory has to reckon with that.
-  - **The other services' charts set no heap**, so there it is a quarter of the pod's memory limit: 256 MiB of 1 GiB. That holds a recipe
-    like the sample. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written
-    and replaced; `translate` and `validate` were stand-ins inside the test's process.
-  - **A wide `decide` needs more, also when it is under half of the limit.** Many small columns take many times their message in memory,
-    in `automation` and in `query` alike. At 256 MiB a `decide` of 9,999 candidates ran out of memory in `query` with 20 more integer
-    columns, and in `automation` with 40 more, a message of 16 MB.
+  - **The charts of the services behind `query` set a share too.** `query` and `worker-postgres` give the heap 50 percent of their memory
+    limit of 1 GiB, `translate`, `validate` and `dispatch` 40 percent, and all five use two arenas. Here too the values were measured
+    together: with a memory limit of your own, set the share as well.
+  - **What these five held with it.** Writing and replacing the verdicts of 9,999 candidates with up to 40 integer columns more than the
+    sample recipe has, 51 columns together; four reads of 9,999 rows and about 33 MB each at the same time; and those four reads beside the
+    widest write. It was measured in the services' images on arm64, with one CPU for each, a PostgreSQL database beside them and one
+    caller, which sent what `automation` sends; `automation` itself was not part of it. With more callers at the same time the services
+    need more, and how much was not measured.
+  - **Many large steps at once can end a pod of `query` or `worker-postgres`,** and with it every call that is under way there. By default
+    Java lets the buffers outside the heap grow as large as the heap, and with a share of 50 percent the two together can reach the memory
+    limit. With the smaller heap before, single calls failed instead. It did not happen in our runs.
+  - **What their pods hold.** Up to about 180 MiB after the start, up to about 900 MiB under the widest steps, and up to about 680 MiB
+    still when the work is done. The charts' request is 512 MiB, so leave room on the node, or raise the request.
+  - **Charts without a share** leave the heap at a quarter of the memory limit, 256 MiB of 1 GiB. `worker-mssql` is one of them, and it was
+    not measured.
+  - **A wide `decide` needs more than its message, also when it is under half of the limit.** Many small columns take many times their
+    message in memory, in `automation` and in `query` alike. With a heap of 256 MiB a `decide` of 9,999 candidates ran out of memory in
+    `query` with 20 more integer columns, and in `automation` with 40 more, a message of 16 MB.
   - **The rest of the process needs room beside the heap.** With one answer of 32 MiB on its way `automation` used about 430 MiB
     outside its heap, and more with each further answer at the same time. When the heap's share is too large, the kernel ends the pod,
     and with it every step that is under way.
@@ -1017,7 +1080,8 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     `JDK_JAVA_OPTIONS` with `-XX:MaxRAMPercentage=…` in the chart's `extraEnv`: it replaces the chart's own whole. Not
     `JAVA_TOOL_OPTIONS`: the chart's config fragment sets that one when it is on. `query`'s chart fills `extraEnv` itself, and a
     values file replaces the list whole: copy its entries.
-  - **Large reads add up in the heap as well.** With 256 MiB, four answers of 27 MB at the same time went well and six did not.
+  - **Large reads add up in the heap as well.** With 256 MiB in every service, four answers of 27 MB at the same time went well and six did
+    not, and of four answers of 33 MB two failed in `worker-postgres`.
 - **Two clients keep the library's 4 MiB:** the workers' for `translate`, which carries one statement or one row at a time, and
   `automation`'s for `metadata`, which asks for the model's version. Neither carries a set of rows.
 
@@ -1093,7 +1157,7 @@ caller of their client.
 
 ### Why not
 
-`GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as is a `/` in the path) answers for a candidate that a `decide` decided about,
+`GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as are a `/`, a `[` and a `]` in the path) answers for a candidate that a `decide` decided about,
 in a workflow or by itself. With a key that is the one candidate it was asked for; without one it is any that it found:
 
 ```json
@@ -1149,17 +1213,18 @@ check the same piece again without a database:
 
 - **`request`** is what was sent, without who sent it and without its `callback`, whose address can hold a secret.
 - **`responses`** has an entry for each step that asked somebody: a `call` that read has its `rows`; a `decide` has the rows of each part it
-  `reads`; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
+  `reads`, and not those of [a set it is given](#a-decision-over-a-set), which stand under the step that answered them; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
   A step that only computes has none, nor has a write that [a person has to approve](#a-write-that-a-person-has-to-approve): the result has its values.
   What an LLM answered is there without the prompt: of a `call` as its `rows`, and of a `decide` beside `reads`, as
   `"answers": {"<relation>": {"rows": […]}}`, the rows as the rule set read them. So a check of the case asks no LLM. A row has its values by the names of the columns, each written as in the protocol.
   Rows that were read after a write was skipped have `"afterSkippedWrite": true` beside them: with the write done they might have been others.
 - **`asOf`** is when the run started. Its decisions took this as the time, and a check of the case has to do so too.
-- **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects.
+- **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects, and the `rounds` when it had some.
 - **A case holds what the piece decides.** So a run that failed has one only when the piece itself said so: by a `fail` of its text, because
   its candidates were refused, or because there was none. Every other failed run has none: one that was cancelled, ran out of its time or
   was ended by the pause, and one in which a step failed, be it by a database, the staging store, a lack of memory or an expression that
-  has no value. A decision whose key has no value reads nothing, so a run that ended there has none either.
+  has no value. So it is too for a run that came to its end and had a round that failed in such a way.
+  A decision whose key has no value reads nothing, so a run that ended there has none either.
 - **Who reads it.** Who may ask [why not](#why-not): a caller with a role in `ops.roles`, and of [a trial](#a-trial-on-a-preview) also its person, with
   their token. The client that made the request reads the result and not the case, which has rows as the deployment's identity read
   them. **It holds live data**: where it is kept, and who reads it there, is up to whoever keeps it.
@@ -1170,7 +1235,7 @@ check the same piece again without a database:
 |---|---|
 | `403 identity`, `404 request_unknown` | as for [why not](#why-not) |
 | `503 why_busy` | another case is made or another question answered at this moment, or the place of a large decision is taken; with `Retry-After` |
-| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or failed by something else than what the piece decides: a cancel, the end of its time, the pause or a step that failed; a step of it has no answer; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
+| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or failed by something else than what the piece decides: a cancel, the end of its time, the pause or a step that failed, also in a round of a loop; a step of it has no answer; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
 | `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not), or what an LLM was asked for it was too large to be kept |
 | `410 staging-released` | what a step read [is no longer there](#how-long-staged-rows-are-kept) |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer |
@@ -1205,7 +1270,7 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
 | `admission` | who was let in, by which grant, and to which settings |
 | `cancel` | who asked for the cancel of the running run, and when |
 | `pins` | what the run is performed from |
-| `step` | each step's end; for a `let`, an `if`, a `switch`, a `do`, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
+| `step` | each step's end, and that of each round of a loop with its item; for a `let`, an `if`, a `switch`, a `do`, a loop, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
 | `result` | the result, as the client reads it |
 | `addendum` | what came after the end: a `late_answer`, a cancel |
 
@@ -1419,7 +1484,6 @@ Five keys have no default and the service stops at start naming every missing on
 | `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read; a read of a `decide` must stay under it. |
 | `AUTOMATION_PG_SCHEMAS` (`pgSchemas`) | empty | `world=schema` pairs: where refresh creates each world's model tables in the service's database. An unmapped world refuses refresh with `422 bundle-invalid`. |
 | `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. |
-| `AUTOMATION_WORLD_ZONES` (`worldZones`) | empty | `world=Region/City` pairs: the zone an `expect` row's `due` date is computed in. Unmapped worlds use UTC; a fixed offset or unknown zone stops the start. |
 | `AUTOMATION_AUTH_JWKS_URL` (`auth.jwksUrl`) | required | The realm's JWKS URL. |
 | `AUTOMATION_AUTH_ISSUER` (`auth.issuer`) | required | Required `iss`. |
 | `AUTOMATION_AUTH_AUDIENCE` (`auth.audience`) | unset | Required `aud` when set. |
@@ -1444,15 +1508,16 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_STAGING_PREFIX` / `_REGION` / `_ANONYMOUS` | `automation/staging` / `us-east-1` / `false` | Namespace in the store, S3 region, anonymous S3. S3 credentials come from the AWS default provider chain. |
 | `AUTOMATION_STAGING_EXPIRY_HOURS` (`staging.expiryHours`) | `72` | With `redis`, every output goes by itself this long after it was written, a net under the service's own clean-up. It must be longer than `retention.stagingHours`, or the service does not start. With `seaweed` set a lifecycle rule on the bucket; `local` has no expiry. |
 | `AUTOMATION_STAGING_MAX_OUTPUT_BYTES` (`staging.maxOutputBytes`) | `16777216` | The largest output a step may stage, in every kind of store. A larger one fails its step, naming the step and the size, and nothing is written; so does a write the store refuses, as when it is full. The rows that a decision was made from are only not kept then, and the step goes on. It is also the size of the largest [golden case](#a-run-as-a-golden-case). |
-| `AUTOMATION_ENGINE_URL` / `_CA` / `_CLIENT_ID` (`engine.*`) | unset / unset / `process-engine` | The process engine's REST base, its CA (PEM path) and the IdP client it is called as; `engine.timeout` `5s`. Unset leaves out the check of the deployed definitions. This is the engine outside; the next rows are the one inside the service. |
+| `AUTOMATION_ENGINE_URL` / `_CA` (`engine.*`) | unset / unset | The process engine's REST base and its CA (PEM path); `engine.timeout` `5s`. Unset leaves out the check of the deployed definitions. This is the engine outside; the next rows are the one inside the service. |
 | `HOSTNAME` (`engine.replica`) | the host's name | The name that owns the locks of the workflow jobs this process runs. Unique among live processes; a process that starts under the name of a dead one takes over its jobs at once. |
 | `AUTOMATION_ENGINE_THREADS` (`engine.threads`) | `10` | Workflow steps in flight at most (1 to 256). |
 | `engine.deadlineThreads` / `deadlineEveryMs` | `2` / `500` | Threads beside the step threads that seal a run at its deadline (0 to 16), and how often each looks. With `0` a run whose deadline passes while every step thread is in a call is sealed late. |
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
+| `AUTOMATION_ENGINE_MAX_ROUNDS` (`engine.maxRounds`) | `1000` | The most rounds that a [loop](#a-loop-over-a-set) may bring its run to when it begins (1 to 10,000). One that would bring it to more fails before its first round. With a loop inside a loop a run can have more. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
 | `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
-| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
+| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide`, or the sets that one expression reads, may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `AUTOMATION_LLM_GATEWAY_URL` (`llm.gatewayUrl`) | unset | The LLM gateway that [recipes ask](#what-an-llm-is-asked). Unset: a workflow or a recipe that asks an LLM is refused. With it the next two are required, or the service does not start. |
 | `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |
 | `AUTOMATION_LLM_COMPLETIONS_PATH` (`llm.completionsPath`) | `/v1/chat/completions` | The path of the gateway's chat completions. |
@@ -1461,7 +1526,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours; for a workflow's run [see there](#how-long-staged-rows-are-kept). `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
-| `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
+| `budgets.syncDefault` / `batchDefault` / `displayRows` | `60s` / `30m` / `200` | Default sync wait, default run budget, page size cap. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
 | `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |
 | `AUTOMATION_RAW_ENABLED` (`raw.enabled`) | `true` | `false` takes `POST /automation/raw/procedure` away: `404`. |

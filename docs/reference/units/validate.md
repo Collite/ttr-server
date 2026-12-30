@@ -26,7 +26,8 @@ plus the list of security rules it applied (`SecurityRuleApplied`), which the ex
 | gRPC | 7286 (`VALIDATE_SERVER_GRPC_PORT`) | `org.tatrman.validate.v1.ValidateService` (`Validate`), see [gRPC services](../apis.md#grpc-services) |
 
 `org.tatrman.security.v1` is a data contract only (the policy engine's request, predicate and column-rule messages);
-policies are evaluated in process. Validate reads metadata's model version on every call: a plan compiled against
+policies are evaluated in process. Validate reads metadata's model version on every call, and where a rule on tables is
+loaded the model's names too (metadata sends them again only when the model has changed): a plan compiled against
 another version gets `model_version_mismatch_minor`, one with no version `model_version_missing`, and an unreachable
 metadata fails the call with gRPC `UNAVAILABLE`. Image `ghcr.io/collite/validate`; Helm value key `validate`.
 
@@ -41,6 +42,38 @@ who the caller is.
 `subject-attribute`, a `match` (`namespace`, `exact` or `all`), a `predicate` whose values come from literals or caller
 attributes (`roles`, `tenant_id`, `user_id`), and optional `column-rules`. To replace the set without a rebuild, mount a
 HOCON file and point `VALIDATE_POLICIES_FILE` at it; its `validate.policies` replaces the built-in set.
+
+### The names in a rule
+
+`translate` writes the model's own name of a table into a plan. `validate` compares its rules with that name, and refuses
+a relation that it cannot place in the model when a rule is loaded. The plan it answers with has the names it compared.
+
+- **Letter case does not count,** neither in a rule's schema, table and column nor in a plan.
+- **`exact` names schema code, schema and table** (`db.sales.orders`). A rule cannot name a package: it covers the
+  table of that name in every one.
+- **A relation the model gives no schema** (an entity without a binding) is covered by `all`, and by `exact` with the
+  schema left empty (`db..note`). For a caller under a rule that names a schema it is refused with `relation_undecided`,
+  because nobody can say yet whether it will be in that schema. An exempt role uses it.
+- **A name that the model has in two schemas:** a caller under a rule that covers one of the two relations is refused the
+  other with `relation_undecided`, because the relation's schema is decided later. An exempt role uses both. This holds
+  also for a table that has the name of a relation without a schema. Not covered is a table that only the database has,
+  unless an `exact` rule names it.
+- **A view is a relation of its own.** A rule on a table does not cover the views over it: the author of a rule that
+  closes a table names its views too.
+- **A rule on an entity does not cover its table.** A rule that closes the data names the table.
+- **At each new model the log names a rule that fits no relation of it,** and a rule that covers a name which a relation
+  in another schema has too.
+
+After a change of the model a plan can be refused with `unknown_table` until `translate` has read the new model, ten
+minutes at most by default.
+
+| Code | Meaning |
+|---|---|
+| `unknown_table` | a rule on tables is loaded, and the name is not that of exactly one relation of the model. Without such a rule it is a warning, and the plan goes on |
+| `relation_undecided` | the caller is under a rule that may cover the relation or not: the model gives it no schema, or has its name in another schema too. It is no missing right on the relation |
+
+Where a rule on tables is loaded and metadata does not give the model, the call fails with gRPC `UNAVAILABLE`, as it does
+without the model's version. That says nothing about the caller's rights.
 
 ### Procedures
 
@@ -89,7 +122,7 @@ What a rule does not reach:
 | `GRPC_REFLECTION_ENABLED` | `false` | gRPC server reflection |
 | `METADATA_HOST` or `METADATA_SERVER` | `metadata` | metadata host |
 | `METADATA_GRPC_PORT` or `METADATA_SERVER_GRPC_PORT` | `7261` | metadata gRPC port |
-| `METADATA_GRPC_DEADLINE_SECONDS` | `30` | deadline of the model-version read |
+| `METADATA_GRPC_DEADLINE_SECONDS` | `30` | deadline of each read of the model and its version |
 | `METADATA_POLL_INTERVAL_SECONDS` | `60` | model-version poll |
 | `VALIDATE_POLICIES_FILE` | empty | a mounted HOCON file whose `validate.policies` replaces the built-in set |
 | `VALIDATE_ROLE_SOURCE` | `bearer` | `bearer` (roles from the token only) or `whois` (expanded through identity) |
