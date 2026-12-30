@@ -435,12 +435,8 @@ class Decisions(
         /** The next evaluation would come to the same, so nothing is tried again. */
         fun tooMuch(e: TooMuchHeld) =
             own(
-                "the recipe ${ask.name} reads more than one decision may hold in memory: " +
-                    "${e.bytes.megabytes()} MB when it was stopped, and ${e.most.megabytes()} MB is the most",
+                "the recipe ${ask.name} reads more than one decision may hold in memory: ${e.megabytes()}",
             )
-
-        /** Rounded up, so that what is over the most is seldom told as the same number. */
-        private fun Long.megabytes() = (this + 999_999) / 1_000_000
 
         fun late() = own("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
 

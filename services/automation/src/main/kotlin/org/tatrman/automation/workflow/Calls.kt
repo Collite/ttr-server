@@ -10,6 +10,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.RunIdentity
@@ -36,6 +37,9 @@ class ServicePerformers(
     /** Null where nothing can decide, as in a spec without one. */
     private val decide: DecideStep? = null,
     private val procedures: ProcedureCall? = null,
+    override val maxRounds: Int = WorkflowConfig.MAX_ROUNDS,
+    /** What the sets that one expression reads may hold in the heap. */
+    private val maxHeldBytes: Long = Long.MAX_VALUE,
 ) : Performers by ValuePerformers {
     override val sets: StagingStore get() = queries.staging
 
@@ -60,16 +64,20 @@ class ServicePerformers(
                 WorkflowStep.DECIDE ->
                     decide?.let { d -> Performer { place, step, call -> d.perform(bundle, place, step, call) } }
                         ?: ValuePerformers.of(kind)
-                else -> ValuePerformers.of(kind)
+                else -> ValuePerformers.of(kind, maxRounds, maxHeldBytes)
             }
+
+        override val maxRounds: Int get() = this@ServicePerformers.maxRounds
 
         override fun counts(kind: String) = kind == WorkflowStep.CALL
 
         override fun evaluates(
             run: UUID,
+            piece: LoadedPiece,
             step: WorkflowStep,
         ): Evaluated? {
-            val recipe = step.recipe?.takeIf { step.kind == WorkflowStep.DECIDE } ?: return null
+            val recipe = step.recipe?.takeIf { step.kind == WorkflowStep.DECIDE }
+            if (recipe == null && ValuePerformers.sets(step).isEmpty()) return null
             val reader =
                 try {
                     RunScopes.read(EngineInternals.connection(), run, bundle).let {
@@ -79,6 +87,11 @@ class ServicePerformers(
                     // It reads nothing: its step fails by the same words.
                     return null
                 }
+            if (recipe == null) {
+                // How large the sets are is known by the steps that answer them, and by whose rows those read.
+                val text = listOf(piece.name, piece.manifest.fingerprints.text, bundle.modelFp)
+                return Evaluated("", text, keyed = false, reader, checkNotNull(step.name))
+            }
             return Evaluated(
                 recipe.name,
                 listOf(recipe.fingerprint, bundle.modelFp),

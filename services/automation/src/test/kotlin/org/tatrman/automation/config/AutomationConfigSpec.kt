@@ -113,6 +113,7 @@ class AutomationConfigSpec :
             load(required + replica).workflow shouldBe WorkflowConfig("pod-1")
             load(required).calls shouldBe CallsConfig()
             load(required + "\nautomation.calls.defaultRetry = 5").calls.defaultRetry shouldBe 5
+            load(required + "\nautomation.engine.maxRounds = \"7\"").workflow.maxRounds shouldBe 7
             load(required + "\nautomation.decide.smallBytes = 0").workflow.smallBytes shouldBe 0
             load(required + "\nautomation.decide.maxHeldShare = 50").workflow.maxHeldBytes(1_000) shouldBe 500
             load(required + "\nautomation.engine.replica = \"\"").workflow.replica.isNotBlank() shouldBe true
@@ -123,6 +124,8 @@ class AutomationConfigSpec :
                 "engine.lockRenewSeconds = 30" to "automation.engine.lockRenewSeconds must be positive and below",
                 "engine.acquireWaitMs = 5001" to "automation.engine.acquireWaitMs must be positive and at most",
                 "engine.longestStepSeconds = 0" to "automation.engine.longestStepSeconds must be positive",
+                "engine.maxRounds = 0" to "automation.engine.maxRounds must be in 1..10000",
+                "engine.maxRounds = 10001" to "automation.engine.maxRounds must be in 1..10000",
                 "calls.defaultRetry = 0" to "automation.calls.defaultRetry must be positive",
                 "decide.smallBytes = -1" to "automation.decide.smallBytes must not be negative",
                 "decide.maxHeldShare = 0" to "automation.decide.maxHeldShare is a percentage from 1 to 100",

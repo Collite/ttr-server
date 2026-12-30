@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -148,7 +149,7 @@ class RunCases(
                     request(c, run),
                     row.getObject(8, OffsetDateTime::class.java).toInstant(),
                     answers(c, run),
-                    JsonObject(RESULT.filter { it in result }.associateWith(result::getValue)),
+                    JsonObject(RESULT.filter { it in result }.associateWith(result::getValue) + rounds(result)),
                     row.getBoolean(7),
                 )
             }.singleOrNull()
@@ -349,6 +350,10 @@ class RunCases(
 
         /** Of the run's result, what a case expects: the end and what was returned, the decisions and the effects. */
         private val RESULT = listOf("status", "returned", "decisions", "refused", "effects", "failure")
+
+        /** Only of a run that had some: the case of a workflow without a loop says nothing of rounds. */
+        private fun rounds(result: JsonObject): Map<String, JsonElement> =
+            result.filter { (name, value) -> name == "rounds" && value is JsonArray && value.isNotEmpty() }
 
         /** What was asked in the request that the protocol [recorded] of a dry run. */
         fun asked(recorded: JsonObject): JsonObject =

@@ -206,7 +206,6 @@ class AdmissionSpec :
                     "workflow_unknown",
                     plain.copy(more = """, "deployment": "pick_payment""""),
                 ),
-                Refused("a loop", 501, "workflow_not_supported", plain.copy(workflow = "release_order", key = ORDER)),
                 Refused(
                     "on behalf of a user, and none",
                     422,
@@ -808,7 +807,7 @@ class AdmissionSpec :
             }
         }
 
-        "a loop is refused whatever the performers say, also in a called workflow" {
+        "a loop that cannot be carried out refuses by its path, also in a called workflow" {
             dir.manifest("ask_first") {
                 it
                     .replace(
@@ -817,11 +816,13 @@ class AdmissionSpec :
                     ).replace(dir.processKey("answer_only"), dir.processKey("release_order"))
                     .replace(dir.text("answer_only"), dir.text("release_order"))
             }
-            served { r ->
+            served(lacking { it.kind == "for_each" }) { r ->
                 val caller = ask(plain.copy(workflow = "ask_first", key = TEXTS, more = """, "deployment": "ask_a""""))
-                caller.code() shouldBe "workflow_not_supported"
+                caller.status.value to caller.code() shouldBe (501 to "workflow_not_supported")
                 caller.detail().text("step") shouldBe "answer/per_block"
                 r.nothingStarted()
+                val own = ask(plain.copy(workflow = "release_order", key = ORDER))
+                own.detail().text("step") shouldBe "per_block"
             }
         }
 
@@ -847,7 +848,7 @@ class AdmissionSpec :
             }
         }
 
-        "a step that reads a set as a whole is refused before the run, and one that reads one value of it is not" {
+        "a step that hands on a set as a whole is refused before the run, and one that reads one value of it is not" {
             val reads =
                 object : Performers by ValuePerformers {
                     override fun within(bundle: Bundle) = this
@@ -862,7 +863,7 @@ class AdmissionSpec :
                 whole.status.value to whole.code() shouldBe (501 to "workflow_not_supported")
                 whole.detail().text("step") shouldBe "b_"
                 whole.detail().text("lacks") shouldBe
-                    "it reads the set a_ as a whole, and a step can only read one value of a set yet"
+                    "it hands on the set a_ as a whole, and none can be yet"
                 r.nothingStarted()
                 ask(blocked).status.value shouldBe 202
             }

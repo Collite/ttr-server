@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+// What an expression can say of a set as a whole, in a value and in a branch.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow count_lines {
+    request: order_asked
+    result:  lines_counted
+
+    lines  := call read_missing_lines(order_number: request.order)
+    block  := call read_order_block(block_id: request.order)
+    let number   := count(lines)
+    let largest  := max(lines.short_quantity)
+    let total    := sum(lines.short_quantity)
+    let all_big  := every(lines, short_quantity > 1)
+    let asks     := exists(block, remark = "hold")
+    let of_order := exists(lines, block_id = request.order)
+    let both     := count(lines) + count(block)
+    if exists(lines, short_quantity > 100) { fail "far too many are missing" }
+    return {
+        how_many: number, largest: largest, total: total, all_big: all_big, asks: asks, of_order: of_order, both: both
+    }
+}

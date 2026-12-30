@@ -322,7 +322,7 @@ the replica that sent last ends the step, and the protocol has what the other on
 
 A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
 deadline, and the first end wins. The result says `done`, `partial` or `failed`. `partial` is a run that came to
-its end and has [candidates without a route](#decisions). A failed run names the `step`, the `kind` (`step`, `fail`, `deadline`,
+its end and has [candidates without a route](#decisions) or [rounds of a loop that failed](#a-loop-over-a-set). A failed run names the `step`, the `kind` (`step`, `fail`, `deadline`,
 `cancelled`, `paused`, `refused_candidate` or `no_candidate`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
 with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
 in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise; when several sends
@@ -533,8 +533,12 @@ does not have and a value of a step that did not run are null.
 - **One value of a set.** A step may read one column of a set of rows as a single value, `block.block_type` for one. No row gives
   null, and one row gives its value. **More than one row fails the step that reads it**: the message names the value, the step that
   answered the set and the number of rows. The rows are read from the staging store at that moment. When they are no longer kept
-  (`retention.stagingHours`), or what is stored is broken, the step fails at once. When the store does not answer, the step is tried again until the run's deadline. A set as a whole cannot be read by a step yet, and a workflow that
-  does so is not admitted.
+  (`retention.stagingHours`), or what is stored is broken, the step fails at once. When the store does not answer, the step is tried again until the run's deadline.
+- **A whole set.** A `let`, an `if` and a `switch` may read a set as a table, for one `count(*) FROM lines`. The table has the columns and
+  types that the operation declares, also when the set has no row. The rows are read from the staging store like one value. All the sets
+  of one expression may hold in memory what [one decision](#large-decisions) may, and a larger one fails the step; a large one waits for the
+  place of a large decision. The protocol has the set's reference and its number of rows, and none of the rows. To hand a set on as a
+  whole, to a `do`, a `call` or a `decide`, is not possible yet, and a workflow that does so is not admitted.
 - **`let`, `if`, `switch`.** The expression is the SQL the compiler wrote, evaluated in a DuckDB database of its own, in memory,
   that reaches no file. An `if` without a true answer takes its `else`. A `switch` takes the first case with the same value, else its
   `else`; null is equal to no case.
@@ -563,8 +567,7 @@ The branch a step took is kept with its answer, so a step that is entered again 
 
 ### A workflow that runs another
 
-A `do` runs another workflow of the same bundle as a part of the run, and that one may run others in turn. A `do` inside a loop is
-not carried out yet, as no loop is.
+A `do` runs another workflow of the same bundle as a part of the run, and that one may run others in turn.
 
 - **The path.** A step of the called workflow stands under the step that runs it: `answer/message` is the step `message` of the
   workflow that the step `answer` runs. Results, failures, the protocol, `why` and `automation.effects` all name it so. In the address of
@@ -579,6 +582,28 @@ not carried out yet, as no loop is.
 - **The deadline, the cancel and the pause** are the run's, and hold inside as they do outside.
 - **In the protocol** the `do` has an entry when it ends, with the `inputs` it gave. `unread` has the ones that could not be read, each
   with the reason, and `failedAt` the path of what failed inside.
+
+### A loop over a set
+
+A `for each` carries out its steps once for each row of a set, one round after the other, in the order of the rows.
+
+- **The path.** `per_block[2]/release` is the step `release` in the third round of the loop `per_block`: rounds are counted from 0. A loop
+  without a name has the one the compiler gives it, `for_each_1`. In the address of `why`, `[` and `]` are written `%5B` and `%5D`. A write
+  has a key of its own in each round, and a round that is entered again sends nothing that was sent.
+- **The item** is the round's row. A step names a column of it, `block.block_id`, also in a loop inside the loop. It is read from the staging
+  store when the step reads it, so an item that cannot be read fails that step.
+- **What a round came to.** A step that fails, a `fail` and a failed `do` end their round, and the next one begins. In `rounds` of the
+  result each has its loop as `step`, its number as `round`, its `item` and its `outcome`: `done`, `failed`, or `partial` when a candidate in it was
+  refused or a round of a loop inside it failed. A failed one also has `failedAt`, the path of what failed. `effects`, `decisions` and `refused` have the entries of all
+  rounds.
+- **What the loop came to.** When some rounds failed, the run goes on and ends `partial`. **When every round failed, the loop fails, and the
+  run ends there:** `failure` names the loop, how many rounds it had, and what failed in the first one. A set without rows gives no
+  round, and the loop succeeds.
+- **What the caller sees of an item.** Only the columns that the steps of the loop name; `{}` when they name none, or when the item could not be
+  read. The whole row is in the protocol, in the entry of the round.
+- **How many rounds.** A run may have `engine.maxRounds` rounds in all its loops together, those in loops and in called workflows
+  included. A loop that would go beyond it fails before its first round, and the message has the numbers.
+- **The deadline, the cancel and the pause** end the run also from within a round. In its result the round that was under way is `failed`.
 
 ### Calls
 
@@ -833,7 +858,7 @@ A decision holds all its rows in memory, so each replica makes one large decisio
   time goes on. The waiting ones get the place in the order in which they first asked. A cancel ends such a run at its next offer, about
   seven seconds later. With several replicas, a free one takes a decision that a busy one gave back only after 5 to 20 seconds, because
   the busy one often takes it again first and gives it back once more.
-- **What else takes the place.** A question "[why not](#why-not)" and a [golden case](#a-run-as-a-golden-case), when they load more than 1 MiB of
+- **What else takes the place.** A step whose expression reads [a whole set](#values-between-steps), by the same rule as a decision. A question "[why not](#why-not)" and a [golden case](#a-run-as-a-golden-case), when they load more than 1 MiB of
   kept rows. They get it only when it is free and nobody waits for it; otherwise they are answered `503 why_busy`.
 - **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come.
   A number or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more.
@@ -1054,7 +1079,7 @@ caller of their client.
 
 ### Why not
 
-`GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as is a `/` in the path) answers for a candidate that a `decide` decided about,
+`GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as are a `/`, a `[` and a `]` in the path) answers for a candidate that a `decide` decided about,
 in a workflow or by itself. With a key that is the one candidate it was asked for; without one it is any that it found:
 
 ```json
@@ -1114,7 +1139,7 @@ check the same piece again without a database:
   A step that only computes has none. A row has its values by the names of the columns, each written as in the protocol.
   Rows that were read after a write was skipped have `"afterSkippedWrite": true` beside them: with the write done they might have been others.
 - **`asOf`** is when the run started. Its decisions took this as the time, and a check of the case has to do so too.
-- **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects.
+- **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects, and the `rounds` when it had some.
 - **A case holds what the piece decides.** So a run that failed has one only when the piece itself said so: by a `fail` of its text, because
   its candidates were refused, or because there was none. Every other failed run has none: one that was cancelled, ran out of its time or
   was ended by the pause, and one in which a step failed, be it by a database, the staging store, a lack of memory or an expression that
@@ -1164,7 +1189,7 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
 | `admission` | who was let in, by which grant, and to which settings |
 | `cancel` | who asked for the cancel of the running run, and when |
 | `pins` | what the run is performed from |
-| `step` | each step's end; for a `let`, an `if`, a `switch`, a `do`, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
+| `step` | each step's end, and that of each round of a loop with its item; for a `let`, an `if`, a `switch`, a `do`, a loop, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
 | `result` | the result, as the client reads it |
 | `addendum` | what came after the end: a `late_answer`, a cancel |
 
@@ -1409,9 +1434,10 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.deadlineThreads` / `deadlineEveryMs` | `2` / `500` | Threads beside the step threads that seal a run at its deadline (0 to 16), and how often each looks. With `0` a run whose deadline passes while every step thread is in a call is sealed late. |
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
+| `AUTOMATION_ENGINE_MAX_ROUNDS` (`engine.maxRounds`) | `1000` | How many rounds one run may have in all its [loops](#a-loop-over-a-set) together (1 to 10,000). A loop that would have more fails before its first round. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
 | `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
-| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
+| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide`, or the sets that one expression reads, may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `AUTOMATION_LLM_GATEWAY_URL` (`llm.gatewayUrl`) | unset | The LLM gateway that [recipes ask](#what-an-llm-is-asked). Unset: a workflow or a recipe that asks an LLM is refused. With it the next two are required, or the service does not start. |
 | `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |
 | `AUTOMATION_LLM_COMPLETIONS_PATH` (`llm.completionsPath`) | `/v1/chat/completions` | The path of the gateway's chat completions. |

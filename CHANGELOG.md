@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each
+  row, one round after the other. The result has every round in `rounds`, which was always empty until now. A run with some failed
+  rounds ends `partial`, and one whose loop failed in every round ends `failed`. A `let`, an `if` and a `switch` read a set as a table.
+  Before, a workflow with either was not admitted. New setting: `engine.maxRounds` (`AUTOMATION_ENGINE_MAX_ROUNDS`, 1,000), the most
+  rounds of one run. More in the reference: [A loop over a set](docs/reference/units/automation.md#a-loop-over-a-set).
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every

@@ -61,6 +61,54 @@ class PlaceSpec :
             }
         }
 
+        "a step in a round stands under the loop with the round's number, and one outside it where the loop stands" {
+            val round = place("release_order", "per_block[2]/released")
+            round.piece.name shouldBe "release_order"
+            round.round!!.number shouldBe 2
+            round.at("per_block/released") shouldBe "per_block[2]/released"
+            round.at("blocks") shouldBe "blocks"
+            round.roundOf("block") shouldBe round.round
+            round.roundOf("line") shouldBe null
+            // A workflow that a round runs has steps of its own, and nothing of the round.
+            val called = place("release_order", "per_block[2]/released/release")
+            called.at("release") shouldBe "per_block[2]/released/release"
+            called.round shouldBe null
+            called.roundOf("block") shouldBe null
+        }
+
+        "in a loop inside a loop each item is the one of its own round" {
+            val inner = place("lines_of_each", "for_each_1[3]/per_line[0]/said")
+            inner.at("for_each_1/per_line/said") shouldBe "for_each_1[3]/per_line[0]/said"
+            inner.at("for_each_1/lines") shouldBe "for_each_1[3]/lines"
+            inner.at("blocks") shouldBe "blocks"
+            inner.roundOf("line")!!.number shouldBe 0
+            inner.roundOf("block")!!.number shouldBe 3
+        }
+
+        "the path of a round is a loop's name and a number, and the rounds around a path are the outermost first" {
+            RoundPath.of("per_block") shouldBe null
+            RoundPath.of("a[1]/per_line[12]")!!.let { it.loop to it.number } shouldBe ("a[1]/per_line" to 12)
+            RoundPath.around("a/b") shouldBe emptyList()
+            RoundPath.around("a[1]/x/b[2]/c") shouldBe listOf("a[1]", "a[1]/x/b[2]")
+            RoundPath.around("a[1]/x/b[2]") shouldBe listOf("a[1]")
+        }
+
+        "the columns of a row that a loop names are those of its steps, also of a loop inside it and of a branch" {
+            fun named(
+                workflow: String,
+                loop: String,
+            ) = Loops.named(
+                bundle.pieces
+                    .getValue(workflow)
+                    .steps
+                    .first { it.name == loop },
+            )
+            named("release_order", "per_block") shouldBe setOf("block_id")
+            named("lines_of_each", "for_each_1") shouldBe setOf("block_id", "block_type")
+            named("release_each", "per_block") shouldBe setOf("block_id", "block_type")
+            named("nothing_each", "per_block") shouldBe emptySet()
+        }
+
         fun staged(
             type: String,
             vararg values: Any?,
@@ -202,6 +250,7 @@ class PlaceSpec :
 
             val gone = "the set block cannot be read: the rows of the step a/block are no longer kept"
             shouldThrow<ValueException> { whole(three, released = true) }.message shouldBe gone
+
             fun kept(get: () -> ByteArray) =
                 object : StagingStore by three.first {
                     override fun get(path: String) = get()
@@ -237,7 +286,7 @@ class PlaceSpec :
             ValuePerformers.lacks(piece, step) shouldBe null
             val whole = step.copy(input = step.input!!.mapValues { it.value.copy(ref = "block", set = true) })
             ValuePerformers.lacks(piece, whole) shouldBe
-                "it reads the set block as a whole, and a step can only read one value of a set yet"
+                "it hands on the set block as a whole, and none can be yet"
         }
     })
 

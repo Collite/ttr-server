@@ -15,7 +15,12 @@ data class Evaluated(
     val fingerprints: List<String>,
     val keyed: Boolean,
     val reader: Reader,
+    /** The step whose expression reads whole sets, when that is what is evaluated; there is no recipe then. */
+    val step: String? = null,
 ) {
+    /** For the log. */
+    internal val words: String get() = step?.let { "the expression of the step $it" } ?: "the recipe $recipe"
+
     /** Whose rows are read, and of which world. */
     data class Reader(
         val world: String,
@@ -110,7 +115,7 @@ internal class LargePlace(
                     free ->
                         Asked(Turn(what, holds = true)).also {
                             holder =
-                                "the large one of the recipe ${what.recipe} in the run $run"
+                                "the large one of ${what.words} in the run $run"
                         }
                     else -> Asked(null, waiting.put(job, now()) == null, waiting.size, holder)
                 }.also {
@@ -129,15 +134,15 @@ internal class LargePlace(
         }
         if (asked.first) {
             log.info(
-                "the decision of the recipe {} in the run {} waits for {}; {} wait(s)",
-                what.recipe,
+                "{} in the run {} waits for {}; {} wait(s)",
+                if (what.step == null) "the decision of ${what.words}" else what.words,
                 run,
                 asked.holder ?: "those before it",
                 asked.waiting,
             )
         }
         synchronized(this) { leaving += job }
-        throw PlaceTaken("the recipe ${what.recipe} waits for the place of a large evaluation")
+        throw PlaceTaken("${what.words} waits for the place of a large evaluation")
     }
 
     /**
