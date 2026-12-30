@@ -5,9 +5,11 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBranch
@@ -171,6 +173,20 @@ class PlaceSpec :
             set: Pair<StagingStore, JsonObject?>,
             released: Boolean = false,
         ) = StagedSets.one(set.first, set.second, block, "said.block", "a/block") { released }
+
+        "a record that has a column ref, or one of each name that a set's reference has, is none" {
+            StagedSets.isReference(StagedSets.reference("runs/a.arrow", 0, ByteArray(0))) shouldBe true
+            for (record in listOf(
+                """{"kind": "hold"}""",
+                """{"ref": "A-17"}""",
+                """{"ref": null, "bytes": null}""",
+                """{"ref": "A-17", "rows": "1", "bytes": "12", "sha256": "x"}""",
+            )) {
+                withClue(record) {
+                    StagedSets.isReference(Json.parseToJsonElement(record).jsonObject) shouldBe false
+                }
+            }
+        }
 
         "the one value of a set comes as its type is written in JSON" {
             for ((type, value, json) in listOf(

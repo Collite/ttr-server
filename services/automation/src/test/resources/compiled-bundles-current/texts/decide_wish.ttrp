@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// By a recipe whose LLM call fills templates.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow decide_wish {
+    request: block_asked
+    result:  block_decided
+
+    verdict := decide wish_block(block_id: request.block)
+    return { route: verdict.route, because: verdict.because }
+}

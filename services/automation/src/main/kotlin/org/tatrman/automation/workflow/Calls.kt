@@ -30,7 +30,7 @@ data class CallDefaults(
     val timeout: Duration = Duration.ofSeconds(120),
 )
 
-/** What the service carries out: values, calls whose operation is a query, and decisions. */
+/** What the service carries out: values, calls of a query, of a procedure and of an LLM, and decisions. */
 class ServicePerformers(
     private val queries: QueryCall,
     private val defaults: CallDefaults,
@@ -40,7 +40,11 @@ class ServicePerformers(
     override val maxRounds: Int = WorkflowConfig.MAX_ROUNDS,
     /** What the sets that one expression reads may hold in the heap. */
     private val maxHeldBytes: Long = Long.MAX_VALUE,
+    /** Null where no LLM gateway is set up. */
+    typist: Typist? = null,
 ) : Performers by ValuePerformers {
+    private val llm = typist?.let { LlmStep(it, queries.staging) }
+
     override val sets: StagingStore get() = queries.staging
 
     override fun within(bundle: Bundle): Performers = InBundle(bundle)
@@ -118,11 +122,16 @@ class ServicePerformers(
                 kind == PROCEDURE && procedures != null ->
                     procedures.lacks(bundle, checkNotNull(operation), piece, step)
                         ?: ValuePerformers.unreadable(piece, step)
+                kind == LLM && llm == null ->
+                    "the operation ${step.operation} asks an LLM, and no LLM gateway is set up"
+                kind == LLM ->
+                    LlmStep.lacks(bundle, checkNotNull(operation), piece, step)
+                        ?: ValuePerformers.unreadable(piece, step)
                 kind == "http" -> "the operation ${step.operation} calls a web service, and none can be called yet"
                 kind == "golem" -> "the operation ${step.operation} asks an agent, and none can be asked yet"
                 kind != QUERY -> "a call of the operation ${step.operation} (${kind ?: "unknown"}) cannot be made yet"
                 step.writes != false -> "a query that writes cannot be made"
-                step.approval == "required" -> "nobody can be asked for an approval yet"
+                step.needsApproval -> "a query is not approved by anybody"
                 else -> language(checkNotNull(operation)) ?: ValuePerformers.unreadable(piece, step)
             }
         }
@@ -153,6 +162,9 @@ class ServicePerformers(
             if (operation.operationKind == PROCEDURE) {
                 return checkNotNull(procedures).perform(bundle, operation, place, step, call, sends, limit)
             }
+            if (operation.operationKind == LLM) {
+                return checkNotNull(llm).perform(bundle, operation, place, step, call, limit)
+            }
             var inputs: Map<String, JsonElement> = emptyMap()
             val answer =
                 try {
@@ -176,6 +188,7 @@ class ServicePerformers(
     private companion object {
         const val QUERY = "query"
         const val PROCEDURE = "procedure"
+        const val LLM = "llm"
         const val NO_SINK = "nothing says where its verdicts go"
     }
 }
@@ -209,6 +222,7 @@ internal fun StepAnswer.saying(
         is StepAnswer.Failed -> copy(evaluation = all)
         is StepAnswer.Wrote -> copy(evaluation = all)
         is StepAnswer.NotSent -> copy(evaluation = all)
+        is StepAnswer.NeedsApproval -> copy(evaluation = all)
         is StepAnswer.Settled -> this
     }
 }

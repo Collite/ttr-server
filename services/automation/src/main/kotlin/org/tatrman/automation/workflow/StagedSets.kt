@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.api.AutomationException
@@ -76,6 +77,10 @@ internal object StagedSets {
             put("bytes", bytes.size)
             put("sha256", sum(bytes))
         }
+
+    /** Whether [output] is a [reference], and not a record with a column of that name: a record has texts and nulls alone. */
+    fun isReference(output: JsonObject): Boolean =
+        "ref" in output && (output["bytes"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull != null
 
     /**
      * What the store has at [reference]. An object that is not there is not coming back; a store that does not answer may still

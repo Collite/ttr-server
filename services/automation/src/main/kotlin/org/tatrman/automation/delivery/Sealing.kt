@@ -100,7 +100,7 @@ class Sealing(
             endOpenWrites(c, run, cause, if (state.late || kind == Cause.DEADLINE.kind) "deadline" else "no_answer")
             val rows = steps(c, run)
             var failure = failure(rows, kind, step, state, message)
-            var values = JsonObject(emptyMap())
+            var values: JsonObject? = null
             if (failure == null && read != null) {
                 try {
                     values = read.getOrThrow()
@@ -287,7 +287,8 @@ class Sealing(
         run: UUID,
         rows: List<StepRow>,
         failure: Failure?,
-        returned: JsonObject,
+        /** Null for a run that ended without a `return`: at a write that waits for a person. */
+        returned: JsonObject?,
     ): JsonObject {
         val effects =
             c.query(
@@ -349,7 +350,7 @@ class Sealing(
                     put("startedAt", instant(row.getObject(5, OffsetDateTime::class.java)))
                     put("sealedAt", instant(row.getObject(6, OffsetDateTime::class.java)))
                     // Nothing else has a `return`.
-                    if (failure == null && subject == "workflow") put("returned", returned)
+                    if (failure == null && subject == "workflow") returned?.let { put("returned", it) }
                     put("decisions", JsonArray(verdicts(c, run, Verdicts.DECISIONS)))
                     put("refused", JsonArray(refused))
                     put("effects", JsonArray(effects))

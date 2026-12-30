@@ -210,7 +210,10 @@ class CalledRows(
         if (written == 1) stepEntry(c, run, path, 1, outcome, JsonObject(said.entry + at))
     }
 
-    /** Whether a step of the called workflow has ended it, as a write does that has to wait for somebody. */
+    /**
+     * Whether a step of the called workflow, or of the round, has ended it, as a write does that has to wait for somebody.
+     * One in a loop inside has ended only its own round.
+     */
     private fun stopped(
         c: Connection,
         run: UUID,
@@ -219,8 +222,10 @@ class CalledRows(
         c
             .query(
                 "SELECT EXISTS (SELECT 1 FROM automation.effects " +
-                    "WHERE run_id = ? AND outcome = '$OUTCOME_END' AND starts_with(step_path, ?))",
+                    "WHERE run_id = ? AND outcome = '$OUTCOME_END' AND starts_with(step_path, ?) " +
+                    "AND strpos(substr(step_path, length(?) + 1), '[') = 0)",
                 run,
+                "$path/",
                 "$path/",
             ) { it.getBoolean(1) }
             .single()

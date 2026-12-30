@@ -115,6 +115,9 @@ data class WorkflowStep(
     /** Null when the manifest does not say it. */
     val writes: Boolean? get() = (write as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
 
+    /** Whether a person has to approve it before it is sent. */
+    val needsApproval: Boolean get() = approval == "required"
+
     /** How often it may be sent; null when the manifest does not say, or not as a number. */
     val sends: Int?
         get() = if (retry?.isString == true) 1.takeIf { retry.content == "none" } else retry?.intOrNull

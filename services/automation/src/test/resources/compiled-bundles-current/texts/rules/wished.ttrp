@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// Reads which template was chosen, never what it was filled with.
+def schema wished_row { wish: text, remark_type: closed_list.order_remark_types }
+
+rules wished(wishes: set of wished_row) {
+    n       := count(wishes)
+    cancels := exists(wishes, wish = "cancel")
+
+    switch cancels {
+        mode: first
+        case true : keep      because "the customer cancels"
+        else      : hand_over because "{n} wishes"
+    }
+}

@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "change_after",
+  "fingerprints": {
+    "text": "sha256:57ad8f027bc0685348a227d63d1773c1c6168e31a70a41efbdcff9a06212547a",
+    "values": "sha256:4c6bb4724078e7bc454c629b1f1fc11a432f773f63872388d85ff67c7259c726",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "llm_call",
+      "name": "order_change",
+      "fingerprint": "sha256:20887215268e7410d3e34b8a0c0974375ba47b21ec3f174095a0acf724c6c6d8"
+    },
+    {
+      "kind": "operation",
+      "name": "change_order",
+      "fingerprint": "sha256:0038e9bba2dae5076b7e6b2ba8e6ed8eb9f8bac9be5032ae80ff2ef7806137fe"
+    },
+    {
+      "kind": "operation",
+      "name": "type_order_change",
+      "fingerprint": "sha256:9df508bc2f8e10dc3d398585df2adc300f6ce35a397cde21d2e66b0a17c73f7f"
+    },
+    {
+      "kind": "recipe",
+      "name": "line_fits",
+      "fingerprint": "sha256:0b495e15778207b4c9a60630976f0259a45b8a8e61444f2ff6589b0d4ce1b200"
+    },
+    {
+      "kind": "template_list",
+      "name": "order_changes",
+      "fingerprint": "sha256:4b8f2bc89ffef93f39f3af801ad88298f6f04bee9b812dbd7e9c95b795883a26"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/change_after.bpmn",
+      "sha256": "sha256:2e5df5e1146cb12770f496b1aff5e8dda9e287b9405673a6d0e09a3ef018bcf4"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "type": "string"
+        },
+        "wanted": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_list_with_params",
+    "bpmn": {
+      "file": "bpmn/change_after.bpmn",
+      "sha256": "sha256:2e5df5e1146cb12770f496b1aff5e8dda9e287b9405673a6d0e09a3ef018bcf4",
+      "binding": 1,
+      "processKey": "wf_change_after_108bff03f04e"
+    },
+    "steps": [
+      {
+        "kind": "decide",
+        "name": "seen",
+        "path": "seen",
+        "recipe": {
+          "name": "line_fits",
+          "fingerprint": "sha256:0b495e15778207b4c9a60630976f0259a45b8a8e61444f2ff6589b0d4ce1b200"
+        },
+        "key": {},
+        "given": {},
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "line_id"
+            ],
+            "properties": {
+              "line_id": {
+                "type": "integer"
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "because": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "too_many": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": true
+        }
+      },
+      {
+        "kind": "call",
+        "name": "typed",
+        "path": "typed",
+        "operation": "type_order_change",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "remark": {
+            "ref": "request.note",
+            "set": false
+          },
+          "block": {
+            "ref": "request.block",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "change"
+            ],
+            "properties": {
+              "change": {
+                "type": "string"
+              }
+            }
+          },
+          "set": false
+        },
+        "timeout": {
+          "amount": 30,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "call",
+        "name": "changed",
+        "path": "changed",
+        "operation": "change_order",
+        "write": true,
+        "retryable": true,
+        "in": {
+          "block_id": {
+            "ref": "request.block",
+            "set": false
+          },
+          "change": {
+            "ref": "typed.change",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "result_code"
+            ],
+            "properties": {
+              "result_code": {
+                "type": "integer"
+              }
+            }
+          },
+          "set": false
+        },
+        "timeout": {
+          "amount": 20,
+          "unit": "seconds"
+        },
+        "approval": "required",
+        "taint": "templated",
+        "mode": "sync"
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "effect": "changed.effect",
+          "wanted": "typed.change"
+        }
+      }
+    ]
+  }
+}

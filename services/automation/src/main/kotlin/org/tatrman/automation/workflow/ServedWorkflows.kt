@@ -121,6 +121,7 @@ class ServedWorkflows(
             operation = step.operation,
             counted = bound.counts(step.kind),
             evaluates = bound.evaluates(run, piece, step),
+            awaitsApproval = write && step.needsApproval,
             name = step.name,
         ) { performer.perform(place(run, bundle, piece, it.path), step, it) }
     }

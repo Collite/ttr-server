@@ -671,7 +671,7 @@ class Decisions(
                 put("reads", JsonArray((island.parts + island.beside).mapNotNull { reads[it.name] }))
                 if (sets.isNotEmpty()) put(GIVEN, JsonArray(sets.values.toList()))
                 typing?.record()?.takeIf { it.isNotEmpty() }?.let { calls ->
-                    put("llmCalls", bounded(JsonSize.of(calls)) { calls })
+                    put(StepRecords.LLM_CALLS, bounded(JsonSize.of(calls)) { calls })
                 }
                 more.forEach { (name, value) -> put(name, value) }
                 cause?.let { put("cause", clean(it)) }
