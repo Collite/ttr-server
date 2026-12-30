@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "workflow",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -17,7 +17,7 @@
     {
       "kind": "recipe",
       "name": "release_stock_block",
-      "fingerprint": "sha256:250553acbd271a340e4f91d810737d55f91c6c4bb067f3be34a60339cae440ef"
+      "fingerprint": "sha256:c9888dde2a7d4fb9c4f4c146cfe1220af5eca9ed0fab37e93f7fde2c81bb06d7"
     }
   ],
   "files": [
@@ -66,7 +66,7 @@
         "path": "verdicts",
         "recipe": {
           "name": "release_stock_block",
-          "fingerprint": "sha256:250553acbd271a340e4f91d810737d55f91c6c4bb067f3be34a60339cae440ef"
+          "fingerprint": "sha256:c9888dde2a7d4fb9c4f4c146cfe1220af5eca9ed0fab37e93f7fde2c81bb06d7"
         },
         "key": {},
         "given": {},

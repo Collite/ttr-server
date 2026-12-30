@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "workflow",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -10,34 +10,34 @@
   "name": "release_blocked_order",
   "fingerprints": {
     "text": "sha256:acf9f6a507656ce30c84205a049638a6c605d97af1af27d2a2e4b784993c0380",
-    "values": "sha256:02a8d4ef9508d16e34998d4156406a3f8373ad740cff33299a0096967be8e213",
+    "values": "sha256:eeb277f91223ee663bd3f4d41e087b8b4ae9b7bafefa2be6012141ad44c269b3",
     "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
   },
   "uses": [
     {
       "kind": "operation",
       "name": "read_order_block",
-      "fingerprint": "sha256:18465c4a8e66734dd7c58bbb907c82e9f0ade90dfab56f6a2dfeada5c9445728"
+      "fingerprint": "sha256:c1a49630f12a8696add568bc0fdf75d3ee007d0db4100930cc76e26517752f5f"
     },
     {
       "kind": "operation",
       "name": "release_order_block",
-      "fingerprint": "sha256:d34ee4e3001df3c03481ffe6b0ae443aaa4952cfe35564a0413b7cfae66a64db"
+      "fingerprint": "sha256:411e6f342b49255d0ff9a19a8c6c4024e6547621963045bcee5c222e23ecb50e"
     },
     {
       "kind": "recipe",
       "name": "release_comment_block",
-      "fingerprint": "sha256:d494670fe4288c7c6fb4eef1db5e6208a4f7b038d2f3ba37d9bc97e871575706"
+      "fingerprint": "sha256:3b53d2b6237cbc4648751d9efbae677dd27d5bd116662cff5e229ffd7832e65e"
     },
     {
       "kind": "recipe",
       "name": "release_payment_block",
-      "fingerprint": "sha256:cc9a10dfaeac32c4bc401013b17e9f329a9f537bb171c1f68d494c6bd921a202"
+      "fingerprint": "sha256:706154c48706299da977f885771e43a097cacbae532ac397cc32ff7a3918904f"
     },
     {
       "kind": "recipe",
       "name": "release_stock_block",
-      "fingerprint": "sha256:250553acbd271a340e4f91d810737d55f91c6c4bb067f3be34a60339cae440ef"
+      "fingerprint": "sha256:c9888dde2a7d4fb9c4f4c146cfe1220af5eca9ed0fab37e93f7fde2c81bb06d7"
     },
     {
       "kind": "workflow",
@@ -157,7 +157,7 @@
                 "path": "comment",
                 "recipe": {
                   "name": "release_comment_block",
-                  "fingerprint": "sha256:d494670fe4288c7c6fb4eef1db5e6208a4f7b038d2f3ba37d9bc97e871575706"
+                  "fingerprint": "sha256:3b53d2b6237cbc4648751d9efbae677dd27d5bd116662cff5e229ffd7832e65e"
                 },
                 "key": {
                   "block_id": "request.block"
@@ -209,7 +209,7 @@
                 "path": "payment",
                 "recipe": {
                   "name": "release_payment_block",
-                  "fingerprint": "sha256:cc9a10dfaeac32c4bc401013b17e9f329a9f537bb171c1f68d494c6bd921a202"
+                  "fingerprint": "sha256:706154c48706299da977f885771e43a097cacbae532ac397cc32ff7a3918904f"
                 },
                 "key": {
                   "block_id": "request.block"
@@ -263,7 +263,7 @@
                 "path": "stock",
                 "recipe": {
                   "name": "release_stock_block",
-                  "fingerprint": "sha256:250553acbd271a340e4f91d810737d55f91c6c4bb067f3be34a60339cae440ef"
+                  "fingerprint": "sha256:c9888dde2a7d4fb9c4f4c146cfe1220af5eca9ed0fab37e93f7fde2c81bb06d7"
                 },
                 "key": {
                   "block_id": "request.block"

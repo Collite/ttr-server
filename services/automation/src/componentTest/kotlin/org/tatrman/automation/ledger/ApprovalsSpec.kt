@@ -276,7 +276,7 @@ class ApprovalsSpec :
             book.approved("recipe", recipe, "sha256:moved") shouldBe true
         }
 
-        "a toolchain-only text move is reported rebuild:[text], a text move under the same toolchain is not (D-185)" {
+        "a text of another compiler is refused with the two versions, one of the same compiler without them" {
             fun under(
                 toolchain: String,
                 text: String? = null,
@@ -306,14 +306,19 @@ class ApprovalsSpec :
                 .jsonObject
                 .getValue("differs")
                 .jsonArray shouldBe JsonArray(listOf(JsonPrimitive("text")))
-            bumped.detail!!
-                .jsonObject
-                .getValue("rebuild")
-                .jsonArray shouldBe JsonArray(listOf(JsonPrimitive("text")))
+            bumped.detail!!.jsonObject.getValue("toolchain") shouldBe
+                buildJsonObject {
+                    put("approved", "ttrp-0.22.3")
+                    put("current", "ttrp-0.22.4")
+                }
+            bumped.message shouldBe
+                "recipe fingerprint differs: compiled by ttrp-0.22.4, approved before as compiled by ttrp-0.22.3; " +
+                "look at what changed, then approve it"
 
             val edited = shouldThrow<AutomationException> { open(under("ttrp-0.22.3", text = "sha256:edited")) }
             edited.code shouldBe ErrorCode.RECIPE_STALE
-            edited.detail!!.jsonObject.containsKey("rebuild") shouldBe false
+            edited.message shouldBe "recipe fingerprint differs"
+            edited.detail!!.jsonObject.keys shouldBe setOf("differs", "approved", "current")
         }
 
         "the approvals view in automation_pg shows the row in the stdlib entity's shape" {

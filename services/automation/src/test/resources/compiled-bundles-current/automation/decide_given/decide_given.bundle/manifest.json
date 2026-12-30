@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "workflow",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.2",
+  "toolchain": "org.tatrman:ttrp:0.23.3",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -10,19 +10,19 @@
   "name": "decide_given",
   "fingerprints": {
     "text": "sha256:3656adfff4c988696080dc390071cd01d2d4862c60a9a5ed787452cfde657864",
-    "values": "sha256:3509f6ac4d49cabdd8b956389e67bdf1a90c472604c618cd429a5e203880892d",
+    "values": "sha256:5daaa0e89835cb6fc8cf20662e7ec0d2d6e97487b45f4ce4e068d13721ebc4d4",
     "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
   },
   "uses": [
     {
       "kind": "operation",
       "name": "read_missing_lines",
-      "fingerprint": "sha256:5e35270f9e659cd0de808137bd31b79dd5cea0305dee8d3844ab881f675164a2"
+      "fingerprint": "sha256:feacc4871a01d2cb079186ab53efd26cbda66cb918e53707ffd2be41141ad81e"
     },
     {
       "kind": "recipe",
       "name": "missing_given",
-      "fingerprint": "sha256:c933dc5c9fc056a65e7b9184d6d5103d30c94c4cc38fb6b36ee4c2b461230202"
+      "fingerprint": "sha256:2c79ce1e80e4f0cc18972ef1e882a1bdc94f40d876584df974573d3ecde83d91"
     }
   ],
   "files": [
@@ -107,7 +107,7 @@
         "path": "verdicts",
         "recipe": {
           "name": "missing_given",
-          "fingerprint": "sha256:c933dc5c9fc056a65e7b9184d6d5103d30c94c4cc38fb6b36ee4c2b461230202"
+          "fingerprint": "sha256:2c79ce1e80e4f0cc18972ef1e882a1bdc94f40d876584df974573d3ecde83d91"
         },
         "key": {},
         "given": {

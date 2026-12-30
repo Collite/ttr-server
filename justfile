@@ -173,12 +173,21 @@ test-kt module="":
     fi
 
 # The real-dependency (Testcontainers) component tier — separate from `test`, and
-# GATING: ci.yml's `component-test` job runs exactly this command on every PR.
+# GATING: ci.yml's `component-test` job asks for both parts below, on every PR; this recipe is the whole tier.
 # Needs a running Docker daemon (postgres:16-alpine, redis:7-alpine).
 test-component:
     # `--continue`: one module's failure must not hide the other eight. The tier's
     # first CI run stopped at translate and left the rest of the estate unknown.
     ./gradlew componentTest --continue
+
+# The same tier in the two parts that ci.yml runs side by side; the rule is in services/automation/build.gradle.kts.
+# Part 1: the specs of `automation`'s package `workflow` whose names begin A to P.
+test-component-workflow:
+    ./gradlew :services:automation:componentTest -PcomponentPart=workflow --continue
+
+# Part 2: every other component spec, of `automation` and of the other modules.
+test-component-rest:
+    ./gradlew componentTest -PcomponentPart=rest --continue
 
 # The document store's database cases, strictly: a missing image fails them instead of skipping them. They need a
 # local image of images/docwh-postgres (PostgreSQL with pgvector and Apache AGE); build it first:
