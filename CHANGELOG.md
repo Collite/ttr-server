@@ -16,6 +16,8 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`validate`, `automation`: an estate can say, on a rule for a schema, that none of its connections opens in that schema.** More in the
+  [reference](docs/reference/units/validate.md#a-schema-in-which-no-connection-opens).
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every

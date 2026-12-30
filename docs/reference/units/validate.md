@@ -58,6 +58,10 @@ a relation that it cannot place in the model when a rule is loaded. The plan it 
   other with `relation_undecided`, because the relation's schema is decided later. An exempt role uses both. This holds
   also for a table that has the name of a relation without a schema. Not covered is a table that only the database has,
   unless an `exact` rule names it.
+- **`only-by-name = true` in the `match` of a rule on a schema** is the estate's word that none of its connections opens in
+  that schema, by its `default-schema` or by the `search_path` of its login. Then the two cases above go on under this rule:
+  the relation without a schema, and the same name in another schema. The tables of the schema itself stay covered.
+  See [A schema in which no connection opens](#a-schema-in-which-no-connection-opens).
 - **A view is a relation of its own.** A rule on a table does not cover the views over it: the author of a rule that
   closes a table names its views too.
 - **A rule on an entity does not cover its table.** A rule that closes the data names the table.
@@ -70,10 +74,35 @@ minutes at most by default.
 | Code | Meaning |
 |---|---|
 | `unknown_table` | a rule on tables is loaded, and the name is not that of exactly one relation of the model. Without such a rule it is a warning, and the plan goes on |
-| `relation_undecided` | the caller is under a rule that may cover the relation or not: the model gives it no schema, or has its name in another schema too. It is no missing right on the relation |
+| `relation_undecided` | the caller is under a rule that may cover the relation or not: the model gives it no schema, or has its name in another schema too. Under a rule with `only-by-name`: the model binds its schema to the rule's. It is no missing right on the relation |
 
 Where a rule on tables is loaded and metadata does not give the model, the call fails with gRPC `UNAVAILABLE`, as it does
 without the model's version. That says nothing about the caller's rights.
+
+### A schema in which no connection opens
+
+```hocon
+match { type = "namespace", schema = "db", namespace = "jobs", only-by-name = true }
+```
+
+Nothing checks the word against the connections: `validate` does not know them. **Before you set it, look at every connection
+of the estate,** at its `default-schema` and at the `search_path` of its login. PostgreSQL's default is `"$user", public`, so a
+login that has the schema's name opens in it. Where a connection opens in the schema, a relation without a schema is read
+there, and the rule does not stop it.
+
+- **Not for a schema of the estate's own data.** A connection opens there, today or with the next one that is added.
+- **No other schema of the model may be bound to it** (`db-schema` under `[schemas.<name>]` in `modeler.toml`). `validate` looks
+  at that itself, with each new model: a caller under the rule is refused such a table with `relation_undecided`, read and
+  written, and the log names it. A relation without a schema that has the name of such a table is refused as well, for the
+  connection may open in the schema of that table. Letter case does not count. The database is not compared, so a table in a
+  schema of the same name in another database is refused too.
+- **The rule's own schema must have the same name in the model and in the database:** the model binds it to no other one.
+  `validate` makes this comparison with the name that stands in the rule.
+- **It holds for its own rule.** Another rule on the same schema without the word refuses as before, and so does an `exact` rule
+  on the same name.
+- **It stands on `type = "namespace"` with `schema = "db"` alone,** as `true` or `false` without quotes. Anywhere else, or with
+  another value, the service does not start and names the rule.
+- **`validate` 0.11.41 and before ignore the word:** they refuse as without it.
 
 ### Procedures
 

@@ -195,7 +195,8 @@ ops:
 
 # The `automation.ops` policies fragment (D-95, S4.2): rendered as the ConfigMap `<fullname>-policies`
 # (`automation-policies` by default), which the cluster's validate values include. The automation
-# service does not read it. Empty → no ConfigMap.
+# service does not read it. Empty → no ConfigMap. The setting `automation.ops.onlyByName` does not reach this text:
+# where no connection of the estate opens in a rule's schema, write `only-by-name = true` into its `match` yourself.
 policies:
   fragment: ""
 
