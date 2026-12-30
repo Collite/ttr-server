@@ -45,6 +45,15 @@ outside this repo could notice is in.
   share with the limit. An own request stays as well; 448Mi is a little more than the service holds at
   rest. A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
+- **`query`, `translate`, `validate`, `dispatch`, `worker-postgres`: the charts set the heap's share.** The heap gets 50 percent of the memory
+  limit in `query` and `worker-postgres` and 40 percent in the other three (`jvm.maxRamPercentage`), and the C library uses two arenas
+  (`jvm.mallocArenas`). Before, the heap was a quarter of the limit, and steps with about 10,000 wide rows ran out of memory in `query`.
+  Limit (1Gi) and request (512Mi) stay. **An estate that sets its own memory limit for one of them keeps it, and the heap gets the new
+  share of that one:** below 1Gi set a share of your own, because what is outside the heap does not shrink with the limit. The pods hold
+  more than before under large steps and after them. Many large steps at once can now end the pod of `query` or `worker-postgres`, and not
+  only the one call, because the heap and the buffers outside it can together reach the limit; it did not happen in our runs.
+  A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
+  More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
   pod's memory limit, and the number of the C library's arenas. A chart that sets neither renders as before, and an own
   `JDK_JAVA_OPTIONS` or `MALLOC_ARENA_MAX` in `extraEnv` stands alone.

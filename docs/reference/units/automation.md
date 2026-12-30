@@ -982,12 +982,24 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     you set a memory limit of your own, set the heap's share with it.
   - **What the pod holds.** About 412 MiB after its start, which is where the chart's request of 448 MiB comes from. In our runs it
     came to about 1.45 GiB under the largest decisions, file cache included, so an alert on its memory has to reckon with that.
-  - **The other services' charts set no heap**, so there it is a quarter of the pod's memory limit: 256 MiB of 1 GiB. That holds a recipe
-    like the sample. With that heap in each of `query`, `dispatch` and `worker-postgres`, 9,999 candidates of the sample recipe were written
-    and replaced; `translate` and `validate` were stand-ins inside the test's process.
-  - **A wide `decide` needs more, also when it is under half of the limit.** Many small columns take many times their message in memory,
-    in `automation` and in `query` alike. At 256 MiB a `decide` of 9,999 candidates ran out of memory in `query` with 20 more integer
-    columns, and in `automation` with 40 more, a message of 16 MB.
+  - **The charts of the services behind `query` set a share too.** `query` and `worker-postgres` give the heap 50 percent of their memory
+    limit of 1 GiB, `translate`, `validate` and `dispatch` 40 percent, and all five use two arenas. Here too the values were measured
+    together: with a memory limit of your own, set the share as well.
+  - **What these five held with it.** Writing and replacing the verdicts of 9,999 candidates with up to 40 integer columns more than the
+    sample recipe has, 51 columns together; four reads of 9,999 rows and about 33 MB each at the same time; and those four reads beside the
+    widest write. It was measured in the services' images on arm64, with one CPU for each, a PostgreSQL database beside them and one
+    caller, which sent what `automation` sends; `automation` itself was not part of it. With more callers at the same time the services
+    need more, and how much was not measured.
+  - **Many large steps at once can end a pod of `query` or `worker-postgres`,** and with it every call that is under way there. By default
+    Java lets the buffers outside the heap grow as large as the heap, and with a share of 50 percent the two together can reach the memory
+    limit. With the smaller heap before, single calls failed instead. It did not happen in our runs.
+  - **What their pods hold.** Up to about 180 MiB after the start, up to about 900 MiB under the widest steps, and up to about 680 MiB
+    still when the work is done. The charts' request is 512 MiB, so leave room on the node, or raise the request.
+  - **Charts without a share** leave the heap at a quarter of the memory limit, 256 MiB of 1 GiB. `worker-mssql` is one of them, and it was
+    not measured.
+  - **A wide `decide` needs more than its message, also when it is under half of the limit.** Many small columns take many times their
+    message in memory, in `automation` and in `query` alike. With a heap of 256 MiB a `decide` of 9,999 candidates ran out of memory in
+    `query` with 20 more integer columns, and in `automation` with 40 more, a message of 16 MB.
   - **The rest of the process needs room beside the heap.** With one answer of 32 MiB on its way `automation` used about 430 MiB
     outside its heap, and more with each further answer at the same time. When the heap's share is too large, the kernel ends the pod,
     and with it every step that is under way.
@@ -1001,7 +1013,8 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     `JDK_JAVA_OPTIONS` with `-XX:MaxRAMPercentage=…` in the chart's `extraEnv`: it replaces the chart's own whole. Not
     `JAVA_TOOL_OPTIONS`: the chart's config fragment sets that one when it is on. `query`'s chart fills `extraEnv` itself, and a
     values file replaces the list whole: copy its entries.
-  - **Large reads add up in the heap as well.** With 256 MiB, four answers of 27 MB at the same time went well and six did not.
+  - **Large reads add up in the heap as well.** With 256 MiB in every service, four answers of 27 MB at the same time went well and six did
+    not, and of four answers of 33 MB two failed in `worker-postgres`.
 - **Two clients keep the library's 4 MiB:** the workers' for `translate`, which carries one statement or one row at a time, and
   `automation`'s for `metadata`, which asks for the model's version. Neither carries a set of rows.
 
