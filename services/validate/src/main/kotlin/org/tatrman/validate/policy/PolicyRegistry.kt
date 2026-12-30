@@ -44,29 +44,33 @@ class PolicyRegistry(
 
     /**
      * A rule that applies to [caller] and may turn out to cover [relation], though it does not by the model's names.
-     * Null when there is none. [namesakes] are the model's other relations of that name.
+     * Null when there is none. [names] are the model's, which [relation] is one of.
      */
     fun undecidedFor(
         relation: QualifiedName,
-        namesakes: List<QualifiedName>,
+        names: ModelNames,
         caller: Caller,
-    ): Policy? = policies.firstOrNull { it.appliesTo(caller) && undecided(it.tableMatch, relation, namesakes) }
+    ): Policy? = policies.firstOrNull { it.appliesTo(caller) && undecided(it.tableMatch, relation, names) }
 
-    /** The rules that cover a relation's name without covering the relation, with those that have a schema. */
+    /**
+     * The rules that may cover a relation without doing so by its name, with those that have a schema: its name is
+     * covered in another one, or the model binds its schema to the rule's.
+     */
     fun rulesWithNamesakes(names: ModelNames): Map<Policy, List<QualifiedName>> =
         policies
             .associateWith { policy ->
-                names.all.filter { !it.isPlaced() && undecided(policy.tableMatch, it, names.namesakes(it)) }
+                names.all.filter { !it.isPlaced() && undecided(policy.tableMatch, it, names) }
             }.filterValues { it.isNotEmpty() }
 
     /**
      * Which schema a relation is read in is open in two cases: the model gives it none, or it has a namesake in
-     * another one. An `exact` rule is compared by its own name, whether or not the model has its table.
+     * another one. An `exact` rule is compared by its own name, whether or not the model has its table. Neither case is
+     * open for a rule on a schema in which no connection opens; there the one way in is a name that the model binds to it.
      */
     private fun undecided(
         matcher: TableMatcher,
         relation: QualifiedName,
-        namesakes: List<QualifiedName>,
+        names: ModelNames,
     ): Boolean =
         relation.schemaCode == SchemaCode.DB &&
             !matches(matcher, relation) &&
@@ -77,7 +81,16 @@ class PolicyRegistry(
                         matcher.qname.name.equals(relation.name, ignoreCase = true)
                 is TableMatcher.Namespace ->
                     matcher.schemaCode == SchemaCode.DB &&
-                        (relation.isPlaced() || namesakes.any { matches(matcher, it) })
+                        if (matcher.onlyByName) {
+                            names.boundTo(relation, matcher.namespace) ||
+                                // The connection may open in the schema of a namesake, and then reads that one.
+                                (
+                                    relation.isPlaced() &&
+                                        names.namesakes(relation).any { names.boundTo(it, matcher.namespace) }
+                                )
+                        } else {
+                            relation.isPlaced() || names.namesakes(relation).any { matches(matcher, it) }
+                        }
             }
 
     /** The rules that match none of [relations]. */
