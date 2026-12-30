@@ -29,6 +29,9 @@ through [query-mcp](query-mcp.md). Image `ghcr.io/collite/translate`; Helm value
 refused with `join_unconditioned` instead of running as a Cartesian product. A comma list or a `CROSS JOIN` runs, with
 a `JOIN_*` warning naming the sides.
 
+**The names in a plan.** `ParseToRelNode` writes the model's own name of a table, an entity or a stored query into the
+plan, whatever letters the source has. [validate](validate.md#the-names-in-a-rule) compares its rules with that name.
+
 **The model's name.** `ParseToRelNode` and `DetectSourceSchema` name the model they answered from in `model_identity`,
 refusals included. It is the mark of metadata's snapshot (`fixture` for the built-in model): compare it for equality only.
 It also changes when metadata restarts or finishes parsing a stored query. The mark names one metadata process, so run

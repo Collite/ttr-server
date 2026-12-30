@@ -390,6 +390,7 @@ service is updated to it is told as `step-broken`.
 | `query_failed` | the query service failed and gave no reason |
 | `query_unavailable` | the query service ran out of memory |
 | `rel_conversion_failed` | the statement fits the model, but an expression or a value in it could not be converted |
+| `relation_undecided` | a policy names a schema, and this relation's schema is decided later |
 | `role_source_unavailable` | the roles of the identity could not be read |
 | `row_writes_principal` | the run's identity may not write rows |
 | `schema_ambiguous` | the statement does not fit the model or the database |
