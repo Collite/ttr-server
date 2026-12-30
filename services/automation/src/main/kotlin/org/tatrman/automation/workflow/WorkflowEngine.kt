@@ -177,15 +177,15 @@ class WorkflowEngine(
     fun drain(): Boolean {
         if (!drained.compareAndSet(false, true)) return true
         // Without memory each of the two can fail. The steps in flight are waited for all the same, or they would be cut.
-        listOf(
-            { executor.stopAcquiring() },
-            { log.info("workflow engine is stopping: {} job(s) handed back", handBack()) },
-        ).forEach {
-            try {
-                it()
-            } catch (_: Throwable) {
-                // The next one is begun, and the end of this process does not wait for a report.
-            }
+        try {
+            executor.stopAcquiring()
+        } catch (_: Throwable) {
+            // The next one is begun.
+        }
+        try {
+            log.info("workflow engine is stopping: {} job(s) handed back", handBack())
+        } catch (_: Throwable) {
+            // The end of this process does not wait for a report.
         }
         val ended = executor.awaitSteps(config.longestStep)
         // A job that a thread had taken from the queue just before, and did not begin.

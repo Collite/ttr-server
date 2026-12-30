@@ -598,7 +598,8 @@ class QueryDoor(
             answers.map { requireNotNull(it[1] as? Number).toLong() },
             answers.map { row ->
                 (row[2] as? String)?.let {
-                    runCatching { Json.parseToJsonElement(it).jsonObject }.getOrElse {
+                    runCatching { Json.parseToJsonElement(it).jsonObject }.getOrElse { e ->
+                        EndOfMemory.tell(e)
                         throw DoorWriteFailure.Unknown("invalid-result", "the door answered a prior that is not JSON")
                     }
                 }

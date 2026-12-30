@@ -151,11 +151,10 @@ class IrisGolem(
                 },
             )
         }
+        val content = envelope.string("contentJson")
         val rows =
-            envelope
-                .string(
-                    "contentJson",
-                )?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() } as? JsonArray
+            content?.let { runCatching { Json.parseToJsonElement(it) }.onFailure(EndOfMemory::tell).getOrNull() }
+                as? JsonArray
                 ?: unavailable("the Golem's table rows could not be read")
         val headers =
             ((format["table"] as? JsonObject)?.get("headers") as? JsonArray)

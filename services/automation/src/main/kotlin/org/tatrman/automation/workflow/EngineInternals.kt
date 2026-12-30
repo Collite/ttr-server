@@ -325,10 +325,14 @@ internal class DrainingJobExecutor(
         acquiring = false
         // First of all: an active executor locks the job of the run's next step for itself.
         isActive = false
-        acquireJobsRunnable.stop()
-        stopJobAcquisitionThread()
-        threadPoolExecutor.queue.clear()
-        threadPoolExecutor.shutdown()
+        try {
+            acquireJobsRunnable.stop()
+            stopJobAcquisitionThread()
+        } finally {
+            // Without it no wait for the steps would ever end.
+            threadPoolExecutor.queue.clear()
+            threadPoolExecutor.shutdown()
+        }
     }
 
     /** False when a step is still in flight after [grace]. */

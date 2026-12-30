@@ -457,6 +457,7 @@ class Bundles(
             try {
                 source.checkout(branch)
             } catch (e: CheckoutFailedException) {
+                EndOfMemory.tell(e)
                 refreshFailed = true
                 log.warn("automation: refresh of {} failed: {}", branch, e.message)
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, e.message ?: "checkout failed")
@@ -532,7 +533,8 @@ class Bundles(
                     if (checkout.branch != branch || checkout.commit != proof.head) previewChanged()
                     load(checkout, BundleKind.PREVIEW).also { files = BundleFiles.read(checkout.root, it.passedOver) }
                 }
-            } catch (_: CheckoutFailedException) {
+            } catch (e: CheckoutFailedException) {
+                EndOfMemory.tell(e)
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, "could not check out the authorized Change")
             }
         if (bundle.branch != branch || bundle.commit != proof.head) previewChanged()

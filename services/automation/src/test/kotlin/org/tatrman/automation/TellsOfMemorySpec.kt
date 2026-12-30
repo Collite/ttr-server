@@ -32,10 +32,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.PrintStream
 import java.time.Duration
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
 
 /** Whoever lets an error of the memory go no further says so in the one place by which the process ends. */
@@ -43,23 +40,6 @@ class TellsOfMemorySpec :
     StringSpec({
         val heap = OutOfMemoryError("Java heap space")
         val wrapped = IllegalStateException("not read", Status.CANCELLED.withCause(heap).asException())
-
-        /** Whether the process would have ended by what [work] met. */
-        suspend fun ends(work: suspend () -> Unit): Boolean {
-            val told = CompletableFuture<Unit>()
-            EndOfMemory.install(EndOfMemory(Duration.ofMinutes(1), { told.complete(Unit) }, {}, {}))
-            try {
-                runCatching { work() }
-                return try {
-                    told.get(500, TimeUnit.MILLISECONDS)
-                    true
-                } catch (_: TimeoutException) {
-                    false
-                }
-            } finally {
-                EndOfMemory.ofProcess = null
-            }
-        }
 
         fun storeThat(error: Throwable) =
             object : StagingStore {
@@ -106,21 +86,21 @@ class TellsOfMemorySpec :
             "$place tells" {
                 // The staging store's client is caught as an exception; the error itself goes on to the step's entry.
                 val forms = if ("staged" in place) listOf(wrapped) else listOf(heap, wrapped)
-                for (error in forms) withClue("$error") { ends { meets(error) } shouldBe true }
-                withClue("another error") { ends { meets(IllegalStateException("away")) } shouldBe false }
+                for (error in forms) withClue("$error") { endsTheProcess { meets(error) } shouldBe true }
+                withClue("another error") { endsTheProcess { meets(IllegalStateException("away")) } shouldBe false }
             }
         }
 
         "a refusal that was made of such an error tells, and any other does not" {
             fun refusal(cause: Throwable?) =
                 AutomationException(ErrorCode.CONNECTOR_UNAVAILABLE, "away").also { e -> cause?.let(e::initCause) }
-            ends { answered(refusal(heap)) } shouldBe true
-            ends { refreshQuietly { throw refusal(heap) } } shouldBe true
-            ends { answered(refusal(null)) } shouldBe false
+            endsTheProcess { answered(refusal(heap)) } shouldBe true
+            endsTheProcess { refreshQuietly { throw refusal(heap) } } shouldBe true
+            endsTheProcess { answered(refusal(null)) } shouldBe false
         }
 
         "a store that refuses a set for lack of memory tells" {
-            ends {
+            endsTheProcess {
                 BoundedStagingStore(
                     storeThat(IOException("closed", heap)),
                     10,
@@ -137,8 +117,8 @@ class TellsOfMemorySpec :
                 val went = CopyOnWriteArrayList<Pair<String, Throwable>>()
                 Thread.setDefaultUncaughtExceptionHandler { thread, error -> went += thread.name to error }
                 EndOfMemory.hearEndedThreads()
-                ends { thread(name = "selector") { throw heap }.join() } shouldBe true
-                ends { thread(name = "worker") { throw another }.join() } shouldBe false
+                endsTheProcess { thread(name = "selector") { throw heap }.join() } shouldBe true
+                endsTheProcess { thread(name = "worker") { throw another }.join() } shouldBe false
                 went.toList() shouldBe listOf("selector" to heap, "worker" to another)
 
                 val printed = ByteArrayOutputStream()

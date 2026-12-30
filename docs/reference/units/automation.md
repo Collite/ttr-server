@@ -326,9 +326,12 @@ then the process exits. Kubernetes starts it again, and the runs go on.
 - **What an operator sees:** one line at `ERROR`, `automation: the memory of this process ran out; …`, and a restart of the container
   with the **exit code 3**. A container that Kubernetes ended for its memory limit has `OOMKilled` and 137 instead.
 - **When it comes again and again,** look for the line next to it: `run …: the memory ran out in the step …` names the run and the step.
-  That step is not tried again, so one large step ends one replica once. When only a thread of a library met the error, standard error
-  has `Exception in thread "…" java.lang.OutOfMemoryError`, or the virtual machine's own line about it. Many restarts mean many such runs: make what they read
-  smaller, lower [`decide.maxHeldShare`](#configuration), which refuses a decision before the memory ends, or give the service
+  Such a step is not tried again once its failure is written down, so one large step ends one replica once, as a rule. A request
+  that needs too much is answered `500` and ends a replica as such a step does. What the answer of a query may hold is bounded by
+  `query.maxLimit` and by [the size of a message](#the-size-of-a-message). When only a thread of a library met the error, standard
+  error has `Exception in thread "…" java.lang.OutOfMemoryError`, or the virtual machine's own line about it.
+  Many restarts mean many such runs or requests: make what they read smaller, lower
+  [`decide.maxHeldShare`](#configuration), which refuses a decision before the memory ends, or give the service
   [more memory](#the-size-of-a-message).
 - **It takes** `engine.longestStepSeconds` and 30 seconds at the most. After that the process is ended even if something still hangs. While it
   stops, `/health` stays `UP`, and until Kubernetes has seen `/ready` it still sends requests here; what is no read is answered `503 draining`.
