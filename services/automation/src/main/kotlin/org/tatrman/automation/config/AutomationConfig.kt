@@ -376,7 +376,6 @@ data class BudgetsConfig(
     val syncDefault: Duration,
     val batchDefault: Duration,
     val displayRows: Int,
-    val detailLimit: Int,
 )
 
 data class OpsConfig(
@@ -594,7 +593,6 @@ data class AutomationConfig(
                         syncDefault = c.getDuration("budgets.syncDefault"),
                         batchDefault = c.getDuration("budgets.batchDefault"),
                         displayRows = c.getInt("budgets.displayRows"),
-                        detailLimit = c.getInt("budgets.detailLimit"),
                     ),
                 paused = c.getBoolean("paused"),
                 policiesFragment = c.optString("policies.fragment"),

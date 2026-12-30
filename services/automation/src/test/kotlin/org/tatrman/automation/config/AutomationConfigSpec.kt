@@ -49,7 +49,7 @@ class AutomationConfigSpec :
             // The longest step and 30 s more, on both sides of a connection that died without a word.
             c.db.getLong("socketTimeoutSeconds") shouldBe 150
             c.db.getLong("idleInTransactionSeconds") shouldBe 150
-            c.budgets shouldBe BudgetsConfig(Duration.ofSeconds(60), Duration.ofMinutes(30), 200, 200)
+            c.budgets shouldBe BudgetsConfig(Duration.ofSeconds(60), Duration.ofMinutes(30), 200)
             c.retention shouldBe RetentionConfig(stagingHours = 24, graceHours = 1, protocolDays = 400)
             c.engine shouldBe EngineConfig(url = null, ca = null, clientId = "process-engine", Duration.ofSeconds(5))
             c.previews shouldBe PreviewsConfig(emptyList(), 24)
@@ -58,6 +58,10 @@ class AutomationConfigSpec :
             c.paused shouldBe false
             c.clockSkew shouldBe Duration.ZERO
             c.connections shouldBe emptyMap()
+        }
+
+        "a setting that this version no longer has is ignored where a deployment still sets it" {
+            load("$required\nautomation.budgets.detailLimit = 50").budgets shouldBe load(required).budgets
         }
 
         "where a verdict is written: through the door, unless the operator says directly" {
