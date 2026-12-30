@@ -49,8 +49,20 @@ data class RecipeDecision(
     /** What decides; when it is not written, the database of this service. */
     val engine: String = DUCKDB,
 ) {
+    /**
+     * Whether a candidate has one verdict, and never more; null when a mode is not written. A table of mode `all` has one
+     * for each row that matches, and a single one without a route when none does. No other rule set can use such a one,
+     * so where there is one it decides.
+     */
+    val once: Boolean?
+        get() {
+            val modes = ruleSets.map { mode[it.name] }
+            return if (null in modes) null else ALL !in modes
+        }
+
     companion object {
         const val DUCKDB = "duckdb"
+        private const val ALL = "all"
     }
 }
 
