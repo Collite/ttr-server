@@ -162,7 +162,7 @@ class Rounds(
             private val answers = RoundsDoor(rows = ::rows)
 
             override suspend fun query(query: DoorQuery): QueryAnswer {
-                if (query.label == "per_block[1]/checked/block") stay(Hold.READ)
+                if (query.label == "per_block[1]/checked/said/block") stay(Hold.READ)
                 return answers.query(query)
             }
 

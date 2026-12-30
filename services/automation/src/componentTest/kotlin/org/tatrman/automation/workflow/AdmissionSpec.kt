@@ -377,7 +377,8 @@ class AdmissionSpec :
             "bundle_not_loaded last" to plain,
         )) {
             "of two reasons the earlier one is the answer: $codes" {
-                served { r ->
+                // Of the workflows that are asked for, `release_order` alone has a loop.
+                served(lacking { it.kind == "for_each" }) { r ->
                     ask(Ask(chat, id = "used")).status.value shouldBe 202
                     r.rig.execute("UPDATE automation.approvals SET status = 'superseded' WHERE object = 'answer_only'")
                     r.rig.execute("DELETE FROM automation.bundle_files")
@@ -858,14 +859,16 @@ class AdmissionSpec :
                         step: WorkflowStep,
                     ) = if (step.kind in setOf("call", "decide")) null else ValuePerformers.lacks(piece, step)
                 }
+            served(reads) { ask(blocked).status.value shouldBe 202 }
+            WorkflowRig.reset()
+            dir.declare("release_blocked_order", "steps.5.in", """{"reason": {"ref": "block", "set": true}}""")
             served(reads) { r ->
-                val whole = ask(Ask(chat, workflow = "trailing_names", key = ORDER, more = PLAIN_NAMES))
+                val whole = ask(blocked)
                 whole.status.value to whole.code() shouldBe (501 to "workflow_not_supported")
-                whole.detail().text("step") shouldBe "b_"
+                whole.detail().text("step") shouldBe "answer"
                 whole.detail().text("lacks") shouldBe
-                    "it hands on the set a_ as a whole, and none can be yet"
+                    "it hands on the set block as a whole, and none can be yet"
                 r.nothingStarted()
-                ask(blocked).status.value shouldBe 202
             }
         }
 
