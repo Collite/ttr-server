@@ -4,7 +4,6 @@ package org.tatrman.automation.writer
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.Bundle
-import org.tatrman.automation.apply.ObligationStates
 import org.tatrman.automation.journal.VerdictTable
 import org.tatrman.ttr.metadata.model.Entity
 import org.tatrman.ttr.metadata.model.ErSchema
@@ -273,4 +272,9 @@ class Ddl(
     }
 
     private fun invalid(message: String): Nothing = throw AutomationException(ErrorCode.BUNDLE_INVALID, message)
+}
+
+/** D-98: these states all occupy the single active obligation identity. */
+internal object ObligationStates {
+    val active = setOf("open", "overdue", "reopened")
 }

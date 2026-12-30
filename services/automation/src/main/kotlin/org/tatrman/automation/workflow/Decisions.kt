@@ -14,6 +14,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -31,6 +32,7 @@ import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.CandidateSource
 import org.tatrman.automation.bundle.DecisionIsland
+import org.tatrman.automation.bundle.ManifestGiven
 import org.tatrman.automation.bundle.ManifestPart
 import org.tatrman.automation.bundle.ManifestRecipe
 import org.tatrman.automation.bundle.RecipePiece
@@ -72,6 +74,15 @@ class DecisionAsk(
     val key: Map<String, BoundValue>?,
     val asOf: Instant,
     val timeout: Duration,
+    /** The sets that other steps of the run answered, by the recipe's names for them. */
+    val given: Map<String, GivenSet> = emptyMap(),
+)
+
+/** A set that the step at [step] answered, with so many [rows]. [read] loads them, and counts what they hold. */
+class GivenSet(
+    val step: String,
+    val rows: Int,
+    val read: (HeldRows) -> Table,
 )
 
 /** The verdicts, and what the protocol says of them. */
@@ -105,7 +116,7 @@ internal class NotDecided(
  */
 class Decisions(
     private val door: Door,
-    /** A read with this many rows may not be all there is. */
+    /** A read with this many rows may not be all there is. A set of the run may have as many: that one is whole. */
     private val readCeiling: Int,
     /** The size up to which the rows a decision was given are kept with it. */
     private val maxRecordBytes: Long,
@@ -192,6 +203,17 @@ class Decisions(
         private val end = now() + ask.timeout.toNanos()
         private val reads = ConcurrentHashMap<String, JsonObject>()
 
+        /** What the record says of each set that is given. */
+        private val sets =
+            ask.given
+                .mapValues { (name, set) ->
+                    buildJsonObject {
+                        put("part", name)
+                        put("step", set.step)
+                        put("rows", set.rows)
+                    }
+                }.toMutableMap()
+
         /** Of all parts together, and of what an LLM was asked and has answered. */
         private val held = HeldRows(maxHeldBytes)
 
@@ -215,6 +237,9 @@ class Decisions(
 
         /** The parameters, and what the run gives a statement; none until they are read. */
         private var bindings: Map<String, BoundValue> = emptyMap()
+
+        /** What is wrong with the rows of the answer; null while nothing is known to be. */
+        private var misfits: Misfits? = null
 
         /** What a door, a transport or a database said: for the protocol, not for the caller. */
         @Volatile
@@ -259,41 +284,87 @@ class Decisions(
 
         fun run(): Decided {
             bind()
-            val parts = runBlocking(Dispatchers.IO) { withTimeout(ask.timeout.toMillis()) { read() } }
+            val (given, parts) =
+                runBlocking(Dispatchers.IO) {
+                    // Before any read: a set that is gone costs none, and its bytes are away when the messages come.
+                    withTimeout(ask.timeout.toMillis()) { given() to read() }
+                }
             tell(held.bytes, all = true)
-            return decided(parts, keep = true)
+            return decided(parts, given, keep = true)
+        }
+
+        private suspend fun given(): Map<String, Table> =
+            recipe.given.associate { wanted ->
+                val set = checkNotNull(ask.given[wanted.name]) { "nothing gives the set ${wanted.name}" }
+                if (set.rows > readCeiling) {
+                    throw own(
+                        "the recipe ${ask.name} is given ${set.rows} rows by the step ${set.step}, " +
+                            "and at most $readCeiling are allowed",
+                    )
+                }
+                val table =
+                    try {
+                        runInterruptible { set.read(held) }
+                    } catch (e: StagingFailed) {
+                        if (over()) throw late()
+                        throw e
+                    }
+                wanted.name to picked(wanted, set, table)
+            }
+
+        /** The columns that the recipe names. The set may have more, which nobody reads and no record keeps. */
+        private fun picked(
+            wanted: ManifestGiven,
+            set: GivenSet,
+            table: Table,
+        ): Table {
+            val at =
+                wanted.columns.map { column ->
+                    table.columns.indexOfFirst { it.name == column.name }.also {
+                        if (it < 0) {
+                            throw own(
+                                "the recipe ${ask.name} is given no column ${column.name} by the step ${set.step}",
+                            )
+                        }
+                    }
+                }
+            return Table(at.map(table.columns::get), table.rows.map { row -> at.map(row::get) })
         }
 
         /** [parts] are the rows that a decision was given before: they are in its record, and not kept once more. */
         fun over(parts: Map<String, Table>): Decided {
             bind()
             val typed = island.typings.map { Typed(it.call.island, parts.getValue(it.call.island), emptyList()) }
-            return decided(island.parts.associateWith { parts.getValue(it.name) }, keep = false, typed)
+            val given = recipe.given.associate { it.name to parts.getValue(it.name) }
+            return decided(island.parts.associateWith { parts.getValue(it.name) }, given, keep = false, typed)
         }
 
         /** [before] is what an LLM answered then; null when it is still to be asked. */
         private fun decided(
             read: Map<ManifestPart, Table>,
+            sets: Map<String, Table>,
             keep: Boolean,
             before: List<Typed>? = null,
         ): Decided {
             val parts = read.filterKeys { it in island.parts }
             var typed = before.orEmpty()
-            val answer =
+            val (candidates, answer) =
                 try {
                     DuckDbCombiner(settings, unpadded = true).use { db ->
                         inTime(db) {
-                            parts.forEach { (part, table) ->
-                                db.load(part.name, table)
+                            (parts.mapKeys { it.key.name } + sets).forEach { (name, table) ->
+                                db.load(name, table)
                                 if (over()) throw late()
                             }
-                            val candidates = known(candidates(parts, db))
+                            val found = candidates(parts, db)
+                            val candidates = known(found)
                             if (before == null) {
                                 read.forEach { (part, table) -> count(part, table, candidates) }
+                                sets.forEach { (name, table) -> count(name, table, candidates) }
                                 typed = typed(read, candidates, db)
                             }
                             typed.forEach { db.load(it.name, it.table) }
-                            db.query(ask.recipe.statement(island.combine.file), bindings)
+                            found to db.query(ask.recipe.statement(island.combine.file), bindings)
                         }
                     }
                 } catch (e: SQLException) {
@@ -306,9 +377,10 @@ class Decisions(
                 }
             val remarks = typed.flatMap { it.remarks }.groupBy({ it.first }, { it.second })
             val told = Answer(ask.name, recipe.keyColumns, answer, ask.key, remarks.takeIf { typing != null })
+            fits(candidates, answer)
             val verdicts = Verdicts(ask.name, told.rows)
-            // What it was made from: the rows of the parts, and what an LLM typed.
-            val given = parts.mapKeys { it.key.name } + typed.associate { it.name to it.table }
+            // What it was made from: the rows of the parts and of the sets that are given, and what an LLM typed.
+            val given = parts.mapKeys { it.key.name } + sets + typed.associate { it.name to it.table }
             val more =
                 mapOf(
                     "decision" to verdicts.counts(),
@@ -316,6 +388,20 @@ class Decisions(
                 ) + if (keep && ask.key != null) mapOf("inputs" to kept(given)) else emptyMap()
             val batch = if (keep && ask.key == null) BatchInputs(given, maxRecordBytes) else null
             return Decided(verdicts, told.decided, record(more), told.explained, batch)
+        }
+
+        /**
+         * A verdict steers a write, so the answer is held against [candidates], and against all of them: with a key the
+         * statement may rightly have decided others too.
+         */
+        private fun fits(
+            candidates: Table,
+            answer: Table,
+        ) {
+            val found = CandidateKeys.misfits(candidates, answer, recipe.keyColumns, recipe.decision.once)
+            if (!found.any) return
+            misfits = found
+            throw found.failure(ask.name)
         }
 
         /** The rows of a read that are about no candidate: they are in its record, or they end the decision. */
@@ -332,6 +418,16 @@ class Decisions(
             if (strays.any && part in island.parts && narrowed(part) && candidates.rows.isNotEmpty()) {
                 throw strays.failure(ask.name, "rows", "read ${part.name}")
             }
+        }
+
+        /** The rows of a set that is given: they are in its record, and a set is given whole, so they end nothing. */
+        private fun count(
+            name: String,
+            table: Table,
+            candidates: Table,
+        ) {
+            if (!table.columns.map { it.name }.containsAll(recipe.keyColumns)) return
+            sets.computeIfPresent(name) { _, set -> JsonObject(set + strays(null, table, candidates).counts()) }
         }
 
         /**
@@ -435,12 +531,8 @@ class Decisions(
         /** The next evaluation would come to the same, so nothing is tried again. */
         fun tooMuch(e: TooMuchHeld) =
             own(
-                "the recipe ${ask.name} reads more than one decision may hold in memory: " +
-                    "${e.bytes.megabytes()} MB when it was stopped, and ${e.most.megabytes()} MB is the most",
+                "the recipe ${ask.name} reads more than one decision may hold in memory: ${e.megabytes()}",
             )
-
-        /** Rounded up, so that what is over the most is seldom told as the same number. */
-        private fun Long.megabytes() = (this + 999_999) / 1_000_000
 
         fun late() = own("the recipe ${ask.name} was not decided within ${ask.timeout.toMillis()} ms")
 
@@ -596,9 +688,11 @@ class Decisions(
                 ask.key?.let { key -> put("key", JsonObject(key.mapValues { recorded(it.value.value) })) }
                 put("parameters", JsonObject((bindings - "as_of").mapValues { recorded(it.value.value) }))
                 put("reads", JsonArray((island.parts + island.beside).mapNotNull { reads[it.name] }))
+                if (sets.isNotEmpty()) put(GIVEN, JsonArray(sets.values.toList()))
                 typing?.record()?.takeIf { it.isNotEmpty() }?.let { calls ->
-                    put("llmCalls", bounded(JsonSize.of(calls)) { calls })
+                    put(StepRecords.LLM_CALLS, bounded(JsonSize.of(calls)) { calls })
                 }
+                misfits?.let { put("misfits", it.counts()) }
                 more.forEach { (name, value) -> put(name, value) }
                 cause?.let { put("cause", clean(it)) }
             }
@@ -738,6 +832,8 @@ class Decisions(
     }
 
     companion object {
+        /** What a record says of the sets that other steps of the run answered. */
+        internal const val GIVEN = "given"
         private const val READS = 4
         private const val NARROWED = "security_predicate_applied"
         private const val CAPPED = "top_n_applied"

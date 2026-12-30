@@ -1,0 +1,164 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "change_inside",
+  "fingerprints": {
+    "text": "sha256:e91f48d10438317f04de3a71733c042ab46c575771428009aa56cc7503f69529",
+    "values": "sha256:dfd469ad490d291f5fa0d3d3763cba3b6dc1ececa6396d10e7b2dd73ac4e7343",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "release_order_block",
+      "fingerprint": "sha256:411e6f342b49255d0ff9a19a8c6c4024e6547621963045bcee5c222e23ecb50e"
+    },
+    {
+      "kind": "workflow",
+      "name": "change_order",
+      "fingerprint": "sha256:d65ea6dac4335fc0f2aa38bf6990be1b032f7c717a96279f3787f5a64d156f4f"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/change_inside.bpmn",
+      "sha256": "sha256:96940be03a3dac729a91585a6809a20ad6fe533b3f0fe50254f34211d92d9d30"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "type": "string"
+        },
+        "wanted": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_list_with_params",
+    "bpmn": {
+      "file": "bpmn/change_inside.bpmn",
+      "sha256": "sha256:96940be03a3dac729a91585a6809a20ad6fe533b3f0fe50254f34211d92d9d30",
+      "binding": 1,
+      "processKey": "wf_change_inside_7be51d253a0f"
+    },
+    "steps": [
+      {
+        "kind": "do",
+        "name": "wanted",
+        "path": "wanted",
+        "workflow": {
+          "name": "change_order",
+          "fingerprint": "sha256:d65ea6dac4335fc0f2aa38bf6990be1b032f7c717a96279f3787f5a64d156f4f",
+          "processKey": "wf_change_order_1c8d4096b8c0"
+        },
+        "in": {
+          "block": {
+            "ref": "request.block",
+            "set": false
+          },
+          "note": {
+            "ref": "request.note",
+            "set": false
+          }
+        },
+        "out": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "effect"
+          ],
+          "properties": {
+            "effect": {
+              "type": "string"
+            },
+            "wanted": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "call",
+        "name": "release",
+        "path": "release",
+        "operation": "release_order_block",
+        "write": true,
+        "retryable": true,
+        "in": {
+          "block_id": {
+            "ref": "request.block",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "result_code"
+            ],
+            "properties": {
+              "result_code": {
+                "type": "integer"
+              }
+            }
+          },
+          "set": false
+        },
+        "timeout": {
+          "amount": 30,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "effect": "release.effect",
+          "wanted": "wanted.wanted"
+        }
+      }
+    ]
+  }
+}

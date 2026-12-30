@@ -1,0 +1,265 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "change_each",
+  "fingerprints": {
+    "text": "sha256:31a1bbfe5cd8709291479113394fa9cf7a7ea51888ab35ba1c41c2da12dc7421",
+    "values": "sha256:c22d0cd3acfa9fa949231d5c5fb314a75723b1e4359a0321976d5253ee1d3d6a",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "llm_call",
+      "name": "order_change",
+      "fingerprint": "sha256:20887215268e7410d3e34b8a0c0974375ba47b21ec3f174095a0acf724c6c6d8"
+    },
+    {
+      "kind": "operation",
+      "name": "change_order",
+      "fingerprint": "sha256:0038e9bba2dae5076b7e6b2ba8e6ed8eb9f8bac9be5032ae80ff2ef7806137fe"
+    },
+    {
+      "kind": "operation",
+      "name": "read_missing_lines",
+      "fingerprint": "sha256:feacc4871a01d2cb079186ab53efd26cbda66cb918e53707ffd2be41141ad81e"
+    },
+    {
+      "kind": "operation",
+      "name": "read_order_block",
+      "fingerprint": "sha256:c1a49630f12a8696add568bc0fdf75d3ee007d0db4100930cc76e26517752f5f"
+    },
+    {
+      "kind": "operation",
+      "name": "type_order_change",
+      "fingerprint": "sha256:9df508bc2f8e10dc3d398585df2adc300f6ce35a397cde21d2e66b0a17c73f7f"
+    },
+    {
+      "kind": "template_list",
+      "name": "order_changes",
+      "fingerprint": "sha256:4b8f2bc89ffef93f39f3af801ad88298f6f04bee9b812dbd7e9c95b795883a26"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/change_each.bpmn",
+      "sha256": "sha256:ba51002e562b850434d23e63519cfc6eddb4251d63320b8053677285886dea3e"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_list_with_params",
+    "bpmn": {
+      "file": "bpmn/change_each.bpmn",
+      "sha256": "sha256:ba51002e562b850434d23e63519cfc6eddb4251d63320b8053677285886dea3e",
+      "binding": 1,
+      "processKey": "wf_change_each_88782c9b8029"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "blocks",
+        "path": "blocks",
+        "operation": "read_missing_lines",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "short_quantity"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "short_quantity": {
+                "type": "integer"
+              }
+            }
+          },
+          "set": true
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "for_each",
+        "name": "for_each_1",
+        "path": "for_each_1",
+        "over": "blocks",
+        "item": "held",
+        "bodyProcessKey": "wf_change_each_88782c9b8029__for_each_1",
+        "steps": [
+          {
+            "kind": "call",
+            "name": "block",
+            "path": "for_each_1/block",
+            "operation": "read_order_block",
+            "write": false,
+            "retryable": true,
+            "in": {
+              "block_id": {
+                "ref": "held.block_id",
+                "set": false
+              }
+            },
+            "out": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "block_type"
+                ],
+                "properties": {
+                  "block_type": {
+                    "type": "string"
+                  },
+                  "remark": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "set": true
+            },
+            "timeout": {
+              "amount": 10,
+              "unit": "seconds"
+            },
+            "approval": "none",
+            "taint": "none",
+            "mode": "sync"
+          },
+          {
+            "kind": "call",
+            "name": "typed",
+            "path": "for_each_1/typed",
+            "operation": "type_order_change",
+            "write": false,
+            "retryable": true,
+            "in": {
+              "remark": {
+                "ref": "block.remark",
+                "set": false
+              },
+              "block": {
+                "ref": "held.block_id",
+                "set": false
+              }
+            },
+            "out": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "change"
+                ],
+                "properties": {
+                  "change": {
+                    "type": "string"
+                  }
+                }
+              },
+              "set": false
+            },
+            "timeout": {
+              "amount": 30,
+              "unit": "seconds"
+            },
+            "approval": "none",
+            "taint": "none",
+            "mode": "sync"
+          },
+          {
+            "kind": "call",
+            "name": "changed",
+            "path": "for_each_1/changed",
+            "operation": "change_order",
+            "write": true,
+            "retryable": true,
+            "in": {
+              "block_id": {
+                "ref": "held.block_id",
+                "set": false
+              },
+              "change": {
+                "ref": "typed.change",
+                "set": false
+              }
+            },
+            "out": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "result_code"
+                ],
+                "properties": {
+                  "result_code": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "set": false
+            },
+            "timeout": {
+              "amount": 20,
+              "unit": "seconds"
+            },
+            "approval": "required",
+            "taint": "templated",
+            "mode": "sync"
+          }
+        ]
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "order": "request.order"
+        }
+      }
+    ]
+  }
+}

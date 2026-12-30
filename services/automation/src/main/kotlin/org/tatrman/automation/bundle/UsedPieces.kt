@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import org.tatrman.automation.workflow.ValueType
 import org.tatrman.automation.workflow.operations
 import org.tatrman.ttr.metadata.model.AutomationLlmCall
 import org.tatrman.ttr.metadata.model.AutomationObject
@@ -85,8 +90,62 @@ internal class UsedPieces(
                     else -> ofCommit(used, one) ?: continue
                 }
         }
-        return problems + values(piece, uses).map { Problem(it) }
+        return problems + (given(piece) + values(piece, uses)).map { Problem(it) }
     }
+
+    /**
+     * Where a step gives a recipe a set that is not as the recipe declares it. How many digits a number may have after
+     * the point is the compiler's alone to compare: the recipe's manifest does not say it, and has a float as a decimal.
+     */
+    private fun given(piece: LoadedPiece): List<String> =
+        piece.steps.flatMap { step ->
+            val recipe = step.recipe?.name
+            val declared =
+                pieces[recipe]
+                    ?.recipe
+                    ?.recipe
+                    ?.given
+                    .orEmpty()
+                    .associateBy { it.name }
+            step.given.orEmpty().flatMap { (name, from) ->
+                val out = piece.steps.firstOrNull { it.name == from }?.out
+                val schema = out?.get("schema") as? JsonObject
+                val columns = schema?.get("properties") as? JsonObject
+                // A step that answers no set is told where the workflow is asked for.
+                if (columns == null) return@flatMap emptyList()
+                declared[name]?.columns.orEmpty().mapNotNull { wanted ->
+                    val column = columns[wanted.name]
+                    val type = ValueType.of(column, piece.floats)
+                    when {
+                        column == null ->
+                            "its step ${step.name} gives the recipe $recipe the set $from, " +
+                                "which has no column ${wanted.name}"
+                        fits(wanted.type, type, column) -> null
+                        else ->
+                            "its step ${step.name} gives the recipe $recipe the set $from with the column " +
+                                "${wanted.name} as ${TYPES[type] ?: "a type that is not known"}, " +
+                                "and the recipe has it as ${wanted.type}"
+                    }
+                }
+            }
+        }
+
+    /** Whether a column of the type [given] can stand for one that a recipe declares as [wanted]. */
+    private fun fits(
+        wanted: String,
+        given: ValueType?,
+        column: JsonElement,
+    ): Boolean =
+        when (wanted) {
+            "int" ->
+                given == ValueType.INTEGER ||
+                    (given == ValueType.NUMBER && ((column as JsonObject)["scale"] as? JsonPrimitive)?.intOrNull == 0)
+            "decimal" -> given in setOf(ValueType.INTEGER, ValueType.NUMBER, ValueType.FLOAT)
+            "timestamp" -> given in setOf(ValueType.TIME, ValueType.DATE)
+            // The compiler writes so whatever it has no word for, as a `money`: it says nothing of the column.
+            "text" -> given != null
+            else -> given != null && TYPES[given] == wanted
+        }
 
     private fun notTheOne(what: Any) = "its $what is not the one it was compiled with"
 
@@ -302,6 +361,18 @@ internal class UsedPieces(
                 TEMPLATE_LIST to "template list",
                 RULE_SET to "rule set",
                 CONTEXT to "shared context",
+            )
+
+        /** A column's type as the manifest of a recipe writes it; there a float is a decimal. */
+        val TYPES =
+            mapOf(
+                ValueType.INTEGER to "int",
+                ValueType.NUMBER to "decimal",
+                ValueType.FLOAT to "float",
+                ValueType.BOOLEAN to "bool",
+                ValueType.TEXT to "text",
+                ValueType.DATE to "date",
+                ValueType.TIME to "timestamp",
             )
 
         /** The version of the library that computes the fingerprints; the build writes it. */

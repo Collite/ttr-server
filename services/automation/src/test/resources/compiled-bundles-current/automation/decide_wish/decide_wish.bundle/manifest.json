@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "decide_wish",
+  "fingerprints": {
+    "text": "sha256:58d6aecd5c904a1fa22d492190bf626305e5d9e96c7ca982494991232dea8e89",
+    "values": "sha256:11b331049eca14888ba299ce80ade2b149884062cd3f5cb3ed8cc15397c6c4fd",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "recipe",
+      "name": "wish_block",
+      "fingerprint": "sha256:3d21a27669e1ee9ff5aa9256c4f6ded926ee4074025c6b65c492ddca4bf96eac"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/decide_wish.bpmn",
+      "sha256": "sha256:08f048fc7a531298d1bd5ace41f03d9067b433256e2a023db117ef503535e1be"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block"
+      ],
+      "properties": {
+        "block": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "route": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "because": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/decide_wish.bpmn",
+      "sha256": "sha256:08f048fc7a531298d1bd5ace41f03d9067b433256e2a023db117ef503535e1be",
+      "binding": 1,
+      "processKey": "wf_decide_wish_eacf7cd100c1"
+    },
+    "steps": [
+      {
+        "kind": "decide",
+        "name": "verdict",
+        "path": "verdict",
+        "recipe": {
+          "name": "wish_block",
+          "fingerprint": "sha256:3d21a27669e1ee9ff5aa9256c4f6ded926ee4074025c6b65c492ddca4bf96eac"
+        },
+        "key": {
+          "block_id": "request.block"
+        },
+        "given": {},
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "route": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "because": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "set": false
+        }
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "route": "verdict.route",
+          "because": "verdict.because"
+        }
+      }
+    ]
+  }
+}

@@ -2,6 +2,7 @@
 package org.tatrman.automation.workflow
 
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.automation.runner.BoundValue
 import org.tatrman.automation.runner.Table
@@ -12,6 +13,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 /** Rows that belong to no candidate of a decision. */
 internal class Strays(
@@ -40,6 +42,36 @@ internal class Strays(
             "key and $noKey without one",
         FailureCode.OWN,
     )
+}
+
+/** What is wrong with the rows that a decision answered, beside the candidates it was made about. */
+internal class Misfits(
+    private val withoutKey: Int,
+    private val withoutCandidate: Int,
+    private val repeated: Int,
+    private val unanswered: Int,
+) {
+    val any: Boolean get() = withoutKey + withoutCandidate + repeated + unanswered > 0
+
+    /** As the record has them, all four: a decision without any says nothing of them. */
+    fun counts() =
+        JsonObject(
+            mapOf(
+                "withoutKey" to withoutKey,
+                "withoutCandidate" to withoutCandidate,
+                "candidatesRepeated" to repeated,
+                "candidatesUnanswered" to unanswered,
+            ).mapValues { JsonPrimitive(it.value) },
+        )
+
+    /** The statement would answer the same again. No key is named. */
+    fun failure(recipe: String) =
+        ValueException(
+            "the decision of the recipe $recipe does not fit its candidates: $withoutKey rows without a key, " +
+                "$withoutCandidate rows about no candidate, $repeated candidates with too many rows and " +
+                "$unanswered without any",
+            FailureCode.OWN,
+        )
 }
 
 /** Which rows of a recipe's candidates, or of its decision, are about which candidate. */
@@ -108,6 +140,47 @@ internal object CandidateKeys {
         return Strays(other, without)
     }
 
+    /**
+     * Holds the rows of [answer] against all [candidates]: no row is about anything else, and each candidate has its row.
+     * With [once] it has no more than one, and when that is null nobody knows how many it is to have. Two candidates with
+     * one key have one each: when one key is asked for, only its candidate has to be single, and the others are answered
+     * as they are.
+     */
+    fun misfits(
+        candidates: Table,
+        answer: Table,
+        names: List<String>,
+        once: Boolean?,
+    ): Misfits {
+        val rows = HashMap<List<Any?>, Fit>()
+        val from = places(candidates, names)
+        // Row by row, as in [strays]: only the keys of the candidates are held.
+        for (row in candidates.rows) rows.getOrPut(from.map { comparable(row[it]) }, ::Fit).candidates++
+        val to = places(answer, names)
+        var other = 0
+        var without = 0
+        for (row in answer.rows) {
+            val key = to.map { comparable(row[it]) }
+            val fit = rows[key]
+            when {
+                fit != null -> fit.rows++
+                null in key -> without++
+                else -> other++
+            }
+        }
+        return Misfits(
+            withoutKey = without,
+            withoutCandidate = other,
+            repeated = if (once == true) rows.values.count { it.rows > it.candidates } else 0,
+            unanswered = if (once != null) rows.values.count { it.rows < it.candidates } else 0,
+        )
+    }
+
+    private class Fit {
+        var candidates = 0
+        var rows = 0
+    }
+
     private fun places(
         table: Table,
         names: List<String>,
@@ -122,16 +195,25 @@ internal object CandidateKeys {
         return at
     }
 
-    /** One value for all the ways a database, a request and a step write it. A column of a fixed width pads its texts. */
+    /**
+     * One value for all the ways a database, a request and a step write it. A column of a fixed width pads its texts, and
+     * the database of a decision keeps no time finer than a microsecond, though a source may give one.
+     */
     fun comparable(value: Any?): Any? =
         when (value) {
             is Double -> if (value.isFinite()) BigDecimal(value.toString()).stripTrailingZeros() else value
             is Number -> BigDecimal(value.toString()).stripTrailingZeros()
-            is OffsetDateTime -> value.toInstant()
-            is LocalDateTime -> value.toInstant(ZoneOffset.UTC)
+            is OffsetDateTime -> inMicros(value.toInstant())
+            is LocalDateTime -> inMicros(value.toInstant(ZoneOffset.UTC))
             is LocalDate -> value.atStartOfDay().toInstant(ZoneOffset.UTC)
-            is Instant -> value
+            is Instant -> inMicros(value)
             is String -> unpadded(value)
             else -> value
         }
+
+    /** Cut toward 1970, as the driver of that database cuts a time that it is given. */
+    private fun inMicros(time: Instant): Instant {
+        val earlier = time.truncatedTo(ChronoUnit.MICROS)
+        return if (time < Instant.EPOCH && earlier < time) earlier.plus(1, ChronoUnit.MICROS) else earlier
+    }
 }
