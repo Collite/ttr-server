@@ -9,14 +9,17 @@ import io.kotest.matchers.string.shouldStartWith
 import io.ktor.client.request.get
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.JsonConvertException
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.mockk.mockk
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.cibseven.bpm.engine.impl.jobexecutor.ExecuteJobHelper
@@ -97,6 +100,14 @@ class TellsOfMemorySpec :
             endsTheProcess { answered(refusal(heap)) } shouldBe true
             endsTheProcess { refreshQuietly { throw refusal(heap) } } shouldBe true
             endsTheProcess { answered(refusal(null)) } shouldBe false
+        }
+
+        "a body that could not be read for lack of memory tells, and one that is no JSON does not" {
+            suspend fun read(cause: Throwable) =
+                answered(BadRequestException("not converted", JsonConvertException("illegal input", cause))) shouldBe
+                    HttpStatusCode.BadRequest
+            endsTheProcess { read(heap) } shouldBe true
+            endsTheProcess { read(SerializationException("no JSON")) } shouldBe false
         }
 
         "a store that refuses a set for lack of memory tells" {
