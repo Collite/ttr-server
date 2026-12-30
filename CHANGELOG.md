@@ -23,6 +23,9 @@ outside this repo could notice is in.
   to know the new effect.
 - **`automation`: an LLM's answer can be a template with its parameters, in a step and in a recipe.** A call that answers from a
   `def template_list` was refused with `501 workflow_not_supported` before. The model may answer `unknown`, and null for a parameter.
+- **`automation`: the protocol says in which form an LLM was asked.** Each call in `llmCalls` has `form`, the SHA-256 of the JSON schema that
+  was sent. The approval of a call does not cover it, so an update of the service or of the compiler can change it. More in the
+  [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
 - **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
   `409 case_not_available` before.
 - **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each

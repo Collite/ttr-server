@@ -263,6 +263,8 @@ class TypingSpec :
                 row.because shouldBe "2 remarks, none asks for a change"
                 row.remarks shouldBe listOf(Remark("come on Friday", "release_now"), Remark("thanks", "no_request"))
                 "${decided.record.calls()}" shouldContain "2026-01-09"
+                // The service asks for templates in another form than the compiler's.
+                gateway.asked.map { it.form }.toSet() shouldBe setOf(decided.record.form())
             }
         }
 
@@ -271,12 +273,10 @@ class TypingSpec :
                 for (blank in listOf(null, "", " \n")) {
                     StandInGateway().use { gateway ->
                         gateway.answering = { """{"rows": [{"part": "thanks", "remark_type": "no_request"}]}""" }
-                        val row =
-                            gateway
-                                .decide(door(listOf(1L, blank)), recipe = recipe)
-                                .verdicts.rows
-                                .single()
+                        val decided = gateway.decide(door(listOf(1L, blank)), recipe = recipe)
+                        val row = decided.verdicts.rows.single()
                         withClue("'$blank', several records: ${recipe !== compiled}") {
+                            decided.record.form() shouldBe null
                             row.route shouldBe "hand_over"
                             row.remarks shouldBe listOf(Remark(blank, "unknown"))
                             gateway.asked.shouldBeEmpty()
@@ -623,6 +623,15 @@ class TypingSpec :
             }
         }
 
+        "an answer that never came leaves the form in which it was asked for" {
+            StandInGateway().use { gateway ->
+                repeat(2) { gateway.answers(503, "") }
+                val e = shouldThrow<NotDecided> { gateway.decide(door(listOf(1L, "come"))) }
+                e.code shouldBe FailureCode.of("llm-unavailable")
+                e.record.form() shouldBe gateway.asked.first().form
+            }
+        }
+
         "a failed call fails the step: the caller has a code, and the record why; no text is in a message or a log" {
             StandInGateway().use { gateway ->
                 repeat(2) { gateway.says("$MARKED, certainly", "X-Gateway-Model" to "opus-7") }
@@ -639,6 +648,7 @@ class TypingSpec :
                             (it["failed"] as JsonPrimitive).content shouldBe "llm-answer-unfit"
                             "${it["prompt"]}" shouldContain MARKED
                         }
+                        e.record.form() shouldBe gateway.asked.first().form
                     }
                 logged.forEach { withClue(it.loggerName) { it.formattedMessage shouldNotContain MARKED } }
             }
@@ -657,7 +667,7 @@ class TypingSpec :
                 call - "fingerprint" - "asked" shouldBe
                     json(
                         """{"relation": "typing", "call": "order_remark_type", "model": "typing-small", "rows": 3,
-                            "withoutText": 1}""",
+                            "withoutText": 1, "form": "${gateway.asked.single().form}"}""",
                     )
                 record.calls().single() shouldBe
                     json(
@@ -975,6 +985,15 @@ private fun JsonObject.calls(): JsonArray =
         .jsonObject
         .getValue("asked")
         .jsonArray
+
+/** The form in which the call was asked; null when the record names none. */
+private fun JsonObject.form(): String? =
+    getValue("llmCalls")
+        .jsonArray
+        .single()
+        .jsonObject["form"]
+        ?.jsonPrimitive
+        ?.content
 
 private fun RecipePiece.texts() = RecipePiece.files(body).associate { (file, _) -> file to statement(file) }
 

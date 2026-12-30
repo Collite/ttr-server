@@ -72,6 +72,26 @@ class LlmGatewaySpec :
             }
         }
 
+        "the form of a call is the sum of the schema's bytes as they arrive, and the same each time it is made" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { "{}" }
+                // The second has an item more, whose letters need more than one byte.
+                val more = SCHEMA.replace("\"unknown\"", "\"p\u0159ije\u010f\", \"unknown\"")
+                val calls =
+                    listOf(
+                        { question(sends = 1) },
+                        { question(1, LlmShape(mapOf("remark_type" to LlmField.FreeText), false, schema(more))) },
+                        { split() },
+                    )
+                val forms =
+                    calls.map { call ->
+                        shouldThrow<LlmFailure> { gateway.ask(call()) }
+                        gateway.asked.last().form.also { call().shape.form shouldBe it }
+                    }
+                forms.toSet() shouldHaveSize 3
+            }
+        }
+
         "an answer of several records is asked for inside an object, for no provider takes an array" {
             StandInGateway().use { gateway ->
                 gateway.says("""{"rows": [{"text": "wait", "kind": "hold"}, {"text": "thanks", "kind": "praise"}]}""")
