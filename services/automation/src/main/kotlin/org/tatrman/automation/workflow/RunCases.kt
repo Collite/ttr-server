@@ -216,7 +216,7 @@ class RunCases(
                     row.getString(2) == WorkflowStep.DECIDE -> decision(c, run, path, ok, path in after)
                     row.getBoolean(3) -> if (row.getString(4) == SKIPPED) Answer.Skipped(path) else unanswered(path)
                     !ok || output == null -> unanswered(path)
-                    path in askedLlm && "ref" !in output -> Answer.Record(path, output, path in after)
+                    path in askedLlm && !StagedSets.isReference(output) -> Answer.Record(path, output, path in after)
                     else -> Answer.Set(path, output, path in after)
                 }
             }

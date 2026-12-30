@@ -2,10 +2,14 @@
 package org.tatrman.automation.workflow
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlinx.serialization.json.JsonPrimitive
 import java.time.Duration
 import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.Caller
@@ -183,6 +187,12 @@ class CallsSpec :
                 "the operation split_remark answers part, which is no field of its LLM call remark_split"
             lacks("ask_parts", typist) { it.replace(split, split.replace("rows ", "")) } shouldBe
                 "the operation split_remark and its LLM call remark_split do not both answer a set"
+            // A model without the list that a call names comes to no request: it is refused when it is loaded.
+            shouldThrow<BundleInvalidException> {
+                lacks("ask_parts", typist, "operations.ttrm") {
+                    it.replace("def closed_list order_remark_types", "def closed_list other_types")
+                }
+            }.message shouldContain "llm_call 'remark_split': returns.remark_type names no closed_list"
             val call = "def llm_call remark_split {"
             // Nothing says which of two the operation means.
             val second =
@@ -206,6 +216,22 @@ class CallsSpec :
             val text = Regex("(\"remark_type\": \\{\\s+\"type\"): \"string\"")
             lacks("ask_parts", typist, manifest) { it.replace(text, "$1: \"integer\"") } shouldBe
                 "the operation split_remark answers remark_type, which is not declared as a text"
+        }
+
+        "the step and its LLM call can both say how often it is sent, and the smaller number holds" {
+            val asking = WorkflowBundles.load(WorkflowBundles.compiledNow())
+            val step =
+                asking.pieces
+                    .getValue("ask_kind")
+                    .steps
+                    .first()
+            val operation = checkNotNull(asking.operation(checkNotNull(step.operation)))
+            // The call itself says 2.
+            val none = JsonPrimitive("none")
+            for ((said, holds) in listOf(null to 2, none to 1, JsonPrimitive(1) to 1, JsonPrimitive(5) to 2)) {
+                val ask = StepLlmCall.of(asking, operation, step.copy(retry = said)).about(emptyMap())
+                withClue("the step says $said") { ask.text.sends shouldBe holds }
+            }
         }
 
         "a name that two operations have is not one of them: the step is refused, and the load warns" {

@@ -42,6 +42,8 @@ class LlmStepsSpec :
             PartsDoor(
                 listOf("block_id", "order_number", "state") to listOf(TypingStepsSpec.BLOCK),
                 listOf("block_id", "remark") to TypingStepsSpec.REMARKS,
+                listOf("line_id", "quantity", "item") to listOf(listOf(1L, 5L, 1L), listOf(2L, 5L, 2L)),
+                listOf("line_id", "low", "high") to listOf(listOf(1L, 6L, 9L)),
             )
         beforeEach {
             staging = LocalStagingStore(Files.createTempDirectory("llm-steps"))
@@ -257,6 +259,29 @@ class LlmStepsSpec :
             }
         }
 
+        "after a decision that refused a candidate, a write that waits for a person ends the run as partial" {
+            gateway.says("""{"change": {"template": "cancel", "params": {}}}""")
+            served { b ->
+                val result = b.rig.sealed(b.ask("change_after", "no more, please"))
+                val change = JsonPrimitive("""{"template":"cancel","params":{}}""")
+                withClue("$result") {
+                    result.text("status") shouldBe "partial"
+                    result.getValue("refused") shouldBe
+                        Json.parseToJsonElement(
+                            """[{"step": "seen", "candidate": {"line_id": 2}, "reason": "missing_input",
+                                 "names": ["low", "high"]}]""",
+                        )
+                    result.getValue("effects") shouldBe
+                        Json.parseToJsonElement(
+                            """[{"step": "changed", "operation": "change_order", "effect": "needs_approval",
+                                 "values": {"block_id": 7, "change": $change, "clerk": null}}]""",
+                        )
+                    result.containsKey("returned") shouldBe false
+                }
+                door.sends.shouldBeEmpty()
+            }
+        }
+
         "a blank text, and one that asks for no template, give unknown" {
             gateway.answering = { """{"change": {"template": "unknown", "params": {}}}""" }
             for ((note, asked) in listOf("thanks" to 1, " " to 1)) {
@@ -350,6 +375,15 @@ class LlmStepsSpec :
             served { b ->
                 b.answers(b.ask("ask_parts", more = DRY).also { b.rig.sealed(it) }) shouldBe
                     json("""{"found": {"rows": [{"part": "wait", "remark_type": "hold"}]}}""")
+            }
+        }
+
+        "a case has a record whose column has the name that a set's reference has" {
+            gateway.answering = { """{"remark_type": "hold"}""" }
+            served { b ->
+                val run = b.ask("ask_kind", more = DRY).also { b.rig.sealed(it) }
+                ledger("UPDATE automation.effects SET output = '{\"ref\": \"A-17\"}' WHERE step_path = 'typed'")
+                b.answers(run).getValue("typed") shouldBe json("""{"rows": [{"ref": "A-17"}]}""")
             }
         }
 
