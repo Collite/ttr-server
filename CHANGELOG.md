@@ -49,6 +49,9 @@ outside this repo could notice is in.
   it in a third model root no new commit loads until that part is moved. The served bundle and the runs that began with it go on. The
   finding ends with "and approve it again", and one for a name that leads to nothing says which folders the service reads. More in the
   [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
+- **`automation`: a `decide` fails when its answer does not fit its candidates.** A row without a key or about no candidate, more than one row for
+  a candidate, and a candidate without any row are no verdicts: the step fails, and the message and the protocol (`misfits`) have the
+  numbers. In a table with `mode: all` a candidate may have several rows. What the compiler writes today is decided as before.
 - **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
   only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
   SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in
