@@ -55,7 +55,11 @@ class ErrorEnvelopeSpec :
                 File("src/main/kotlin")
                     .walkTopDown()
                     .filter { it.isFile && it.extension == "kt" }
-                    .flatMap { file -> RAISE.findAll(file.readText()).map { it.groupValues[1] to file.name } }
+                    .flatMap { file ->
+                        listOf(RAISE, CHOSEN).flatMap { it.findAll(file.readText()) }.flatMap { found ->
+                            found.groupValues.drop(1).map { it to file.name }
+                        }
+                    }
                     .groupBy({ it.first }, { it.second })
             val wrong =
                 ErrorCode.entries.mapNotNull { code ->
@@ -248,8 +252,15 @@ class ErrorEnvelopeSpec :
                 ErrorCode.EXPIRY_HOLD_PENDING,
                 ErrorCode.BATCH_NOT_COMMITTED,
                 ErrorCode.BATCH_REVERTED,
+                ErrorCode.BUNDLE,
+                ErrorCode.PORT,
+                ErrorCode.PROGRAM_STALE,
+                ErrorCode.WINDOW_KIND_GATED,
             )
         val DELIVERED = setOf("S0.1", "S0.2", "S0.3", "S2.3", "S3.4", "S3.5", "S3.6")
         private val RAISE = Regex("""AutomationException\(\s*ErrorCode\.([A-Z_]+)""")
+
+        /** The two codes a raising site chooses between. */
+        private val CHOSEN = Regex("""if \([^\n]+\) ErrorCode\.([A-Z_]+) else ErrorCode\.([A-Z_]+)""")
     }
 }
