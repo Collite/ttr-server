@@ -59,7 +59,6 @@ class AutomationTelemetry(
         const val SCOPE = "automation"
 
         const val SPAN_RUN = "automation.run"
-        const val SPAN_ISLAND = "automation.island"
         const val SPAN_WRITE = "automation.write"
         const val SPAN_TASK = "automation.task"
 

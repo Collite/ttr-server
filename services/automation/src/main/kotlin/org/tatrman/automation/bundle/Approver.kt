@@ -175,7 +175,7 @@ class Approver(
 
     /**
      * The toolchain the object (or a deployment's recipe or workflow) was compiled with, from its served manifest.
-     * A stale recipe's refusal names it beside the served one's; the others record it for the history.
+     * It is recorded with the approval for the history; nothing is decided by it.
      */
     private fun toolchain(
         bundle: Bundle,

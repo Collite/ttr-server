@@ -17,6 +17,8 @@ data class Evaluated(
     val reader: Reader,
     /** The step whose expression reads whole sets, when that is what is evaluated; there is no recipe then. */
     val step: String? = null,
+    /** The steps whose sets it is given, each with its workflow: another one's set has another size. */
+    val given: List<String> = emptyList(),
 ) {
     /** For the log. */
     internal val words: String get() = step?.let { "the expression of the step $it" } ?: "the recipe $recipe"

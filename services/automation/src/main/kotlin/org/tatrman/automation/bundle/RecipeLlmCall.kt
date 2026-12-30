@@ -120,11 +120,16 @@ internal object Typings {
     ): List<Typing> {
         val calls = body.recipe.llmCalls.associateBy { it.island }
         // A set that is handed to the recipe stands among the contexts too.
-        if (body.recipe.given.isEmpty()) {
-            problems +=
-                (decision.contexts - calls.keys).map { "its decision reads $it, which is the answer of no LLM call" }
-        }
-        return decision.contexts.mapNotNull { calls[it] }.mapNotNull { call ->
+        val given =
+            body.recipe.given
+                .map { it.name }
+                .toSet()
+        problems +=
+            (decision.contexts - calls.keys - given)
+                .map { "its decision reads $it, which is the answer of no LLM call" }
+        // Such a recipe is sound, and refused when it is asked for: nothing asks an LLM about a set yet.
+        val ofGiven = body.recipe.asksOfGiven
+        return decision.contexts.mapNotNull { calls[it] }.filter { it !in ofGiven }.mapNotNull { call ->
             val asks = "the rows that its LLM call ${call.llmCall.name} asks about"
             val output =
                 body.islands

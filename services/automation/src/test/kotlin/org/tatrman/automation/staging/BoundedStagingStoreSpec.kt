@@ -4,17 +4,12 @@ package org.tatrman.automation.staging
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldMatch
 import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisCommandTimeoutException
 import io.lettuce.core.RedisLoadingException
-import org.tatrman.automation.bundle.ManifestColumn
-import org.tatrman.automation.ledger.RunOutput
-import org.tatrman.automation.runner.Table
 import software.amazon.awssdk.core.exception.SdkClientException
 import software.amazon.awssdk.services.s3.model.S3Exception
 import java.io.IOException
-import java.util.UUID
 
 class BoundedStagingStoreSpec :
     StringSpec({
@@ -36,19 +31,13 @@ class BoundedStagingStoreSpec :
             override fun delete(path: String) = Unit
         }
 
-        val table = Table(listOf(ManifestColumn("x", "text")), listOf(listOf("a".repeat(100))))
-
-        "an output over the bound fails naming its step and its size, and nothing is written" {
+        "an output over the bound fails with its size and the bound, and nothing is written" {
             val store = Stand()
-            val recorded = mutableListOf<RunOutput>()
             val refused =
-                shouldThrow<StagingRefused> {
-                    Staging(BoundedStagingStore(store, 100)) { recorded += it }
-                        .put(UUID.randomUUID(), "blocks", "rows", table)
-                }
-            refused.message!! shouldMatch
-                "the output of step blocks cannot be staged: it has [0-9]+ bytes, and at most 100 are allowed"
-            store.written.size to recorded.size shouldBe (0 to 0)
+                shouldThrow<StagingRefused> { BoundedStagingStore(store, 100).putIfAbsent("a", ByteArray(101)) }
+            refused.message shouldBe "it has 101 bytes, and at most 100 are allowed"
+            refused.tooLarge shouldBe true
+            store.written.size shouldBe 0
         }
 
         "an output of exactly the bound is written" {

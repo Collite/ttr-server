@@ -255,15 +255,13 @@ data class StagingConfig(
 }
 
 /**
- * S3.2 (contracts §8, `automation.engine.*`): the process engine's REST base (`…/engine-rest`) for the answer-run
- * check (D-159, `GET /history/task`), an optional PEM CA bundle that signs its TLS certificate, and the Keycloak
- * client the engine calls as (D-150) — the principal whose `run_as: caller` opens are `403 identity · token-exchange`.
- * No [url] = an answer open cannot be verified and answers `503 engine-unreachable`.
+ * A process engine outside (`automation.engine.*`): its REST base (`…/engine-rest`), which the descriptor reads the
+ * deployed definitions from, and an optional PEM CA bundle that signs its TLS certificate. Without a [url] the
+ * definitions are not checked.
  */
 data class EngineConfig(
     val url: String? = null,
     val ca: String? = null,
-    val clientId: String = "process-engine",
     val timeout: Duration = Duration.ofSeconds(5),
 )
 
@@ -382,7 +380,6 @@ data class BudgetsConfig(
     val syncDefault: Duration,
     val batchDefault: Duration,
     val displayRows: Int,
-    val detailLimit: Int,
 )
 
 data class OpsConfig(
@@ -453,11 +450,6 @@ data class AutomationConfig(
     val pgDoorRole: String? = null,
     /** Explicit logical world → physical schema on the service-owned automation database. */
     val pgSchemas: Map<String, String> = emptyMap(),
-    /**
-     * S2.9a (D-249): logical world → the zone an `expect` row's `due` date is computed in (`as_of`'s local date plus
-     * the duration). An unmapped world is UTC.
-     */
-    val worldZones: Map<String, java.time.ZoneId> = emptyMap(),
     /**
      * `AUTOMATION_DEV_ROUTES`: mounts `POST /automation/dev/approvals`, default off. It still requires `role.ops`.
      */
@@ -600,7 +592,6 @@ data class AutomationConfig(
                         syncDefault = c.getDuration("budgets.syncDefault"),
                         batchDefault = c.getDuration("budgets.batchDefault"),
                         displayRows = c.getInt("budgets.displayRows"),
-                        detailLimit = c.getInt("budgets.detailLimit"),
                     ),
                 paused = c.getBoolean("paused"),
                 policiesFragment = c.optString("policies.fragment"),
@@ -608,7 +599,6 @@ data class AutomationConfig(
                 connections = connections(c, env),
                 pgDoorRole = env["AUTOMATION_PG_DOOR_ROLE"]?.ifBlank { null } ?: c.optString("pgDoorRole"),
                 pgSchemas = pgSchemas(env["AUTOMATION_PG_SCHEMAS"] ?: c.optString("pgSchemas")),
-                worldZones = worldZones(env["AUTOMATION_WORLD_ZONES"] ?: c.optString("worldZones")),
                 devRoutes = c.hasPath("devRoutes") && c.getBoolean("devRoutes"),
                 verdictSink =
                     if (c.hasPath("verdicts.sink")) VerdictSink.of(c.getString("verdicts.sink")) else VerdictSink.DOOR,
@@ -638,9 +628,6 @@ data class AutomationConfig(
                     EngineConfig(
                         url = env["AUTOMATION_ENGINE_URL"]?.ifBlank { null } ?: c.optString("engine.url"),
                         ca = env["AUTOMATION_ENGINE_CA"]?.ifBlank { null } ?: c.optString("engine.ca"),
-                        clientId =
-                            env["AUTOMATION_ENGINE_CLIENT_ID"]?.ifBlank { null } ?: c.optString("engine.clientId")
-                                ?: "process-engine",
                         timeout =
                             if (c.hasPath(
                                     "engine.timeout",
@@ -722,39 +709,6 @@ data class AutomationConfig(
                     "automation.pgSchemas names a reserved schema"
                 }
                 result[world] = schema
-            }
-            return result
-        }
-
-        /**
-         * `world=Zone` pairs (`demo=Europe/Prague`); a zone must be a region id or `UTC`, never a fixed offset —
-         * neither an offset id (`+01:00`, `GMT+1`) nor a region whose rules are one (`Etc/GMT+1`, `Etc/UTC`).
-         */
-        internal fun worldZones(raw: String?): Map<String, java.time.ZoneId> {
-            val result = linkedMapOf<String, java.time.ZoneId>()
-            val identifier = Regex("[A-Za-z_][A-Za-z_0-9]*")
-            for (pair in raw
-                .orEmpty()
-                .split(',')
-                .map(String::trim)
-                .filter(String::isNotEmpty)) {
-                val parts = pair.split('=').map(String::trim)
-                require(parts.size == 2 && identifier.matches(parts[0]) && parts[0].length <= 63) {
-                    "automation.worldZones requires world=zone pairs"
-                }
-                val (world, name) = parts
-                require(world !in result) { "automation.worldZones repeats world $world" }
-                val zone =
-                    runCatching { java.time.ZoneId.of(name) }
-                        .getOrNull()
-                        ?.takeIf {
-                            it.id == "UTC" ||
-                                it !is java.time.ZoneOffset &&
-                                '/' in it.id &&
-                                !it.rules.isFixedOffset
-                        }
-                require(zone != null) { "automation.worldZones names an unknown zone for world $world" }
-                result[world] = zone
             }
             return result
         }

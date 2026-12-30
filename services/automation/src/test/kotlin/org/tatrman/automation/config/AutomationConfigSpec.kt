@@ -49,15 +49,32 @@ class AutomationConfigSpec :
             // The longest step and 30 s more, on both sides of a connection that died without a word.
             c.db.getLong("socketTimeoutSeconds") shouldBe 150
             c.db.getLong("idleInTransactionSeconds") shouldBe 150
-            c.budgets shouldBe BudgetsConfig(Duration.ofSeconds(60), Duration.ofMinutes(30), 200, 200)
+            c.budgets shouldBe BudgetsConfig(Duration.ofSeconds(60), Duration.ofMinutes(30), 200)
             c.retention shouldBe RetentionConfig(stagingHours = 24, graceHours = 1, protocolDays = 400)
-            c.engine shouldBe EngineConfig(url = null, ca = null, clientId = "process-engine", Duration.ofSeconds(5))
+            c.engine shouldBe EngineConfig(url = null, ca = null, Duration.ofSeconds(5))
             c.previews shouldBe PreviewsConfig(emptyList(), 24)
             c.bundleGit.branch shouldBe "master"
             c.staging.kind shouldBe "local"
             c.paused shouldBe false
             c.clockSkew shouldBe Duration.ZERO
             c.connections shouldBe emptyMap()
+        }
+
+        "a setting that this version no longer has is ignored where a deployment still sets it" {
+            val left =
+                """
+                automation.budgets.detailLimit = 50
+                automation.worldZones = "us=America/New_York"
+                automation.engine.clientId = "process-engine"
+                """.trimIndent()
+            // Also a value that an earlier version refused at the start.
+            for (zones in listOf("us=America/New_York", "us=Mars/Olympus")) {
+                val env = mapOf("AUTOMATION_WORLD_ZONES" to zones, "AUTOMATION_ENGINE_CLIENT_ID" to "process-engine")
+                val c = load("$required\n$left", env)
+                c.budgets shouldBe load(required).budgets
+                c.engine shouldBe load(required).engine
+                c.pgSchemas shouldBe emptyMap()
+            }
         }
 
         "where a verdict is written: through the door, unless the operator says directly" {
@@ -157,7 +174,7 @@ class AutomationConfigSpec :
             }
         }
 
-        "S3.2: automation.engine.* from env — an empty value is unset, the client id defaults to process-engine" {
+        "S3.2: automation.engine.* from env — an empty value is unset" {
             load(required, mapOf("AUTOMATION_ENGINE_URL" to "")).engine.url shouldBe null
             val e =
                 load(
@@ -165,12 +182,10 @@ class AutomationConfigSpec :
                     mapOf(
                         "AUTOMATION_ENGINE_URL" to "http://engine:8080/engine-rest",
                         "AUTOMATION_ENGINE_CA" to "/etc/engine/ca.pem",
-                        "AUTOMATION_ENGINE_CLIENT_ID" to "",
                     ),
                 ).engine
             e.url shouldBe "http://engine:8080/engine-rest"
             e.ca shouldBe "/etc/engine/ca.pem"
-            e.clientId shouldBe "process-engine"
         }
 
         "review-273 F8: an empty AUTOMATION_DOOR_IRIS_URL / _WRITE_ROUTES is unset; a value is read" {
@@ -235,34 +250,6 @@ class AutomationConfigSpec :
                 shouldThrow<IllegalArgumentException> {
                     load(required, mapOf("AUTOMATION_PG_SCHEMAS" to value))
                 }.message shouldContain "pgSchemas"
-            }
-        }
-
-        "S2.9a: world zones are explicit configuration; an unmapped world is UTC and a fixed offset is refused" {
-            load(required).worldZones shouldBe emptyMap()
-            load(
-                required + "\nautomation.worldZones = \"demo=UTC\"",
-                mapOf("AUTOMATION_WORLD_ZONES" to "demo=Europe/Prague, us=America/New_York"),
-            ).worldZones shouldBe
-                mapOf("demo" to java.time.ZoneId.of("Europe/Prague"), "us" to java.time.ZoneId.of("America/New_York"))
-            load(required + "\nautomation.worldZones = \"demo=UTC\"").worldZones shouldBe
-                mapOf("demo" to java.time.ZoneId.of("UTC"))
-            for (value in listOf(
-                "demo",
-                "demo=",
-                "demo=Mars/Olympus",
-                "demo=+01:00",
-                "demo=GMT+1",
-                // review-376 B2: region ids whose rules are a fixed offset.
-                "demo=Etc/GMT+1",
-                "demo=Etc/GMT-1",
-                "demo=Etc/UTC",
-                "demo=Europe/Prague,demo=UTC",
-                "de-mo=UTC",
-            )) {
-                shouldThrow<IllegalArgumentException> {
-                    load(required, mapOf("AUTOMATION_WORLD_ZONES" to value))
-                }.message shouldContain "worldZones"
             }
         }
 

@@ -223,6 +223,25 @@ class ValueStepsSpec :
             }
         }
 
+        "a division by zero is a missing value for the steps after it, and fails the run where the result needs one" {
+            dir.toFile().deleteRecursively()
+            dir = WorkflowBundles.compiledNow()
+            served { r ->
+                val run = r.ask("rate_steps", """{"rate": 1.5, "divisor": 0, "amount": 1}""", "by-zero")
+                val result = r.rig.sealed(run)
+                withClue("$result") {
+                    r.output(run, "small").getValue("small") shouldBe JsonNull
+                    r.output(run, "raised").getValue("raised") shouldBe JsonNull
+                    r.output(run, "share").text("share").toDouble() shouldBe 0.5
+                    result.text("status") shouldBe "failed"
+                    val failure = result.getValue("failure").jsonObject
+                    failure.text("step") to failure.text("kind") shouldBe ("ttr_return_1" to "step")
+                    failure.text("message") shouldContain "small"
+                    ("returned" in result) shouldBe false
+                }
+            }
+        }
+
         "a number of the request that no float holds fails the step that reads it" {
             dir.toFile().deleteRecursively()
             dir = WorkflowBundles.compiledNow()

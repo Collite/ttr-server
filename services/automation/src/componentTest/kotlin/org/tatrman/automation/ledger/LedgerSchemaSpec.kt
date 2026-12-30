@@ -15,6 +15,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.migrateLedger
 import java.time.Duration
+import java.time.Instant
 
 /**
  * AU contracts §2 against a real Postgres: Flyway migrates a clean database, every
@@ -103,7 +104,7 @@ class LedgerSchemaSpec :
             LedgerTestDb.reset()
             val ledger = Ledger(Duration.ofMinutes(30))
             val run = ledger.claimRun(RunOpen(recipe = "release_order")).runId
-            ledger.appendProtocol(run, ProtocolSection.AUTOMATION, JsonObject(emptyMap()))
+            OldRuns.write(run, ProtocolSection.AUTOMATION, JsonObject(emptyMap()), Instant.now())
 
             for (sql in listOf(
                 "UPDATE automation.run_protocol SET payload = '{}'::jsonb",

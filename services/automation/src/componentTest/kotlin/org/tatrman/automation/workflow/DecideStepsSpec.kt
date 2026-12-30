@@ -25,6 +25,7 @@ import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.identity.RunAsRef
@@ -33,13 +34,17 @@ import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.PartsDoor
+import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.BoundedStagingStore
 import org.tatrman.automation.staging.LocalStagingStore
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import org.tatrman.automation.staging.StagingStore
 
 /** Compiled workflows that decide, from the request to the verdict rows, the protocol and the run's result. */
@@ -61,7 +66,7 @@ class DecideStepsSpec :
             store: StagingStore = staging,
         ): Performers {
             val decide = DecideStep(Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE), store, Duration.ofSeconds(60))
-            return ServicePerformers(QueryCall(door, emptySet(), store, 100), CallDefaults(), decide)
+            return ServicePerformers(QueryCall(door, setOf("hero/erp"), store, 100), CallDefaults(), decide)
         }
 
         fun failing(why: () -> Nothing): StagingStore =
@@ -400,6 +405,8 @@ class DecideStepsSpec :
             key: String,
             first: PartsDoor,
             second: PartsDoor,
+            /** The step that the first instance is held in. */
+            step: String = "",
             check: (BundleReplica, UUID, proceed: () -> Unit) -> Unit,
         ) = asCaller {
             val reading = CountDownLatch(1)
@@ -440,7 +447,7 @@ class DecideStepsSpec :
                         b.bundles.follow()
                         b.rig.engine.start()
                         await("the other instance ends the step", Duration.ofSeconds(40)) {
-                            b.rig.journal(run).firstOrNull { " finished ok" in it }
+                            b.rig.journal(run).firstOrNull { it.startsWith(step) && " finished ok" in it }
                         }
                         go.countDown()
                     }
@@ -467,6 +474,159 @@ class DecideStepsSpec :
                         listOf("""{"block_id": 1}""", "0", "release", "every line is in stock"),
                         listOf("""{"block_id": 2}""", "0", "release", "the customer agreed to a substitute"),
                     )
+                b.protocol(run, "step").count { it.text("step") == "verdicts" } shouldBe 1
+            }
+        }
+
+        /** A door that a call gets [rows] from, and a decision the blocks 1 and 2. */
+        fun giving(vararg rows: List<Any?>) =
+            PartsDoor(AGREED to listOf(listOf(1L, false), listOf(2L, null))).also { door ->
+                door.answers = { Table(SHORT, rows.toList()) }
+            }
+
+        "the set of one step is what the next one decides over, with several rows for one candidate and with none" {
+            val door = giving(listOf(1L, 3L), listOf(1L, 4L))
+            var queries = 0
+            val rows = checkNotNull(door.answers)
+            door.answers = { rows(it).also { queries++ } }
+            served(door) { b ->
+                val run = b.ask("decide_given", """{"order": 10}""")
+                val result = b.rig.sealed(run)
+                withClue("$result") {
+                    result.text("status") shouldBe "done"
+                    result.getValue("returned") shouldBe json("""{"order": 10}""")
+                }
+                b.verdicts(run).map { it.split(" | ").subList(1, 5) } shouldContainExactly
+                    listOf(
+                        listOf(
+                            """{"block_id": 1}""",
+                            "0",
+                            "hand_over",
+                            "2 order lines are not in stock, 7 pieces short",
+                        ),
+                        listOf("""{"block_id": 2}""", "0", "release", "every line is in stock"),
+                    )
+                // The set is read where it is staged, and never asked for again.
+                queries to door.asked.size shouldBe (1 to 1)
+                val record = b.protocol(run, "step").single { it.text("step") == "verdicts" }
+                record.getValue("given") shouldBe json("""[{"part": "missing", "step": "lines", "rows": 2}]""")
+                BatchInputs
+                    .tables(staging.get(record.getValue("inputsRef").jsonObject.text("ref")))
+                    .getValue("missing")
+                    .rows shouldBe listOf(listOf(1L, 3L), listOf(1L, 4L))
+            }
+            WorkflowRig.reset()
+            served(giving()) { b ->
+                val run = b.ask("decide_given", """{"order": 10}""")
+                b.rig.sealed(run).text("status") shouldBe "done"
+                b.verdicts(run).map { it.split(" | ")[4] }.distinct() shouldBe listOf("every line is in stock")
+            }
+        }
+
+        /** The step that decides over a set asks for one candidate, whose number is the request's. */
+        fun byKey() =
+            dir.resolve(WorkflowBundles.manifest("decide_given")).let {
+                val key = "\"key\": {\"block_id\": \"request.order\"}"
+                val keyed = it.readText().replace(Regex("\"key\": *\\{ *}"), key)
+                check(key in keyed) { "the step has no empty key" }
+                it.writeText(keyed)
+            }
+
+        fun BundleReplica.why() =
+            WhyNot(
+                rig.db,
+                bundles::bundle,
+                Decisions(PartsDoor(), 1_000, 1_000_000, Long.MAX_VALUE),
+                Duration.ofSeconds(20),
+                staging,
+                KeptRows { null },
+            )
+
+        fun BundleReplica.release(run: UUID) {
+            rig.execute("UPDATE automation.runs SET staging_released_at = clock_timestamp() WHERE id = ?", run)
+            staging.deleteRun(run)
+        }
+
+        "a decision by a key over a set is explained when nothing is staged any more" {
+            byKey()
+            served(giving(listOf(1L, 3L), listOf(2L, 4L))) { b ->
+                val run = b.ask("decide_given", """{"order": 1}""")
+                b.rig.sealed(run).text("status") shouldBe "done"
+                b.verdicts(run).single() shouldContain "1 order lines are not in stock, 3 pieces short"
+                b.release(run)
+                val told = checkNotNull(b.why().of(run, "verdicts", """{"block_id": 1}"""))
+                "$told" shouldContain "1 order lines are not in stock, 3 pieces short"
+            }
+        }
+
+        "without a key the rows of a decision are staged, and are gone with the staging" {
+            served(giving(listOf(1L, 3L))) { b ->
+                val run = b.ask("decide_given", """{"order": 10}""")
+                b.rig.sealed(run).text("status") shouldBe "done"
+                "${b.why().of(run, "verdicts", """{"block_id": 1}""")}" shouldContain "3 pieces short"
+                b.release(run)
+                shouldThrow<AutomationException> { b.why().of(run, "verdicts", """{"block_id": 1}""") }.code shouldBe
+                    ErrorCode.STAGING_RELEASED
+            }
+        }
+
+        "a set that is gone or broken fails the step that decides over it, before it reads anything" {
+            val broken =
+                object : StagingStore by staging {
+                    override fun get(path: String): ByteArray = staging.get(path).copyOf(40)
+                }
+            val gone =
+                object : StagingStore by staging {
+                    override fun get(path: String): ByteArray = throw NoSuchFileException(path)
+                }
+            for ((store, why) in listOf(
+                broken to "what is stored of the step lines is broken",
+                gone to "the rows of the step lines are no longer kept",
+            )) {
+                WorkflowRig.reset()
+                val door = giving(listOf(1L, 3L))
+                served(door, store) { b ->
+                    b.rig.sealed(b.ask("decide_given", """{"order": 10}""")).getValue("failure") shouldBe
+                        json(
+                            """{"step": "verdicts", "kind": "step", "message": "the set lines cannot be read: $why"}""",
+                        )
+                    door.asked.shouldBeEmpty()
+                }
+            }
+        }
+
+        "a step that has answered no set gives none, and that is no empty one" {
+            val door = giving(listOf(1L, 3L))
+            served(door) { b ->
+                b.rig.execute(
+                    "CREATE FUNCTION automation.lose() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN " +
+                        "NEW.output := NULL; RETURN NEW; END'",
+                )
+                b.rig.execute(
+                    "CREATE TRIGGER lose BEFORE UPDATE ON automation.effects FOR EACH ROW " +
+                        "WHEN (NEW.step_path = 'lines') EXECUTE FUNCTION automation.lose()",
+                )
+                try {
+                    b.rig
+                        .sealed(b.ask("decide_given", """{"order": 10}"""))
+                        .getValue("failure")
+                        .jsonObject
+                        .text("message") shouldBe "the set lines cannot be read: the step lines has answered none"
+                    door.asked.shouldBeEmpty()
+                } finally {
+                    b.rig.execute("DROP FUNCTION automation.lose() CASCADE")
+                }
+            }
+        }
+
+        "a decision over a set that is interrupted on one instance is made on the other over the same set" {
+            val first = giving(listOf(1L, 3L), listOf(1L, 4L))
+            val second = giving().also { it.answers = { error("the set is there already") } }
+            overtaken("decide_given", """{"order": 10}""", first, second, step = "verdicts") { b, run, _ ->
+                b.rig.sealed(run).text("status") shouldBe "done"
+                b.steps(run).last().split(' ')[1] shouldBe "r1"
+                b.verdicts(run).size shouldBe 2
+                b.verdicts(run).first() shouldContain "2 order lines are not in stock, 7 pieces short"
                 b.protocol(run, "step").count { it.text("step") == "verdicts" } shouldBe 1
             }
         }
@@ -622,4 +782,6 @@ private val INVOICES = listOf("block_id", "customer", "invoice_id", "open_amount
 private val LINES = listOf("line_id", "quantity", "item")
 private val LIMITS = listOf("line_id", "low", "high")
 private val STOCK_BLOCKS = listOf("block_id", "order_number", "state", "substitute_agreed")
+private val AGREED = listOf("block_id", "substitute_agreed")
+private val SHORT = listOf(ManifestColumn("block_id", "int"), ManifestColumn("short_quantity", "int"))
 private val MISSING = listOf("block_id", "line_id", "short_quantity")

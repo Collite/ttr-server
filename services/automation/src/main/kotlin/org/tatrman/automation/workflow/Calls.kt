@@ -90,13 +90,14 @@ class ServicePerformers(
             if (recipe == null) {
                 // How large the sets are is known by the steps that answer them, and by whose rows those read.
                 val text = listOf(piece.name, piece.manifest.fingerprints.text, bundle.modelFp)
-                return Evaluated("", text, keyed = false, reader, checkNotNull(step.name))
+                return Evaluated("", text, keyed = false, reader, step = checkNotNull(step.name))
             }
             return Evaluated(
                 recipe.name,
                 listOf(recipe.fingerprint, bundle.modelFp),
                 keyed = !step.key.isNullOrEmpty(),
                 reader,
+                given = step.given.orEmpty().map { (name, from) -> "$name=${piece.name}/$from" },
             )
         }
 
