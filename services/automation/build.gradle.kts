@@ -80,7 +80,6 @@ tasks.test {
     // The bundle fixture is copied into a throwaway git repo by the specs (S0.2).
     inputs.dir("src/test/resources/bundles")
     inputs.dir("src/test/resources/approval-evidence")
-    inputs.dir("src/test/resources/calendar-preview")
     inputs.dir("src/test/resources/runner")
     // QueryRouteTextsSpec reads the lines that services/translate measures.
     inputs.file("../translate/src/test/resources/statement-lines.json")
@@ -90,7 +89,6 @@ tasks.named<Test>("componentTest") {
     jvmArgs("--add-opens=java.base/java.nio=ALL-UNNAMED")
     inputs.dir("src/test/resources/bundles")
     inputs.dir("src/test/resources/approval-evidence")
-    inputs.dir("src/test/resources/calendar-preview")
     inputs.dir("src/test/resources/workflow-bundles")
     // ApproveAllSpec runs it.
     inputs.file(rootProject.file("scripts/approve-all.sh"))
@@ -186,8 +184,8 @@ dependencies {
     implementation(libs.tatrman.ttr.metadata.git)
     implementation(libs.tatrman.ttr.parser)
     implementation(libs.apache.commons.compress)
-    // Runtime preview predicates use the compiler's parser, type checker and plan lowering.
-    // The emitter rides the existing grammar pin; no private SQL-expression parser lives here.
+    // A recipe's approval evidence, the types of a rule set and the place of a verdict table are read as the compiler
+    // reads them. The emitter rides the existing grammar pin.
     implementation(libs.tatrman.ttrp.emit)
     implementation(libs.jgit)
     implementation(project(":shared:proto"))
