@@ -25,6 +25,10 @@ outside this repo could notice is in.
 - **`worker-mssql`, `worker-polars` charts: the same network policy as `worker-postgres`, off by default.** With
   `networkPolicy.enabled`, only the pods of `networkPolicy.grpcFrom` (`dispatch`) reach the gRPC port; the HTTP port
   stays open. Where `charon` uses the Polars worker, it needs an entry of its own.
+- **`automation`: a recipe can decide over the set of another step.** A workflow whose `decide` gives its recipe a set, such as the rows
+  that a `call` has read, is no longer refused with `501`. The set is read from the staging, at most `query.maxLimit` rows of it, and the
+  protocol names the step it came from, in `given`. A commit in which the set does not have the columns that the recipe declares is not
+  loaded. Such a recipe can still not be asked for by itself, and one that asks an LLM about the rows of a given set is refused.
 - **`automation`, `lex-matcher`: the log line for a broken database connection names its SQLState.**
 - **`automation`: the chart sets the heap's share, and a larger memory limit.** The limit is 1536Mi instead of 1Gi, the heap gets 40
   percent of it (`jvm.maxRamPercentage`), the C library uses two arenas (`jvm.mallocArenas`), and the request is 448Mi instead of 384Mi.

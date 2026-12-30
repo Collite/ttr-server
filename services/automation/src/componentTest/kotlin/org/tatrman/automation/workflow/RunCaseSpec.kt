@@ -256,6 +256,37 @@ class RunCaseSpec :
             }
         }
 
+        "the set that a decision is given stands in the case under the step that read it, and there alone" {
+            val rows = parts().rows.toList() + (AGREED to listOf(listOf(5L, false)))
+            for (keyed in listOf(false, true)) {
+                WorkflowRig.reset()
+                if (keyed) {
+                    dir.resolve(WorkflowBundles.manifest("decide_given")).let {
+                        it.writeText(
+                            it.readText().replace(
+                                Regex("\"key\": *\\{ *}"),
+                                "\"key\": {\"block_id\": \"lines.block_id\"}",
+                            ),
+                        )
+                    }
+                }
+                served(PartsDoor(*rows.toTypedArray())) { b ->
+                    val run = b.done(GIVEN, """{"order": 3}""", id = "given-$keyed")
+                    val (status, text) = b.case(run)
+                    withClue(text) {
+                        status shouldBe "200"
+                        json(text).at("responses", "lines") shouldBe
+                            json("""{"rows": [{"block_id": 5, "short_quantity": 2}]}""")
+                        json(text).at("responses", "verdicts", "reads").jsonObject.values.single() shouldBe
+                            json("""[{"block_id": 5, "substitute_agreed": false}]""")
+                        "${json(text).at("result", "decisions")}" shouldContain "2 pieces short"
+                    }
+                    b.rig.execute("UPDATE automation.runs SET staging_released_at = clock_timestamp()")
+                    b.case(run).first shouldBe "410 staging-released"
+                }
+            }
+        }
+
         "a case of a recipe, for a key and for all candidates" {
             served { b ->
                 val fingerprint =
@@ -629,6 +660,8 @@ private const val SLOT = "model/maya/1"
 private const val DRY = """, "dryRun": true"""
 private const val TRY = """"workflow": "try_block""""
 private const val ONE = """"workflow": "one_of_a_set""""
+private const val GIVEN = """"workflow": "decide_given""""
+private val AGREED = listOf("block_id", "substitute_agreed")
 private const val CHECKED = """"workflow": "checked_block""""
 private const val STATE = """"recipe": "still_blocked""""
 
@@ -645,4 +678,5 @@ private val WORLD =
     def deployment tried { workflow: try_block, run_as: caller }
     def deployment one { workflow: one_of_a_set, run_as: caller }
     def deployment checked { workflow: checked_block, run_as: caller }
+    def deployment given { workflow: decide_given, run_as: caller }
     """

@@ -102,13 +102,16 @@ class RunCases(
             val seq: Long,
             override val bytes: Long,
             override val afterSkippedWrite: Boolean,
+            /** The parts that are the set of another step. The case has them there, and not twice. */
+            val given: kotlin.collections.Set<String>,
         ) : Answer
 
-        /** The rows of a decision about every candidate. */
+        /** The rows of a decision about every candidate; [given] as of [Keyed]. */
         class Batch(
             override val path: String,
             val reference: JsonObject,
             override val afterSkippedWrite: Boolean,
+            val given: kotlin.collections.Set<String>,
         ) : Answer {
             override val bytes = StepRecords.bytes(reference)
         }
@@ -217,8 +220,8 @@ class RunCases(
         val decision = StepRecords.decision(c, run, path) ?: unanswered(path)
         // Without the answers the case would look whole and not be: what an LLM typed stands among the rows that were read.
         if (decision.askedLlm) unavailable("the step $path asked an LLM, and a case does not have such answers yet")
-        decision.inputBytes?.let { return Answer.Keyed(path, decision.seq, it, after) }
-        decision.staged?.let { return Answer.Batch(path, it, after) }
+        decision.inputBytes?.let { return Answer.Keyed(path, decision.seq, it, after, decision.given) }
+        decision.staged?.let { return Answer.Batch(path, it, after, decision.given) }
         if (!ok && !decision.hadInputs) unanswered(path)
         throw RequestRefused(
             RequestErrorCode.INPUTS_NOT_KEPT,
@@ -243,7 +246,7 @@ class RunCases(
             val inputs =
                 db.readCommitted { c -> StepRecords.inputs(c, run, answer.seq) } ?: throw StagedSets.released()
             reads(answer) {
-                inputs.forEach { (name, part) ->
+                (inputs - answer.given).forEach { (name, part) ->
                     val rows = part.jsonObject.getValue("rows").jsonArray
                     field(name) { rows(columns(part.jsonObject), rows.asSequence().map { it.jsonArray }) }
                 }
@@ -252,9 +255,11 @@ class RunCases(
         is Answer.Batch -> {
             val bytes = StagedSets.read(staging, answer.reference)
             reads(answer) {
-                BatchInputs.parts(
-                    bytes,
-                ) { head, rows -> field(BatchInputs.name(head)) { rows(columns(head), rows) } }
+                BatchInputs.parts(bytes) { head, rows ->
+                    val name = BatchInputs.name(head)
+                    // Its rows are to be read to the end, also when nobody wants them.
+                    if (name in answer.given) rows.forEach { _ -> } else field(name) { rows(columns(head), rows) }
+                }
             }
         }
     }

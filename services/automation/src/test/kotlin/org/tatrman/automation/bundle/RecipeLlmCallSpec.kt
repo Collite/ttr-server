@@ -79,6 +79,33 @@ class RecipeLlmCallSpec :
                 "bundle $recipe: its LLM call another is not in the model"
         }
 
+        "a call about a set that is given to the recipe refuses no commit, and is no call that can be made" {
+            val given = """"given": [{"name": "handed", "schema": "remarks", "columns": []}], "llmCalls": ["""
+            val dir = WorkflowBundles.compiledNow()
+            dir.resolve(WorkflowBundles.manifest(recipe)).let {
+                it.writeText(
+                    it.readText().replace("\"island\": \"remarks\"", "\"island\": \"handed\"").replace(
+                        "\"llmCalls\": [",
+                        given,
+                    ),
+                )
+            }
+            val piece =
+                WorkflowBundles
+                    .load(dir)
+                    .pieces
+                    .getValue(recipe)
+                    .recipe!!
+            piece.recipe.asksOfGiven.map { it.llmCall.name } shouldBe listOf("order_remark_type")
+            piece.decision!!.typings.shouldBeEmpty()
+        }
+
+        "a recipe with a set that is given still reads no relation that nobody fills" {
+            val dir = WorkflowBundles.manifest("missing_given")
+            problems { it.change(dir, "\"name\": \"missing\"", "\"name\": \"other\"") } shouldContain
+                "bundle missing_given: its decision reads missing, which is the answer of no LLM call"
+        }
+
         "a decision that reads answers nobody asks for, or a call without its rows, refuses the commit" {
             val dir = WorkflowBundles.manifest(recipe)
             problems { it.change(dir, "\"island\": \"typing\"", "\"island\": \"other\"") } shouldContain
