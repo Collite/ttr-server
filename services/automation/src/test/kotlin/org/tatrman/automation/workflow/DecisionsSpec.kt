@@ -977,6 +977,41 @@ class DecisionsSpec :
             }
         }
 
+        "one read that is narrowed or cut gives no decision, whichever of the recipe's reads it is" {
+            fun blocks(count: Long) = PAYMENT_BLOCKS to (1L..count).map { listOf(it, 10L * it, "active", 7L) }
+
+            fun invoices(count: Long) =
+                INVOICES to (1L..count).map { listOf(1L, 7L, 100L + it, "900.00".toBigDecimal()) }
+            val recipe = "release_payment_block"
+            val door = PartsDoor(blocks(2), invoices(2))
+            decide(door, recipe).verdicts.candidates shouldBe 2
+            for (read in listOf(PAYMENT_BLOCKS, INVOICES)) {
+                door.warned = { asked -> asked.columns.map { it.name } == read }
+                for (key in listOf(null, mapOf("block_id" to 1L))) {
+                    for ((warning, code) in mapOf(
+                        "security_predicate_applied" to "restricted-view",
+                        "top_n_applied" to "candidates-truncated",
+                    )) {
+                        withClue("$warning of the read $read, for the key $key") {
+                            door.warnings = setOf(warning)
+                            failure { decide(door, recipe, key) }.message.orEmpty() shouldContain "($code)"
+                        }
+                    }
+                }
+            }
+            // The ceiling is counted for each read, and here only one of them reaches it.
+            decide(PartsDoor(blocks(2), invoices(2)), recipe, ceiling = 3).verdicts.candidates shouldBe 2
+            for ((name, many) in mapOf(
+                "the blocks" to PartsDoor(blocks(3), invoices(1)),
+                "the invoices" to PartsDoor(blocks(1), invoices(3)),
+            )) {
+                withClue("$name are as many as the ceiling") {
+                    failure { decide(many, recipe, ceiling = 3) }.message shouldBe
+                        "a read of the recipe $recipe may not be complete (candidates-truncated)"
+                }
+            }
+        }
+
         "a refused read is named by its code; what the door said is for the record only, and it is not repeated" {
             val door = PartsDoor(BLOCKS to emptyList())
             door.onRead = { refuse("PERMISSION_DENIED", "no rights on db7.internal") }
