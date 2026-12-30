@@ -2,15 +2,13 @@
 package org.tatrman.automation.ledger
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.IntegerColumnType
@@ -28,10 +26,8 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.notInList
 import org.jetbrains.exposed.v1.core.vendors.ForUpdateOption
-import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
-import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
@@ -45,27 +41,22 @@ import org.tatrman.automation.runner.BatchRowStatus
 import org.tatrman.automation.runner.DryRunAction
 import org.tatrman.automation.runner.EvaluationResult
 import org.tatrman.automation.runner.GuardResult
-import org.tatrman.automation.runner.LocatedGuardRefusal
 import org.tatrman.automation.runner.RouteHistoryAvailability
 import org.tatrman.automation.runner.RunBatchPlan
 import org.tatrman.automation.runner.RunProgress
 import org.tatrman.automation.runner.RunFingerprints
 import org.tatrman.automation.runner.RunBatch
-import org.tatrman.automation.runner.CloseResult
 import org.tatrman.automation.runner.guardResultOrder
-import org.tatrman.automation.apply.*
 import org.tatrman.automation.writer.ApplyRow
 import org.tatrman.automation.writer.ApplyRow.Companion.DECIDED
 import org.tatrman.automation.writer.ApplyRow.Companion.HISTORY_AT
 import org.tatrman.automation.writer.ApplyRow.Companion.HISTORY_OUTCOME
 import org.tatrman.automation.sqlState
-import org.tatrman.automation.writer.RowIdentity
-import org.tatrman.automation.writer.Settlement
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.writer.RowOutcome
-import org.tatrman.automation.protocol.IslandExecution
 import org.tatrman.automation.protocol.ProtocolDocument
 import org.tatrman.automation.protocol.ProtocolEntry
+import org.tatrman.automation.protocol.IslandExecution
 import java.sql.Connection
 import java.time.Clock
 import java.time.Duration
@@ -135,20 +126,6 @@ data class RunOpen(
     val openingProtocol: JsonElement? = null,
     /** Verified JWT subject; never infer this from the caller's display principal. Legacy rows stay null. */
     val callerSubject: String? = null,
-    /** S3.2 (D-150/D-159): the six engine-run columns; null on a run the engine did not open. */
-    val engine: EngineColumns? = null,
-    /** S3.2: the `people` entry of an answer run (asserted vs verified, D-159), written with the claim. */
-    val identityProtocol: JsonElement? = null,
-)
-
-/** The ledger columns of an engine run (V11). [assertedPerson] = `answeredBy`; [personVerified] null = none asserted. */
-data class EngineColumns(
-    val instanceId: String,
-    val businessKey: String,
-    val deploymentId: String,
-    val taskId: String?,
-    val assertedPerson: String?,
-    val personVerified: Boolean?,
 )
 
 const val RUN_KIND_RECIPE = "recipe"
@@ -189,14 +166,6 @@ internal data class OfflineRunImport(
     val evidence: JsonObject,
 )
 
-/** S3.5 (contract 4): `evaluate`, a part read or `close` of an answer run — `409 close-not-ready · answer-run`. */
-fun answerRun(runId: UUID): org.tatrman.automation.api.AutomationException =
-    org.tatrman.automation.api.AutomationException(
-        org.tatrman.automation.api.ErrorCode.CLOSE_NOT_READY,
-        "run $runId is an answer run: it decided at Open and has nothing to evaluate, read or close",
-        JsonObject(mapOf("reason" to JsonPrimitive("answer-run"))),
-    )
-
 /** One row of `GET /automation/runs` (S3.1 T4). [subject] is the recipe, the query's subject or the action. */
 data class RunListing(
     val id: UUID,
@@ -213,15 +182,6 @@ data class RunListing(
     val error: String?,
 )
 
-/** A persisted run handle. The caller's token and execution resources never enter the ledger. */
-data class RunRecord(
-    val id: UUID,
-    val open: RunOpen,
-    val status: RunStatus,
-    val protocolRef: String?,
-)
-
-/** A staged output (`run_outputs`). */
 data class RunOutput(
     val run: UUID,
     val island: String,
@@ -246,50 +206,20 @@ class IllegalRunTransition(
     val to: RunStatus,
 ) : RuntimeException("run `$runId` cannot move from ${from.wire} to ${to.wire}")
 
-/** The run is wet (`auto`): its close applies the batch first (S2.2), so the preview close does not take it. */
-class WetRunClose(
-    val runId: UUID,
-) : RuntimeException("run $runId is an auto run")
-
 class ProtocolSealed(
     val runId: UUID,
 ) : RuntimeException("the protocol of run `$runId` is sealed (D-110)")
 
-/** S2.3: the run's batch holds no row of this group. */
-class NoHeldGroup(
-    val runId: UUID,
-    val group: JsonObject,
-) : RuntimeException("run `$runId` holds no group $group")
-
-/** S2.3: one decision's answer (the dev routes' `{ batch, group, applied | discarded }`). */
-data class HeldDecision(
-    val batch: String,
-    val group: JsonObject,
-    val decision: String,
-    val applied: Int,
-    val discarded: Int,
-    val runStatus: String,
-    /** S3.5: the group's rows `failed`, and those still `staged` (no known outcome). */
-    val failed: Int = 0,
-    val unknown: Int = 0,
-    /** S3.5: the group was decided before; this is its recorded decision, nothing was applied again. */
-    val replayed: Boolean = false,
-    /** review-354 F4: who made the (recorded) decision. */
-    val by: String? = null,
-)
-
 /**
- * The ledger (AU contracts §2) — every write the service makes to schema `automation`. The operations the
- * later stages need are named here with their signatures, so the API shape is fixed from S0.1; the ones a
- * later stage implements are `TODO("S<n.m>")`.
+ * The ledger (AU contracts §2): the runs that a caller opens and closes in one call, the reads of every run, and the
+ * upkeep of what older versions left. A workflow run writes its own journal.
  *
  * Each operation is one Exposed transaction on the default database (the one [shared.libs.db.common.
  * DatabaseConnection] connected). [defaultBudget] is the batch budget a run without its own is held to
  * (`automation.budgets.batchDefault`). [abandoned] counts each run the clock or a claim abandons
  * (`automation_abandoned_total`, §10).
  *
- * Claim, evaluation begin/completion, output publication, abandonment sweep and protocol append require an
- * outermost transaction: inside a caller's `transaction {}` Exposed would join the outer one, and their retry
+ * The claim, the abandonment sweep and the purges require an outermost transaction: inside a caller's `transaction {}` Exposed would join the outer one, and their retry
  * and isolation — what makes them correct under concurrency — would silently not apply. They refuse to run
  * there ([IllegalStateException]).
  */
@@ -301,11 +231,6 @@ class Ledger(
     private val abandoned: (TerminalRun) -> Unit = {},
 ) {
     private val log = LoggerFactory.getLogger(Ledger::class.java)
-
-    private data class RunTransition<out T>(
-        val result: T,
-        val terminal: TerminalRun? = null,
-    )
 
     private val terminalColumns = listOf(Runs.id, Runs.recipe, Runs.kind, Runs.status, Runs.startedAt, Runs.endedAt)
 
@@ -349,11 +274,6 @@ class Ledger(
         abandoned(run)
     }
 
-    private fun <T> RunTransition<T>.observeAfterCommit(): T {
-        terminal?.let(::observeTerminal)
-        return result
-    }
-
     private fun observeTerminal(run: TerminalRun) {
         try {
             terminalRun(run)
@@ -374,19 +294,14 @@ class Ledger(
         outermost("claimRun")
         var abandonedRun: AbandonedRun? = null
         val claim =
-            // ✅R280-A: a wet watermark open reads after its program lock, so it must see what committed before it.
-            // So must a claim that abandons the key's stale run: it counts that run's rows after taking its lock.
+            // A claim that abandons the key's stale run counts that run's rows after taking its lock: it must see what
+            // committed before it.
             transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
                 maxAttempts = CLAIM_ATTEMPTS
                 abandonedRun = null
-                // review-280 N1: the program lock before the key's holder read — a same-key retry then sees its winner.
-                Watermark.lockProgram(open)
                 val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS)
                 val key =
-                    open.idempotencyKey ?: return@transaction run {
-                        Watermark.guardOpen(open)
-                        Claim.Claimed(insertRun(open, now), startedAt = now)
-                    }
+                    open.idempotencyKey ?: return@transaction Claim.Claimed(insertRun(open, now), startedAt = now)
                 val row =
                     Runs
                         .selectAll()
@@ -404,148 +319,18 @@ class Ledger(
                         )
                     }
                 when (val decision = IdempotencyPolicy.decide(holder, now)) {
-                    ClaimDecision.Open -> {
-                        Watermark.guardOpen(open)
-                        Claim.Claimed(insertRun(open, now), startedAt = now)
-                    }
+                    ClaimDecision.Open -> Claim.Claimed(insertRun(open, now), startedAt = now)
                     // D-195 (D): a replay and a live handle answer the dryRun the holder's row stored, like a new claim.
                     is ClaimDecision.Replay -> Claim.Replay(decision.runId, dryRun = decision.dryRun)
                     is ClaimDecision.Wait -> Claim.Running(decision.runId, decision.status, dryRun = decision.dryRun)
                     is ClaimDecision.AbandonThenOpen -> {
                         abandonedRun = abandonLocked(listOf(decision.runId), now).getValue(decision.runId)
-                        // After the abandon, in this transaction: the key's own stale run no longer holds the window.
-                        Watermark.guardOpen(open)
                         Claim.Claimed(insertRun(open, now), abandoned = decision.runId, startedAt = now)
                     }
                 }
             }
         abandonedRun?.let { observeAbandoned(it, "key-reclaimed") }
         return claim
-    }
-
-    /** Moves a run along [RunStatus.next]; a terminal status stamps `ended_at`. [error] lands in `runs.error`. */
-    fun markStatus(
-        runId: UUID,
-        to: RunStatus,
-        error: JsonElement? = null,
-    ) {
-        transaction {
-            val from =
-                Runs
-                    .select(Runs.status)
-                    .where { Runs.id eq runId }
-                    .forUpdate()
-                    .firstOrNull()
-                    ?.let { RunStatus.of(it[Runs.status]) }
-                    ?: throw NoSuchRun(runId)
-            if (to !in from.next) throw IllegalRunTransition(runId, from, to)
-            Runs.update({ Runs.id eq runId }) {
-                it[status] = to.wire
-                if (to.terminal) it[endedAt] = clock.instant().utc()
-                if (error != null) it[Runs.error] = error
-            }
-        }
-    }
-
-    /** Idempotent begin: a retry cannot regress a completed decision or resurrect a terminal/waiting run. */
-    fun startEvaluation(runId: UUID) {
-        outermost("startEvaluation")
-        transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            lockRun(runId)
-            val from = RunStatus.of(Runs.select(Runs.status).where { Runs.id eq runId }.single()[Runs.status])
-            if (from !in setOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED)) {
-                throw IllegalRunTransition(runId, from, RunStatus.RUNNING)
-            }
-            if (isSealed(runId)) throw ProtocolSealed(runId)
-            ensureStagingAvailable(runId)
-            if (from != RunStatus.EVALUATED) ensureRunBudget(runId, defaultBudget, clock)
-            if (from == RunStatus.OPEN) Runs.update({ Runs.id eq runId }) { it[status] = RunStatus.RUNNING.wire }
-        }
-    }
-
-    /**
-     * Executor failure, conditional on an executing status. Repeated/concurrent reports are harmless and cannot
-     * replace CLOSED/ABANDONED/WAITING (e.g. another claimant already abandoned this run). The caller may retry
-     * a failed journal attempt. No exception text or bearer is stored by default.
-     */
-    fun failActiveRun(
-        runId: UUID,
-        error: JsonElement? = null,
-        protocol: Boolean = false,
-    ): Boolean {
-        outermost("failActiveRun")
-        return recordFailure(runId, error ?: JsonObject(mapOf("code" to JsonPrimitive("internal"))), protocol)
-    }
-
-    private fun recordFailure(
-        runId: UUID,
-        error: JsonElement,
-        protocol: Boolean,
-        refusedIsland: String? = null,
-    ): Boolean {
-        // The conditional UPDATE locks the run and selects the first terminal outcome. Suppression and the
-        // location update share its transaction, so an observer sees either all of that failure or none of it.
-        return transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            val now = clock.instant().utc()
-            val failed =
-                Runs
-                    .updateReturning(
-                        terminalColumns,
-                        {
-                            (Runs.id eq runId) and
-                                (
-                                    Runs.status inList
-                                        listOf(RunStatus.OPEN.wire, RunStatus.RUNNING.wire, RunStatus.EVALUATED.wire)
-                                )
-                        },
-                    ) {
-                        it[status] = RunStatus.FAILED.wire
-                        it[endedAt] = now
-                        it[Runs.error] = error
-                    }.singleOrNull() ?: return@transaction RunTransition(false)
-            if (refusedIsland != null && !onRouteSilent(runId)) {
-                Runs.update({ Runs.id eq runId }) { it[Runs.refusedIsland] = refusedIsland }
-            }
-            if (protocol && !isSealed(runId)) {
-                val entry =
-                    JsonObject(
-                        mapOf(
-                            "event" to JsonPrimitive("failed"),
-                            "status" to JsonPrimitive(RunStatus.FAILED.wire),
-                            "error" to error,
-                        ),
-                    )
-                insertProtocol(runId, ProtocolSection.AUTOMATION, entry, now)
-            }
-            RunTransition(true, failed.toTerminalRun())
-        }.observeAfterCommit()
-    }
-
-    /**
-     * Session failure callback: preserve the public code without storing exception text or credentials. S2.8 (D-239):
-     * a preview refusal's detail (wiring, action, kind, expression, cause — never SQL or a bound value) is stored too
-     * and written into the run's protocol as an `automation` `failed` entry, so the failed evaluation names its cause.
-     */
-    fun failExecution(
-        runId: UUID,
-        cause: Exception,
-    ) {
-        outermost("failExecution")
-        val refusal = cause as? AutomationException
-        val code = refusal?.code?.code ?: "internal"
-        val detail =
-            refusal
-                ?.takeIf { it.code == ErrorCode.PREVIEW_UNSUPPORTED }
-                ?.detail as? JsonObject
-        val error =
-            JsonObject(
-                buildMap {
-                    put("code", JsonPrimitive(code))
-                    detail?.let { put("detail", it) }
-                },
-            )
-        val island = (refusal as? LocatedGuardRefusal)?.takeIf { it.runId == runId }?.island
-        recordFailure(runId, error, protocol = detail != null, refusedIsland = island)
     }
 
     /** Remove only expired refusal locations. The run and public error code remain available. */
@@ -585,189 +370,6 @@ class Ledger(
                 """.trimIndent(),
                 listOf(TextColumnType() to cutoff.toString()),
             )
-        }
-    }
-
-    /**
-     * Commit evaluation as one transaction: immutable decision evidence and EVALUATED status. The decision
-     * section is the run's durable verdict summary; no second mutable copy can drift from the protocol.
-     * Retries accept the identical payload only. A late worker cannot resurrect an abandoned/failed/closed run.
-     */
-    fun completeEvaluation(
-        runId: UUID,
-        result: EvaluationResult,
-    ) = completeEvaluationStep(runId, result, preview = null, routes = null)
-
-    /** P1 runtime completion: preview, action/write evidence, decision and status commit together. */
-    fun completeEvaluation(
-        runId: UUID,
-        result: EvaluationResult,
-        preview: PreviewPlan,
-    ) = completeEvaluationStep(runId, result, preview, routes = null)
-
-    fun completeEvaluation(
-        runId: UUID,
-        result: EvaluationResult,
-        preview: PreviewPlan,
-        routes: Map<String, List<JsonObject>>,
-    ) = completeEvaluationStep(runId, result, preview, routes)
-
-    private fun completeEvaluationStep(
-        runId: UUID,
-        result: EvaluationResult,
-        preview: PreviewPlan?,
-        routes: Map<String, List<JsonObject>>?,
-    ) {
-        outermost("completeEvaluation")
-        require(preview == null || preview.run == runId.toString()) { "preview belongs to another run" }
-        preview?.let { require(UUID.fromString(it.batch).toString() == it.batch) { "invalid preview batch id" } }
-        require(
-            routes == null ||
-                routes.mapValues { it.value.size.toLong() } == result.verdict.routes.mapValues { it.value.rowCount },
-        ) {
-            "route evidence must include every row of every published route"
-        }
-        val payload = Json.encodeToJsonElement(result)
-        transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            lockRun(runId)
-            val runRow = Runs.select(Runs.status, Runs.routeHistory).where { Runs.id eq runId }.single()
-            val from = RunStatus.of(runRow[Runs.status])
-            if (from !in setOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED)) {
-                throw IllegalRunTransition(runId, from, RunStatus.EVALUATED)
-            }
-            if (isSealed(runId)) throw ProtocolSealed(runId)
-            ensureStagingAvailable(runId)
-            val existing =
-                RunProtocol
-                    .selectAll()
-                    .where {
-                        (RunProtocol.run eq runId) and (RunProtocol.section eq ProtocolSection.DECISION.wire)
-                    }.toList()
-            if (existing.isNotEmpty()) {
-                check(
-                    existing.size == 1 &&
-                        sameJson(existing.single()[RunProtocol.payload], payload) &&
-                        from == RunStatus.EVALUATED,
-                ) {
-                    "a pinned run's decision cannot change"
-                }
-                preview?.let { checkPreview(runId, it) }
-                routes?.let {
-                    check(runRow[Runs.routeHistory] == RouteHistoryAvailability.AVAILABLE.wire) {
-                        "a pinned run's route evidence cannot change"
-                    }
-                    checkRouteHistory(runId, it)
-                }
-            } else {
-                ensureRunBudget(runId, defaultBudget, clock)
-                preview?.let {
-                    insertPreview(runId, it)
-                    ensureRunBudget(runId, defaultBudget, clock)
-                }
-                routes?.let {
-                    insertRouteHistory(runId, it)
-                    ensureRunBudget(runId, defaultBudget, clock)
-                }
-                RunProtocol.insert {
-                    it[run] = runId
-                    it[section] = ProtocolSection.DECISION.wire
-                    it[seq] = 1
-                    it[RunProtocol.payload] = payload
-                    it[at] = clock.instant().utc()
-                }
-                Runs.update({ Runs.id eq runId }) {
-                    it[status] = RunStatus.EVALUATED.wire
-                    if (routes != null) it[routeHistory] = RouteHistoryAvailability.AVAILABLE.wire
-                }
-            }
-        }
-    }
-
-    /** Held run lock, same transaction as the decision. No model tables or outbound task rows are touched. */
-    private fun insertPreview(
-        runId: UUID,
-        preview: PreviewPlan,
-    ) {
-        val runRow = Runs.selectAll().where { Runs.id eq runId }.single()
-        // S2.2: a wet run journals the same staged plan; its close applies it (contracts §4 `auto`).
-        check(runRow[Runs.batchId] == null) { "a preview requires an unbatched run" }
-        check(Batches.selectAll().where { Batches.run eq runId }.empty()) { "a run already has a batch" }
-        val id = UUID.fromString(preview.batch)
-        Batches.insert {
-            it[Batches.id] = id
-            it[Batches.run] = runId
-            it[state] = "preview"
-            it[rows] = preview.rows.size
-        }
-        BatchRows.batchInsert(preview.rows, shouldReturnGeneratedValues = false) { item ->
-            this[BatchRows.batch] = id
-            this[BatchRows.seq] = item.seq
-            this[BatchRows.entity] = item.entity
-            this[BatchRows.op] = item.op
-            this[BatchRows.key] = item.key
-            this[BatchRows.row] = ApplyRow.journaled(item)
-            this[BatchRows.groupKey] = item.group
-            this[BatchRows.status] = "staged"
-        }
-        val at = clock.instant().utc()
-        val first = nextSeq(runId, ProtocolSection.ACTIONS)
-        RunProtocol.batchInsert(
-            preview.actions.withIndex().toList(),
-            shouldReturnGeneratedValues = false,
-        ) { (index, action) ->
-            this[RunProtocol.run] = runId
-            this[RunProtocol.section] = ProtocolSection.ACTIONS.wire
-            this[RunProtocol.seq] = first + index
-            this[RunProtocol.payload] = action.payload()
-            this[RunProtocol.at] = at
-        }
-        RunProtocol.insert {
-            it[run] = runId
-            it[section] = ProtocolSection.WRITES.wire
-            it[seq] = nextSeq(runId, ProtocolSection.WRITES)
-            it[payload] = Json.encodeToJsonElement(preview.evidence())
-            it[RunProtocol.at] = at
-        }
-        Runs.update({ Runs.id eq runId }) { it[batchId] = id }
-    }
-
-    private fun checkPreview(
-        runId: UUID,
-        preview: PreviewPlan,
-    ) {
-        val id = Runs.select(Runs.batchId).where { Runs.id eq runId }.single()[Runs.batchId]
-        check(id?.toString() == preview.batch) { "a pinned run's preview cannot change" }
-        val stored = batchPlan(runId, requireNotNull(id))
-        check(
-            stored.rows.size == preview.rows.size &&
-                stored.rows.zip(preview.rows).all { (a, b) ->
-                    a.seq == b.seq &&
-                        a.entity == b.entity &&
-                        a.op == b.op &&
-                        sameJson(a.key, b.key) &&
-                        sameJson(a.group, b.group) &&
-                        sameJson(a.storedRow(), b.storedRow())
-                },
-        ) {
-            "a pinned run's preview rows cannot change"
-        }
-        val actions = previewActions(runId)
-        check(
-            actions.size == preview.actions.size &&
-                actions.zip(preview.actions).all { (a, b) -> sameJson(a.payload(), b.payload()) },
-        ) {
-            "a pinned run's action preview cannot change"
-        }
-        val writes =
-            RunProtocol
-                .select(RunProtocol.payload)
-                .where { (RunProtocol.run eq runId) and (RunProtocol.section eq ProtocolSection.WRITES.wire) }
-                .toList()
-        check(
-            writes.size == 1 &&
-                sameJson(writes.single()[RunProtocol.payload], Json.encodeToJsonElement(preview.evidence())),
-        ) {
-            "a pinned run's write preview cannot change"
         }
     }
 
@@ -829,136 +431,9 @@ class Ledger(
                     ((it[BatchRows.row] as? JsonObject)?.get(HISTORY_OUTCOME) as? JsonPrimitive)?.content,
                     ((it[BatchRows.row] as? JsonObject)?.get(HISTORY_AT) as? JsonPrimitive)?.content,
                     (it[BatchRows.row] as? JsonObject)?.get(DECIDED) as? JsonObject,
-                    (
-                        (it[BatchRows.row] as? JsonObject)?.get(
-                            org.tatrman.automation.writer.ApplyRow.REQUEST,
-                        ) as? JsonPrimitive
-                    )?.content,
                 )
             }
         return RunBatchPlan(id.toString(), runId.toString(), rows, mode, statuses)
-    }
-
-    /**
-     * S2.2: what the close of an `auto` run applies — the journaled plan, its action evidence (an action's `set:` and
-     * `transition` are one compare-and-set) and every outcome an earlier close attempt recorded. The run must still be
-     * within its budget before any row leaves; a closed run answers its committed state for an idempotent retry.
-     * [ApplyState.deadline] is the original absolute deadline: every request of the apply is bounded by what remains.
-     */
-    fun applyState(
-        runId: UUID,
-        subject: String,
-    ): ApplyState {
-        require(subject.isNotBlank())
-        outermost("applyState")
-        return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
-            val row =
-                Runs
-                    .selectAll()
-                    .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
-                    .firstOrNull() ?: throw NoSuchRun(runId)
-            val status = RunStatus.of(row[Runs.status])
-            if (status !in setOf(RunStatus.EVALUATED, RunStatus.CLOSED, RunStatus.WAITING)) {
-                throw IllegalRunTransition(runId, status, RunStatus.CLOSED)
-            }
-            val batchId = row[Runs.batchId] ?: throw NoRunBatch(runId)
-            if (status == RunStatus.EVALUATED && !row[Runs.dryRun]) {
-                if (isSealed(runId)) throw ProtocolSealed(runId)
-                ensureRunBudget(runId, defaultBudget, clock, wetClose = true)
-            }
-            val plan = batchPlan(runId, batchId)
-            // Only a run that still applies reads it (the close and perform apply an `evaluated` run only).
-            val settlement = if (status == RunStatus.EVALUATED) settled(row) else Settlement()
-            ApplyState(
-                batchId,
-                row[Runs.runAs].orEmpty(),
-                status,
-                row[Runs.dryRun],
-                plan,
-                previewActions(runId),
-                plan.statuses
-                    .filter { it.status != "staged" || it.error != null }
-                    .associate {
-                        it.seq to
-                            RowOutcome(
-                                it.seq,
-                                it.status,
-                                it.error,
-                                it.prior,
-                                it.history,
-                                it.historyAt?.let(Instant::parse),
-                                it.request,
-                            )
-                    },
-                runDeadline(runId, defaultBudget),
-                settlement.settled,
-                settlement.unknown,
-            )
-        }
-    }
-
-    /** The durable in-flight marker, set before a request leaves: a retried close reads it as an unknown outcome. */
-    fun beginApply(
-        batch: UUID,
-        seqs: List<Int>,
-        /** review-258 B3: the door request's id, kept with each row ([ApplyRow.REQUEST]); null = not recorded. */
-        request: String? = null,
-    ) {
-        outermost("beginApply")
-        transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            val staged = (BatchRows.batch eq batch) and (BatchRows.seq inList seqs) and (BatchRows.status eq "staged")
-            if (request == null) {
-                BatchRows.update({ staged }) { it[error] = RowOutcome.IN_FLIGHT }
-                return@transaction
-            }
-            for (r in BatchRows.selectAll().where { staged }.toList()) {
-                BatchRows.update({ (BatchRows.batch eq batch) and (BatchRows.seq eq r[BatchRows.seq]) }) {
-                    it[error] = RowOutcome.IN_FLIGHT
-                    it[row] =
-                        JsonObject(
-                            (r[BatchRows.row] as? JsonObject).orEmpty() +
-                                (org.tatrman.automation.writer.ApplyRow.REQUEST to JsonPrimitive(request)),
-                        )
-                }
-            }
-        }
-    }
-
-    /**
-     * Per-row outcomes as the door answered them; an `update`/`transition` keeps its `prior`, and a transition its
-     * history sub-outcome (as `history_outcome`: the payload's own `history` is the §4 flag), in `batch_rows.row`.
-     */
-    fun recordApply(
-        batch: UUID,
-        outcomes: List<RowOutcome>,
-    ) {
-        outermost("recordApply")
-        transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            for (outcome in outcomes) {
-                val stored =
-                    BatchRows
-                        .select(BatchRows.row)
-                        .where { (BatchRows.batch eq batch) and (BatchRows.seq eq outcome.seq) }
-                        .single()[BatchRows.row]
-                BatchRows.update({ (BatchRows.batch eq batch) and (BatchRows.seq eq outcome.seq) }) {
-                    it[status] = outcome.status
-                    it[error] = outcome.error
-                    if (stored is JsonObject &&
-                        (outcome.prior != null || outcome.history != null || outcome.settledBy != null)
-                    ) {
-                        val evidence =
-                            listOfNotNull(
-                                outcome.prior?.let { p -> "prior" to p },
-                                outcome.history?.let { h -> HISTORY_OUTCOME to JsonPrimitive(h) },
-                                outcome.committedAt?.let { a -> HISTORY_AT to JsonPrimitive(a.toString()) },
-                                // review-303 F3: what a `skipped · settled` row matched, carried to the next window.
-                                outcome.settledBy?.let { b -> ApplyRow.SETTLED_BY to b },
-                            )
-                        it[row] = JsonObject(stored + evidence)
-                    }
-                }
-            }
-        }
     }
 
     fun readRunBatch(
@@ -977,37 +452,13 @@ class Ledger(
         }
     }
 
-    /**
-     * Appends one entry to a section of the run's protocol (D-110: INSERT-only) and answers its `seq`. The run
-     * row is locked first, so two appends to one run serialize and number their entries without a gap or a
-     * clash. A sealed protocol refuses every append.
-     *
-     * READ COMMITTED, not the pool's REPEATABLE READ: under REPEATABLE READ the snapshot is taken by the first
-     * statement — the lock itself — so an append that waited for the lock would still read the seq the earlier
-     * append had replaced, and clash with it. Under READ COMMITTED each statement after the lock sees the
-     * earlier append. The isolation is only set on a transaction of its own, so the append never runs inside
-     * another.
-     */
-    fun appendProtocol(
-        runId: UUID,
-        section: ProtocolSection,
-        payload: JsonElement,
-    ): Int {
-        outermost("appendProtocol")
-        return transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            lockRun(runId)
-            if (isSealed(runId)) throw ProtocolSealed(runId)
-            insertProtocol(runId, section, payload, clock.instant().utc())
-        }
-    }
-
     /** One protocol entry at the section's next seq; the caller holds the run row (READ COMMITTED). */
     private fun insertProtocol(
         runId: UUID,
         section: ProtocolSection,
         payload: JsonElement,
         at: java.time.OffsetDateTime,
-    ): Int {
+    ) {
         val seq = nextSeq(runId, section)
         RunProtocol.insert {
             it[run] = runId
@@ -1016,216 +467,28 @@ class Ledger(
             it[RunProtocol.payload] = payload
             it[RunProtocol.at] = at
         }
-        return seq
-    }
-
-    /** Seals the protocol at close: a `{"sealed": true}` entry in `automation`, after which nothing appends. */
-    fun sealProtocol(runId: UUID): Int = appendProtocol(runId, ProtocolSection.AUTOMATION, SEALED)
-
-    /**
-     * P1 close consumes a completed dry-run preview. Owner lookup, final write evidence, closure/seal and
-     * ended_at are one locked transaction. No executor/current bundle is needed, even for a restarted retry.
-     * A pending evaluation must finish first; close never starts work or converts a wet/held batch to preview.
-     */
-    fun closePreview(
-        runId: UUID,
-        subject: String,
-    ): CloseResult {
-        require(subject.isNotBlank())
-        outermost("closePreview")
-        return transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            val row =
-                Runs
-                    .selectAll()
-                    .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
-                    .forUpdate()
-                    .firstOrNull() ?: throw NoSuchRun(runId)
-            // S3.5 (contract 4): an answer run decided at Open; it has nothing to close.
-            if (row[Runs.kind] == RUN_KIND_ANSWER) throw answerRun(runId)
-            val from = RunStatus.of(row[Runs.status])
-            // S2.3: a waiting run is a wet run whose close already committed its `auto` rows and held the rest.
-            if (from == RunStatus.WAITING) throw WetRunClose(runId)
-            if (from !in setOf(RunStatus.EVALUATED, RunStatus.CLOSED)) {
-                throw IllegalRunTransition(runId, from, RunStatus.CLOSED)
-            }
-            if (!row[Runs.dryRun]) throw WetRunClose(runId)
-            val batchId = row[Runs.batchId] ?: throw NoRunBatch(runId)
-            val batch = Batches.selectAll().where { (Batches.id eq batchId) and (Batches.run eq runId) }.single()
-            check(batch[Batches.state] == "preview") { "P1 close requires a preview batch" }
-            val result =
-                CloseResult(
-                    status = RunStatus.CLOSED.wire,
-                    batch = RunBatch(batchId.toString(), batch[Batches.state], batch[Batches.rows]),
-                    protocolRef = row[Runs.protocolRef] ?: "/automation/runs/$runId/protocol",
-                )
-            if (from == RunStatus.CLOSED) {
-                check(isSealed(runId) && row[Runs.endedAt] != null) { "closed run is missing its seal/end time" }
-                return@transaction RunTransition(result)
-            }
-            if (isSealed(runId)) throw ProtocolSealed(runId)
-            ensureStagingAvailable(runId)
-            ensureRunBudget(runId, defaultBudget, clock)
-            val now = clock.instant().utc()
-            // The preview summary at evaluate is retained; this final entry records that close applied zero rows.
-            val writes =
-                kotlinx.serialization.json.buildJsonObject {
-                    put("event", JsonPrimitive("closed"))
-                    put("batch", JsonPrimitive(batchId.toString()))
-                    put("state", JsonPrimitive("preview"))
-                    put("rows", JsonPrimitive(batch[Batches.rows]))
-                    put("applied", JsonPrimitive(0))
-                }
-            RunProtocol.insert {
-                it[run] = runId
-                it[section] = ProtocolSection.WRITES.wire
-                it[seq] = nextSeq(runId, ProtocolSection.WRITES)
-                it[payload] = writes
-                it[at] = now
-            }
-            seal(runId, batchId, dryRun = true, now, row[Runs.program], row[Runs.port], advance = false)
-            ensureRunBudget(runId, defaultBudget, clock)
-            val closed =
-                Runs
-                    .updateReturning(terminalColumns, { Runs.id eq runId }) {
-                        it[status] = RunStatus.CLOSED.wire
-                        it[endedAt] = now
-                    }.single()
-            RunTransition(result, closed.toTerminalRun())
-        }.observeAfterCommit()
-    }
-
-    /**
-     * S2.2 close of an `auto` run, after its rows were applied: the batch becomes `committed` (by the run's `run_as`),
-     * the final `writes` entry counts each entity's applied/failed/skipped/unknown rows and the `stale-state` ones;
-     * both `writes.history` and `writes.entities[entity].history` count final `{applied, failed, unknown}` history
-     * sub-outcomes separately from the row counts (D-180, contracts §5). Failed/unknown history remains final on retry.
-     * The protocol is sealed with CLOSED in one locked transaction. A row still pristine `staged`, or a transition still
-     * `history: pending`, refuses: the apply did not finish. Like the preview close, it is fenced by the run's original
-     * deadline before and after the evidence is written (`close-deadline-exceeded`; the batch stays `preview`). A committed batch with failures is still `committed` (the verdict stands, D-67).
-     */
-    fun closeCommitted(
-        runId: UUID,
-        subject: String,
-    ): CloseResult {
-        require(subject.isNotBlank())
-        outermost("closeCommitted")
-        return transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            val row =
-                Runs
-                    .selectAll()
-                    .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
-                    .forUpdate()
-                    .firstOrNull() ?: throw NoSuchRun(runId)
-            val from = RunStatus.of(row[Runs.status])
-            if (from !in setOf(RunStatus.EVALUATED, RunStatus.CLOSED, RunStatus.WAITING)) {
-                throw IllegalRunTransition(runId, from, RunStatus.CLOSED)
-            }
-            check(!row[Runs.dryRun]) { "a committed close requires a wet run" }
-            val batchId = row[Runs.batchId] ?: throw NoRunBatch(runId)
-            val batch = Batches.selectAll().where { (Batches.id eq batchId) and (Batches.run eq runId) }.single()
-            val protocolRef = row[Runs.protocolRef] ?: "/automation/runs/$runId/protocol"
-            if (from == RunStatus.CLOSED) {
-                check(isSealed(runId) && row[Runs.endedAt] != null) { "closed run is missing its seal/end time" }
-                check(batch[Batches.state] in setOf("committed", "reverted")) {
-                    "a closed wet run has an uncommitted batch"
-                }
-                return@transaction RunTransition(
-                    CloseResult(
-                        RunStatus.CLOSED.wire,
-                        RunBatch(batchId.toString(), batch[Batches.state], batch[Batches.rows]),
-                        protocolRef,
-                    ),
-                )
-            }
-            if (from == RunStatus.WAITING) {
-                // S2.3: the close already committed the auto rows and sealed; the held groups await their decisions.
-                check(isSealed(runId) && batch[Batches.state] == "held") { "a waiting run has no held batch" }
-                return@transaction RunTransition(
-                    CloseResult(
-                        RunStatus.WAITING.wire,
-                        RunBatch(batchId.toString(), "held", batch[Batches.rows]),
-                        protocolRef,
-                    ),
-                )
-            }
-            if (isSealed(runId)) throw ProtocolSealed(runId)
-            check(batch[Batches.state] == "preview") { "the run's batch was already committed" }
-            ensureRunBudget(runId, defaultBudget, clock, wetClose = true)
-            val all = BatchRows.selectAll().where { BatchRows.batch eq batchId }.toList()
-            // S2.3: the rows of an `approval: required` action wait in their groups; the close applied only the rest.
-            val held = all.filter(::undecidedHeld)
-            val rows = all - held.toSet()
-            check(rows.none { it[BatchRows.status] == "staged" && it[BatchRows.error] == null }) {
-                "the apply did not finish: a row was never sent"
-            }
-            check(
-                rows.none {
-                    (it[BatchRows.row] as? JsonObject)?.get(HISTORY_OUTCOME) ==
-                        JsonPrimitive(RowOutcome.HISTORY_PENDING)
-                },
-            ) { "the apply did not finish: a transition's history request is unanswered" }
-            val now = clock.instant().utc()
-            val waiting = held.isNotEmpty()
-            val outcome = if (waiting) "held" else "committed"
-            Batches.update({ Batches.id eq batchId }) {
-                it[state] = outcome
-                if (!waiting) {
-                    it[committedBy] = row[Runs.runAs]
-                    it[committedAt] = now
-                }
-            }
-            val writes = finalWrites("closed", outcome, batchId, all, held)
-            RunProtocol.insert {
-                it[run] = runId
-                it[section] = ProtocolSection.WRITES.wire
-                it[seq] = nextSeq(runId, ProtocolSection.WRITES)
-                it[payload] = writes
-                it[at] = now
-            }
-            // D-195 (C) + D-202 (F5): a transient row ([RowOutcome.holds]: unknown, a door/transport failure) holds the
-            // watermark — the run seals and the next window starts from the old last_to. A settled failure (stale-state,
-            // D-201; a policy or validation refusal), a held row (a decision is pending, F4) and history sub-outcomes do not.
-            val holdsWatermark = rows.any { RowOutcome.holds(it[BatchRows.status], it[BatchRows.error]) }
-            seal(runId, batchId, dryRun = false, now, row[Runs.program], row[Runs.port], advance = !holdsWatermark)
-            ensureRunBudget(runId, defaultBudget, clock, wetClose = true)
-            val status = if (waiting) RunStatus.WAITING else RunStatus.CLOSED
-            val updated =
-                Runs
-                    .updateReturning(terminalColumns, { Runs.id eq runId }) {
-                        it[Runs.status] = status.wire
-                        // D-97: the last group's decision ends a waiting run.
-                        if (!waiting) it[endedAt] = now
-                    }.single()
-            RunTransition(
-                CloseResult(status.wire, RunBatch(batchId.toString(), outcome, all.size), protocolRef),
-                if (waiting) null else updated.toTerminalRun(),
-            )
-        }.observeAfterCommit()
     }
 
     /** A row no request ever carried: still `staged`, without an in-flight or unknown mark. */
     private fun neverSent(r: ResultRow): Boolean = r[BatchRows.status] == "staged" && r[BatchRows.error] == null
 
     /**
-     * The final `writes` entry of a wet run's batch: every row but the [held] ones by outcome, overall and per entity,
-     * with the `state_history` sub-outcomes apart. Held rows are counted on their own, with their groups.
-     * An abandoned run can also hold rows that never left; with [countUnsent] they are `unsent`, so the counts still add
-     * up to `rows`. Its unanswered history requests (`pending`) count as `unknown`. A committed close has neither.
+     * The final `writes` entry of an abandoned wet run's batch: every row but the [held] ones by outcome, overall and
+     * per entity, with the `state_history` sub-outcomes apart. Held rows are counted on their own, with their groups.
+     * Rows that never left are `unsent`, so the counts add up to `rows`. An unanswered history request (`pending`)
+     * counts as `unknown`.
      */
     private fun finalWrites(
-        event: String,
-        state: String,
         batchId: UUID,
         all: List<ResultRow>,
         held: List<ResultRow>,
-        countUnsent: Boolean = false,
     ): JsonObject {
         val rows = all - held.toSet()
-        val buckets = listOf("applied", "failed", "skipped", "unknown") + listOf("unsent").filter { countUnsent }
+        val buckets = listOf("applied", "failed", "skipped", "unknown", "unsent")
 
         fun bucket(r: ResultRow): String =
             when {
-                countUnsent && neverSent(r) -> "unsent"
+                neverSent(r) -> "unsent"
                 r[BatchRows.status] == "staged" -> "unknown"
                 else -> r[BatchRows.status]
             }
@@ -1245,9 +508,9 @@ class Ledger(
             return JsonObject(listOf("applied", "failed", "unknown").associateWith { JsonPrimitive(counts[it] ?: 0) })
         }
         return kotlinx.serialization.json.buildJsonObject {
-            put("event", JsonPrimitive(event))
+            put("event", JsonPrimitive("abandoned"))
             put("batch", JsonPrimitive(batchId.toString()))
-            put("state", JsonPrimitive(state))
+            put("state", JsonPrimitive("deadline-exceeded"))
             put("rows", JsonPrimitive(all.size))
             rowCounts(rows).forEach { (name, count) -> put(name, count) }
             put("staleState", JsonPrimitive(rows.count { it[BatchRows.error] == RowOutcome.STALE_STATE }))
@@ -1277,81 +540,21 @@ class Ledger(
         }
     }
 
-    /** The closure entry and the seal after it, in `automation`; answers the seal's `seq`. */
+    /** The closure entry of an abandoned wet run and the seal after it, in `automation`. */
     private fun insertClosure(
         runId: UUID,
         batchId: UUID,
-        event: String,
-        dryRun: Boolean,
         now: OffsetDateTime,
-    ): Int {
+    ) {
         val closure =
             kotlinx.serialization.json.buildJsonObject {
-                put("event", JsonPrimitive(event))
-                put("status", JsonPrimitive(event))
-                put("dryRun", JsonPrimitive(dryRun))
+                put("event", JsonPrimitive("abandoned"))
+                put("status", JsonPrimitive("abandoned"))
+                put("dryRun", JsonPrimitive(false))
                 put("batch", JsonPrimitive(batchId.toString()))
             }
         insertProtocol(runId, ProtocolSection.AUTOMATION, closure, now)
-        return insertProtocol(runId, ProtocolSection.AUTOMATION, SEALED, now)
-    }
-
-    /**
-     * The closure entry and the seal (and, for a wet run over a resolved window, the watermark's advance). Then D-80: a program with `protocol: on_route` whose run fired no non-`none`
-     * route keeps no protocol document — every entry but the seal is removed (the D-73 retention opt-in, in this
-     * transaction). The `runs` row and the batch stay: the ledger still knows the run, the 400-day record is omitted.
-     */
-    private fun seal(
-        runId: UUID,
-        batchId: UUID,
-        dryRun: Boolean,
-        now: OffsetDateTime,
-        program: String?,
-        port: JsonElement,
-        advance: Boolean,
-    ) {
-        require(!(dryRun && advance)) { "a dry run never advances the watermark" }
-        val sealSeq = insertClosure(runId, batchId, "closed", dryRun, now)
-        if (advance) {
-            // D-143 (S3.2 T2): a wet windowed run's seal advances the program's watermark, in this transaction
-            // (review-280 F7: [program] and [port] come from the row the close already holds FOR UPDATE);
-            // D-195 (C) + D-202 (F5): not when the close had a transient row ([RowOutcome.holds]; [advance] false).
-            Watermark.advanceAtSeal(runId, program, port, now)
-        }
-        if (onRouteSilent(runId)) {
-            val purged =
-                Runs.update({ (Runs.id eq runId) and (Runs.routeHistory eq RouteHistoryAvailability.AVAILABLE.wire) }) {
-                    it[routeHistory] = RouteHistoryAvailability.SUPPRESSED.wire
-                }
-            if (purged != 0) RunRouteRows.deleteWhere { RunRouteRows.run eq runId }
-            val exec = TransactionManager.current()
-            exec.exec("SET LOCAL automation.retention = 'on'")
-            exec.exec(
-                "DELETE FROM automation.run_protocol WHERE run = '$runId'::uuid " +
-                    "AND NOT (section = 'automation' AND seq = $sealSeq)",
-            )
-            exec.exec("SET LOCAL automation.retention = 'off'")
-        }
-    }
-
-    private fun onRouteSilent(runId: UUID): Boolean {
-        fun entry(
-            section: ProtocolSection,
-            seq: Int,
-        ) = RunProtocol
-            .select(RunProtocol.payload)
-            .where { (RunProtocol.run eq runId) and (RunProtocol.section eq section.wire) and (RunProtocol.seq eq seq) }
-            .firstOrNull()
-            ?.get(RunProtocol.payload) as? JsonObject
-        val policy = (entry(ProtocolSection.AUTOMATION, 1)?.get("protocol") as? JsonPrimitive)?.content
-        if (policy != "on_route" && policy != "on-route") return false
-        val routes =
-            ((entry(ProtocolSection.DECISION, 1)?.get("verdict") as? JsonObject)?.get("routes") as? JsonObject)
-                ?: return false
-        return routes.none { (name, summary) ->
-            name != "none" &&
-                (((summary as? JsonObject)?.get("rowCount") as? JsonPrimitive)?.content?.toLongOrNull() ?: 1L) > 0
-        }
+        insertProtocol(runId, ProtocolSection.AUTOMATION, SEALED, now)
     }
 
     /**
@@ -1365,244 +568,6 @@ class Ledger(
             // D-206 (F9): a held row the close settled (an earlier run applied or rejected it) awaits no decision.
             !(r[BatchRows.status] == "skipped" && r[BatchRows.error] == RowOutcome.SETTLED)
 
-    /**
-     * D-202 (F2) + D-206 + review-303: what earlier wet runs of [run]'s program settled over a window that overlaps
-     * [run]'s `[from, to)` — the re-read of a held range sends only the rest. Empty unless [run] is a wet watermark run.
-     * Per program: another program's rows never settle this one's. Any run status (planner ~15:45, Found 4; review-293
-     * F6): an applied row's effect is done whatever happened to its run afterwards. A row settles when its outcome is:
-     * - `applied` (a reconciled one too);
-     * - `failed` with a settled code ([RowOutcome.holds] false; D-206 F2: the re-read does not resend it beside the
-     *   rows it rolled back);
-     * - `skipped · rejected` (D-206 F9: an operator's decision is not asked again);
-     * - `skipped · settled` (review-303 F3: the identity was in place — the settlement carries on to a run that overlaps
-     *   only the settling one; its `settled_by` names the original outcome, which is carried on).
-     * Never from a batch in state `reverted` or a revert batch (`rev_of` set; D-206 F7). An insert left `staged ·
-     * unknown-outcome` or `in-flight` is returned apart ([Settlement.unknown], D-206 F10).
-     *
-     * **The latest write wins (review-303 F1, ✅R303-B).** Per (entity, key, op) only the latest write — by write time
-     * (a held row's decision, else its run's start), not by window: a later re-run of an older window is the later write,
-     * and a held row an operator commits after a debug replay applied is later than the replay (review-303 N1) — that
-     * settled or lost a row of it counts. One write is one (run, write time): its digests (a current key has one insert
-     * per route) are the settled identities, and an older lost insert is not reconciled against a newer write. A value that went A → B → A is therefore re-applied. A D-210 business-key insert
-     * is unaffected: its values are constant.
-     *
-     * Identities are [RowIdentity.of] the journaled rows (the planner's [ApplyRow.settle] evidence where it set one); a
-     * row without a key has none and never settles. Read in the caller's transaction.
-     */
-    private fun settled(run: org.jetbrains.exposed.v1.core.ResultRow): Settlement {
-        val program = run[Runs.program] ?: return Settlement()
-        if (run[Runs.dryRun]) return Settlement()
-        val window = Watermark.keeping(run[Runs.port]) ?: return Settlement()
-        val from = Instant.parse(window.getValue("from").jsonPrimitive.content).atOffset(ZoneOffset.UTC)
-        val to = Instant.parse(window.getValue("to").jsonPrimitive.content).atOffset(ZoneOffset.UTC)
-
-        class Latest(
-            val run: String,
-            val at: String,
-        ) {
-            val settled = linkedMapOf<RowIdentity, JsonObject>()
-            val unknown = mutableListOf<Pair<RowIdentity, ApplyRow>>()
-        }
-        val latest = linkedMapOf<Triple<String, JsonObject, String>, Latest>()
-        val tx = TransactionManager.current()
-        tx.exec(
-            // review-303 F5: only the rows that settle or were lost are read.
-            """
-            SELECT r.id::text, br.seq, br.entity, br.op, br.key::text, br.row::text, br.status, br.error,
-              coalesce((br.row -> '${ApplyRow.DECIDED}' ->> 'at')::timestamptz, r.started_at)::text AS written
-            FROM automation.runs r
-            JOIN automation.batches b ON b.run = r.id
-            JOIN automation.batch_rows br ON br.batch = b.id
-            WHERE r.program = ? AND r.id <> ? AND NOT r.dry_run
-              AND (r.port -> '${Watermark.PORT_KEY}' ->> 'from')::timestamptz < ?
-              AND (r.port -> '${Watermark.PORT_KEY}' ->> 'to')::timestamptz > ?
-              AND b.state <> 'reverted' AND b.rev_of IS NULL
-              AND (br.status IN ('applied', 'failed')
-                OR (br.status = 'skipped' AND br.error IN ('${RowOutcome.REJECTED}', '${RowOutcome.SETTLED}'))
-                OR (br.status = 'staged' AND br.op = 'insert'
-                  AND br.error IN ('${RowOutcome.UNKNOWN}', '${RowOutcome.IN_FLIGHT}')))
-            ORDER BY written, r.started_at, r.id, br.seq
-            """.trimIndent(),
-            listOf<Pair<org.jetbrains.exposed.v1.core.IColumnType<*>, Any>>(
-                org.jetbrains.exposed.v1.core
-                    .TextColumnType() to program,
-                org.jetbrains.exposed.v1.core.java
-                    .UUIDColumnType() to run[Runs.id],
-                org.jetbrains.exposed.v1.javatime
-                    .JavaOffsetDateTimeColumnType() to to,
-                org.jetbrains.exposed.v1.javatime
-                    .JavaOffsetDateTimeColumnType() to from,
-            ),
-        ) { rs ->
-            while (rs.next()) {
-                val runId = rs.getString(1)
-                // review-303 N1: a held row is written at its decision (commit or reject), any other at its run's start.
-                val written = rs.getString(9)
-                val status = rs.getString(7)
-                val error = rs.getString(8)
-                // The tables of settled and transient codes live in code (F5: the rest of the filter is SQL's).
-                if (status == "failed" && RowOutcome.holds(status, error)) continue
-                val data = rs.getString(6)?.let(Json::parseToJsonElement)
-                val row =
-                    ApplyRow.restore(
-                        rs.getInt(2),
-                        rs.getString(3),
-                        rs.getString(4),
-                        rs.getString(5)?.let(Json::parseToJsonElement),
-                        data,
-                        null,
-                    )
-                val identity = RowIdentity.of(row) ?: continue
-                val slot = Triple(identity.entity, identity.key, identity.op)
-                val entry =
-                    latest[slot]?.takeIf { it.run == runId && it.at == written }
-                        ?: Latest(runId, written).also { latest[slot] = it }
-                if (status == "staged") {
-                    entry.unknown += identity to row
-                } else {
-                    entry.settled[identity] =
-                        ((data as? JsonObject)?.get(ApplyRow.SETTLED_BY) as? JsonObject)
-                            ?: kotlinx.serialization.json.buildJsonObject {
-                                put("run", JsonPrimitive(runId))
-                                put("status", JsonPrimitive(status))
-                                put("error", error?.let(::JsonPrimitive) ?: JsonNull)
-                            }
-                }
-            }
-        }
-        val settled = latest.values.flatMap { it.settled.entries }.associate { it.key to it.value }
-        val unknown =
-            latest.values
-                .flatMap { it.unknown }
-                .filter { it.first !in settled }
-                .groupBy({ it.first }, { it.second })
-        return Settlement(settled, unknown)
-    }
-
-    /**
-     * S2.3 (Amendment 2026-11-03): records the decision on one held group, after its rows were applied (`commit`) or
-     * instead of applying them (`reject`: the rows become `skipped`, error `rejected`). Every row of the group gets its
-     * `decided` evidence; a `writes` entry is appended after the seal with `after_seal: true` (the seal stands, D-110).
-     * When no undecided held row remains, the batch is `committed` by [by] and the run `closed` (D-97: the last decision
-     * ends a waiting run). A group already decided answers its recorded decision and appends nothing.
-     */
-    fun decideHeld(
-        runId: UUID,
-        group: JsonObject,
-        decision: String,
-        by: String,
-        /** S3.5: the answer run that decided the group; recorded in each row's `decided` and the `held-commit` entry. */
-        answer: UUID? = null,
-    ): HeldDecision {
-        require(decision == "commit" || decision == "reject")
-        require(by.isNotBlank())
-        outermost("decideHeld")
-        return transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            lockRun(runId)
-            val run = Runs.selectAll().where { Runs.id eq runId }.single()
-            val batchId = run[Runs.batchId] ?: throw NoRunBatch(runId)
-            val mine = groupRows(batchId, group)
-            if (mine.isEmpty()) throw NoHeldGroup(runId, group)
-            val recorded = (mine.first()[BatchRows.row] as? JsonObject)?.get(DECIDED) as? JsonObject
-            if (recorded != null) {
-                return@transaction RunTransition(
-                    HeldDecision(
-                        batchId.toString(),
-                        group,
-                        (recorded["decision"] as JsonPrimitive).content,
-                        mine.count { it[BatchRows.status] == "applied" },
-                        mine.count { it[BatchRows.status] == "skipped" },
-                        RunStatus.of(run[Runs.status]).wire,
-                        failed = mine.count { it[BatchRows.status] == "failed" },
-                        unknown = mine.count { it[BatchRows.status] == "staged" },
-                        replayed = true,
-                        by = (recorded["by"] as? JsonPrimitive)?.content,
-                    ),
-                )
-            }
-            val attribution =
-                kotlinx.serialization.json.buildJsonObject {
-                    put("by", JsonPrimitive(by))
-                    answer?.let { put("answer", JsonPrimitive(it.toString())) }
-                }
-            settleHeld(run, batchId, group, mine, decision, attribution)
-        }.observeAfterCommit()
-    }
-
-    /**
-     * D-267: after verification and under Held's decision lock, create the fallback run and decide the original group
-     * in one transaction. The decision links a real run as soon as the expiry is recorded. That run's sealed outcome
-     * alone says whether the hold applied. Retrying a verified occurrence resumes or replays the same run.
-     */
-    fun claimExpiredHold(
-        original: UUID,
-        group: JsonObject,
-        evidence: JsonObject,
-        active: Boolean,
-        taskStartedAt: Instant,
-        hold: RunOpen,
-    ): Claim {
-        outermost("claimExpiredHold")
-        return transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
-            lockRun(original)
-            val run = Runs.selectAll().where { Runs.id eq original }.single()
-            val batch = run[Runs.batchId] ?: throw NoRunBatch(original)
-            val rows = groupRows(batch, group)
-            if (rows.isEmpty()) throw NoHeldGroup(original, group)
-            val decided = (rows.first()[BatchRows.row] as? JsonObject)?.get(DECIDED) as? JsonObject
-            if (decided != null) {
-                val holdId = (decided["holdRun"] as? JsonPrimitive)?.content
-                if (decided["decision"] != JsonPrimitive("expire") || decided["expiry"] != evidence || holdId == null) {
-                    expiryConflict("approval-already-decided", "the held group already has a different decision")
-                }
-                val id = UUID.fromString(holdId)
-                val status = RunStatus.of(Runs.select(Runs.status).where { Runs.id eq id }.single()[Runs.status])
-                return@transaction RunTransition(
-                    when (status) {
-                        RunStatus.CLOSED -> Claim.Replay(id, dryRun = false)
-                        RunStatus.OPEN -> Claim.Running(id, status, dryRun = false)
-                        else -> expiryConflict("hold-unavailable", "the verified expiry's hold cannot be resumed")
-                    },
-                )
-            }
-            if (!active || run[Runs.startedAt].toInstant() > taskStartedAt) {
-                val message =
-                    if (!active) {
-                        "the process instance is no longer active"
-                    } else {
-                        "the approval task predates the original run"
-                    }
-                throw AutomationException(
-                    ErrorCode.IDENTITY,
-                    message,
-                    JsonObject(mapOf("reason" to JsonPrimitive("unverified-expiry"))),
-                )
-            }
-            val status = RunStatus.of(run[Runs.status])
-            val batchState = Batches.select(Batches.state).where { Batches.id eq batch }.single()[Batches.state]
-            if (status != RunStatus.WAITING || batchState != "held" || rows.none(::undecidedHeld)) {
-                expiryConflict("approval-not-waiting", "the group is no longer waiting for a decision")
-            }
-            if (rows.any {
-                    it[BatchRows.status] == "applied" ||
-                        it[BatchRows.status] == "staged" &&
-                        it[BatchRows.error] != null
-                }
-            ) {
-                expiryConflict("commit-started", "a commit of this group has already sent rows")
-            }
-            val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS)
-            val id = insertRun(hold, now)
-            val attribution =
-                kotlinx.serialization.json.buildJsonObject {
-                    put("expiry", evidence)
-                    put("holdRun", JsonPrimitive(id.toString()))
-                }
-            val settled = settleHeld(run, batch, group, rows, "expire", attribution)
-            RunTransition(Claim.Claimed(id, startedAt = now), settled.terminal)
-        }.observeAfterCommit()
-    }
-
     private fun groupRows(
         batch: UUID,
         group: JsonObject,
@@ -1613,38 +578,24 @@ class Ledger(
             .orderBy(BatchRows.seq to SortOrder.ASC)
             .filter { it[BatchRows.groupKey] == group }
 
-    private fun expiryConflict(
-        reason: String,
-        message: String,
-    ): Nothing =
-        throw AutomationException(
-            ErrorCode.CLOSE_NOT_READY,
-            message,
-            JsonObject(mapOf("reason" to JsonPrimitive(reason))),
-        )
-
-    /** The caller holds the original run lock. Preserve the seal and close only after the last group settles. */
+    /** Rejects one held group. The caller holds the run's lock; the last group ends the batch, and the seal stays. */
     private fun settleHeld(
         run: ResultRow,
         batchId: UUID,
         group: JsonObject,
-        mine: List<org.jetbrains.exposed.v1.core.ResultRow>,
-        decision: String,
+        mine: List<ResultRow>,
         attribution: JsonObject,
-        /** What the last group's decision makes of the run. */
-        end: RunStatus = RunStatus.CLOSED,
-    ): RunTransition<HeldDecision> {
-        val runId = run[Runs.id]
+    ) {
         val now = clock.instant().utc()
         val evidence =
             kotlinx.serialization.json.buildJsonObject {
-                put("decision", JsonPrimitive(decision))
+                put("decision", JsonPrimitive("reject"))
                 put("at", JsonPrimitive(now.toInstant().toString()))
                 attribution.forEach { (name, value) -> put(name, value) }
             }
         for (r in mine) {
             BatchRows.update({ (BatchRows.batch eq batchId) and (BatchRows.seq eq r[BatchRows.seq]) }) {
-                if (decision != "commit" && r[BatchRows.status] == "staged" && r[BatchRows.error] == null) {
+                if (neverSent(r)) {
                     it[BatchRows.status] = "skipped"
                     it[BatchRows.error] = RowOutcome.REJECTED
                 }
@@ -1659,10 +610,10 @@ class Ledger(
                 .eachCount()
         val last = after.none(::undecidedHeld)
         insertProtocol(
-            runId,
+            run[Runs.id],
             ProtocolSection.WRITES,
             kotlinx.serialization.json.buildJsonObject {
-                put("event", JsonPrimitive("held-$decision"))
+                put("event", JsonPrimitive("held-reject"))
                 put("batch", JsonPrimitive(batchId.toString()))
                 put("group", group)
                 attribution.forEach { (name, value) -> put(name, value) }
@@ -1675,37 +626,12 @@ class Ledger(
             },
             now,
         )
-        val by = (attribution["by"] as? JsonPrimitive)?.content
-        val terminal =
-            if (last) {
-                Batches.update({ Batches.id eq batchId }) {
-                    it[state] = "committed"
-                    it[committedBy] = by
-                    it[committedAt] = now
-                }
-                Runs
-                    .updateReturning(terminalColumns, { Runs.id eq runId }) {
-                        it[Runs.status] = end.wire
-                        it[endedAt] = now
-                    }.single()
-                    .toTerminalRun()
-            } else {
-                null
-            }
-        return RunTransition(
-            HeldDecision(
-                batchId.toString(),
-                group,
-                decision,
-                counts["applied"] ?: 0,
-                counts["skipped"] ?: 0,
-                if (last) end.wire else RunStatus.of(run[Runs.status]).wire,
-                failed = counts["failed"] ?: 0,
-                unknown = counts["unknown"] ?: 0,
-                by = by,
-            ),
-            terminal,
-        )
+        if (!last) return
+        Batches.update({ Batches.id eq batchId }) {
+            it[state] = "committed"
+            it[committedBy] = (attribution["by"] as? JsonPrimitive)?.content
+            it[committedAt] = now
+        }
     }
 
     /** review-354 F7: one held row as a status read needs it ([HELD_ROWS_SQL]). */
@@ -1729,49 +655,12 @@ class Ledger(
                 }
             }.orEmpty()
 
-    /** review-354 F2: whether a row of [outcome]'s batch records [runId] as the answer that decided it. */
-    private fun decidedBy(
-        runId: UUID,
-        outcome: JsonObject,
-    ): Boolean {
-        val batch = (outcome["batch"] as? JsonPrimitive)?.content ?: return false
-        return TransactionManager.current().exec(
-            "SELECT 1 FROM automation.batch_rows WHERE batch = ?::uuid AND row -> '$DECIDED' ->> 'answer' = ? LIMIT 1",
-            listOf(TextColumnType() to batch, TextColumnType() to runId.toString()),
-            StatementType.SELECT,
-        ) { rs -> rs.next() } == true
-    }
-
     private fun answerEntry(runId: UUID): JsonObject? =
         RunProtocol
             .select(RunProtocol.payload)
             .where { (RunProtocol.run eq runId) and (RunProtocol.section eq ProtocolSection.WRITES.wire) }
             .map { it[RunProtocol.payload] as? JsonObject }
             .firstOrNull { it?.get("answer") == JsonPrimitive(true) }
-
-    /** Durable owner/seal fence before touching a local executor, including after resource release/restart. */
-    fun checkRunExecution(
-        runId: UUID,
-        subject: String,
-    ) {
-        require(subject.isNotBlank())
-        outermost("checkRunExecution")
-        transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
-            val row =
-                Runs
-                    .select(Runs.status, Runs.kind)
-                    .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
-                    .firstOrNull() ?: throw NoSuchRun(runId)
-            // S3.5 (contract 4): an answer run decided at Open; there is nothing to evaluate or read.
-            if (row[Runs.kind] == RUN_KIND_ANSWER) throw answerRun(runId)
-            // Before the seal: an abandoned run that had written is sealed too, and stays `run-abandoned` to its caller.
-            if (row[Runs.status] == RunStatus.ABANDONED.wire) {
-                throw AutomationException(ErrorCode.RUN_ABANDONED, "the run was abandoned")
-            }
-            if (row[Runs.status] == RunStatus.CLOSED.wire || isSealed(runId)) throw ProtocolSealed(runId)
-            ensureStagingAvailable(runId)
-        }
-    }
 
     /**
      * S3.1: a query or typed-action run ends in one transaction — its protocol [entries], the seal, and `closed`
@@ -1999,7 +888,7 @@ class Ledger(
     /**
      * Ends every run that waits for a decision on a held group: nothing can decide one any more. Such a run was left by
      * an older version, so it has no deadline here; the first sweep takes it. Its undecided rows are recorded like an
-     * operator's rejection and the run becomes `failed`. Nothing is sent, and its watermark does not move. A row that a
+     * operator's rejection and the run becomes `failed`. Nothing is sent. A row that a
      * commit had already sent keeps its outcome.
      *
      * One transaction for each run, under the run's lock. Concurrent pods skip each other's locked rows. A run that cannot
@@ -2051,7 +940,7 @@ class Ledger(
                     }
                 for (group in groups) {
                     val batch = checkNotNull(run[Runs.batchId])
-                    settleHeld(run, batch, group, groupRows(batch, group), "reject", attribution, RunStatus.FAILED)
+                    settleHeld(run, batch, group, groupRows(batch, group), attribution)
                 }
                 val terminal =
                     Runs
@@ -2106,7 +995,7 @@ class Ledger(
      * gets one final `writes` entry (`deadline-exceeded`, counted as the committed close counts), a closure and the
      * seal. A run that sent nothing, a dry run and a run without a batch keep their protocol as it is.
      *
-     * The entry is a snapshot at the abandonment. The batch stays `preview`, the watermark does not advance, and an
+     * The entry is a snapshot at the abandonment. The batch stays `preview`, and an
      * `on_route` protocol is kept, unlike at a close: these writes must stay visible. Nothing here refuses, so one
      * unusual batch never holds up the other runs of a sweep. Answers the entries it sealed, by run.
      */
@@ -2137,9 +1026,9 @@ class Ledger(
             if (isSealed(runId)) continue
             val all = BatchRows.selectAll().where { BatchRows.batch eq batch }.toList()
             val held = all.filter { undecidedHeld(it) && neverSent(it) }
-            val entry = finalWrites("abandoned", "deadline-exceeded", batch, all, held, countUnsent = true)
+            val entry = finalWrites(batch, all, held)
             insertProtocol(runId, ProtocolSection.WRITES, entry, now)
-            insertClosure(runId, batch, "abandoned", dryRun = false, now)
+            insertClosure(runId, batch, now)
             entries[runId] = entry
         }
         return entries
@@ -2322,54 +1211,6 @@ class Ledger(
         }
     }
 
-    fun findRun(id: UUID): RunRecord? =
-        transaction {
-            Runs.selectAll().where { Runs.id eq id }.firstOrNull()?.let { row ->
-                RunRecord(
-                    id,
-                    RunOpen(
-                        recipe = row[Runs.recipe],
-                        program = row[Runs.program],
-                        deployment = row[Runs.deployment],
-                        bundle = row[Runs.bundle],
-                        fpText = row[Runs.fpText],
-                        fpValues = row[Runs.fpValues],
-                        fpProgram = row[Runs.fpProgram],
-                        fpDeployment = row[Runs.fpDeployment],
-                        modelFp = row[Runs.modelFp],
-                        port = row[Runs.port],
-                        asOf = row[Runs.asOf]?.toInstant(),
-                        author = row[Runs.author],
-                        runAs = row[Runs.runAs],
-                        caller = row[Runs.caller],
-                        callerSubject = row[Runs.callerSubject],
-                        origin = row[Runs.origin],
-                        dryRun = row[Runs.dryRun],
-                        governed = row[Runs.governance] == "governed",
-                        idempotencyKey = row[Runs.idempotencyKey],
-                        replayOf = row[Runs.replayOf],
-                        budgetSync = row[Runs.budgetSync]?.let(Duration::ofMillis),
-                        budgetBatch = row[Runs.budgetBatch]?.let(Duration::ofMillis),
-                        mode = row[Runs.mode],
-                        kind = row[Runs.kind],
-                        engine =
-                            row[Runs.engineInstanceId]?.let { instance ->
-                                EngineColumns(
-                                    instance,
-                                    row[Runs.businessKey] ?: "",
-                                    row[Runs.engineDeploymentId] ?: "",
-                                    row[Runs.engineTaskId],
-                                    row[Runs.assertedPerson],
-                                    row[Runs.personVerified],
-                                )
-                            },
-                    ),
-                    RunStatus.of(row[Runs.status]),
-                    row[Runs.protocolRef],
-                )
-            }
-        }
-
     /** Records a staged island output; a late worker cannot publish after abandonment/close/failure/sealing. */
     fun putOutput(output: RunOutput) = recordOutput(output, null)
 
@@ -2516,14 +1357,8 @@ class Ledger(
         }
     }
 
-    // jsonb coerces JSON numbers to PostgreSQL numeric. Store the parameter object as JSON text to preserve
-    // the full range of the recipe bindings and restore the typed object for authorized protocol reads.
-    private fun storeOpeningParameters(payload: JsonElement): JsonElement {
-        val opening = payload as? JsonObject ?: return payload
-        val parameters = opening["effectiveParameters"] as? JsonObject ?: return payload
-        return JsonObject(opening + ("effectiveParameters" to JsonPrimitive(parameters.toString())))
-    }
-
+    // jsonb coerces JSON numbers to PostgreSQL numeric. A recipe run's parameter object was stored as JSON text to
+    // preserve the full range of its bindings; an authorized protocol read restores the typed object.
     private fun restoreOpeningParameters(payload: JsonElement): JsonElement {
         val opening = payload as? JsonObject ?: return payload
         val stored = (opening["effectiveParameters"] as? JsonPrimitive)?.takeIf { it.isString } ?: return payload
@@ -2598,28 +1433,11 @@ class Ledger(
             it[budgetBatch] = open.budgetBatch?.toMillis()
             it[mode] = open.mode
             it[kind] = open.kind
-            open.engine?.let { e ->
-                it[engineInstanceId] = e.instanceId
-                it[businessKey] = e.businessKey
-                it[engineDeploymentId] = e.deploymentId
-                it[engineTaskId] = e.taskId
-                it[assertedPerson] = e.assertedPerson
-                it[personVerified] = e.personVerified
-            }
         }
         open.openingProtocol?.let { payload ->
             RunProtocol.insert {
                 it[run] = runId
                 it[section] = ProtocolSection.AUTOMATION.wire
-                it[seq] = 1
-                it[RunProtocol.payload] = storeOpeningParameters(payload)
-                it[at] = now.utc()
-            }
-        }
-        open.identityProtocol?.let { payload ->
-            RunProtocol.insert {
-                it[run] = runId
-                it[section] = ProtocolSection.PEOPLE.wire
                 it[seq] = 1
                 it[RunProtocol.payload] = payload
                 it[at] = now.utc()

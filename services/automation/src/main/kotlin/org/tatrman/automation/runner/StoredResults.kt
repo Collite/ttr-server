@@ -5,20 +5,8 @@ package org.tatrman.automation.runner
 
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.tatrman.automation.writer.ApplyRow
-
-/** How a run was closed, as the ledger keeps it. */
-@Serializable
-data class CloseResult(
-    val status: String,
-    val batch: RunBatch,
-    val protocolRef: String,
-)
 
 /** The decision of a past answer run, on `GET /runs/{id}`: [batch] is the batch of the run it answered. */
 @Serializable
@@ -89,7 +77,7 @@ data class DryRunAction(
     @EncodeDefault val dryRun: Boolean = true,
     /**
      * S3.5 (contract 4): on `GET /runs/{id}`, the decision on the action's held rows — `{ decision, by, at, answer? }`;
-     * null while undecided or never held. Status evidence, never journaled with the preview ([payload]).
+     * null while undecided or never held. Status evidence, never stored with the action.
      */
     val decided: JsonObject? = null,
 ) {
@@ -97,20 +85,6 @@ data class DryRunAction(
         // S2.2: a wet run journals the same evidence at evaluate (dryRun false); its rows apply at close.
         require(event == "preview")
     }
-
-    /** Build without re-encoding nested JSON numeric literals through floating point. */
-    fun payload(): JsonObject =
-        buildJsonObject {
-            put("key", key)
-            put("route", route)
-            put("action", action)
-            put("sink", sink)
-            put("arguments", arguments)
-            put("batchRows", JsonArray(batchRows.map(::JsonPrimitive)))
-            would?.let { put("would", it) }
-            put("event", event)
-            put("dryRun", dryRun)
-        }
 }
 
 /**
@@ -128,8 +102,6 @@ data class BatchRowStatus(
     val historyAt: String? = null,
     /** S2.3: `{ decision: commit|reject, by, at }` on a held row once its group is decided. */
     val decided: JsonObject? = null,
-    /** review-258 B3: the door request the row was sent in ([ApplyRow.REQUEST]); internal evidence, not served. */
-    @kotlinx.serialization.Transient val request: String? = null,
 )
 
 /** Public apply envelope; action descriptions are read through run status and protocol. */
