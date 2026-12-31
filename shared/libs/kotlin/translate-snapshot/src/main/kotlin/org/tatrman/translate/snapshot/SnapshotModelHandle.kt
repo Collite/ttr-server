@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.translate.snapshot
 
+import org.tatrman.meta.v1.Er2DbEntityMappingDetail
 import org.tatrman.meta.v1.Er2DbEntityMappingDetail.TargetCase
 import org.tatrman.meta.v1.DbColumnSummary
 import org.tatrman.meta.v1.ModelSnapshot
@@ -142,7 +143,6 @@ class SnapshotModelHandle(
             val fks = mutableListOf<ModelForeignKey>()
             val entitiesMap = LinkedHashMap<QualifiedName, ModelEntity>()
             val attributesMap = mutableMapOf<QualifiedName, MutableList<Pair<QualifiedName, ModelAttribute>>>()
-            val noColumnAttributes = mutableSetOf<QualifiedName>()
             val relations = mutableListOf<ModelRelation>()
             val entityMappings = mutableMapOf<QualifiedName, EntityMapping>()
             val savedQueriesMap = LinkedHashMap<QualifiedName, ModelSavedQuery>()
@@ -158,8 +158,10 @@ class SnapshotModelHandle(
                 )
 
             val entityNames = names(ObjectEntry.ContentCase.ENTITY)
-            val tableNames = names(ObjectEntry.ContentCase.TABLE)
-            val viewNames = names(ObjectEntry.ContentCase.VIEW)
+            val ofTables = names(ObjectEntry.ContentCase.TABLE)
+            val ofViews = names(ObjectEntry.ContentCase.VIEW)
+            val tableNames = ofTables.or(ofViews)
+            val viewNames = ofViews.or(ofTables)
             val queryNames = names(ObjectEntry.ContentCase.QUERY)
             val bindings =
                 entriesByKind[ObjectEntry.ContentCase.ER2DB_ENTITY_MAPPING]
@@ -168,27 +170,61 @@ class SnapshotModelHandle(
                     .mapNotNull { binding -> entityNames.resolve(binding.entity)?.let { it to binding } }
                     .groupBy({ it.first }, { it.second })
 
+            /** What [binding] leads to, or the binding itself where that is nothing. */
+            fun led(binding: Er2DbEntityMappingDetail): Any {
+                val filter = binding.whereFilter.takeIf { binding.hasWhereFilter() }
+                return when (binding.targetCase) {
+                    TargetCase.TABLE ->
+                        tableNames
+                            .resolve(binding.table, keepMissingBare = true)
+                            ?.let { EntityMapping.ToTable(it, filter) }
+                    TargetCase.VIEW ->
+                        viewNames
+                            .resolve(binding.view, keepMissingBare = true)
+                            ?.let { EntityMapping.ToTable(it, filter) }
+                    TargetCase.SQL_QUERY ->
+                        queryNames
+                            .resolve(binding.sqlQuery, keepMissingBare = true)
+                            ?.let { EntityMapping.ToQuery(it) }
+                    else -> null
+                } ?: binding
+            }
+
+            // An entity that is bound to two things is bound, and leads to neither: nobody has said which one counts.
             for ((entity, candidates) in bindings) {
-                val exact = candidates.filter { it.entity == entity }
-                for (binding in exact.ifEmpty { candidates }) {
-                    val filter = binding.whereFilter.takeIf { binding.hasWhereFilter() }
-                    val mapping =
-                        when (binding.targetCase) {
-                            TargetCase.TABLE ->
-                                tableNames
-                                    .resolve(binding.table, keepMissingBare = true)
-                                    ?.let { EntityMapping.ToTable(it, filter) }
-                            TargetCase.VIEW ->
-                                viewNames
-                                    .resolve(binding.view, keepMissingBare = true)
-                                    ?.let { EntityMapping.ToTable(it, filter) }
-                            TargetCase.SQL_QUERY ->
-                                queryNames
-                                    .resolve(binding.sqlQuery, keepMissingBare = true)
-                                    ?.let { EntityMapping.ToQuery(it) }
-                            else -> null
-                        }
-                    if (mapping != null) entityMappings[entity] = mapping
+                val mapping = candidates.map(::led).distinct().singleOrNull() as? EntityMapping ?: continue
+                entityMappings[entity] = mapping
+            }
+
+            // The column behind each attribute that a binding names; null where it leads to an expression, whose text
+            // metadata does not send, or to more than one column.
+            val attributeNames = names(ObjectEntry.ContentCase.ATTRIBUTE)
+            val columnOf: Map<QualifiedName, QualifiedName?> =
+                entriesByKind[ObjectEntry.ContentCase.ER2DB_ATTRIBUTE_MAPPING]
+                    .orEmpty()
+                    .map { it.er2DbAttributeMapping }
+                    .groupBy { it.attribute.withoutPackage() }
+                    .mapValues { (_, candidates) ->
+                        // The package tells two entities of one name apart; where it fits none, the name alone counts.
+                        candidates
+                            .filter { attributeNames.resolve(it.attribute) != null }
+                            .ifEmpty { candidates }
+                            .map { if (it.hasColumn()) tableNames.column(it.column) else null }
+                            .distinct()
+                            .singleOrNull()
+                    }
+            for ((attribute, column) in columnOf) {
+                // The importer prefixes an attribute's name with its entity's, `sale.note`.
+                val entityName = attribute.name.substringBeforeLast('.', missingDelimiterValue = "")
+                if (column == null || entityName.isEmpty()) continue
+                val bareAttrName = attribute.name.substringAfterLast('.')
+                val columnName = column.name.substringAfterLast('.')
+                // Only record entries where the names actually differ — keeps
+                // the rename sweep cheap and preserves v1 behaviour for matched
+                // names.
+                if (bareAttrName != columnName) {
+                    val entityQn = attribute.toBuilder().setName(entityName).build()
+                    attributeRenames.getOrPut(entityQn) { mutableMapOf() }[bareAttrName] = columnName
                 }
             }
             for (entry in snapshot.objectsList) {
@@ -256,40 +292,6 @@ class SnapshotModelHandle(
                                 outputColumns = emptyList(),
                             )
                     }
-                    ObjectEntry.ContentCase.ER2DB_ATTRIBUTE_MAPPING -> {
-                        // YamlImportSource emits one mapping per ER attribute (e.g. attribute
-                        // qname `er.entity.produkt.id_produktu`). Derive the entity qname from
-                        // the attribute's prefix; strip the prefix to get the bare attr name.
-                        // Skip expression-target mappings (denormalised display) — deferred.
-                        val attrQn = entry.er2DbAttributeMapping.attribute
-                        val targetCase = entry.er2DbAttributeMapping.targetCase
-                        if (targetCase != org.tatrman.meta.v1.Er2DbAttributeMappingDetail.TargetCase.COLUMN) {
-                            noColumnAttributes += attrQn
-                        }
-                        if (targetCase == org.tatrman.meta.v1.Er2DbAttributeMappingDetail.TargetCase.COLUMN) {
-                            val entityName = attrQn.name.substringBeforeLast('.', missingDelimiterValue = "")
-                            if (entityName.isNotEmpty()) {
-                                val entityQn =
-                                    QualifiedName
-                                        .newBuilder()
-                                        .setSchemaCode(attrQn.schemaCode)
-                                        .setNamespace(attrQn.namespace)
-                                        .setName(entityName)
-                                        .build()
-                                val bareAttrName = attrQn.name.substringAfterLast('.')
-                                val columnName =
-                                    entry.er2DbAttributeMapping.column.name
-                                        .substringAfterLast('.')
-                                // Only record entries where the names actually differ — keeps
-                                // the rename sweep cheap and preserves v1 behaviour for matched
-                                // names.
-                                if (bareAttrName != columnName) {
-                                    attributeRenames
-                                        .getOrPut(entityQn) { mutableMapOf() }[bareAttrName] = columnName
-                                }
-                            }
-                        }
-                    }
                     else -> Unit
                 }
             }
@@ -300,14 +302,17 @@ class SnapshotModelHandle(
             // that does not exist and EVERY query over the entity failed — even one never naming it.
             // Left out, the rest of the entity is queryable and a query naming it fails as an
             // unknown column. (Projecting the expression over the physical row needs translator
-            // support: `ModelHandle` has no way to carry it.)
+            // support: `ModelHandle` has no way to carry it.) An attribute bound to two columns is left out too.
             val finalEntities =
                 entitiesMap.mapValues { (qn, entity) ->
                     entity.copy(
                         attributes =
                             attributesMap[qn]
                                 .orEmpty()
-                                .filterNot { (attrQn, _) -> attrQn in noColumnAttributes }
+                                .filterNot { (attrQn, _) ->
+                                    val name = attrQn.withoutPackage()
+                                    name in columnOf && columnOf[name] == null
+                                }
                                 .map { it.second },
                     )
                 }

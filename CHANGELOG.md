@@ -16,6 +16,13 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`translate`, `validate`, `metadata`: a binding may write the package and the kind of what it names,** as in `shop.er.entity.sale` and
+  `shop.db.dbo.table.t_sale`. With a kind the table was not found; with a package, an attribute over an expression made every query of its
+  entity fail, and `indexed_only` missed the column. A filter over a view works with a package too.
+  **An entity or an attribute that is bound to two different things is no longer read.** Until now one of the bindings counted, without a
+  word. A query of such an entity is refused with `entity_unmapped`, and such an attribute is an unknown column. The load warns of both,
+  and where two packages declare the table of a binding. **Before the update,** look for `meta/binding-ambiguous` in the issues of
+  `/status` on a test estate, and keep one binding. More in the [reference](docs/reference/units/metadata.md#model-loading).
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and

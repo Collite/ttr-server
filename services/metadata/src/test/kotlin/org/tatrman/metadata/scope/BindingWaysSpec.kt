@@ -13,6 +13,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotStartWith
 import io.kotest.matchers.string.shouldStartWith
+import io.kotest.matchers.types.shouldBeInstanceOf
 import org.slf4j.LoggerFactory
 import org.tatrman.meta.v1.GetSnapshotRequest
 import org.tatrman.meta.v1.ListMemberVocabulariesRequest
@@ -27,12 +28,19 @@ import org.tatrman.metadata.read.FilteredBindingSource
 import org.tatrman.metadata.read.ReadEdge
 import org.tatrman.metadata.read.StructuralReadProjectionCache
 import org.tatrman.metadata.refresh.YamlKindSource
+import org.tatrman.plan.v1.ColumnRef
+import org.tatrman.plan.v1.Expression
+import org.tatrman.plan.v1.FilterNode
+import org.tatrman.plan.v1.FunctionCall
+import org.tatrman.plan.v1.Literal
+import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.QualifiedName
 import org.tatrman.plan.v1.SchemaCode
 import org.tatrman.translate.snapshot.SnapshotModelHandle
 import org.tatrman.translate.v1.Language
 import org.tatrman.translate.v1.SqlDialect
 import org.tatrman.translator.framework.EntityMapping
+import org.tatrman.translator.orchestrator.ParseResult
 import org.tatrman.translator.orchestrator.TranslateResult
 import org.tatrman.translator.orchestrator.Translator
 import org.tatrman.ttr.metadata.graph.ModelGraph
@@ -326,7 +334,56 @@ class BindingWaysSpec :
             val (columns, log) = served.indexedColumns()
             columns.shouldBeEmpty()
             log.single() shouldContain "er.entity.sale.note is bound to more than one"
-            served.memberLists().single { it.category == "er.entity.sale.note" }.readSql shouldBe ""
+            val list = served.memberLists().single { it.category == "er.entity.sale.note" }
+            list.readSql shouldBe ""
+            list.diagnosticsList.single().humanMessage shouldContain "bound to more than one"
+        }
+
+        "a plan with a filter over an attribute bound to two columns gives no SQL, one over another attribute does" {
+            val again = "attribute: er.entity.sale.note, target: { column: db.dbo.t_sale.note }"
+            val files = sales(shop).toMutableMap()
+            files["shop/more.ttrm"] =
+                """
+                package shop
+                model binding
+
+                def er2db_attribute note_again { $again }
+                """
+
+            // The filter goes directly above the scan, and the question does not name its attribute.
+            suspend fun sql(
+                model: Map<String, String>,
+                attribute: String,
+                value: Literal.Builder,
+            ): TranslateResult {
+                val translator = Translator(SnapshotModelHandle.from(served(false, model).snapshot()))
+                val question = "SELECT id FROM sale"
+                val plan =
+                    translator
+                        .parseToRelNode(question, Language.SQL, SchemaCode.ER, sourceSchema = SchemaCode.ER)
+                        .shouldBeInstanceOf<ParseResult.Success>()
+                        .plan
+                val filtered = plan.toBuilder()
+                filtered.projectBuilder.input = filterOver(plan.project.input, attribute, value)
+                return translator.translate(
+                    source = String(filtered.build().toByteArray(), Charsets.ISO_8859_1),
+                    sourceLanguage = Language.REL_NODE,
+                    targetLanguage = Language.SQL,
+                    targetSchema = SchemaCode.DB,
+                    targetDialect = SqlDialect.POSTGRESQL,
+                    sourceSchema = SchemaCode.ER,
+                )
+            }
+
+            fun text() = Literal.newBuilder().setStringValue("x").setType("text")
+            sql(files, "note", text()).shouldBeInstanceOf<TranslateResult.Failure>()
+            // The same filter where the attribute has one column: so it is the second binding that refuses it.
+            sql(sales(shop), "note", text())
+                .shouldBeInstanceOf<TranslateResult.Success>()
+                .output shouldContain "'x'"
+            sql(files, "id", Literal.newBuilder().setIntValue(10).setType("int"))
+                .shouldBeInstanceOf<TranslateResult.Success>()
+                .output shouldContain "= 10"
         }
 
         "two bindings of an attribute that lead to one column are one, however they write it" {
@@ -367,6 +424,12 @@ class BindingWaysSpec :
             }
             val warning = served.bindingWarnings().single().message
             for (part in listOf("t_sale", "shop", "zoo")) warning shouldContain part
+        }
+
+        "a filter over a table that two packages declare is warned of too" {
+            val served = served(false, sales(shop, filter = "o_id = 1") + tableOf("outlet"))
+            val warning = served.loadWarnings().single { "sale_map" in it.message }.message
+            for (part in listOf("t_sale", "shop", "outlet")) warning shouldContain part
         }
 
         "a binding that says its package is not warned of where its own table is the one that is kept" {
@@ -496,6 +559,22 @@ private fun boundInTheEntity(names: Names): Map<String, String> =
                 """
         )
 
+private fun filterOver(
+    input: PlanNode,
+    attribute: String,
+    value: Literal.Builder,
+): PlanNode {
+    val column = ColumnRef.newBuilder().setName(attribute).setType("unknown")
+    val equal =
+        FunctionCall
+            .newBuilder()
+            .setOperation("eq")
+            .addOperands(Expression.newBuilder().setColumnRef(column).setResultType("unknown"))
+            .addOperands(Expression.newBuilder().setLiteral(value).setResultType(value.type))
+    val condition = Expression.newBuilder().setFunction(equal).setResultType("bool")
+    return PlanNode.newBuilder().setFilter(FilterNode.newBuilder().setInput(input).setCondition(condition)).build()
+}
+
 private class ServedModel(
     private val registry: MetadataRegistry,
     private val packages: PackageIndex,
@@ -514,6 +593,9 @@ private class ServedModel(
             .filter { it.from == entity && it.type == "MAPS_TO" }
 
     fun bindingWarnings() = bindingWarnings(registry.read()!!.model, files)
+
+    /** Those that the sources gave with the model. */
+    fun loadWarnings() = registry.read()!!.warnings
 
     suspend fun resolveTags() =
         service.resolveTags(
