@@ -49,6 +49,9 @@ class OperatorsViewsSpec :
                 "ops_decisions" to
                     "run_id step_path candidate_hash ordinal candidate route because refused_reason run_kind " +
                     "started_at $ofRun",
+                "ops_review_items" to
+                    "id run_id step_path candidate_hash candidate route because rate drawn_at kept_until verdict " +
+                    "reviewer reviewed_at recipe workflow",
                 "ops_callbacks" to
                     "id run_id client format address correlation state attempts losses next_at last_error " +
                     "workflow sealed_at",
@@ -90,7 +93,7 @@ class OperatorsViewsSpec :
                     }
                 }
             for (view in offered.keys) withClue(view) { asReader(view) shouldBe true }
-            for (table in listOf("runs", "effects", "verdict_rows", "outbox", "admission_refusals")) {
+            for (table in listOf("runs", "effects", "verdict_rows", "review_items", "outbox", "admission_refusals")) {
                 withClue(table) { shouldThrow<SQLException> { asReader(table) }.sqlState shouldBe "42501" }
             }
         }

@@ -50,6 +50,7 @@ class OpsArtefactsSpec :
                     "step" to "ops_steps",
                     "effect" to "ops_effects",
                     "decision" to "ops_decisions",
+                    "review_item" to "ops_review_items",
                     "callback" to "ops_callbacks",
                     "admission_refusal" to "ops_admission_refusals",
                 )
@@ -81,6 +82,8 @@ class OpsArtefactsSpec :
                     "runs_by_key",
                     "counts_by_route_and_effect",
                     "admission_refused",
+                    "review_open",
+                    "review_done",
                 )
         }
 
@@ -97,6 +100,7 @@ class OpsArtefactsSpec :
                     "automation_ops_step",
                     "automation_ops_effect",
                     "automation_ops_decision",
+                    "automation_ops_review_item",
                     "automation_ops_callback",
                     "automation_ops_admission_refusal",
                     "automation_ops_ledger",
@@ -123,7 +127,7 @@ class OpsArtefactsSpec :
                 val (said, others) = matches(true).partition { it.hasPathOrNull("only-by-name") }
                 said.map { it.getString("namespace") to it.root().getValue("only-by-name").unwrapped() } shouldBe
                     listOf("automation" to true, "engine" to true, "pgmq" to true)
-                others.map { it.getString("type") } shouldBe List(7) { "exact" }
+                others.map { it.getString("type") } shouldBe List(8) { "exact" }
             }
         }
     })

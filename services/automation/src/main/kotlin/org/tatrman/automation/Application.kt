@@ -59,6 +59,7 @@ import org.tatrman.automation.api.followingBundle
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.refusingWhile
 import org.tatrman.automation.api.requestRoutes
+import org.tatrman.automation.api.reviewRoutes
 import org.tatrman.automation.api.whyRoutes
 import org.tatrman.automation.workflow.Admission
 import org.tatrman.automation.workflow.AdmissionRefusals
@@ -77,6 +78,7 @@ import org.tatrman.automation.workflow.ServicePerformers
 import org.tatrman.automation.workflow.KeptRows
 import org.tatrman.automation.workflow.RunCases
 import org.tatrman.automation.workflow.Instances
+import org.tatrman.automation.workflow.Reviews
 import org.tatrman.automation.workflow.WhyNot
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.WorkflowRuns
@@ -499,6 +501,7 @@ fun Application.module(
             graphRoutes(PieceReaders(bundles, db.getDataSource(), automation.ops.roles, gate, decisionReaders))
             instanceRoutes(Instances(db.getDataSource()), automation.ops.roles, gate)
             directRoutes(directCalls, automation.auth.audience, automation.rawEnabled, pause::holds)
+            reviewRoutes(Reviews(db.getDataSource()), automation.ops.reviewRoles, gate)
             pauseRoutes(pause, automation.ops.pauseRoles, gate)
             opsRoutes(automation.ops, gate)
             runImportRoutes(automation.ops, bundles, ledger)

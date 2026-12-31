@@ -107,6 +107,23 @@ def er2db_attribute decision_started_at { attribute: er.entity.decision.started_
 def er2db_attribute decision_dry_run { attribute: er.entity.decision.dry_run, target: { column: db.automation.ops_decisions.dry_run } }
 def er2db_attribute decision_slot { attribute: er.entity.decision.slot, target: { column: db.automation.ops_decisions.slot } }
 
+def er2db_entity review_item_map { entity: er.entity.review_item, target: { table: db.automation.ops_review_items } }
+def er2db_attribute review_item_id { attribute: er.entity.review_item.id, target: { column: db.automation.ops_review_items.id } }
+def er2db_attribute review_item_run_id { attribute: er.entity.review_item.run_id, target: { column: db.automation.ops_review_items.run_id } }
+def er2db_attribute review_item_step_path { attribute: er.entity.review_item.step_path, target: { column: db.automation.ops_review_items.step_path } }
+def er2db_attribute review_item_candidate_hash { attribute: er.entity.review_item.candidate_hash, target: { column: db.automation.ops_review_items.candidate_hash } }
+def er2db_attribute review_item_candidate { attribute: er.entity.review_item.candidate, target: { column: db.automation.ops_review_items.candidate } }
+def er2db_attribute review_item_route { attribute: er.entity.review_item.route, target: { column: db.automation.ops_review_items.route } }
+def er2db_attribute review_item_because { attribute: er.entity.review_item.because, target: { column: db.automation.ops_review_items.because } }
+def er2db_attribute review_item_rate { attribute: er.entity.review_item.rate, target: { column: db.automation.ops_review_items.rate } }
+def er2db_attribute review_item_drawn_at { attribute: er.entity.review_item.drawn_at, target: { column: db.automation.ops_review_items.drawn_at } }
+def er2db_attribute review_item_kept_until { attribute: er.entity.review_item.kept_until, target: { column: db.automation.ops_review_items.kept_until } }
+def er2db_attribute review_item_verdict { attribute: er.entity.review_item.verdict, target: { column: db.automation.ops_review_items.verdict } }
+def er2db_attribute review_item_reviewer { attribute: er.entity.review_item.reviewer, target: { column: db.automation.ops_review_items.reviewer } }
+def er2db_attribute review_item_reviewed_at { attribute: er.entity.review_item.reviewed_at, target: { column: db.automation.ops_review_items.reviewed_at } }
+def er2db_attribute review_item_recipe { attribute: er.entity.review_item.recipe, target: { column: db.automation.ops_review_items.recipe } }
+def er2db_attribute review_item_workflow { attribute: er.entity.review_item.workflow, target: { column: db.automation.ops_review_items.workflow } }
+
 def er2db_entity callback_map { entity: er.entity.callback, target: { table: db.automation.ops_callbacks } }
 def er2db_attribute callback_id { attribute: er.entity.callback.id, target: { column: db.automation.ops_callbacks.id } }
 def er2db_attribute callback_run_id { attribute: er.entity.callback.run_id, target: { column: db.automation.ops_callbacks.run_id } }

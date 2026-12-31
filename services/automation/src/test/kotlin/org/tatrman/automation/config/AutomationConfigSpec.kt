@@ -162,6 +162,7 @@ class AutomationConfigSpec :
             load(required + "\nautomation.engine.maxRounds = \"7\"").workflow.maxRounds shouldBe 7
             load(required + "\nautomation.decide.smallBytes = 0").workflow.smallBytes shouldBe 0
             load(required + "\nautomation.decide.maxHeldShare = 50").workflow.maxHeldBytes(1_000) shouldBe 500
+            load(required + "\nautomation.retention.protocolDays = 3").workflow.protocolKept shouldBe Duration.ofDays(3)
             load(required + "\nautomation.engine.replica = \"\"").workflow.replica.isNotBlank() shouldBe true
             for ((bad, message) in listOf(
                 "engine.threads = 0" to "automation.engine.threads must be in 1..256",
@@ -395,6 +396,14 @@ class AutomationConfigSpec :
             val roles = "\nautomation.ops.pauseRoles = \"operators, on-call\""
             load("$required\nautomation.auth.audience = automation$roles").ops.pauseRoles shouldBe
                 setOf("operators", "on-call")
+            shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
+        }
+
+        "who may review: names separated by commas, nobody unless they are given; it needs an audience" {
+            load(required).ops.reviewRoles shouldBe emptySet()
+            val roles = "\nautomation.ops.reviewRoles = \"clerks, leads\""
+            load("$required\nautomation.auth.audience = automation$roles").ops.reviewRoles shouldBe
+                setOf("clerks", "leads")
             shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
         }
 

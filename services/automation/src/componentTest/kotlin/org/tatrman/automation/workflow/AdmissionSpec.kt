@@ -307,6 +307,33 @@ class AdmissionSpec :
             }
         }
 
+        "refused not_approved: the deployment, when a rate of its review has changed under the same name" {
+            // Not the parameter of the sample, which a recipe uses too.
+            fun rate(value: String) =
+                dir.resolve("automation/share.ttrm").writeText(
+                    "package hartland.automation\nmodel automation\n\n" +
+                        "def parameter share { type: decimal, value: $value }\n",
+                )
+            rate("0.05")
+            dir.world { it.replace("released: released_sample", "released: share") }
+            served { r ->
+                ask(blocked).status.value shouldBe 202
+                rate("0.5")
+                r.commit = "f".repeat(40)
+                r.refresh()
+                val next = blocked.copy(id = "r-2")
+                val answer = ask(next)
+                answer.status.value to answer.code() shouldBe (409 to "not_approved")
+                answer.detail().let { "${it.text("kind")} ${it.text("name")}" } shouldBe
+                    "deployment release_blocked_order"
+                r.approveAll()
+                ask(next).status.value shouldBe 202
+                r.rig.rows("SELECT review::text FROM automation.runs ORDER BY started_at") {
+                    it.getString(1)
+                } shouldBe listOf("""{"released": "0.05"}""", """{"released": "0.5"}""")
+            }
+        }
+
         "a used piece of another build, and one of a kind that cannot be approved or is not known, are not approved" {
             for ((change, piece) in listOf<Pair<(String) -> String, String>>(
                 { it: String -> it.replace(Regex("(\"text\": \"sha256:)."), "$1x") } to

@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.workflow.Instances
+import org.tatrman.automation.workflow.PageCursor
 import org.tatrman.automation.workflow.RunRequest
 import org.tatrman.automation.workflow.requestUnknown
 import java.time.DateTimeException
@@ -33,11 +34,7 @@ fun Route.instanceRoutes(
     get("/automation/instances") {
         gate.requireOperator(call, roles)
         val filter = call.filter()
-        val after = call.one("cursor")?.let { Instances.Cursor.of(it) ?: bad("cursor is not one that a page gave") }
-        val size =
-            call.one("limit")?.let { text ->
-                text.toIntOrNull()?.takeIf { it in 1..LARGEST_PAGE } ?: bad("limit is a number from 1 to $LARGEST_PAGE")
-            } ?: PAGE
+        val (after, size) = call.after() to call.pageSize()
         val page = withContext(Dispatchers.IO) { instances.page(filter, after, size) }
         // As text: the JSON plugin would pass the numbers of a key through Double.
         call.respondText(page.toString(), ContentType.Application.Json)
@@ -88,10 +85,24 @@ internal fun ApplicationCall.one(name: String): String? {
     return given.singleOrNull()?.takeUnless { it.isBlank() || NUL in it } ?: bad("$name must have one value")
 }
 
+/** The place in a list after which the page begins; null for its first page. */
+internal fun ApplicationCall.after(): PageCursor? =
+    one("cursor")?.let { PageCursor.of(it) ?: bad("cursor is not one that a page gave") }
+
+internal fun ApplicationCall.pageSize(): Int =
+    one("limit")?.let { text ->
+        text.toIntOrNull()?.takeIf { it in 1..LARGEST_PAGE } ?: bad("limit is a number from 1 to $LARGEST_PAGE")
+    } ?: PAGE
+
 /** The id of a run as the service gave it out. */
-internal fun runOf(text: String): UUID =
+internal fun runOf(text: String): UUID = idOf(text, "the run id")
+
+internal fun idOf(
+    text: String,
+    what: String,
+): UUID =
     runCatching { UUID.fromString(text) }.getOrNull()?.takeIf { it.toString() == text.lowercase() }
-        ?: bad("the run id must be a UUID")
+        ?: bad("$what must be a UUID")
 
 private fun ApplicationCall.moment(name: String): Instant? {
     val text = one(name) ?: return null
