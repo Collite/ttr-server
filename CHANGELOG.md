@@ -23,6 +23,16 @@ outside this repo could notice is in.
   word. A query of such an entity is refused with `entity_unmapped`, and such an attribute is an unknown column. The load warns of both,
   and where two packages declare the table of a binding. **Before the update,** look for `meta/binding-ambiguous` in the issues of
   `/status` on a test estate, and keep one binding. More in the [reference](docs/reference/units/metadata.md#model-loading).
+- **`validate`: a column rule holds where the table is read.** With `mask` a filter, a join, a sort, a group and an aggregate go by the
+  rule's value, as the answer does; without a `mask-value` it is a NULL of the column's type. The page now also says what `deny` does to
+  the other columns of a table, and what a rule on a column of an entity does not cover.
+  **Before the update** look at your rules with `mask`, and write each `mask-value` in the type of its column: a text in place of a number
+  is shown, but a sum over it is refused. SQL Server refuses a question that groups or sorts by a masked column. **Ask in SQL where a rule
+  has a `mask`:** a question in TransDSL or DataFrame DSL on such a table is refused now, with `plan_part_unknown`. On an entity whose
+  table has the rule it goes on.
+  **Update `validate` before `translate`, or both together:** a caller under a rule is refused a plan with a part that `validate` does not
+  know, with the same new code. More in the [reference](docs/reference/units/validate.md#column-rules).
+- **`query`: a plan that a caller sends is taken without `expanded_from`.** That field is `translate`'s to set.
 - **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
   when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
   `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422

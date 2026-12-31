@@ -516,6 +516,7 @@ service is updated to it is told as `step-broken`.
 | `parameter_unknown` | the statement has a parameter that was not given |
 | `parse_failed` | the statement could not be read as SQL |
 | `parse_pipeline_failed` | the statement could not be translated |
+| `plan_part_unknown` | the policy service does not know a part of the statement's plan, and a policy applies |
 | `procedure_connection_mismatch` | the call names another connection than its world has |
 | `procedure_connection_missing` | the call names no connection |
 | `procedure_failed` | the database raised an error, and nothing of the call stayed |
