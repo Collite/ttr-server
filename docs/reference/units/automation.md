@@ -1476,8 +1476,9 @@ read it:
 ```
 
 - **`table`** is what the compiler wrote into the recipes that use the rule set, handed on as it is; the schema of the manifest
-  (`ruleTable`) describes each field. `row` is the number that a verdict and its explanation have. Beside what is above it can have
-  `bindings`, `otherwise`, and `"form": "if"` for the branches of an `if`: then a row has its condition as the one cell, and `columns` is empty.
+  (`ruleTable`) describes each field. `row` is the number that a verdict and its explanation have; a verdict by `otherwise` has the one
+  after the last row. Beside what is above it can have `bindings`, `otherwise`, and `"form": "if"` for the branches of an `if`: then a row
+  has its condition as the one cell, and `columns` is empty.
 - **It has the rules, and no value of a deployment:** a parameter stands there by its name. It says nothing of a file or a line.
 - A recipe that decides by a `switch` of its own uses no rule set, and that table is not here.
 
@@ -1487,7 +1488,7 @@ that, and not whether the rule set is in it.
 | Status, code | When |
 |---|---|
 | `404 rule_set_unknown` | no recipe of the bundle uses a rule set of this name. So it is too for one that stands in the repository and that no recipe uses |
-| `409 table_not_available` | the recipes that use it were compiled by a compiler before 0.23.4, which wrote no table: `detail.recipes` names them. **Compile one of them again.** The table is in no fingerprint, so it asks for no new approval by itself |
+| `409 table_not_available` | the recipes that use it were compiled by a compiler before 0.23.4, which wrote no table: `detail.recipes` names them. **Compile one of them again.** Writing the table moves no fingerprint of a recipe, so it asks for no new approval by itself |
 | `409 table_not_available`, with `detail.fingerprints` | the recipes were compiled with different texts of the rule set, one before a change of it and one after: `detail.fingerprints` has the recipes of each text. **Compile all of `detail.recipes` again** |
 
 The bundle of a run is kept as it was. So a `409` for a `runId` stays, whatever is compiled later.
