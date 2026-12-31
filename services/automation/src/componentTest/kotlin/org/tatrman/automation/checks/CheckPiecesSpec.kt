@@ -287,6 +287,31 @@ class CheckPiecesSpec :
             }
         }
 
+        "what another compiler has built is checked though nothing else moved, and no golden set is measured for it" {
+            for (dir in listOf(main, changed)) {
+                dir.withCases("workflow", "write_release", released())
+                dir.withFile("release_comment_block", "tests/remarks.yaml", REMARKS)
+            }
+            val built = listOf("workflow:write_release", "recipe:still_blocked", "recipe:release_comment_block")
+            for (piece in built) {
+                changed.declares(piece.substringAfter(':'), "toolchain", JsonPrimitive("org.tatrman:ttrp:0.99.0"))
+            }
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                withClue("not those that use one of them: the same compiler built them as before. $answer") {
+                    answer.pieces() shouldContainExactlyInAnyOrder built
+                    answer.passed().values.toList() shouldBe listOf(JsonPrimitive(true))
+                    answer.names("withoutCases") shouldContainExactlyInAnyOrder built - "workflow:write_release"
+                }
+                withClue("the compiler is in no verdict's sum: what passed in the preview has passed for main") {
+                    rig.toMain("workflow", "write_release") shouldBe (CheckVerdict.PASSED to CheckVerdict.PASSED)
+                }
+                val named = rig.checked("recipe:still_blocked", slot = CheckRig.SLOT)
+                named.pieces() shouldBe listOf("recipe:still_blocked")
+                withClue("main against itself") { rig.checked(slot = "main").pieces().shouldBeEmpty() }
+            }
+        }
+
         "cases that main has too are no change" {
             for (dir in listOf(main, changed)) {
                 dir.withCases("workflow", "write_release", released())
