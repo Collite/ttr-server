@@ -216,14 +216,13 @@ class InstancesSpec :
             }
         }
 
-        "a step that failed says how, in the service's own words" {
+        "a step that failed says how in the service's own words, and the database's stay in the journal" {
+            val words = "ERROR: relation \"erp_7.blocks\" does not exist (db-7.internal:5432)"
             // Not one of the codes for which the step is entered again.
-            val code = buildJsonObject { put("code", "INTERNAL") }
+            val code = buildJsonObject { put("code", "worker_execution_failed") }
             val door =
                 RoundsDoor {
-                    if (it.label != "blocks") {
-                        throw AutomationException(ErrorCode.DOOR_REFUSED, "host erp-7 is not there", code)
-                    }
+                    if (it.label != "blocks") throw AutomationException(ErrorCode.DOOR_REFUSED, words, code)
                     listOf(listOf(1L, "stock"))
                 }
             asCaller {
@@ -232,19 +231,29 @@ class InstancesSpec :
                     r.rig.engine.start()
                     val run = r.ask("lines_of_each")
                     r.sealed(run)
-                    val one = r.get("/$run").second
-                    withClue("$one") {
-                        one
-                            .getValue("steps")
-                            .jsonArray
-                            .map { it.jsonObject }
-                            .single { it.text("path") == "for_each_1[0]/lines" }
-                            .getValue("failure")
-                            .jsonObject
-                            .text("message") shouldBe "INTERNAL: the query service failed"
-                        "$one" shouldNotContain "erp-7"
-                        "$one" shouldContain "\"kind\":\"step\""
+                    val at = "for_each_1[0]/lines"
+                    val kept = "FROM automation.effects WHERE run_id = ? AND step_path = ?"
+                    r.rig.rows("SELECT error $kept", run, at) { it.getString(1) }.single() shouldContain words
+
+                    fun told(message: String) {
+                        val one = r.get("/$run").second
+                        val steps = one.getValue("steps").jsonArray.map { it.jsonObject }
+                        withClue("$one") {
+                            val failure = steps.single { it.text("path") == at }.getValue("failure").jsonObject
+                            failure.text("kind") shouldBe "step"
+                            failure.text("message") shouldBe message
+                            steps.single { it.text("path") == "blocks" }["failure"].shouldBeNull()
+                        }
+                        for (answer in listOf("$one", "${r.get("").second}")) {
+                            answer shouldContain "$run"
+                            for (word in listOf("erp_7", "db-7.internal", "relation")) answer shouldNotContain word
+                        }
                     }
+                    told("worker_execution_failed: the database raised an error")
+                    // Of a row without a code nobody knows whose words it has.
+                    val coded = "UPDATE automation.effects SET failure_code = NULL WHERE run_id = ? AND step_path = ?"
+                    r.rig.execute(coded, run, at) shouldBe 1
+                    told("step-broken: an unexpected error ended the step")
                 }
             }
         }
