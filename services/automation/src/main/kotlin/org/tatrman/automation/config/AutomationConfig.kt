@@ -495,9 +495,15 @@ data class AutomationConfig(
     val replicas: Int = 1,
     /** `grpc.max-message-size-bytes`: the largest message taken from `query`, and the largest sent to it. */
     val maxMessageBytes: Int = 33_554_432,
+    /** The largest body of a request; the import of runs has its own bound. */
+    val maxRequestBytes: Int = 1_048_576,
 ) {
     init {
         require(maxMessageBytes > 0) { "$MAX_MESSAGE_SIZE must be positive" }
+        require(maxRequestBytes in LEAST_REQUEST_BYTES..maxMessageBytes) {
+            "automation.maxRequestBytes ($maxRequestBytes) must be in $LEAST_REQUEST_BYTES..$maxMessageBytes, " +
+                "which is $MAX_MESSAGE_SIZE"
+        }
         require(replicas > 0) { "automation.replicas must be positive" }
         require(replicas == 1 || staging.kind != "local") {
             "automation.staging.kind = local keeps a run's rows in one replica's own directory; with " +
@@ -515,6 +521,7 @@ data class AutomationConfig(
 
         /** Beside [ROOT], under the name that the other services have it. */
         const val MAX_MESSAGE_SIZE = "grpc.max-message-size-bytes"
+        private const val LEAST_REQUEST_BYTES = 65_536
         val REQUIRED = listOf("db.host", "door.queryUrl", "door.metadataUrl", "auth.jwksUrl", "auth.issuer")
         const val CONNECTION_ENV_PREFIX = "TTR_CONN_"
 
@@ -681,6 +688,7 @@ data class AutomationConfig(
                 workflow = WorkflowConfig.load(c),
                 replicas = if (c.hasPath("replicas")) c.getInt("replicas") else 1,
                 maxMessageBytes = if (root.hasPath(MAX_MESSAGE_SIZE)) root.getInt(MAX_MESSAGE_SIZE) else 33_554_432,
+                maxRequestBytes = if (c.hasPath("maxRequestBytes")) c.getInt("maxRequestBytes") else 1_048_576,
             )
         }
 

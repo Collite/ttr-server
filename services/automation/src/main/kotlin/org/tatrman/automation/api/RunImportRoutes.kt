@@ -112,7 +112,7 @@ fun Route.runImportRoutes(
                 }
             }
         call.respond(HttpStatusCode.Accepted, RunImportResult(imported, runs.size - imported))
-    }
+    }.countsItsBody()
 }
 
 private data class ImportEvidence(

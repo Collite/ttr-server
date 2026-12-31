@@ -240,6 +240,7 @@ extension, no custom Postgres image). Four keys have no default and fail the ren
 | `automation.door.{queryUrl,metadataUrl}` | string | `query:7306` / `metadata:7261` | The door and the model, in-namespace gRPC. |
 | `automation.door.procedureRoutes` | string | `""` | `<model world>/<connection>=<Query world>/<connection id>` entries, comma-separated: where a workflow's procedure calls and the direct calls go. A call without an entry is not made. |
 | `automation.grpc.maxMessageSizeBytes` | int | `33554432` | The largest message, in bytes, that the service takes from `query` and sends to it. `query`, `dispatch` and the workers have the same limit under `grpc.max-message-size-bytes`: raise it in all of them or in none. |
+| `automation.maxRequestBytes` | int | `1048576` | The largest body of a request, in bytes; a larger one is answered `413`. From 65536 up to `automation.grpc.maxMessageSizeBytes`, or the service does not start. |
 | `automation.decide.smallBytes` | int | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time in each replica. |
 | `automation.decide.maxHeldShare` | int | `55` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `automation.callbacks.windowHours` | int | `24` | How long after a run's end its result is still tried at the client's address, from 1 to 720 hours. |
