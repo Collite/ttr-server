@@ -64,6 +64,8 @@ outside this repo could notice is in.
   the [reference](docs/reference/units/translate.md#a-new-model). What an operator can notice:
   - **`metadata` is asked once for the translation of a question,** or twice where no rule on tables is loaded. While
     every call asked, as the entry above on the new model says, it was two to four times.
+    The translation of a question is 0.1 to 0.7 ms shorter than then, and with ten callers at once one replica translates 5 to 12 % more
+    questions in a second (on a laptop, without a network).
   - **A question can be refused with `translator_unavailable` when the model changes while the question is on its way.** Nothing has been
     sent to the database, and it may come again. While `metadata` itself is updated this can last some seconds.
   - **Run `validate` and `translate` of one release.** Until they are, `translate` can take the current model, and its log says so. The

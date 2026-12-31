@@ -69,11 +69,12 @@ translate has that model. A call that names no model asks.
   refused with `UNAVAILABLE` when the new model leads a table of its plan to another place, or when one of the two does not have the
   table. The call may come again. **A statement over a table that only the new model has** is answered as over any unknown table
   until then, `METADATA_UNPARSED_LIMIT_SECONDS` at the longest: the model that is held cannot read it.
-- **What it costs.** Asking metadata adds 0.3 to 0.9 ms to the translation of a question, and 1.2 to 2.6 ms when ten callers ask
-  at once; a large write takes about as long as without it. This was measured on a laptop, without a network between the services.
-  One replica with one processor translates a third to a half fewer questions in a second than it would without asking. **With
-  many callers, give translate another replica.** Each caller keeps its connection to one replica, so `query` and the workers can
-  share the load between two of them, and one `query` alone cannot.
+- **What it costs.** Metadata is asked once for the translation of a question, which takes 0.1 to 0.2 ms, and twice where no rule on
+  tables is loaded. A caller that names no model, as one of an earlier version, makes translate ask at every call, two to four times
+  for a question: its translation then takes 0.1 to 0.7 ms longer, and with ten callers at once one replica translates 5 to 11 %
+  fewer questions in a second. A large write takes the same time either way. This was measured on a laptop, with one processor for
+  translate and without a network between the services. **With many callers, give translate another replica.** Each caller keeps its
+  connection to one replica, so `query` and the workers can share the load between two of them, and one `query` alone cannot.
 
 **The model's name.** `ParseToRelNode` and `DetectSourceSchema` name the model they answered from in `model_identity`, refusals
 included. A caller can put it into the next `ParseRequest` of the same question; that call is answered from the current model when
