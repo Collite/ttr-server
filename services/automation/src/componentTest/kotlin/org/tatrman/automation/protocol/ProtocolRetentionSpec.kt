@@ -539,8 +539,11 @@ class ProtocolRetentionSpec :
                 Triple(day, day.multipliedBy(14), true),
                 Triple(day.multipliedBy(6), day.multipliedBy(2), true),
             )) {
-                for (again in listOf(true, false)) {
-                    withClue("off after $off for $long, ${if (again) "a new start" else "the same replica goes on"}") {
+                // Whichever comes first after the gap, the protocols or what is kept as long as one.
+                for ((again, other) in listOf(true to true, true to false, false to true, false to false)) {
+                    val how = if (again) "a new start" else "the same replica goes on"
+                    val looks = if (other) "the other rows" else "the protocols"
+                    withClue("off after $off for $long, $how, $looks first") {
                         execute("DELETE FROM automation.protocol_retention")
                         val run = run()
                         clock.now = first
@@ -554,11 +557,17 @@ class ProtocolRetentionSpec :
                             retention = ProtocolRetention(db, clock, DAYS)
                             logged { retention.begin() }.single() shouldContain "$goes".substringBefore('T')
                         }
+
+                        fun others() = retention.whenItStands { _, _ -> 1 }
+                        if (other) others() shouldBe 0
                         retention.pass() shouldBe 0
+                        others() shouldBe 0
                         ran(goes.minus(1, ChronoUnit.MICROS))
                         retention.pass() shouldBe 0
+                        others() shouldBe 0
                         entries(run) shouldBe 1
                         ran(goes)
+                        others() shouldBe 1
                         retention.pass() shouldBe 1
                     }
                 }

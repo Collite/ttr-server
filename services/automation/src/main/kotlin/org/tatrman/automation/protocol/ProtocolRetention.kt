@@ -84,12 +84,7 @@ class ProtocolRetention(
     fun pass(most: Duration = LONGEST_PASS): Int {
         val now = now()
         val began = System.nanoTime()
-        // By itself, so that it stands when a portion fails: a replica that cannot delete runs all the same.
-        val kept =
-            db.readCommitted { c ->
-                seen(c, now)
-                kept(c)
-            }
+        val kept = look(now)
         if (kept == null) {
             begin()
             return 0
@@ -118,6 +113,7 @@ class ProtocolRetention(
      */
     fun whenItStands(delete: (Connection, Instant) -> Int): Int {
         val now = now()
+        look(now)
         return db.readCommitted { c -> if (stands(c, now)) delete(c, now.minus(Duration.ofDays(days))) else 0 }
     }
 
@@ -175,6 +171,16 @@ class ProtocolRetention(
         }
         return runs.size
     }
+
+    /**
+     * The ledger's number, moved by the time in which no replica was there. Whoever deletes looks first. By itself, so
+     * that it stands when the deletion fails: a replica that cannot delete runs all the same.
+     */
+    private fun look(now: Instant): Kept? =
+        db.readCommitted { c ->
+            seen(c, now)
+            kept(c)
+        }
 
     /** A replica with the ledger's number is there. By the row alone: two that come back together move it once. */
     private fun seen(
