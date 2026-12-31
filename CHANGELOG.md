@@ -16,12 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
-- **`automation`: a column of whole numbers in a verdict table can become wider.** When the entity has `bigint` where the table has
-  `integer`, the refresh changes the table, and all rows stay. Before, such a commit was `422 bundle-invalid`. The table is
-  written anew and is locked meanwhile, so do not restart the service before the refresh is answered; a view over the column has to be
-  dropped first. A commit that does not fit the tables is refused with all that is in the way, not with the first of it. **Update
-  `automation` to this version before you compile with a compiler that writes such a type.** More in the
-  [reference](docs/reference/units/automation.md#the-verdict-table).
+- **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
+  to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
+  search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and
+  `validate` together:
+  - **Look at `db-schema` in `modeler.toml`:** it must be the schema's name in the database, letter by letter. A wrong one was ignored
+    before; now the table is not found.
+  - **The binding holds on every connection, in reads and in writes.** Where one model serves several connections and their
+    `default-schema` or search path chose between copies of the tables, all of them now use the schema of the binding: leave that schema
+    unbound there, or give each copy a model of its own.
 - **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
   connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
   exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**
@@ -31,6 +34,7 @@ outside this repo could notice is in.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
+- **`automation`: the view `approvals` is read-only in the database, whichever user reads it.**
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
   with `approval: required` is not sent: the run ends there, in a loop only the round, and the result has the effect `needs_approval`
@@ -49,6 +53,12 @@ outside this repo could notice is in.
   Before, a workflow with either was not admitted. New setting: `engine.maxRounds` (`AUTOMATION_ENGINE_MAX_ROUNDS`, 1,000): a loop
   that would bring its run to more rounds fails before its first one. With a loop inside a loop a run can have more.
   More in the reference: [A loop over a set](docs/reference/units/automation.md#a-loop-over-a-set).
+- **`automation`: a column of whole numbers in a verdict table can become wider.** When the entity has `bigint` where the table has
+  `integer`, the refresh changes the table, and all rows stay. Before, such a commit was `422 bundle-invalid`. The table is
+  written anew and is locked meanwhile, so do not restart the service before the refresh is answered; a view over the column has to be
+  dropped first. A commit that does not fit the tables is refused with all that is in the way, not with the first of it. **Update
+  `automation` to this version before you compile with a compiler that writes such a type.** More in the
+  [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`automation`: the code that opened, evaluated and closed a recipe run is gone.** The calls that reached it have answered `404` since
   0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
   itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log

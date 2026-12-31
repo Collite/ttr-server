@@ -85,6 +85,7 @@ class Ddl(
 
     companion object {
         const val APPROVALS = "approvals"
+        private const val APPROVALS_READ_ONLY = "approvals_read_only"
 
         /** Each holds every value of those before it. */
         private val WHOLE_NUMBERS = listOf("smallint", "integer", "bigint")
@@ -244,11 +245,46 @@ class Ddl(
                 // `approvals` entity (S2.3). Readers see it through the door; only the Server writes approvals.
                 unlessInUse("the view $name.$APPROVALS") {
                     sql.execute("CREATE OR REPLACE VIEW $schema.${quote(APPROVALS)} AS $APPROVALS_VIEW")
+                    readOnly(connection, name)
                 }
                 if (door != null) sql.execute("GRANT SELECT ON $schema.${quote(APPROVALS)} TO $door")
             }
         }
     }
+
+    /**
+     * The view is read-only, whichever user reads it. Every refresh makes the function anew, so that a change of it
+     * reaches a view that has the trigger already.
+     */
+    private fun readOnly(
+        connection: Connection,
+        schema: String,
+    ) {
+        val view = "${quote(schema)}.${quote(APPROVALS)}"
+        val function = "${quote(schema)}.${quote(APPROVALS_READ_ONLY)}()"
+        connection.createStatement().use { sql ->
+            sql.execute(
+                "CREATE OR REPLACE FUNCTION $function RETURNS trigger LANGUAGE plpgsql AS " +
+                    "'BEGIN RAISE EXCEPTION ''the view approvals is read-only: the automation service alone writes " +
+                    "approvals, through its own route''; END'",
+            )
+            if (!hasTrigger(connection, view, APPROVALS_READ_ONLY)) {
+                sql.execute(
+                    "CREATE TRIGGER ${quote(APPROVALS_READ_ONLY)} INSTEAD OF INSERT OR UPDATE OR DELETE ON $view " +
+                        "FOR EACH ROW EXECUTE FUNCTION $function",
+                )
+            }
+        }
+    }
+
+    private fun hasTrigger(
+        connection: Connection,
+        relation: String,
+        name: String,
+    ): Boolean =
+        connection
+            .query("SELECT 1 FROM pg_trigger WHERE tgrelid=?::regclass AND tgname=?", relation, name) {}
+            .isNotEmpty()
 
     private fun create(
         connection: Connection,
@@ -268,12 +304,7 @@ class Ddl(
                     "CREATE OR REPLACE FUNCTION $immutable RETURNS trigger LANGUAGE plpgsql AS " +
                         "'BEGIN RAISE EXCEPTION ''verdict rows are immutable''; END'",
                 )
-                val exists =
-                    connection.query(
-                        "SELECT 1 FROM pg_trigger WHERE tgrelid=?::regclass AND tgname='automation_verdict_immutable'",
-                        table.qualified,
-                    ) {}
-                if (exists.isEmpty()) {
+                if (!hasTrigger(connection, table.qualified, "automation_verdict_immutable")) {
                     sql.execute(
                         "CREATE TRIGGER automation_verdict_immutable BEFORE UPDATE ON ${table.qualified} " +
                             "FOR EACH ROW EXECUTE FUNCTION $immutable",
