@@ -219,7 +219,9 @@ class CheckRoutesSpec :
                         """{"slot": "main", "pieces": ["rule_set:line_band"]}""",
                         """{"slot": "main", "pices": ["recipe:line_fits"]}""",
                     )) {
-                        withClue(body) { post(pipeline, body).let { it.status to it.code shouldBe (400 to "bad-request") } }
+                        withClue(body) {
+                            post(pipeline, body).let { it.status to it.code shouldBe (400 to "bad-request") }
+                        }
                     }
                     post(pipeline, """{"slot": "model/karel/9"}""").let {
                         it.status to it.code shouldBe (404 to "slot_unknown")

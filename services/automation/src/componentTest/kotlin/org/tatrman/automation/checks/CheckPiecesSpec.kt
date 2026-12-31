@@ -113,7 +113,7 @@ class CheckPiecesSpec :
                 withClue("$answer") {
                     answer.getValue("cases").jsonArray.shouldBeEmpty()
                     val without = answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content }
-                without shouldContainExactlyInAnyOrder
+                    without shouldContainExactlyInAnyOrder
                         listOf("llm_call:block_wish", "recipe:wish_block", "workflow:decide_wish")
                 }
                 rig.gateway.asked.shouldBeEmpty()
@@ -159,7 +159,7 @@ class CheckPiecesSpec :
                     answer.passed() shouldBe mapOf("released" to JsonPrimitive(true))
                     answer.case("released").text("piece") shouldBe "workflow:write_release"
                     val without = answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content }
-                without shouldContainExactlyInAnyOrder
+                    without shouldContainExactlyInAnyOrder
                         listOf("workflow:write_inside", "workflow:release_lines", "workflow:release_lines_inside")
                 }
             }

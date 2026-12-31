@@ -8,16 +8,42 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.authenticate
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
+import org.tatrman.automation.api.DecisionReaders
+import org.tatrman.automation.api.PieceReaders
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
+import org.tatrman.automation.api.RoleGate
+import org.tatrman.automation.api.caseRoutes
+import org.tatrman.automation.api.graphRoutes
+import org.tatrman.automation.api.installAutomationErrors
+import org.tatrman.automation.api.installRequestErrors
+import org.tatrman.automation.api.instanceRoutes
+import org.tatrman.automation.api.protocolRoutes
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.config.RetentionConfig
+import org.tatrman.automation.identity.AUTOMATION_AUTH
+import org.tatrman.automation.identity.AutomationBearerProvider
+import org.tatrman.automation.identity.CallerVerifier
+import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.LedgerBundles
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.StagingRetention
+import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingStore
@@ -28,6 +54,8 @@ import org.tatrman.automation.workflow.RunRef
 import org.tatrman.automation.workflow.WorkflowRig
 import org.tatrman.automation.workflow.asCaller
 import org.tatrman.automation.workflow.text
+import org.tatrman.mcp.identity.HttpJwksKeySource
+import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.SQLException
@@ -42,6 +70,12 @@ import java.util.concurrent.TimeUnit
 /** A check's run is a run of the engine, and nobody who looks at runs sees it. */
 class CheckUnseenSpec :
     StringSpec({
+        val realm = TestRealm()
+        afterSpec { realm.close() }
+        val verifier =
+            CallerVerifier(JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), issuer = TestRealm.ISSUER))
+        val operator = realm.service("operations", listOf(OPS))
+
         lateinit var dir: Path
         beforeEach {
             WorkflowRig.reset()
@@ -165,7 +199,8 @@ class CheckUnseenSpec :
         "the request that its case was made from can be made anew: the check has not taken its id" {
             CheckRig(dir).use { rig ->
                 rig.checked("workflow:release_each")
-                val asked = """{"workflow": "release_each", "requestId": "case-1", "key": {"order": 3}, "dryRun": true}"""
+                val asked =
+                    """{"workflow": "release_each", "requestId": "case-1", "key": {"order": 3}, "dryRun": true}"""
                 val run = rig.replica.rig.runs.request(WorkflowRig.CALLER, asked).id
                 (run in rig.runs()) shouldBe false
             }
@@ -191,6 +226,69 @@ class CheckUnseenSpec :
                     for (subject in listOf("check", checkNotNull(WorkflowRig.CALLER.sub))) {
                         ledger.listRuns(subject).shouldBeEmpty()
                         shouldThrow<NoSuchRun> { ledger.readProtocol(run, subject) }
+                    }
+                }
+            }
+        }
+
+        /** What the operators' routes answer on [run] at the time of [clock]: the status and the code, by the route. */
+        fun CheckRig.asked(
+            run: UUID,
+            clock: Clock,
+        ): Map<String, String> {
+            val answers = mutableMapOf<String, String>()
+            testApplication {
+                application {
+                    install(ContentNegotiation) { json() }
+                    install(Authentication) { AutomationBearerProvider.register(this, verifier) }
+                    install(StatusPages) {
+                        installAutomationErrors()
+                        installRequestErrors()
+                    }
+                    val db = replica.rig.db
+                    val bundles = replica.bundles
+                    val roles = setOf(OPS)
+                    val gate = RoleGate({ bundles.served }, verifier)
+                    val readers = DecisionReaders(roles, gate)
+                    val protocol = ProtocolRecorder(Ledger(Duration.ofMinutes(30), clock, Duration.ofDays(400)))
+                    routing {
+                        authenticate(AUTOMATION_AUTH) {
+                            protocolRoutes(protocol, roles, gate)
+                            caseRoutes(RunCases(db, staging, 1_000_000, KeptRows { null }), protocol, readers)
+                            instanceRoutes(Instances(db), roles, gate)
+                            graphRoutes(PieceReaders(bundles, db, roles, gate, readers))
+                        }
+                    }
+                }
+                for ((route, path) in mapOf(
+                    "protocol" to "runs/$run/protocol",
+                    "case" to "requests/$run/case",
+                    "instance" to "instances/$run",
+                    "graph" to "workflows/release_each/graph?runId=$run",
+                )) {
+                    val got = client.get("/automation/$path") { bearerAuth(operator) }
+                    val error = json(got.bodyAsText())["error"] as? JsonObject
+                    answers[route] = "${got.status.value} ${error?.text("code")}"
+                }
+            }
+            return answers
+        }
+
+        "by its id an operator hears of it what they hear of a run that nobody made, also long after its end" {
+            val nobodys =
+                mapOf(
+                    "protocol" to "403 identity",
+                    "case" to "403 identity",
+                    "instance" to "404 request_unknown",
+                    "graph" to "404 request_unknown",
+                )
+            looked { rig, run, ended ->
+                // After the days that a protocol is shown for, it is not "expired": that would say that there was one.
+                for (days in listOf(0L, 500L)) {
+                    val clock = Clock.fixed(Instant.now().plus(Duration.ofDays(days)), ZoneOffset.UTC)
+                    withClue("ended $ended, $days days later") {
+                        rig.asked(UUID.randomUUID(), clock) shouldBe nobodys
+                        rig.asked(run, clock) shouldBe nobodys
                     }
                 }
             }
@@ -257,7 +355,8 @@ class CheckUnseenSpec :
                     )
                 val again = checkNotNull(rig.replica.rig.engine.tryLargePlace("a spec"))
                 asCaller {
-                    val asked = """{"workflow": "decide_lines", "requestId": "live", "key": {"order": 3}, "dryRun": true}"""
+                    val asked =
+                        """{"workflow": "decide_lines", "requestId": "live", "key": {"order": 3}, "dryRun": true}"""
                     val live = rig.replica.rig.runs.request(WorkflowRig.CALLER, asked).id
                     Thread.sleep(1_500)
                     rig.replica.rig.result(live) shouldBe null
@@ -275,3 +374,5 @@ class CheckUnseenSpec :
             }
         }
     })
+
+private const val OPS = "hartland-ops"

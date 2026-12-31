@@ -17,11 +17,13 @@ import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.runner.DoorQuery
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.Table
+import org.tatrman.automation.staging.BoundedStagingStore
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingStore
 import org.tatrman.automation.workflow.TypingStepsSpec
 import org.tatrman.automation.workflow.WorkflowRig
 import org.tatrman.automation.workflow.text
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -123,7 +125,10 @@ class CheckRunsSpec :
                 case.getValue("passed") shouldBe JsonPrimitive(false)
                 case.diff("effects") shouldBe
                     listOf(
-                        json("""{"step": "release", "field": "effect", "expected": "skipped", "came": "done_confirmed"}"""),
+                        json(
+                            """{"step": "release", "field": "effect",
+                                "expected": "skipped", "came": "done_confirmed"}""",
+                        ),
                     )
             }
         }
@@ -163,6 +168,106 @@ class CheckRunsSpec :
                                 UUID.fromString(it.getString(1))
                             }.map { run -> rig.replica.rig.journal(run).map { it.substringBefore(' ') } }
                     check shouldBe live
+                }
+            }
+        }
+
+        "a recipe that asks an LLM is checked by itself, and without the LLM's answers it fails" {
+            CheckRig(dir).use { rig ->
+                val typed = rig.recorded("typed", "decide_typed", """{"block": 1}""", parts(), TYPED)
+                val response = typed.getValue("responses").jsonObject.getValue("verdict").jsonObject
+                val decision = typed.getValue("result").jsonObject.getValue("decisions").jsonArray.single().jsonObject
+                // By itself the recipe is decided in the one step that the service makes for it.
+                val expected = JsonObject(decision - "recipe" + ("step" to JsonPrimitive("decide")))
+
+                fun case(
+                    name: String,
+                    response: JsonObject,
+                ) = goldenCase(
+                    name,
+                    """{"recipe": "release_comment_block", "key": {"block_id": 1}}""",
+                    """{"decide": $response}""",
+                    """{"status": "done", "decisions": [$expected]}""",
+                )
+                "$expected" shouldContain "\"hold\""
+                dir.withCases(
+                    "recipe",
+                    "release_comment_block",
+                    case("with", response),
+                    case("without", JsonObject(response - "answers")),
+                )
+                rig.next()
+                val answer = rig.checked("recipe:release_comment_block")
+                withClue("$answer") {
+                    answer.case("with").getValue("passed") shouldBe JsonPrimitive(true)
+                    answer.case("without").getValue("passed") shouldBe JsonPrimitive(false)
+                    answer.case("without").text("reason") shouldContain
+                        "the case has no answer for the step decide"
+                }
+                rig.untouched()
+            }
+        }
+
+        // One recipe is decided in several places of a run, and each has its own answer.
+
+        "two steps that ask one recipe for one key get each their own rows" {
+            answer(
+                "workflow",
+                "decide_twice",
+                goldenCase(
+                    "it changed in between",
+                    """{"workflow": "decide_twice", "key": {"block": 7}}""",
+                    """{"verdict": ${state(7, "active")}, "again": ${state(7, "removed")}}""",
+                    """{"status": "done",
+                        "decisions": [{"step": "verdict", "candidate": {"block_id": 7}, "route": "active"},
+                                      {"step": "again", "candidate": {"block_id": 7}, "route": "not_active"}]}""",
+                ),
+            ).shouldPass()
+        }
+
+        "each round's decisions get the answers of that round, and one that has none fails the case" {
+            val blocks = listOf(5, 6).joinToString { """{"block_id": $it, "block_type": "stock"}""" }
+            val answers =
+                mapOf(
+                    "blocks" to """{"rows": [$blocks]}""",
+                    "per_block[0]/verdict" to state(5, "active"),
+                    "per_block[0]/lines/seen/verdicts" to line(quantity = 5),
+                    "per_block[1]/verdict" to state(6, "removed"),
+                    "per_block[1]/lines/seen/verdicts" to line(quantity = 10),
+                )
+
+            fun case(
+                name: String,
+                answers: Map<String, String>,
+                result: String,
+            ) = goldenCase(
+                name,
+                """{"workflow": "judge_each", "key": {"order": 3}}""",
+                answers.entries.joinToString(prefix = "{", postfix = "}") { (step, answer) -> "\"$step\": $answer" },
+                result,
+            )
+            val whole =
+                """{"status": "done",
+                    "rounds": [{"step": "per_block", "round": 0, "outcome": "done"},
+                               {"step": "per_block", "round": 1, "outcome": "done"}],
+                    "decisions": [
+                        {"step": "per_block[0]/verdict", "candidate": {"block_id": 5}, "route": "active"},
+                        {"step": "per_block[0]/lines/seen/verdicts", "candidate": {"line_id": 1}, "route": "short"},
+                        {"step": "per_block[1]/verdict", "candidate": {"block_id": 6}, "route": "not_active"},
+                        {"step": "per_block[1]/lines/seen/verdicts", "candidate": {"line_id": 1}, "route": "over"}]}"""
+            val left = "per_block[1]/verdict"
+            answer(
+                "workflow",
+                "judge_each",
+                case("whole", answers, whole),
+                // The run itself goes on and is `partial`, as this one says.
+                case("less", answers - left, """{"status": "partial"}"""),
+            ).let {
+                withClue("$it") {
+                    it.case("whole").getValue("diff") shouldBe json("{}")
+                    it.case("whole").getValue("passed") shouldBe JsonPrimitive(true)
+                    it.case("less").getValue("passed") shouldBe JsonPrimitive(false)
+                    it.case("less").text("reason") shouldBe "the case has no answer for the step $left"
                 }
             }
         }
@@ -229,7 +334,8 @@ class CheckRunsSpec :
             Outcome(
                 "Refused, by the policy for the run's identity",
                 """{"outcome": "Refused", "by": "policy", "reason": "no", "code": "PERMISSION_DENIED"}""",
-                """"effect": "refused", "refusedBy": "policy", "whose": "identity"""",
+                """"effect": "refused", "refusedBy": "policy", "whose": "identity",
+                    "reason": "a sentence of last year"""",
                 ends = "failed",
             ),
             Outcome(
@@ -266,15 +372,25 @@ class CheckRunsSpec :
                 """{"outcome": "TargetError", "code": "57014", "message": "canceled"}""",
                 """"effect": "done_not_confirmed", "why": "target_error", "code": "57014"""",
             ),
+            // Its reason is the service's sentence, which a case that was made from a run has. It is not compared.
+            Outcome(
+                "TargetError, of an operation that reads it as a refusal",
+                """{"outcome": "TargetError", "code": "57014", "message": "canceled"}""",
+                """"effect": "refused", "refusedBy": "target", "code": "57014", "reason": "a sentence of last year"""",
+                workflow = "write_settle",
+                step = "paid",
+                key = INVOICE,
+            ),
         )) {
             "the outcome of a write is the case's: ${row.what}" {
-                val effects = row.effect?.let { """[{"step": "release", $it}]""" } ?: "[]"
-                val failure = if (row.ends == "failed") """, "failure": {"step": "release", "kind": "step"}""" else ""
+                val effects = row.effect?.let { """[{"step": "${row.step}", $it}]""" } ?: "[]"
+                val failure =
+                    if (row.ends == "failed") """, "failure": {"step": "${row.step}", "kind": "step"}""" else ""
                 val case =
                     goldenCase(
                         "it",
-                        """{"workflow": "${row.workflow}", "key": {"block": 7}}""",
-                        """{"release": ${row.outcome}}""",
+                        """{"workflow": "${row.workflow}", "key": ${row.key}}""",
+                        """{"${row.step}": ${row.outcome}}""",
                         """{"status": "${row.ends}", "effects": $effects$failure}""",
                     )
                 answer("workflow", row.workflow, case).shouldPass()
@@ -504,8 +620,51 @@ class CheckRunsSpec :
             val answer = answer("workflow", "release_each", case, config = config, staging = slow)
             withClue("$answer") {
                 answer.case("it").getValue("passed") shouldBe JsonNull
-                answer.case("it").text("reason").isNotBlank() shouldBe true
+                answer.case("it").text("reason") shouldContain "deadline"
                 answer.text("state") shouldBe "done"
+            }
+        }
+
+        "a store that refuses a set ends the case with neither, whatever the case expects of that step" {
+            val rows = """{"blocks": {"rows": [{"block_id": 5, "block_type": "credit"}]}}"""
+            val request = """{"workflow": "release_each", "key": {"order": 3}}"""
+            val answer =
+                answer(
+                    "workflow",
+                    "release_each",
+                    goldenCase("a round fails", request, rows, """{"status": "partial"}"""),
+                    // What came is what this one says, and still nobody has looked at the piece.
+                    goldenCase(
+                        "the step fails",
+                        request,
+                        rows,
+                        """{"status": "failed", "failure": {"step": "blocks", "kind": "step"}}""",
+                    ),
+                    staging = full { true },
+                )
+            withClue("$answer") {
+                for (name in listOf("a round fails", "the step fails")) {
+                    answer.case(name).getValue("passed") shouldBe JsonNull
+                    answer.case(name).text("reason") shouldContain "staging store"
+                }
+                "$answer" shouldNotContain HOST
+            }
+        }
+
+        "the same in a round, where the run itself goes on and is partial" {
+            val case =
+                goldenCase(
+                    "it",
+                    """{"workflow": "judge_each", "key": {"order": 3}}""",
+                    """{"blocks": {"rows": [{"block_id": 5, "block_type": "stock"}]},
+                        "per_block[0]/verdict": ${state(5, "active")},
+                        "per_block[0]/lines/seen/verdicts": ${line(quantity = 5)}}""",
+                    """{"status": "partial"}""",
+                )
+            val answer = answer("workflow", "judge_each", case, staging = full { "/steps/per_block" in it })
+            withClue("$answer") {
+                answer.case("it").getValue("passed") shouldBe JsonNull
+                answer.case("it").text("reason") shouldContain "staging store"
             }
         }
 
@@ -559,12 +718,38 @@ class CheckRunsSpec :
         val effect: String?,
         val ends: String = "done",
         val workflow: String = "write_release",
+        val step: String = "release",
+        val key: String = """{"block": 7}""",
     )
 }
 
 /** The differences of one part of the result. */
 private fun JsonObject.diff(part: String): List<JsonObject> =
     getValue("diff").jsonObject.getValue(part).jsonArray.map { it.jsonObject }
+
+/** The answer of `still_blocked` for [block]: one row that says [state]. */
+private fun state(
+    block: Long,
+    state: String,
+) = """{"reads": {"$STATE_READ": [{"block_id": $block, "order_number": 10, "state": "$state"}]}}"""
+
+/** The answer of `line_fits`: one line whose limits are 6 and 9. */
+private fun line(quantity: Long) =
+    """{"reads": {"p_928e114d": [{"line_id": 1, "quantity": $quantity, "item": 1}],
+        "p_6a0e5d27": [{"line_id": 1, "low": 6, "high": 9}]}}"""
+
+/** A store as the service has it, whose disk takes nothing at the paths that [refused] says. */
+private fun full(refused: (String) -> Boolean): StagingStore {
+    val own = LocalStagingStore(Files.createTempDirectory("checks-full"))
+    val disk =
+        object : StagingStore by own {
+            override fun putIfAbsent(
+                path: String,
+                bytes: ByteArray,
+            ): Boolean = if (refused(path)) throw IOException("$HOST is full") else own.putIfAbsent(path, bytes)
+        }
+    return BoundedStagingStore(disk, 1_000_000)
+}
 
 /** A block with [state], a null when that is the word, and the route that is expected. */
 private fun stateCase(
@@ -603,6 +788,10 @@ private val BLOCKS = listOf("block_id", "order_number", "state")
 private const val STATE_READ = "p_4f798033"
 private const val DONE = """{"outcome": "Returned", "code": 0, "outs": {}}"""
 private const val WRITE = """{"workflow": "write_release", "key": {"block": 7}}"""
+private const val HOST = "staging-host-7"
+private const val INVOICE =
+    """{"invoice": 11, "amount": 1200.10, "paid_on": "2026-12-24", "paid_at": "2026-12-24T09:30:00+01:00",
+        "rate": 0.1, "partial": false}"""
 private const val NOTE = """{"block": 7, "note": "please wait"}"""
 private const val REMARK = """"remark_type": "hold""""
 private const val TYPED = "{$REMARK}"

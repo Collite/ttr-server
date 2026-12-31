@@ -25,19 +25,24 @@ class CaseComparisonSpec :
 
         fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
-        /** What differs between the result that is expected and the one that came, both `done` unless they say more. */
+        /**
+         * What differs between the result that is expected and the one that came, both `done` unless they say more. For
+         * the writes at [returned] the case says that the operation gave a code.
+         */
         fun differences(
             expected: String,
             came: String,
+            returned: Set<String> = setOf("release"),
         ): JsonObject {
             fun whole(text: String) = if ("\"status\"" in text) "{$text}" else """{"status": "done", $text}"""
-            return CaseComparison.differences(written(whole(expected)), json(whole(came)))
+            return CaseComparison.differences(written(whole(expected)), json(whole(came)), returned)
         }
 
         fun same(
             expected: String,
             came: String,
-        ) = withClue("$expected <-> $came") { differences(expected, came) shouldBe json("{}") }
+            returned: Set<String> = setOf("release"),
+        ) = withClue("$expected <-> $came") { differences(expected, came, returned) shouldBe json("{}") }
 
         fun differ(
             expected: String,
@@ -279,6 +284,42 @@ class CaseComparisonSpec :
                         {"step": "release", "field": "refusedBy", "expected": "policy", "came": "target"},
                         {"step": "release", "field": "reason", "differs": true}]}""",
                 )
+        }
+
+        "why a write was refused is compared only where the operation's own words stand" {
+            fun refused(
+                by: String,
+                reason: String,
+                more: String = "",
+            ) =
+                """"effects": [{"step": "release", "effect": "refused",
+                    "refusedBy": "$by", "reason": "$reason"$more}]"""
+
+            // The operation gave a code that it declares as refused: the words are the model's.
+            differ(
+                refused("target", "it is released"),
+                refused("target", "it is released already", """, "code": "1""""),
+                """{"effects": [{"step": "release", "field": "reason", "differs": true}]}""",
+            )
+            // The policy refused, or the database raised an error that the operation reads as a refusal: the service's
+            // own sentence, which may be another one in its next release.
+            val sentences =
+                listOf(
+                    "policy" to """, "whose": "user"""",
+                    "policy" to """, "whose": "identity"""",
+                    "target" to """, "code": "57014"""",
+                )
+            for ((by, more) in sentences) {
+                val none = emptySet<String>()
+                same(refused(by, "one text", more), refused(by, "another text", more), returned = none)
+                // Who refused, and by which code, is compared all the same.
+                val found = differences(refused("nobody", "one text"), refused(by, "another text", more), none)
+                found shouldBe
+                    json(
+                        """{"effects": [{"step": "release", "field": "refusedBy",
+                            "expected": "nobody", "came": "$by"}]}""",
+                    )
+            }
         }
 
         "a round is found by its loop and its number, its item is partial, and where it failed is a name" {
