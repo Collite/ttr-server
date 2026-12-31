@@ -575,6 +575,10 @@ class Changes(
     @Volatile
     private var left = Int.MAX_VALUE
 
+    /** The commit that the branch is at. */
+    @Volatile
+    var head = HEAD
+
     fun closesAfter(answers: Int) {
         left = answers
     }
@@ -585,7 +589,7 @@ class Changes(
         expected: ChangePreviewProof?,
     ): ChangePreviewProof {
         if (person != owner || left-- <= 0) throw AutomationException(ErrorCode.REFRESH_FORBIDDEN, "change denied")
-        return ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", fullRef, HEAD, 1)
+        return ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", fullRef, head, 1)
     }
 
     override fun load(

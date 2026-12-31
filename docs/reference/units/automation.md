@@ -1583,7 +1583,7 @@ check the same piece again without a database:
   `reads`, and not those of [a set it is given](#a-decision-over-a-set), which stand under the step that answered them; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
   A step that only computes has none, nor has a write that [a person has to approve](#a-write-that-a-person-has-to-approve): the result has its values.
   What an LLM answered is there without the prompt: of a `call` as its `rows`, and of a `decide` beside `reads`, as
-  `"answers": {"<relation>": {"rows": […]}}`, the rows as the rule set read them. So a check of the case asks no LLM. A row has its values by the names of the columns, each written as in the protocol.
+  `"answers": {"<relation>": {"rows": […]}}`, the rows as the rule set read them; the texts it was asked about stand in `reads`. So a check of the case asks no LLM. A row has its values by the names of the columns, each written as in the protocol.
   Rows that were read after a write was skipped have `"afterSkippedWrite": true` beside them: with the write done they might have been others.
 - **`asOf`** is when the run started. Its decisions took this as the time, and a check of the case has to do so too.
 - **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects, and the `rounds` when it had some.

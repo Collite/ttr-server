@@ -127,12 +127,14 @@ class CheckRig(
             typist = typist,
         )
     private val answers = CasePerformers(staging, CallDefaults(), config)
+    private var commits = 0
+    private val change = changed?.let { Changes(it, PreviewPerson(TestRealm.ISSUER, "sub-maya")) }
     val replica =
         BundleReplica(
             name,
             { WorkflowBundles.checkout(dir) },
             live,
-            changed?.let { Changes(it, PreviewPerson(TestRealm.ISSUER, "sub-maya")) },
+            change,
             callers,
             compared = compared,
             checking = answers,
@@ -148,8 +150,11 @@ class CheckRig(
         }
     }
 
-    /** Takes in the Change of [caller] at [SLOT]; the preview's bundle. */
-    fun preview(caller: Caller): Bundle = runBlocking { replica.bundles.refresh(SLOT, caller) }.bundle
+    /** Takes in the Change of [caller] at [SLOT] as it is now, as another commit; the preview's bundle. */
+    fun preview(caller: Caller): Bundle {
+        checkNotNull(change) { "there is no preview" }.head = another()
+        return runBlocking { replica.bundles.refresh(SLOT, caller) }.bundle
+    }
 
     /** The bundle that is served at [slot]. */
     fun bundleAt(slot: String): Bundle =
@@ -199,11 +204,12 @@ class CheckRig(
 
     /** Serves what the directory holds now, as another commit. */
     fun next() {
-        replica.commit = "%040x".format(++commits)
+        replica.commit = another()
         replica.refresh()
     }
 
-    private var commits = 0
+    /** A bundle's id has the first twelve digits. */
+    private fun another(): String = "%012x".format(++commits).padEnd(40, '0')
 
     fun done(id: UUID): JsonObject =
         await("the check is done", Duration.ofSeconds(60)) { read(id).takeIf { it.text("state") == "done" } }

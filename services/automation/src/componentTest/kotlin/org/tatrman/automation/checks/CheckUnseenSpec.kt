@@ -85,7 +85,7 @@ class CheckUnseenSpec :
                     "a credit block",
                     """{"workflow": "release_each", "requestId": "case-1", "origin": "case-origin", "key": {"order": 3}}""",
                     """{"blocks": {"rows": [{"block_id": 5, "block_type": "credit"}]}}""",
-                    """{"status": "partial"}""",
+                    """{"status": "failed", "rounds": [{"step": "per_block", "round": 0, "outcome": "failed"}]}""",
                 ),
             )
         }
