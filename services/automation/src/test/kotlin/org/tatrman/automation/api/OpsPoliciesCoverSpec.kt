@@ -56,7 +56,7 @@ class OpsPoliciesCoverSpec :
             val unruled = "def entity unruled { attributes: [def attribute id { type: text, isKey: true }] }"
             val files = opsFiles()
             val more = files.getValue(OPS_ENTITIES).decodeToString() + "\n$unruled\n"
-            entities(opsArchive(files + (OPS_ENTITIES to more.encodeToByteArray()))) - ruled(opsPolicies(setOf("ops"))) shouldBe
-                setOf("er.entity.unruled")
+            val found = entities(opsArchive(files + (OPS_ENTITIES to more.encodeToByteArray())))
+            found - ruled(opsPolicies(setOf("ops"))) shouldBe setOf("er.entity.unruled")
         }
     })

@@ -42,7 +42,8 @@ class OpsArtefactsSpec :
             val snapshot = FileBasedSource("ops", 100, LocalFsStorage("ops", root.toPath())).load()
             val result = ModelReconciler(ModelDescriptor(id = "ops", name = "ops")).reconcile(listOf(snapshot))
             result.errors.map { it.message } shouldBe emptyList()
-            val model = MetadataQuery(RegistrySnapshot(result.model, ModelGraph.build(result.model), EPOCH, emptyList()))
+            val graph = ModelGraph.build(result.model)
+            val model = MetadataQuery(RegistrySnapshot(result.model, graph, EPOCH, emptyList()))
             val tables =
                 mapOf(
                     "run" to "ops_runs",
