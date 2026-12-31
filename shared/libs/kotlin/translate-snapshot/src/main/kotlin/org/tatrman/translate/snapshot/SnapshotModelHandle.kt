@@ -74,6 +74,42 @@ class SnapshotModelHandle(
         return placed + real
     }
 
+    /** The names of the tables that placed entities own. */
+    val placedNames: Set<String> get() = placedTables.keys
+
+    /** Where the SQL goes for a table that a plan names. */
+    data class Lead(
+        val table: QualifiedName,
+        /** The schema of the database that the model binds it to; null where it says none. */
+        val boundTo: String?,
+        /** It is the table of a placed entity, whose schema is the connection's. */
+        val placed: Boolean,
+    )
+
+    /**
+     * Where [table], a name in a plan, can lead; empty when the model has no such table. As in [tables], letter case
+     * does not count and a real table comes before a placed one. A name without a schema can mean each of its name. The
+     * names in the answer carry no package, as those in a plan.
+     *
+     * The order belongs to the answer. Two packages can declare one table and bind it to two schemas; the SQL then goes
+     * where the last one in the model leads, which is the first one here.
+     */
+    fun leadsOf(table: QualifiedName): List<Lead> {
+        val real =
+            tablesByQname.values.filter {
+                it.qname.schemaCode == SchemaCode.DB &&
+                    it.qname.name.equals(table.name, ignoreCase = true) &&
+                    (table.namespace.isBlank() || it.qname.namespace.equals(table.namespace, ignoreCase = true))
+            }
+        val leads =
+            real.reversed().map { Lead(it.qname.withoutPackage(), it.physicalSchema, placed = false) }.distinct()
+        if (leads.isNotEmpty() && table.namespace.isNotBlank()) return leads
+        return leads +
+            placedTables.values
+                .filter { it.qname.name.equals(table.name, ignoreCase = true) }
+                .map { Lead(it.qname.withoutPackage(), null, placed = true) }
+    }
+
     override fun columns(tableQname: QualifiedName): List<ModelColumn> =
         tablesByQname[tableQname]?.columns
             ?: placedTables[tableQname.name]?.takeIf { tableQname.schemaCode == SchemaCode.DB }?.columns

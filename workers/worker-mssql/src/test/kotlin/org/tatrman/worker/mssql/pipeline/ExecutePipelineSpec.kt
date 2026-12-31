@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.worker.mssql.pipeline
 
+import io.grpc.Status
 import org.tatrman.common.v1.ResponseMessage
 import org.tatrman.common.v1.Severity
 import org.tatrman.plan.v1.PipelineContext
@@ -110,6 +111,48 @@ class ExecutePipelineSpec :
                         ).toList()
                 out.size shouldBe 1
                 out[0].messagesList[0].code shouldBe "translator_failed"
+            }
+        }
+
+        "a translate that is away, or has no current model, is translator_unavailable; another failure is not" {
+            runBlocking {
+                val pool =
+                    ConnectionPoolManager(
+                        mapOf(
+                            "mssql-default" to
+                                org.tatrman.worker.mssql.connection
+                                    .ConnectionConfig(
+                                        id = "mssql-default",
+                                        jdbcUrl = "jdbc:sqlserver://nope:1433;databaseName=X",
+                                        username = "u",
+                                        password = "p",
+                                        database = "X",
+                                    ),
+                        ),
+                    )
+                val codes =
+                    mapOf(
+                        Status.UNAVAILABLE to "translator_unavailable",
+                        Status.DEADLINE_EXCEEDED to "translator_unavailable",
+                        Status.INTERNAL to "worker_execution_failed",
+                    )
+                for ((status, code) in codes) {
+                    val translator = translator { throw status.withDescription("come again").asException() }
+                    ExecutePipeline(pool, translator, limits)
+                        .execute(
+                            ExecuteRequest
+                                .newBuilder()
+                                .setPlan(scan("dbo", "customers"))
+                                .setContext(PipelineContext.getDefaultInstance())
+                                .setConnectionId("mssql-default")
+                                .setOptions(ExecutionOptions.getDefaultInstance())
+                                .build(),
+                        ).toList()
+                        .single()
+                        .messagesList
+                        .single()
+                        .let { it.code to it.humanMessage } shouldBe (code to "${status.code}: come again")
+                }
             }
         }
 

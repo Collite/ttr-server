@@ -76,9 +76,7 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`; `503 DOWN` too from the moment at which [the replica stops](#a-replica-that-stops). |
 | GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused` (by either switch; without the ledger, by the installation's own). |
 | GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run; `workflows` has what must be approved for [each deployment of a workflow](#what-must-be-approved), and `pieces` whether each piece [is approved](#an-approval). `previews` has the caller's own [previews](#a-trial-on-a-preview), and `"previewsIncomplete": true` stands beside it only when the preview authority gave no answer about one of them in time: ask again. `?bundle=<id>` describes a loaded preview bundle. |
-| GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
-| GET | `/automation/programs/{p}/manifest` | The program's recipe `manifest.json`, byte for byte, with an ETag. `?bundle=<id>` reads a preview bundle. |
 | POST | `/automation/refresh` | Reload the served bundle from git, for every replica: `{bundle, commit, changed, warnings}`. A commit with a bundle that is wrong is `422 bundle-invalid`, and `diagnostics` names every finding ([what is loaded](#what-is-loaded)). `409 refresh-in-progress` while another refresh runs, or when one on another replica was quicker. `?branch=<name>` loads an authorized preview. The served bundle needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, a preview one in `AUTOMATION_PREVIEWS_REFRESH_ROLES`, else `403 refresh-forbidden` ([who refreshes what](#who-refreshes-what)). An authorized new preview at capacity receives `429 previews-full`. |
 
 **Past runs** (reads only; nothing here starts or changes a run)
@@ -107,6 +105,7 @@ require the bearer. `{id}` is a run UUID.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/automation/workflows/{name}/graph?slot=<slot>` | The steps of a workflow and what leads from one to another. `runId=<id>` in the place of `slot` takes the bundle of that run. See [A workflow's graph](#a-workflows-graph). |
+| GET | `/automation/rule-sets/{name}/table?slot=<slot>` | What a rule set decides by: its inputs, columns, rows and routes. `runId=<id>` in the place of `slot` takes the bundle of that run. See [The table of a rule set](#the-table-of-a-rule-set). |
 | GET | `/automation/instances` | The runs, the newest first, each with the step it is in. See [The instances](#the-instances). |
 | GET | `/automation/instances/{runId}` | One of them with all its steps. |
 
@@ -560,7 +559,7 @@ service is updated to it is told as `step-broken`.
 | `storage-unmapped` | it is not set up which storage this call goes to |
 | `translator_failed` | the statement could not be translated |
 | `translator_rejected` | the statement could not be translated |
-| `translator_unavailable` | the translator could not be reached |
+| `translator_unavailable` | the question could not be translated just now; it can be asked again |
 | `unknown_table` | the statement does not fit the model or the database |
 | `unknown_world` | the query service does not serve the world this call goes to |
 | `validation_failed` | the statement does not fit the model: a name in it is unknown there, or a type does not fit |
@@ -693,7 +692,7 @@ The last check of the slot itself counts, and one of another slot only when this
 | `404 slot_unknown`, `404 piece_unknown` | there is no such preview, or the slot does not have this piece |
 | `409 recipe-stale`, `409 deployment-stale` | the slot has the piece with another fingerprint, which `detail.current` names: look at it again |
 | `409 golden_required` | the recipe or the workflow has no golden case of its own; `detail` has its `kind` and `name` |
-| `409 check_missing` | no check has decided it. Send `detail.pieces` as the `pieces` of one check: a verdict comes from a check that had them all. `notChecked` names those that the last one did not have as they are now. An LLM call without a golden set has a `reason` |
+| `409 check_missing` | no check has decided it. Send `detail.pieces` as the `pieces` of one check: a verdict comes from a check that had them all. `notChecked` names those that the last one did not have as they are now. `reason` is there when an LLM call has no golden set, and when a recipe without a case of its own is decided by those that use it |
 | `409 check_failed` | the last check failed: `detail` has its `checkId`, its `slot`, and in `failed` the pieces whose cases did |
 | `404 approval_unknown` | the withdrawal names an approval that is not there |
 | `503 bundle_not_loaded` | the replica serves no `main`; with `Retry-After` |
@@ -1234,6 +1233,23 @@ in the schema that `AUTOMATION_PG_SCHEMAS` names for the world, when the service
 must lead to this database and this schema. For a storage that is routed to another database the service makes no table: whoever runs that
 database creates it there, in the shape of the entity.
 
+**The table has the recipe's name, and not its package.** Therefore:
+
+- **A recipe's name is one in an estate, whatever its package.** A commit in which the entity is defined twice is refused with
+  `422 bundle-invalid`, and the finding names both packages and both files. Every model file under `model/` and `automation/` counts, also
+  one in a deeper folder, where no bundle is looked for. Only the files of a bundle of [another version](#what-is-loaded) do not. Give one
+  of the two recipes another name, or take its files out of the commit. The entity has to be in the recipe's own bundle: where it is not,
+  compile the recipe again. A bundle that is already stored is not judged again.
+- **One database is for one service,** with any number of replicas. Two services on one database would share the ledger, the engine and the
+  bundle that is served.
+- **One schema that a storage leads to is for one service.** Two services whose storages lead to the same schema fill one table when each has a
+  recipe of the same name. No row is lost, because the run is a part of its key. But a report over the table mixes the two recipes, and
+  no column tells them apart. No service can see this.
+- **When a recipe's entity had another package in the bundle that is served,** the answer to the refresh warns, for a
+  preview as well. For the served bundle the warning is also in the log of the replica that loaded it. If it is another recipe, give it
+  another name, best while it is still a preview. If the recipe has moved, name the new package in `TRANSLATE_PLACED_PACKAGES`, as below.
+  Its table and the rows stay.
+
 The service adds missing columns, makes a column of whole numbers wider, and removes nothing. It refuses a commit, under either sink, when
 a table of that name has another key, when it has a column that the entity no longer has, and when a column has another type: so also when
 a rule set loses a named value or changes its type. Drop or rename the table then.
@@ -1546,6 +1562,44 @@ and so is any other name in the query.
 `404 workflow_unknown`: the bundle has no workflow of this name. `404 bundle_unknown`: the run's bundle is no longer kept; its files go some
 time after nothing has used them. `422 bundle-invalid`: its files are there, and this version of the service does not take them; `diagnostics`
 says why. An operator who looks at a preview does not keep it longer.
+
+### The table of a rule set
+
+`GET /automation/rule-sets/{name}/table` answers what a rule set decides by, so that whoever approves a decision or asks about one can
+read it:
+
+```json
+{
+  "bundleId": "…", "ruleSet": "line_band", "fingerprint": "sha256:…",
+  "table": {
+    "inputs": [{"name": "quantity", "type": "int", "set": false}, {"name": "low", "type": "int", "set": false},
+               {"name": "high", "type": "int", "set": false}],
+    "columns": ["quantity"],
+    "mode": "exclusive",
+    "rows": [{"row": 1, "cells": ["< low"], "route": "short", "because": "{quantity} is under {low}"},
+             {"row": 2, "cells": ["> high"], "route": "over", "because": "{quantity} is over {high}",
+              "values": [{"name": "too_many", "value": "quantity - high"}]}]
+  }
+}
+```
+
+- **`table`** is what the compiler wrote into the recipes that use the rule set, handed on as it is; the schema of the manifest
+  (`ruleTable`) describes each field. `row` is the number that a verdict and its explanation have; a verdict by `otherwise` has the one
+  after the last row. Beside what is above it can have `bindings`, `otherwise`, and `"form": "if"` for the branches of an `if`: then a row
+  has its condition as the one cell, and `columns` is empty.
+- **It has the rules, and no value of a deployment:** a parameter stands there by its name. It says nothing of a file or a line.
+- A recipe that decides by a `switch` of its own uses no rule set, and that table is not here.
+
+Which bundle it is, and who may see it, is as for [a workflow's graph](#a-workflows-graph). Whoever may not see the bundle is told
+that, and not whether the rule set is in it.
+
+| Status, code | When |
+|---|---|
+| `404 rule_set_unknown` | no recipe of the bundle uses a rule set of this name. So it is too for one that stands in the repository and that no recipe uses |
+| `409 table_not_available` | the recipes that use it were compiled by a compiler before 0.23.4, which wrote no table: `detail.recipes` names them. **Compile one of them again.** Writing the table moves no fingerprint of a recipe, so it asks for no new approval by itself |
+| `409 table_not_available`, with `detail.fingerprints` | the recipes were compiled with different texts of the rule set, one before a change of it and one after: `detail.fingerprints` has the recipes of each text. **Compile all of `detail.recipes` again** |
+
+The bundle of a run is kept as it was. So a `409` for a `runId` stays, whatever is compiled later.
 
 ### The instances
 
@@ -1864,9 +1918,13 @@ A refresh reads git in the one replica it reaches. That replica stores the files
 slot before it admits a request and loads a new bundle from the stored files. If a bundle does not load on a replica, it
 goes on with the one it has, reports `refreshFailed` and tries again.
 
-A start takes the bundle the slot names, and git is read only when there is none for the configured branch. **A restart does
-not pick up a newer commit**; that takes a refresh or the poll. A preview has a slot of its own, and its owner can use it on
-every replica.
+A start takes the bundle the slot names, and git is read only when there is none for the configured branch, or it does not load.
+**A restart does not pick up a newer commit**; that takes a refresh or the poll. There is one exception: a new version of the service can
+refuse a model that an older one took. When the bundle in the slot does not load for that reason, the start reads the branch's latest
+commit from git. When that is refused too, the replica serves nothing, and every request is `503 bundle_not_loaded` until a refresh or the
+poll loads a repaired commit. So **repair the model before the update, while the older version still runs.**
+
+A preview has a slot of its own, and its owner can use it on every replica.
 
 The stored files of a bundle go a day after it was last served or used, unless an unfinished run was started with it. A run
 keeps the bundle it was started with until it ends, also after a refresh.
@@ -1910,6 +1968,7 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | the steps and the file do not agree | a step without a name, twice or of an unknown kind; a step without its activity or with one of another kind, a loop without its closing task, a `return` or `fail` without its end event; an activity that is no step, a waiting task that belongs to no asynchronous call, any other kind of task |
 | a piece that the manifest names does not stand in its `uses`, or stands there with several fingerprints | see [the pieces a manifest uses](#the-pieces-a-manifest-uses) |
 | a used piece, a parameter, or what an operation is asked with or answers is not the one the piece was compiled with, or is not in the model | the same |
+| the entity of a recipe's verdicts is defined twice in the commit, or not in the recipe's own bundle | the finding names both packages and both files; see [The verdict table](#the-verdict-table) |
 | two clients with one `keycloak_client`, or two deployments of one name | also in two worlds |
 | a deployment's `deadline` is not above zero | or in a unit the service does not know |
 | a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |

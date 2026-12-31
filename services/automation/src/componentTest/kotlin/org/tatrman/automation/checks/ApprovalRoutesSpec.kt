@@ -7,7 +7,6 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldBeIn
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
-import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
@@ -36,6 +35,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -52,6 +52,7 @@ import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.instanceRoutes
 import org.tatrman.automation.api.requestRoutes
+import org.tatrman.automation.api.ruleTableRoutes
 import org.tatrman.automation.approvals.ApprovalRows
 import org.tatrman.automation.approvals.PieceApprovals
 import org.tatrman.automation.bundle.Approver
@@ -521,6 +522,7 @@ class ApprovalRoutesSpec :
                     it.said shouldBe (409 to "check_missing")
                     // Only a piece with a case has a verdict, and the workflow's is of these values too.
                     it.detail.pieces() shouldBe listOf("workflow:$PAID_BY")
+                    it.detail.text("reason") shouldContain "recipe $PAYS has no golden case of its own"
                 }
             }
         }
@@ -582,6 +584,7 @@ class ApprovalRoutesSpec :
             changed.withCases(CALL, REMARK, wait("two"), of = "ask_kind")
             one { rig ->
                 rig.gateway.answering = { HOLD }
+                repeat(2) { rig.gateway.says(HOLD, "X-Gateway-Model" to "small-7") }
                 val call = rig.used(CALL, REMARK, "release_comment_block")
                 approve(call).let {
                     it.said shouldBe (409 to "check_missing")
@@ -598,8 +601,8 @@ class ApprovalRoutesSpec :
                             .map { it.jsonObject }
                     scores.map { it.text("goldenSet") }.toSet() shouldBe
                         measured.map { it.jsonObject.text("goldenSet") }.toSet()
-                    scores.map { it.getValue("score") }.toSet() shouldBe setOf(0, 1).map(::JsonPrimitive).toSet()
-                    scores.forEach { it.getValue("models").jsonArray.shouldNotBeEmpty() }
+                    scores.map { it.getValue("score").jsonPrimitive.double }.toSet() shouldBe setOf(0.0, 1.0)
+                    scores.forEach { it.pieces("models") shouldBe listOf("small-7") }
                     // No text of a set, and no case by its name.
                     record.text shouldNotContain "wrong"
                 }
@@ -720,11 +723,17 @@ class ApprovalRoutesSpec :
             }
         }
 
-        "an approver sees the graph of every slot, and no run's" {
+        "an approver sees the graph and the rule table of every slot, and no run's" {
+            main.withCases("workflow", ONCE, released())
             one { rig ->
-                val path = "/automation/workflows/$ONCE/graph"
-                for (slot in listOf("main", CheckRig.SLOT)) get("$path?slot=$slot").status shouldBe 200
-                get("$path?runId=${UUID.randomUUID()}").status shouldNotBe 200
+                rig.checked("workflow:$ONCE", slot = "main")
+                approved(rig, "main")
+                val run = request("one").json.text("runId")
+                for (path in listOf("/automation/workflows/$ONCE/graph", "/automation/rule-sets/line_band/table")) {
+                    for (slot in listOf("main", CheckRig.SLOT)) get("$path?slot=$slot").status shouldBe 200
+                    get("$path?runId=$run").said shouldBe (403 to "identity")
+                    get("$path?runId=$run", olga).status shouldBe 200
+                }
                 get("/automation/instances").said shouldBe (403 to "identity")
             }
         }
@@ -923,6 +932,7 @@ private fun Application.mounted(
                 gate,
             )
             graphRoutes(readers)
+            ruleTableRoutes(readers)
             instanceRoutes(Instances(db), operators, gate)
             requestRoutes(rig.replica.rig.runs) { false }
             devRoutes(true, gate, Approver({ bundles.served }, book, Instant::now)) { bundles.served }

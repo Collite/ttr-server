@@ -72,9 +72,8 @@ a relation that it cannot place in the model when a rule is loaded. The plan it 
   another schema has too, a relation of another schema that leads to the schema of a rule, and a rule on a schema that is
   not bound while others are.
 
-After a change of the model a plan can be refused with `unknown_table` until `translate` has read the new model, ten
-minutes at most by default. The other way round, a relation that a change leads away from a rule's schema can still be read
-there for that time. Restart `translate` once `metadata` has the new model to end that time.
+`translate` takes a new model with the next call, as `validate` does: a change of the model needs no restart of either. More in
+[translate](translate.md#a-new-model).
 
 | Code | Meaning |
 |---|---|

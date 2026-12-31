@@ -23,6 +23,7 @@ import org.tatrman.automation.api.PieceReaders
 import org.tatrman.automation.api.RoleGate
 import org.tatrman.automation.api.graphRoutes
 import org.tatrman.automation.api.approvalRoutes
+import org.tatrman.automation.api.ruleTableRoutes
 import org.tatrman.automation.api.instanceRoutes
 import org.tatrman.automation.api.caseRoutes
 import org.tatrman.automation.api.checkRoutes
@@ -537,6 +538,7 @@ fun Application.module(
                     decisionReaders,
                 )
             graphRoutes(pieceReaders)
+            ruleTableRoutes(pieceReaders)
             instanceRoutes(Instances(db.getDataSource()), automation.ops.roles, gate)
             checkRoutes(checks, automation.checks.roles, gate)
             val approvalRows = ApprovalRows(db.getDataSource())

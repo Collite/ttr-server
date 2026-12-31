@@ -91,7 +91,7 @@ object FailureTexts {
             "no_worker_for_connection" to WORKER,
             "no_stateful_worker_available" to WORKER,
             "worker_execution_failed" to "the database raised an error",
-            "translator_unavailable" to "the translator could not be reached",
+            "translator_unavailable" to "the question could not be translated just now; it can be asked again",
             "translator_failed" to "the statement could not be translated",
             "translator_rejected" to "the statement could not be translated",
             // The translator's own codes for a mistake in the statement.

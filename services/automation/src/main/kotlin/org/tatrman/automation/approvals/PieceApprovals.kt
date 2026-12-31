@@ -181,7 +181,7 @@ class PieceApprovals(
                     buildJsonObject {
                         put("pieces", names(word.pieces.map { it.name }.sorted()))
                         put("notChecked", names(checks.verdicts.notChecked(word, standing, slot)))
-                        if (!word.hasSet) put("reason", "it has no golden set, so no check can measure it")
+                        reason(piece, word)?.let { put("reason", it) }
                     },
                 )
             is CheckWord.Failed ->
@@ -195,6 +195,20 @@ class PieceApprovals(
                     },
                 )
         }
+
+    /** What the list of the pieces to check does not say by itself. */
+    private fun reason(
+        piece: Approvable,
+        word: CheckWord.Missing,
+    ): String? {
+        val owner = PieceName(piece.objectKind, piece.name)
+        return when {
+            !word.hasSet -> "it has no golden set, so no check can measure it"
+            piece.kind == Approvables.VALUES && word.pieces.none { it.name == owner } ->
+                "the ${piece.objectKind} ${piece.name} has no golden case of its own, so those decide that use it"
+            else -> null
+        }
+    }
 
     private fun word(word: CheckWord): JsonPrimitive =
         when (word) {

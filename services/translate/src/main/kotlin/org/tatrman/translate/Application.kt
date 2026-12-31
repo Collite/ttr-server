@@ -6,6 +6,7 @@ import com.typesafe.config.ConfigFactory
 import org.tatrman.meta.v1.GetQueryRequest
 import org.tatrman.meta.v1.GetQueryResponse
 import org.tatrman.meta.v1.GetSnapshotRequest
+import org.tatrman.meta.v1.GetStatusRequest
 import org.tatrman.meta.v1.MetadataServiceGrpcKt
 import org.tatrman.plan.v1.SchemaCode
 import org.tatrman.translate.v1.Language
@@ -123,9 +124,9 @@ fun Application.module(config: Config) {
     val useFixture =
         config.hasPath("translate.use-fixture-model") && config.getBoolean("translate.use-fixture-model")
 
-    // Production: a MetadataServiceModelHandleProvider polling the metadata service's GetSnapshot
-    // (ETag-skip; first fetch swaps in the real model, boot fixture used until then). Tests / no
-    // Metadata reachable: the static boot fixture (translate.use-fixture-model = true).
+    // Production: a MetadataServiceModelHandleProvider that asks the metadata service's GetSnapshot
+    // at every call (ETag-skip), and polls it besides. Until the first model is loaded every call is
+    // refused. Tests / no Metadata reachable: the static boot fixture (translate.use-fixture-model = true).
     var metadataChannel: ManagedChannel? = null
     var getQueryFn: (suspend (GetQueryRequest) -> GetQueryResponse)? = null
     val modelProvider: ModelHandleProvider =
@@ -195,6 +196,9 @@ fun Application.module(config: Config) {
             MetadataServiceModelHandleProvider(
                 getSnapshot = { req: GetSnapshotRequest ->
                     stub.withDeadlineAfter(snapshotDeadlineSeconds.toLong(), TimeUnit.SECONDS).getSnapshot(req)
+                },
+                getStatus = {
+                    stub.withDeadlineAfter(5, TimeUnit.SECONDS).getStatus(GetStatusRequest.getDefaultInstance())
                 },
                 refreshIntervalMs = pollSeconds * 1_000L,
                 initialRetryIntervalMs = initialRetrySeconds * 1_000L,

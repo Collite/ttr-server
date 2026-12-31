@@ -86,7 +86,7 @@ class TrialMigrationSpec :
                         c.runs()
                     }
                 before.size shouldBe 35 + 4 * kinds.size
-                migrateLedger(source) shouldBe 35 - from
+                migrateLedger(source) shouldBe 36 - from
                 source.connection.use { c ->
                     val after = c.runs()
                     after.mapValues { (run, row) ->

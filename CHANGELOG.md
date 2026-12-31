@@ -68,6 +68,19 @@ outside this repo could notice is in.
   Also, `/ready` answers `503` from the moment at which a replica stops, after a stop signal too.
 - **`validate`, `automation`: an estate can say, on a rule for a schema, that none of its connections opens in that schema.** More in the
   [reference](docs/reference/units/validate.md#a-schema-in-which-no-connection-opens).
+- **`translate` takes a new model with the next call, and no longer after an interval.** More in the
+  [reference](docs/reference/units/translate.md#a-new-model). What an operator can notice:
+  - **`translate` needs `metadata` for each call,** as `validate` does. Without it, and before the first model is loaded, a call is refused
+    with `UNAVAILABLE`; before, it was answered from the model held so far, or from a built-in one.
+  - **The workers answer `translator_unavailable`** when `translate` is not reached or has no current model. It was
+    `worker_execution_failed`. Nothing has been sent to the database, so the request may come again.
+    `automation` says of a step that ended so: "the question could not be translated just now; it can be asked again".
+  - **All rows of one write are written from one model.** For this `UnparseRequest` and `UnparseResponse` have the new field `model_name`.
+  - **What it costs.** The translation of a question takes 0.3 to 0.9 ms longer, and 1.2 to 2.6 ms when ten callers ask at once (on a
+    laptop, without a network). One replica of `translate` with one processor translates a third to a half fewer questions in a second:
+    with many callers give it another one.
+  - **Update `worker-postgres` and `worker-mssql` before `translate`.** For an older worker `translate` asks `metadata` for each row of a
+    write: the statements of 9,999 rows then take 2 seconds and not 1.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
@@ -95,6 +108,14 @@ outside this repo could notice is in.
   the step each is in, and `GET /automation/instances/{runId}` answers one with its steps. They are for a role in `ops.roles`; a person
   also sees the graph of their own preview. A migration builds two indexes on the table of runs.
   **Update with all replicas stopped (`Recreate`).**
+- **`automation`: the table of a rule set can be read.** `GET /automation/rule-sets/{name}/table` answers the inputs, the columns, the rows and
+  the routes that a rule set decides by, of the same bundles and for the same people as a workflow's graph. The compiler writes them
+  from 0.23.4 on. For recipes that were compiled before, the answer is `409 table_not_available`, and its `detail` names them: compile
+  one of them again. The table asks for no new approval by itself. More in the [reference](docs/reference/units/automation.md#the-table-of-a-rule-set).
+- **`automation`: no route hands out a manifest any more.** `GET /automation/recipes/{r}` and `GET /automation/programs/{p}/manifest` are gone,
+  and so are the field `manifest` of the descriptor's `programs[]` and the codes `program-unknown` and `manifest-unavailable`. Since
+  only bundles of version 5 are loaded, the two answered `404` for every name, and the field was `null`. **Before the update** look
+  whether a client of yours asks for them, or needs the field to be there. A workflow's graph and a rule set's table are there in their place.
 - **`automation`: a person reviews a share of the decisions.** The `review` of a deployment, until now read and not used, says by route
   which parameter holds the share. When a run has ended, the service draws from its decisions; `GET /automation/reviews` lists them, and
   `POST /automation/reviews/{itemId}` takes one verdict for each, `confirmed` or `wrong`. Both need a role in the new `ops.reviewRoles`
@@ -141,6 +162,13 @@ outside this repo could notice is in.
   dropped first. A commit that does not fit the tables is refused with all that is in the way, not with the first of it. **Update
   `automation` to this version before you compile with a compiler that writes such a type.** More in the
   [reference](docs/reference/units/automation.md#the-verdict-table).
+- **`automation`: two recipes of one name in a commit are refused, and a recipe that changes its package is named.** The verdicts of a recipe
+  go to a table of its name, whatever its package. When a second file defined that entity, in another package or folder, the last file by
+  its path was taken without a word, and the table was made from it. Now such a commit is `422 bundle-invalid`, with both packages
+  and both files, and so is one with a recipe whose own bundle has no entity for its verdicts. The bundle that is served stays served.
+  **Before the update** look for such a second file: the next commit is refused until one of the two has another name or is gone. When a
+  recipe's entity has another package than in the served bundle, the refresh warns, for a preview as well: name the new
+  package in `TRANSLATE_PLACED_PACKAGES` of `translate`. More in the [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`automation`: the code that opened, evaluated and closed a recipe run is gone.** The calls that reached it have answered `404` since
   0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
   itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log
